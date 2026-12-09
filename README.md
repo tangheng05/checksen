@@ -55,6 +55,10 @@ A group admin can also send `/protect`. The bot then quietly checks every messag
 ```mermaid
 flowchart LR
     M[Forwarded message] --> R[Rules: KHQR, text, links, files, senders, reports]
+    M -->|files| AV[ClamAV, VirusTotal, MalwareBazaar]
+    M -->|links| BL[Safe Browsing, URLhaus]
+    AV -->|match: High risk| V
+    BL -->|match: High risk| V
     R -->|High risk| V[Verdict]
     R -->|unsure| AI[Gemini: category only]
     AI --> V
@@ -63,6 +67,7 @@ flowchart LR
 
 - **Rules come first:** KHQR parsing and checksum validation (via [khqr-rs](https://github.com/tangheng05/khqr-rs)), domain age and lookalike checks, scam-wording rules, and file inspection.
 - **The AI is advisory.** It returns only a scam category and what the person wants (check, ask, get help), never free text. It can't raise a verdict to High risk without citing a signal the rules found, and low-confidence answers are dropped.
+- **Known threats are looked up.** Files are scanned by ClamAV on the server, and their SHA-256 is checked with VirusTotal and MalwareBazaar; links are checked with Google Safe Browsing and URLhaus. Any match is High risk on its own.
 - **Files are read, not opened.** Type, archive contents, app permissions, macros, PDF actions and HTML forms are read in memory. Links inside files are checked by name and reputation but never visited, so one-time links aren't used up.
 
 ## How well it works
