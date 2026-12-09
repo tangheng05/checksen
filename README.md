@@ -15,7 +15,7 @@ A free Telegram bot that checks messages, links, KHQR codes, screenshots, voice 
 
 > **Status:** live and free, but early. The rules are tuned against real Cambodian scam messages and keep improving.
 
-<a href="https://checksen.horizxon.tech"><img src="docs/images/website.png" alt="The CheckSen website, with a live example of the bot's reply" width="100%"></a>
+<a href="https://checksen.horizxon.tech"><img src="docs/images/website.png" alt="The CheckSen website" width="100%"></a>
 
 ## What it checks
 
