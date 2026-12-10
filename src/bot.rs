@@ -222,8 +222,7 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         return Ok(());
     }
     let guard = &services.guard;
-    let sender = sender_id(&msg);
-    let lang = language(guard, sender, target);
+    let (sender, lang) = asker(guard, &msg);
 
     let fixed = match command {
         Some("forget") => {
@@ -713,6 +712,12 @@ fn sender_id(msg: &Message) -> u64 {
         (None, Some(user)) => user.id.0,
         (None, None) => msg.chat.id.0 as u64,
     }
+}
+
+/// Who asked, and their language from what they typed, not the message they asked about.
+fn asker(guard: &Guard, msg: &Message) -> (u64, Lang) {
+    let sender = sender_id(msg);
+    (sender, language(guard, sender, msg))
 }
 
 fn language(guard: &Guard, sender: u64, msg: &Message) -> Lang {
@@ -1966,6 +1971,28 @@ mod tests {
             .map(|indicator| indicator.value.as_str())
             .collect();
         assert_eq!(values, ["85512345678", "fast_loan_kh"]);
+    }
+
+    #[test]
+    fn the_asker_keeps_their_own_language_when_checking_a_reply() {
+        let guard = Guard::new();
+        let english = serde_json::json!({
+            "message_id": 1, "date": 0,
+            "chat": {"id": -5, "type": "group", "title": "Family"},
+            "from": {"id": 8, "is_bot": false, "first_name": "Dara"},
+            "text": "Your parcel is held, pay the customs fee today",
+        });
+        let check = message("group", "/check", Some(english.clone()));
+        assert_eq!(asker(&guard, &check), (7, Lang::Km));
+        assert_eq!(guard.language(7, None), Lang::Km);
+        let khmer = message("group", "@CheckSen_bot តើសារនេះពិតទេ", Some(english));
+        assert_eq!(asker(&guard, &khmer), (7, Lang::Km));
+        let asked = message(
+            "group",
+            "@CheckSen_bot is this real?",
+            Some(scam_message(false)),
+        );
+        assert_eq!(asker(&guard, &asked), (7, Lang::En));
     }
 
     #[test]
