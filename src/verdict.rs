@@ -623,8 +623,19 @@ pub struct Totals {
     pub top: Vec<(ScamCategory, i64)>,
 }
 
-/// The weekly numbers as plain text, for the alert channel and `/stats`.
-pub fn weekly_post(from: &str, to: &str, totals: &Totals, bot: &str, lang: Lang) -> String {
+pub const WEEKLY_TITLE: Text = text("ប្រចាំសប្តាហ៍", "last week");
+pub const STATS_TITLE: Text = text("ក្នុងរយៈពេល ៧ ថ្ងៃចុងក្រោយ", "in the last 7 days");
+
+/// The numbers as plain text, for the alert channel (`WEEKLY_TITLE`) and `/stats` (`STATS_TITLE`).
+pub fn weekly_post(
+    title: &Text,
+    from: &str,
+    to: &str,
+    totals: &Totals,
+    bot: &str,
+    lang: Lang,
+) -> String {
+    let title = title.get(lang);
     let n = |count: i64| match lang {
         Lang::Km => khmer_digits(count),
         Lang::En => count.to_string(),
@@ -636,13 +647,13 @@ pub fn weekly_post(from: &str, to: &str, totals: &Totals, bot: &str, lang: Lang)
         .collect();
     let mut post = match lang {
         Lang::Km => format!(
-            "📊 CheckSen ប្រចាំសប្តាហ៍ ({from} ដល់ {to})\n• បានពិនិត្យ {} ដង\n• 🔴 ហានិភ័យខ្ពស់ {} · 🟠 គួរឱ្យសង្ស័យ {}",
+            "📊 CheckSen {title} ({from} ដល់ {to})\n• បានពិនិត្យ {} ដង\n• 🔴 ហានិភ័យខ្ពស់ {} · 🟠 គួរឱ្យសង្ស័យ {}",
             n(totals.checks),
             n(totals.high_risk),
             n(totals.suspicious)
         ),
         Lang::En => format!(
-            "📊 CheckSen this week ({from} to {to})\n• {} checks\n• 🔴 {} high risk · 🟠 {} suspicious",
+            "📊 CheckSen {title} ({from} to {to})\n• {} checks\n• 🔴 {} high risk · 🟠 {} suspicious",
             n(totals.checks),
             n(totals.high_risk),
             n(totals.suspicious)
@@ -1488,7 +1499,10 @@ fn reason(signal: Signal, lang: Lang) -> String {
         Signal::Reported(reporters) => {
             return match lang {
                 Lang::Km => {
-                    format!("មានអ្នកប្រើ {reporters} នាក់ រាយការណ៍ថាគណនីនេះមិនមែនជាអ្នកទទួលដែលពួកគេចង់បង់ឱ្យទេ។")
+                    format!(
+                        "មានអ្នកប្រើ {} នាក់ រាយការណ៍ថាគណនីនេះមិនមែនជាអ្នកទទួលដែលពួកគេចង់បង់ឱ្យទេ។",
+                        khmer_digits(reporters.into())
+                    )
                 }
                 Lang::En => format!(
                     "{reporters} people reported that this account wasn't who they meant to pay."
@@ -1562,7 +1576,7 @@ fn category_name(category: ScamCategory, lang: Lang) -> &'static str {
             "someone posing as family or a friend",
         ),
         ScamCategory::Telegram => ("ការលួចគណនី Telegram", "a Telegram account takeover"),
-        ScamCategory::Malware => ("ការបោកប្រាស់", "harmful software"),
+        ScamCategory::Malware => ("មេរោគ", "harmful software"),
         ScamCategory::Charity => ("ការសុំបរិច្ចាគក្លែងក្លាយ", "a fake donation request"),
         ScamCategory::Shop => ("ការលក់ទំនិញក្លែងក្លាយ", "a fake seller"),
         ScamCategory::Gambling => ("ល្បែងស៊ីសង ឬឆ្នោតខុសច្បាប់", "illegal gambling or a lottery"),
@@ -2176,7 +2190,7 @@ mod tests {
     fn reported_account_is_suspicious_alone_and_high_risk_with_evidence() {
         let reported = check_with(vec![Signal::Reported(3)], true);
         assert_eq!(decide(&reported), Level::Suspicious);
-        assert!(render_km(&[reported]).contains("3 នាក់"));
+        assert!(render_km(&[reported]).contains("៣ នាក់"));
         assert_eq!(
             decide(&check_with(
                 vec![Signal::Reported(3), Signal::Expired],
@@ -2462,16 +2476,19 @@ mod tests {
             top: vec![(ScamCategory::Loan, 14), (ScamCategory::Job, 9)],
         };
         let en = weekly_post(
+            &WEEKLY_TITLE,
             "2026-10-19",
             "2026-10-25",
             &totals,
             "CheckSen_bot",
             Lang::En,
         );
+        assert!(en.starts_with("📊 CheckSen last week (2026-10-19"), "{en}");
         assert!(en.contains("120 checks"), "{en}");
         assert!(en.contains("a fake loan (14) · a fake job (9)"), "{en}");
         assert!(en.ends_with("send it to @CheckSen_bot to check first."));
         let km = weekly_post(
+            &WEEKLY_TITLE,
             "2026-10-19",
             "2026-10-25",
             &totals,
@@ -2480,6 +2497,16 @@ mod tests {
         );
         assert!(km.contains("បានពិនិត្យ ១២០ ដង"), "{km}");
         assert!(!km.contains("safe") && !km.contains("សុវត្ថិភាព"));
+        let stats = weekly_post(&STATS_TITLE, "a", "b", &totals, "CheckSen_bot", Lang::En);
+        assert!(
+            stats.starts_with("📊 CheckSen in the last 7 days"),
+            "{stats}"
+        );
+    }
+
+    #[test]
+    fn malware_is_named_as_harmful_software() {
+        assert_eq!(category_name(ScamCategory::Malware, Lang::Km), "មេរោគ");
     }
 
     #[test]

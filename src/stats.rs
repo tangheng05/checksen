@@ -145,8 +145,16 @@ async fn post(store: &Store, week: NaiveDate, me: &Me) -> anyhow::Result<Option<
         return Ok(None);
     }
     let (from, to) = (week.to_string(), (next - Days::new(1)).to_string());
-    let [km, en] = [Lang::Km, Lang::En]
-        .map(|lang| verdict::weekly_post(&from, &to, &totals, me.username(), lang));
+    let [km, en] = [Lang::Km, Lang::En].map(|lang| {
+        verdict::weekly_post(
+            &verdict::WEEKLY_TITLE,
+            &from,
+            &to,
+            &totals,
+            me.username(),
+            lang,
+        )
+    });
     Ok(Some(format!("{km}\n\n{en}")))
 }
 
@@ -164,6 +172,7 @@ pub async fn show(
     let from = to - Days::new(7);
     let text = match store.totals(from, to).await {
         Ok(totals) => verdict::weekly_post(
+            &verdict::STATS_TITLE,
             &from.to_string(),
             &today().to_string(),
             &totals,
