@@ -72,8 +72,7 @@ impl Indicator {
 
 /// Cambodian numbers: 0XX or +855 XX, then 6 or 7 digits, with optional spaces or dashes.
 static PHONE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:\+?855[\s.-]?|\b0)([1-9]\d)[\s.-]?(\d{3})[\s.-]?(\d{3,4})\b")
-        .expect("valid regex")
+    Regex::new(r"(?:\+?855[\s.-]?|0)([1-9]\d)[\s.-]?(\d{3})[\s.-]?(\d{3,4})").expect("valid regex")
 });
 
 /// Phone numbers and Telegram usernames in a message, without Telegram's own accounts.
@@ -85,10 +84,19 @@ pub fn in_text(message: &str) -> Vec<Indicator> {
             _ => c,
         })
         .collect();
-    let phones = PHONE.captures_iter(&digits).map(|captures| Indicator {
-        kind: IndicatorKind::Phone,
-        value: format!("855{}{}{}", &captures[1], &captures[2], &captures[3]),
-    });
+    // Not \b, which fails next to Khmer letters: only digits may not touch the number.
+    let digit_at = |at: Option<char>| at.is_some_and(|c| c.is_ascii_digit());
+    let phones = PHONE
+        .captures_iter(&digits)
+        .filter(|captures| {
+            let found = captures.get(0).expect("whole match");
+            !digit_at(digits[..found.start()].chars().next_back())
+                && !digit_at(digits[found.end()..].chars().next())
+        })
+        .map(|captures| Indicator {
+            kind: IndicatorKind::Phone,
+            value: format!("855{}{}{}", &captures[1], &captures[2], &captures[3]),
+        });
     let usernames = text::telegram_usernames(message)
         .into_iter()
         .filter(|name| !link::is_official_telegram(name))
@@ -125,6 +133,8 @@ mod tests {
         assert_eq!(values("តេ ០៩៦ ៧៧៧ ៨៨៨៨"), ["855967778888"]);
         assert_eq!(values("+855 12-345-678 or 012345678"), ["85512345678"]);
         assert!(values("Order #2024 costs 15,000 riel").is_empty());
+        assert_eq!(values("តេ012345678ឥឡូវ"), ["85512345678"]);
+        assert!(values("ref 1012345678 or 0123456789012").is_empty());
     }
 
     #[test]
