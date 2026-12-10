@@ -731,7 +731,11 @@ pub fn largest_photo(msg: &Message) -> Option<&PhotoSize> {
 
 fn cache_key(guard: &Guard, msg: &Message, lang: Lang) -> Option<u64> {
     let urls: Vec<String> = urls_in(msg).iter().map(Url::to_string).collect();
-    let caption = (msg.caption().unwrap_or_default(), sender(msg));
+    let caption = (
+        msg.caption().unwrap_or_default(),
+        sender(msg),
+        from_telegram(msg),
+    );
     if let Some(photo) = largest_photo(msg) {
         return Some(guard.key((
             RULES_VERSION,
@@ -778,7 +782,11 @@ fn album_key(guard: &Guard, lead: &Message, album: &[Message], lang: Lang) -> u6
         .map(|photo| photo.file.unique_id.0.as_str())
         .collect();
     let urls: Vec<String> = urls_in(lead).iter().map(Url::to_string).collect();
-    let caption = (lead.caption().unwrap_or_default(), sender(lead));
+    let caption = (
+        lead.caption().unwrap_or_default(),
+        sender(lead),
+        from_telegram(lead),
+    );
     guard.key((RULES_VERSION, lang, "album", photos, caption, urls))
 }
 
@@ -790,12 +798,8 @@ async fn check(
     services: &Services,
     progress: &Progress<'_>,
 ) -> (Reply, bool) {
-    // Its login codes must not reach the classifier, and only Telegram can send as this account.
-    let from_telegram = matches!(
-        msg.forward_origin(),
-        Some(MessageOrigin::User { sender_user, .. }) if sender_user.id.is_telegram()
-    );
-    let (mut outcome, kind) = if from_telegram {
+    // Its login codes must not reach the classifier.
+    let (mut outcome, kind) = if from_telegram(msg) {
         (Outcome::text(verdict::FROM_TELEGRAM.get(lang), true), None)
     } else if !album.is_empty() {
         check_album(bot, msg, album, lang, services, progress).await
@@ -867,6 +871,14 @@ fn apply_sender(outcome: &mut Outcome, sender: &Sender) {
                 .retain(|signal| !matches!(signal, Signal::Model { cited: false, .. }));
         }
     }
+}
+
+/// Only Telegram can send as its service account.
+fn from_telegram(msg: &Message) -> bool {
+    matches!(
+        msg.forward_origin(),
+        Some(MessageOrigin::User { sender_user, .. }) if sender_user.id.is_telegram()
+    )
 }
 
 fn sender(msg: &Message) -> Option<Sender> {
@@ -1905,6 +1917,26 @@ mod tests {
         assert_ne!(
             sender_id(&channel),
             sender_id(&post(136_817_688, Some(-1_002)))
+        );
+    }
+
+    #[test]
+    fn telegrams_own_account_is_not_cached_with_a_lookalike() {
+        let forwarded = |id: u64| -> Message {
+            serde_json::from_value(serde_json::json!({
+                "message_id": 1, "date": 0,
+                "chat": {"id": 7, "type": "private", "first_name": "Sok"},
+                "from": {"id": 7, "is_bot": false, "first_name": "Sok"},
+                "forward_origin": {"type": "user", "date": 0,
+                    "sender_user": {"id": id, "is_bot": false, "first_name": "Telegram"}},
+                "text": "Login code: 12345. Do not give this code to anyone",
+            }))
+            .unwrap()
+        };
+        let guard = Guard::new();
+        assert_ne!(
+            cache_key(&guard, &forwarded(777_000), Lang::En),
+            cache_key(&guard, &forwarded(5), Lang::En)
         );
     }
 
