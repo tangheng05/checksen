@@ -23,6 +23,9 @@ const MAX_PDF_STREAMS: usize = 200;
 const MAX_STREAM_BYTES: u64 = 1024 * 1024;
 const MAX_INFLATED_BYTES: usize = 8 * 1024 * 1024;
 const MAX_STRINGS: usize = 50_000;
+/// Permission and package names are short; offsets can all point at one long string.
+const MAX_STRING_CHARS: usize = 512;
+const MAX_POOL_BYTES: usize = 2 * 1024 * 1024;
 const MAX_LINKS: usize = 3;
 /// Enough sites to find the unknown ones; a file stuffed with links isn't read further.
 const MAX_LINK_HOSTS: usize = 50;
@@ -223,18 +226,23 @@ fn strings(pool: &[u8]) -> Vec<String> {
     ) else {
         return Vec::new();
     };
+    let mut budget = MAX_POOL_BYTES;
     (0..(count as usize).min(MAX_STRINGS))
         .map(|index| {
             let at = u32_at(pool, usize::from(header) + index * 4)
                 .and_then(|offset| (start as usize).checked_add(offset as usize));
-            at.and_then(|at| {
-                if flags & UTF8_POOL != 0 {
-                    utf8_string(pool, at)
-                } else {
-                    utf16_string(pool, at)
-                }
-            })
-            .unwrap_or_default()
+            let string = at
+                .and_then(|at| {
+                    if flags & UTF8_POOL != 0 {
+                        utf8_string(pool, at)
+                    } else {
+                        utf16_string(pool, at)
+                    }
+                })
+                .filter(|string| string.len() <= budget)
+                .unwrap_or_default();
+            budget -= string.len();
+            string
         })
         .collect()
 }
@@ -247,7 +255,7 @@ fn utf16_string(pool: &[u8], at: usize) -> Option<String> {
     } else {
         (usize::from(first), at + 2)
     };
-    let units: Vec<u16> = (0..len.min(4096))
+    let units: Vec<u16> = (0..len.min(MAX_STRING_CHARS))
         .map(|index| u16_at(pool, data + index * 2))
         .collect::<Option<_>>()?;
     Some(String::from_utf16_lossy(&units))
@@ -267,6 +275,7 @@ fn utf8_string(pool: &[u8], at: usize) -> Option<String> {
     };
     let (_, at) = length(at)?;
     let (len, data) = length(at)?;
+    let len = len.min(MAX_STRING_CHARS);
     Some(String::from_utf8_lossy(pool.get(data..data.checked_add(len)?)?).into_owned())
 }
 
@@ -675,5 +684,29 @@ pub(crate) mod tests {
                 .map(|name| name.len()),
             Some(100)
         );
+    }
+
+    #[test]
+    fn string_pools_pointing_at_one_long_string_stay_small() {
+        let count = MAX_STRINGS as u32;
+        let header = 28usize;
+        let start = header + 4 * count as usize;
+        let mut pool = Vec::new();
+        pool.extend_from_slice(&STRING_POOL.to_le_bytes());
+        pool.extend_from_slice(&(header as u16).to_le_bytes());
+        pool.extend_from_slice(&[0; 4]);
+        pool.extend_from_slice(&count.to_le_bytes());
+        pool.extend_from_slice(&[0; 4]);
+        pool.extend_from_slice(&0u32.to_le_bytes());
+        pool.extend_from_slice(&(start as u32).to_le_bytes());
+        pool.extend_from_slice(&[0; 4]);
+        (0..count).for_each(|_| pool.extend_from_slice(&0u32.to_le_bytes()));
+        pool.extend_from_slice(&0x7fffu16.to_le_bytes());
+        (0..0x7fff).for_each(|_| {
+            pool.extend_from_slice(&"ក".encode_utf16().next().unwrap().to_le_bytes())
+        });
+        let strings = strings(&pool);
+        assert!(strings.iter().all(|string| string.chars().count() <= 512));
+        assert!(strings.iter().map(String::len).sum::<usize>() <= 2 * 1024 * 1024);
     }
 }
