@@ -274,10 +274,19 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         return Ok(());
     }
     let Some(key) = cache_key(guard, target, lang) else {
-        answer(&bot, target, verdict::help(services.ai, lang)).await?;
+        answer(&bot, target, unchecked(target, services.ai, lang)).await?;
         return Ok(());
     };
     respond(&bot, target, &[], key, sender, lang, &services).await
+}
+
+/// A typed command gets /help; a poll, dice, story or anything else without text is asked for
+/// something to check.
+fn unchecked(msg: &Message, ai: verdict::Ai, lang: Lang) -> &'static str {
+    match msg.text() {
+        Some(_) => verdict::help(ai, lang),
+        None => verdict::UNCHECKABLE.get(lang),
+    }
 }
 
 async fn send_guide(bot: &Bot, to: &Message, lang: Lang) -> ResponseResult<()> {
@@ -2088,6 +2097,39 @@ mod tests {
             .map(|indicator| indicator.value.as_str())
             .collect();
         assert_eq!(values, ["85512345678", "fast_loan_kh"]);
+    }
+
+    #[test]
+    fn polls_dice_and_stories_get_nothing_to_check() {
+        let guard = Guard::new();
+        let kinds = [
+            serde_json::json!({"dice": {"emoji": "🎲", "value": 3}}),
+            serde_json::json!({"story": {"id": 1, "chat": {"id": 9, "type": "private", "first_name": "Dara"}}}),
+            serde_json::json!({"poll": {"id": "p", "question": "Lunch?", "options": [],
+                "total_voter_count": 0, "is_closed": false, "is_anonymous": true,
+                "type": "regular", "allows_multiple_answers": false}}),
+        ];
+        for kind in kinds {
+            let mut json = serde_json::json!({
+                "message_id": 6, "date": 0,
+                "chat": {"id": 7, "type": "private", "first_name": "Sok"},
+                "from": {"id": 7, "is_bot": false, "first_name": "Sok"},
+            });
+            json.as_object_mut()
+                .unwrap()
+                .extend(kind.as_object().unwrap().clone());
+            let msg: Message = serde_json::from_value(json).unwrap();
+            assert_eq!(cache_key(&guard, &msg, Lang::En), None);
+            assert_eq!(
+                unchecked(&msg, verdict::Ai::Off, Lang::En),
+                verdict::UNCHECKABLE.get(Lang::En)
+            );
+        }
+        let typed = message("private", "/roll", None);
+        assert_eq!(
+            unchecked(&typed, verdict::Ai::Off, Lang::En),
+            verdict::help(verdict::Ai::Off, Lang::En)
+        );
     }
 
     fn contact_card(number: &str) -> Message {

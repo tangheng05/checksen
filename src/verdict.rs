@@ -100,6 +100,10 @@ pub const NOTHING_TO_CHECK: Text = text(
     "គ្មានអ្វីត្រូវពិនិត្យក្នុងទីតាំងទេ។ សូមផ្ញើសារ តំណ ឬ QR ដែលអ្នកសង្ស័យ មកវិញ។",
     "There's nothing to check in a location. Send me a message, link or QR code you're unsure about.",
 );
+pub const UNCHECKABLE: Text = text(
+    "គ្មានអ្វីត្រូវពិនិត្យក្នុងនេះទេ។ សូម forward សារ តំណ ឬឯកសារ ដែលអ្នកសង្ស័យ មកខ្ញុំ។",
+    "There's nothing here for me to check. Forward me the message, link or file you're unsure about.",
+);
 const THANKS: Text = text(
     "រីករាយបានជួយ! ពេលណាអ្នកសង្ស័យសារ តំណ ឬ QR ណាមួយទៀត ផ្ញើមកខ្ញុំបានជានិច្ច។",
     "Happy to help! Whenever you're unsure about a message, link or QR code, send it to me.",
@@ -2627,6 +2631,7 @@ mod tests {
                 FROM_TELEGRAM.get(lang),
                 REPLY_FAILED.get(lang),
                 TOO_SHORT.get(lang),
+                UNCHECKABLE.get(lang),
             ] {
                 assert!(!fixed.contains("សុវត្ថិភាព") && !fixed.to_lowercase().contains("safe"));
             }
