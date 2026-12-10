@@ -394,8 +394,8 @@ const ANDROID_ONLY: Text = text(
     "It can only harm an Android phone. On an iPhone or computer, just delete it.",
 );
 const ANDROID_STEPS: Text = text(
-    "📱 នៅលើ Android៖\n1. បិទ Wi-Fi និង Mobile data។\n2. លុបកម្មវិធីក្នុង Settings → Apps (បើលុបមិនចេញ បិទ «device admin» របស់វាសិន)។\n3. ប្រើឧបករណ៍ផ្សេង ប្តូរលេខសម្ងាត់ ហើយលុបឧបករណ៍ដែលមិនស្គាល់ ក្នុង Telegram → Settings → Devices។\n5. ធ្វើបច្ចុប្បន្នភាព Telegram ពី Google Play។\n4. តេទៅធនាគារ តាមលេខនៅខាងក្រោយកាត។",
-    "📱 On Android:\n1. Turn off Wi-Fi and mobile data.\n2. Uninstall the app in Settings → Apps (if it won't, turn off its \"device admin\" first).\n3. From another device, change your passwords and remove unknown devices in Telegram → Settings → Devices.\n5. Update Telegram from Google Play.\n4. Call your bank on the number on your card.",
+    "📱 នៅលើ Android៖\n1. បិទ Wi-Fi និង Mobile data។\n2. លុបកម្មវិធីក្នុង Settings → Apps (បើលុបមិនចេញ បិទ «device admin» របស់វាសិន)។\n3. ប្រើឧបករណ៍ផ្សេង ប្តូរលេខសម្ងាត់ ហើយលុបឧបករណ៍ដែលមិនស្គាល់ ក្នុង Telegram → Settings → Devices។\n4. តេទៅធនាគារ តាមលេខនៅខាងក្រោយកាត។\n5. ធ្វើបច្ចុប្បន្នភាព Telegram ពី Google Play។",
+    "📱 On Android:\n1. Turn off Wi-Fi and mobile data.\n2. Uninstall the app in Settings → Apps (if it won't, turn off its \"device admin\" first).\n3. From another device, change your passwords and remove unknown devices in Telegram → Settings → Devices.\n4. Call your bank on the number on your card.\n5. Update Telegram from Google Play.",
 );
 const PROFILE_ONLY: Text = text(
     "វាអាចប៉ះពាល់តែ iPhone ប៉ុណ្ណោះ។ នៅលើ Android ឬកុំព្យូទ័រ គ្រាន់តែលុបវាចោល។",
