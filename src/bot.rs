@@ -1299,8 +1299,9 @@ async fn check_image(
         )
         .await;
         let mut checks = reports::with_reports(checks, services.store.as_deref()).await;
+        let mut reportable = Vec::new();
         if let Some(caption) = caption {
-            let (caption_checks, _, _) = text_checks(
+            let (caption_checks, _, caption_reportable) = text_checks(
                 caption,
                 urls_in(msg),
                 false,
@@ -1309,8 +1310,9 @@ async fn check_image(
             )
             .await;
             checks.extend(caption_checks);
+            reportable = caption_reportable;
         }
-        return (Outcome::of(checks), None);
+        return (Outcome::of(checks).reporting(reportable), None);
     }
 
     let Some(transcriber) = progress.transcriber(services) else {
@@ -1918,6 +1920,52 @@ mod tests {
             sender_id(&channel),
             sender_id(&post(136_817_688, Some(-1_002)))
         );
+    }
+
+    fn services() -> Services {
+        Services {
+            links: Arc::new(LinkChecker::new().unwrap()),
+            classifier: None,
+            transcriber: None,
+            guard: Arc::new(Guard::new()),
+            store: None,
+            clamav: None,
+            virustotal: None,
+            abusech: None,
+            max_file_bytes: 0,
+            big_files: tokio::sync::Semaphore::new(1),
+            albums: Albums::default(),
+            admins: Admins::default(),
+            stats: Arc::default(),
+            alert_channel: None,
+            protected: Protected::default(),
+            ai: verdict::Ai::Off,
+            listener: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn contacts_in_a_qr_photos_caption_can_be_reported() {
+        const ABA_MERCHANT: &str = "00020101021230510016abaakhppxxx@abaa01151250212145328460208ABA Bank52045987530311654031005802KH5925OLD ME 25 CHAR WINNER IP26010Phnom Penh62570115MC-REF-KH-1500068340010PAYWAY@ABA0208104514230604A2279934001317598053453370113175980552533763049FBD";
+        let png = khqr_core::to_png(ABA_MERCHANT, 400).unwrap();
+        let msg: Message = serde_json::from_value(serde_json::json!({
+            "message_id": 1, "date": 0,
+            "chat": {"id": 7, "type": "private", "first_name": "Sok"},
+            "from": {"id": 7, "is_bot": false, "first_name": "Sok"},
+            "photo": [{"file_id": "f", "file_unique_id": "u", "width": 400, "height": 400}],
+            "caption": "Pay here, then message @fast_loan_kh or call 012 345 678",
+        }))
+        .unwrap();
+        let bot = Bot::new("0:test");
+        let services = services();
+        let progress = Progress::quiet(&bot, &msg, Lang::En);
+        let (outcome, _) = check_image(png, &msg, Lang::En, &services, &progress).await;
+        let values: Vec<&str> = outcome
+            .reportable
+            .iter()
+            .map(|indicator| indicator.value.as_str())
+            .collect();
+        assert_eq!(values, ["85512345678", "fast_loan_kh"]);
     }
 
     #[test]

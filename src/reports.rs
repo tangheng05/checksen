@@ -11,8 +11,8 @@ use crate::bot::{self, Services};
 use crate::guard::{Guard, Reply};
 use crate::store::{REPORT_THRESHOLD, ReportOutcome, Reports, Review, Store};
 
-/// A KHQR reply asks whether the payee is who they meant to pay; other replies with a phone
-/// number, username or unknown site in them offer to report it. Every verdict asks 👍/👎.
+/// A KHQR reply asks whether the payee is who they meant to pay; any phone number, username
+/// or unknown site in the message (a QR's caption too) can be reported. Every verdict asks 👍/👎.
 pub fn keyboard(
     store: Option<&Store>,
     guard: &Guard,
@@ -21,17 +21,18 @@ pub fn keyboard(
 ) -> Option<InlineKeyboardMarkup> {
     let store = store?;
     let mut rows = Vec::new();
-    if let Some(account) = &reply.account {
-        if let (Some(yes), Some(no)) = (
+    if let Some(account) = &reply.account
+        && let (Some(yes), Some(no)) = (
             store.callback_data(true, account),
             store.callback_data(false, account),
-        ) {
-            rows.push(vec![
-                InlineKeyboardButton::callback(verdict::INTENDED_BUTTON.get(lang), yes),
-                InlineKeyboardButton::callback(verdict::NOT_INTENDED_BUTTON.get(lang), no),
-            ]);
-        }
-    } else if !reply.reportable.is_empty() {
+        )
+    {
+        rows.push(vec![
+            InlineKeyboardButton::callback(verdict::INTENDED_BUTTON.get(lang), yes),
+            InlineKeyboardButton::callback(verdict::NOT_INTENDED_BUTTON.get(lang), no),
+        ]);
+    }
+    if !reply.reportable.is_empty() {
         let report = store.report_callback(guard.report_button(&reply.reportable));
         rows.push(vec![InlineKeyboardButton::callback(
             verdict::REPORT_BUTTON.get(lang),
@@ -253,6 +254,27 @@ mod tests {
             ),
             Some(Signal::Reported(3))
         );
+    }
+
+    #[tokio::test]
+    async fn a_qr_and_the_contacts_in_its_caption_can_both_be_reported() {
+        let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+            return;
+        };
+        let store = Store::connect(&url, "test-secret-that-is-at-least-32-bytes")
+            .await
+            .unwrap();
+        let reply = Reply {
+            text: String::new(),
+            account: Some("sok@abaa".to_owned()),
+            reportable: checksen::analyzers::indicators::in_text("call 012 345 678"),
+            html: true,
+            summary: None,
+            devices: false,
+            context: None,
+        };
+        let keyboard = keyboard(Some(&store), &Guard::new(), &reply, Lang::En).unwrap();
+        assert_eq!(keyboard.inline_keyboard.len(), 2);
     }
 
     #[tokio::test]
