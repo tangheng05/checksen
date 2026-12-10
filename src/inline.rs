@@ -23,7 +23,8 @@ const CACHE_SECONDS: u32 = 30;
 
 pub async fn handle(bot: Bot, query: InlineQuery, services: Arc<Services>) -> ResponseResult<()> {
     let user = query.from.id.0;
-    let lang = services.guard.language(user, None);
+    let store = services.store.as_deref();
+    let lang = services.guard.saved_language(user, None, store).await;
     let results = if !services.guard.admit_inline(user) {
         let limited = verdict::RATE_LIMITED.get(lang);
         vec![article(limited, "", InputMessageContentText::new(limited))]

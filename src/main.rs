@@ -5,6 +5,7 @@ mod feedback;
 mod guard;
 mod guide;
 mod inline;
+mod language;
 mod protect;
 mod reports;
 mod stats;
@@ -89,7 +90,7 @@ async fn main() -> anyhow::Result<()> {
     };
 
     if let Some(store) = store.clone() {
-        tokio::spawn(purge_shared(store));
+        tokio::spawn(purge_old(store));
     }
     let stats = Arc::new(stats::Stats::default());
     if let Some(store) = store.clone() {
@@ -170,6 +171,11 @@ async fn main() -> anyhow::Result<()> {
             )
             .branch(
                 Update::filter_callback_query()
+                    .filter(language::is_language)
+                    .endpoint(language::handle_callback),
+            )
+            .branch(
+                Update::filter_callback_query()
                     .filter(guide::is_guide)
                     .endpoint(guide::handle_callback),
             )
@@ -196,6 +202,7 @@ async fn main() -> anyhow::Result<()> {
 struct Menu {
     help: &'static str,
     scams: &'static str,
+    lang: &'static str,
     forget: &'static str,
     protect: &'static str,
     unprotect: &'static str,
@@ -207,6 +214,7 @@ struct Menu {
 const KHMER_MENU: Menu = Menu {
     help: "របៀបប្រើ CheckSen",
     scams: "ល្បិចបោកប្រាស់ទូទៅ និងរបៀបសម្គាល់",
+    lang: "ប្តូរភាសា (ខ្មែរ ឬ English)",
     forget: "លុបការរាយការណ៍ និងសារដែលខ្ញុំបានចែករំលែក",
     protect: "ពិនិត្យសារក្នុងក្រុមនេះដោយស្ងាត់ៗ",
     unprotect: "ឈប់ពិនិត្យក្រុមនេះ",
@@ -218,6 +226,7 @@ const KHMER_MENU: Menu = Menu {
 const ENGLISH_MENU: Menu = Menu {
     help: "How to use CheckSen",
     scams: "Common scams and how to spot them",
+    lang: "Change language (Khmer or English)",
     forget: "Delete my reports and shared messages",
     protect: "Quietly check this group's messages",
     unprotect: "Stop checking this group",
@@ -234,6 +243,7 @@ async fn register_commands(bot: &Bot, admins: &admin::Admins) {
         let everyone = vec![
             BotCommand::new("help", menu.help),
             BotCommand::new("scams", menu.scams),
+            BotCommand::new("lang", menu.lang),
             BotCommand::new("forget", menu.forget),
         ];
         let group_admins = vec![
@@ -304,8 +314,8 @@ fn classifier() -> anyhow::Result<(Option<Arc<dyn Classifier>>, bool)> {
     Ok((None, false))
 }
 
-/// Shared messages are deleted after 30 days, so check every hour.
-async fn purge_shared(store: Arc<store::Store>) {
+/// Shared messages and saved languages are deleted after 30 days, so check every hour.
+async fn purge_old(store: Arc<store::Store>) {
     let mut hourly = tokio::time::interval(Duration::from_secs(60 * 60));
     loop {
         hourly.tick().await;
@@ -313,6 +323,11 @@ async fn purge_shared(store: Arc<store::Store>) {
             Ok(0) => {}
             Ok(removed) => tracing::info!(removed, "deleted shared messages older than 30 days"),
             Err(error) => tracing::warn!(%error, "could not delete old shared messages"),
+        }
+        match store.purge_languages().await {
+            Ok(0) => {}
+            Ok(removed) => tracing::info!(removed, "deleted languages saved over 30 days ago"),
+            Err(error) => tracing::warn!(%error, "could not delete old saved languages"),
         }
     }
 }

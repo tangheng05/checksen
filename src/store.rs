@@ -4,7 +4,7 @@ use anyhow::ensure;
 use checksen::analyzers::indicators::{Indicator, IndicatorKind};
 use checksen::analyzers::llm::ScamCategory;
 use checksen::analyzers::text::RULES_VERSION;
-use checksen::verdict::Totals;
+use checksen::verdict::{Lang, Totals};
 use chrono::NaiveDate;
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
@@ -691,8 +691,40 @@ impl Store {
         )
     }
 
-    /// Deletes a person's reports, ratings and shared messages, and any unreviewed value
-    /// nobody else reported.
+    /// The language someone chose or writes in, keyed like their reports.
+    pub async fn save_language(&self, user_id: u64, lang: Lang) -> anyhow::Result<()> {
+        sqlx::query(
+            "INSERT INTO user_languages (user_hash, lang) VALUES ($1, $2)
+             ON CONFLICT (user_hash) DO UPDATE SET lang = $2, updated_at = now()",
+        )
+        .bind(self.reporter_hash(user_id))
+        .bind(lang.code())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn language(&self, user_id: u64) -> anyhow::Result<Option<Lang>> {
+        let code: Option<String> =
+            sqlx::query_scalar("SELECT lang FROM user_languages WHERE user_hash = $1")
+                .bind(self.reporter_hash(user_id))
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(code.as_deref().and_then(Lang::from_code))
+    }
+
+    /// A saved language is kept 30 days after it was last set.
+    pub async fn purge_languages(&self) -> anyhow::Result<u64> {
+        Ok(
+            sqlx::query("DELETE FROM user_languages WHERE updated_at < now() - interval '30 days'")
+                .execute(&self.pool)
+                .await?
+                .rows_affected(),
+        )
+    }
+
+    /// Deletes a person's reports, ratings, shared messages and saved language, and any
+    /// unreviewed value nobody else reported.
     pub async fn forget(&self, user_id: u64) -> anyhow::Result<u64> {
         let mut tx = self.pool.begin().await?;
         let removed = sqlx::query("DELETE FROM reports WHERE reporter_hash = $1")
@@ -701,6 +733,10 @@ impl Store {
             .await?
             .rows_affected();
         sqlx::query("DELETE FROM feedback WHERE reporter_hash = $1")
+            .bind(self.reporter_hash(user_id))
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM user_languages WHERE user_hash = $1")
             .bind(self.reporter_hash(user_id))
             .execute(&mut *tx)
             .await?;
@@ -1077,6 +1113,33 @@ mod tests {
         store.set_protected(chat, false).await.unwrap();
         let saved = store.protected_chats().await.unwrap();
         assert!(!saved.iter().any(|(id, _)| *id == chat));
+    }
+
+    #[tokio::test]
+    async fn languages_are_saved_forgotten_and_purged() {
+        let Some(store) = database().await else {
+            return;
+        };
+        let user = unique_user();
+        assert_eq!(store.language(user).await.unwrap(), None);
+        store.save_language(user, Lang::En).await.unwrap();
+        assert_eq!(store.language(user).await.unwrap(), Some(Lang::En));
+        store.save_language(user, Lang::Km).await.unwrap();
+        assert_eq!(store.language(user).await.unwrap(), Some(Lang::Km));
+        store.forget(user).await.unwrap();
+        assert_eq!(store.language(user).await.unwrap(), None);
+
+        let old = user + 1;
+        store.save_language(old, Lang::En).await.unwrap();
+        sqlx::query(
+            "UPDATE user_languages SET updated_at = now() - interval '31 days' WHERE user_hash = $1",
+        )
+        .bind(store.reporter_hash(old))
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        assert!(store.purge_languages().await.unwrap() >= 1);
+        assert_eq!(store.language(old).await.unwrap(), None);
     }
 
     #[tokio::test]

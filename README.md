@@ -98,8 +98,9 @@ Data, labels and how they were collected are in [`evals/`](evals/README.md). A p
 | 👍 / 👎 | Saves the level, rules version and signal names, never the message |
 | Shared messages | Only if you tap Share after 👎. Kept 30 days at most, seen only by reviewers |
 | Counts | Checks per day by type, level and scam kind. No message, no person |
+| Language | The language you choose with `/lang` or write to the bot in privately, saved under a keyed hash of your Telegram ID and deleted 30 days after it last changed. Group members' languages stay in memory only |
 
-The language you write in is remembered in memory for 30 days under a hashed ID. `/forget` deletes every report, rating and shared message linked to you.
+`/forget` deletes every report, rating, shared message and saved language linked to you.
 
 ## Quickstart
 

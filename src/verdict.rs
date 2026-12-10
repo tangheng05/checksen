@@ -31,6 +31,20 @@ impl Lang {
         }
     }
 
+    /// The code saved for a chosen language, and given to /lang.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Km => "km",
+            Self::En => "en",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        [Self::Km, Self::En]
+            .into_iter()
+            .find(|lang| code.eq_ignore_ascii_case(lang.code()))
+    }
+
     fn pick<'a>(self, km: &'a str, en: &'a str) -> &'a str {
         match self {
             Self::Km => km,
@@ -104,6 +118,15 @@ const QR_IN_CHAT: Text = text(
     "ផ្ញើ QR នេះទៅ CheckSen ក្នុងការជជែកផ្ទាល់ ដើម្បីដឹងថាវាបង់ទៅអ្នកណា។",
     "Send this QR to CheckSen in a private chat to see who it really pays.",
 );
+pub const LANG_ASK: Text = text(
+    "🌐 តើអ្នកចង់ឱ្យខ្ញុំឆ្លើយជាភាសាអ្វី?",
+    "🌐 Which language should I reply in?",
+);
+pub const LANG_SET: Text = text("យល់ព្រម ខ្ញុំនឹងឆ្លើយជាភាសាខ្មែរ។", "OK, I'll reply in English.");
+pub const LANG_FAILED: Text = text(
+    "មិនអាចរក្សាទុកភាសាបានទេពេលនេះ។ សូមសាកម្តងទៀត។",
+    "Couldn't save your language right now. Please try again.",
+);
 pub const UNCHECKABLE: Text = text(
     "គ្មានអ្វីត្រូវពិនិត្យក្នុងនេះទេ។ សូម forward សារ តំណ ឬឯកសារ ដែលអ្នកសង្ស័យ មកខ្ញុំ។",
     "There's nothing here for me to check. Forward me the message, link or file you're unsure about.",
@@ -131,12 +154,12 @@ const HOW_TO_REPORT: Text = text(
 );
 /// The rest of the privacy answer, after what CheckSen keeps and which AI sees messages.
 const PRIVACY_REST: Text = text(
-    "តំណភ្ជាប់ត្រូវបានពិនិត្យជាមួយបញ្ជីគេហទំព័រគ្រោះថ្នាក់របស់ Google និង URLhaus។ ឯកសារត្រូវបានពិនិត្យក្នុងអង្គចងចាំ ហើយលុបចោលភ្លាម។ មានតែលេខសម្គាល់ឯកសារ (hash) ប៉ុណ្ណោះ ដែលត្រូវផ្ញើទៅ VirusTotal និង MalwareBazaar មិនមែនឯកសារខ្លួនឯងទេ។ បើអ្នករាយការណ៍ការបោកប្រាស់ CheckSen រក្សាទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ ជាមួយលេខ Telegram របស់អ្នកដែលបានបំប្លែងជាកូដ (hash)។ ចុច /forget ដើម្បីលុបការរាយការណ៍ និងសារដែលអ្នកបានចែករំលែក។",
-    "Links are checked against Google's and URLhaus's lists of dangerous sites. Files are checked in memory and deleted; only a file's fingerprint (hash) is sent to VirusTotal and MalwareBazaar, never the file itself. If you report a scam, CheckSen stores only that phone number, username, website or QR account, with your Telegram ID hashed. Tap /forget to delete your reports and anything you shared.",
+    "តំណភ្ជាប់ត្រូវបានពិនិត្យជាមួយបញ្ជីគេហទំព័រគ្រោះថ្នាក់របស់ Google និង URLhaus។ ឯកសារត្រូវបានពិនិត្យក្នុងអង្គចងចាំ ហើយលុបចោលភ្លាម។ មានតែលេខសម្គាល់ឯកសារ (hash) ប៉ុណ្ណោះ ដែលត្រូវផ្ញើទៅ VirusTotal និង MalwareBazaar មិនមែនឯកសារខ្លួនឯងទេ។ បើអ្នករាយការណ៍ការបោកប្រាស់ CheckSen រក្សាទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ ជាមួយលេខ Telegram របស់អ្នកដែលបានបំប្លែងជាកូដ (hash)។ ចុច /forget ដើម្បីលុបការរាយការណ៍ សារដែលអ្នកបានចែករំលែក និងភាសាដែលខ្ញុំចងចាំ។",
+    "Links are checked against Google's and URLhaus's lists of dangerous sites. Files are checked in memory and deleted; only a file's fingerprint (hash) is sent to VirusTotal and MalwareBazaar, never the file itself. If you report a scam, CheckSen stores only that phone number, username, website or QR account, with your Telegram ID hashed. Tap /forget to delete your reports, anything you shared, and your saved language.",
 );
 const KEEPS: Text = text(
-    "CheckSen មិនរក្សាទុកសារ រូបភាព ឬសារសំឡេងរបស់អ្នកទេ លុះត្រាតែអ្នកជ្រើសរើសចែករំលែកវា ក្រោយពេលចុច 👎។",
-    "CheckSen doesn't keep your messages, images or voice messages, unless you choose to share one after tapping 👎.",
+    "CheckSen មិនរក្សាទុកសារ រូបភាព ឬសារសំឡេងរបស់អ្នកទេ លុះត្រាតែអ្នកជ្រើសរើសចែករំលែកវា ក្រោយពេលចុច 👎។ ខ្ញុំចងចាំតែភាសាដែលអ្នកប្រើ រយៈពេល ៣០ ថ្ងៃ ជាមួយលេខ Telegram របស់អ្នកដែលបានបំប្លែងជាកូដ (hash)។",
+    "CheckSen doesn't keep your messages, images or voice messages, unless you choose to share one after tapping 👎. It remembers only the language you use, for 30 days, under a hashed Telegram ID.",
 );
 const AI_SHARED: Text = text(
     "ដើម្បីពិនិត្យ អត្ថបទ រូបភាព និងសារសំឡេង អាចត្រូវបានផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ ដែលអាចយកទៅកែលម្អសេវារបស់គេ ហើយមនុស្សអាចមើលឃើញ។ សូមបិទលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
@@ -711,9 +734,11 @@ pub fn scams_guide(lang: Lang) -> String {
 pub fn forgotten(removed: u64, lang: Lang) -> String {
     match lang {
         Lang::Km => {
-            format!("បានលុបការរាយការណ៍របស់អ្នកចំនួន {removed} និងសារដែលអ្នកបានចែករំលែក រួចហើយ។")
+            format!("បានលុបការរាយការណ៍របស់អ្នកចំនួន {removed} សារដែលអ្នកបានចែករំលែក និងភាសាដែលខ្ញុំចងចាំ រួចហើយ។")
         }
-        Lang::En => format!("Deleted {removed} of your reports, and any message you shared."),
+        Lang::En => format!(
+            "Deleted {removed} of your reports, any message you shared, and your saved language."
+        ),
     }
 }
 

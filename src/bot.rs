@@ -34,7 +34,7 @@ use crate::protect::{self, Protected};
 use crate::reports;
 use crate::stats::{self, Stats};
 use crate::store::Store;
-use crate::{devices, guide};
+use crate::{devices, guide, language};
 
 const MAX_PHOTO_BYTES: u32 = 10 * 1024 * 1024;
 /// Long enough for any scam call script; longer ones are music or lectures.
@@ -50,8 +50,9 @@ pub const MAX_LINKS_PER_MESSAGE: usize = 3;
 const MIN_TEXT_CHARS: usize = 20;
 const MAX_FRAGMENT_WORDS: usize = 4;
 const MAX_FRAGMENT_CHARS: usize = 40;
-const COMMANDS: [&str; 10] = [
+const COMMANDS: [&str; 11] = [
     "start",
+    "lang",
     "help",
     "check",
     "scams",
@@ -234,14 +235,19 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         return Ok(());
     }
     let guard = &services.guard;
-    let (sender, lang) = asker(guard, &msg);
+    let (sender, lang) = asker(guard, &msg, services.store.as_deref()).await;
 
     let fixed = match command {
         Some("forget") => {
             let user = msg.from.as_ref();
             let reply = reports::forget_reply(services.store.as_deref(), user, lang).await;
+            guard.forget_language(sender);
             answer(&bot, target, reply).await?;
             return Ok(());
+        }
+        Some("lang") => {
+            let chosen = command_args(&msg).and_then(Lang::from_code);
+            return language::command(&bot, target, sender, chosen, lang, &services).await;
         }
         Some(name @ ("protect" | "unprotect")) => {
             let on = name == "protect";
@@ -307,8 +313,7 @@ async fn answer_album(bot: Bot, key: (ChatId, String), services: Arc<Services>) 
         return;
     };
     let guard = &services.guard;
-    let sender = sender_id(lead);
-    let lang = language(guard, sender, lead);
+    let (sender, lang) = asker(guard, lead, services.store.as_deref()).await;
     let result = if parts.len() == 1 || parts.iter().all(|part| part.photo().is_none()) {
         match cache_key(guard, lead, lang) {
             Some(key) => respond(&bot, lead, &[], key, sender, lang, &services).await,
@@ -803,18 +808,26 @@ fn sender_id(msg: &Message) -> u64 {
 }
 
 /// Who asked, and their language from what they typed, not the message they asked about.
-fn asker(guard: &Guard, msg: &Message) -> (u64, Lang) {
+/// In a private chat the language is also saved with `store`.
+async fn asker(guard: &Guard, msg: &Message, store: Option<&Store>) -> (u64, Lang) {
     let sender = sender_id(msg);
-    (sender, language(guard, sender, msg))
+    let store = store.filter(|_| msg.chat.is_private());
+    (
+        sender,
+        guard.saved_language(sender, typed(msg), store).await,
+    )
 }
 
 fn language(guard: &Guard, sender: u64, msg: &Message) -> Lang {
-    let typed = msg
-        .text()
+    guard.language(sender, typed(msg))
+}
+
+/// The language of what the person wrote themselves, not of what they forwarded.
+fn typed(msg: &Message) -> Option<Lang> {
+    msg.text()
         .or(msg.caption())
         .filter(|text| msg.forward_origin().is_none() && !text.starts_with('/'))
-        .and_then(|text| Lang::of(&prose(text)));
-    guard.language(sender, typed)
+        .and_then(|text| Lang::of(&prose(text)))
 }
 
 pub fn largest_photo(msg: &Message) -> Option<&PhotoSize> {
@@ -2213,8 +2226,8 @@ pub mod tests {
         );
     }
 
-    #[test]
-    fn the_asker_keeps_their_own_language_when_checking_a_reply() {
+    #[tokio::test]
+    async fn the_asker_keeps_their_own_language_when_checking_a_reply() {
         let guard = Guard::new();
         let english = serde_json::json!({
             "message_id": 1, "date": 0,
@@ -2223,16 +2236,16 @@ pub mod tests {
             "text": "Your parcel is held, pay the customs fee today",
         });
         let check = message("group", "/check", Some(english.clone()));
-        assert_eq!(asker(&guard, &check), (7, Lang::Km));
+        assert_eq!(asker(&guard, &check, None).await, (7, Lang::Km));
         assert_eq!(guard.language(7, None), Lang::Km);
         let khmer = message("group", "@CheckSen_bot តើសារនេះពិតទេ", Some(english));
-        assert_eq!(asker(&guard, &khmer), (7, Lang::Km));
+        assert_eq!(asker(&guard, &khmer, None).await, (7, Lang::Km));
         let asked = message(
             "group",
             "@CheckSen_bot is this real?",
             Some(scam_message(false)),
         );
-        assert_eq!(asker(&guard, &asked), (7, Lang::En));
+        assert_eq!(asker(&guard, &asked, None).await, (7, Lang::En));
     }
 
     #[test]

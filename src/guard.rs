@@ -8,6 +8,8 @@ use moka::sync::Cache;
 use checksen::analyzers::indicators::Indicator;
 use checksen::verdict::{Context, Lang};
 
+use crate::store::Store;
+
 const CHECKS_PER_WINDOW: u32 = 30;
 /// Messages nobody asked about in one protected group, so a busy group can't crowd out people.
 const GROUP_CHECKS_PER_WINDOW: u32 = 200;
@@ -215,6 +217,59 @@ impl Guard {
         self.languages.get(&key).unwrap_or(Lang::Km)
     }
 
+    /// Like `language`, but also saved, so it outlasts a restart. Only for people writing to
+    /// the bot themselves: members of a protected group are never saved.
+    pub async fn saved_language(
+        &self,
+        sender: u64,
+        typed: Option<Lang>,
+        store: Option<&Store>,
+    ) -> Lang {
+        let Some(store) = store else {
+            return self.language(sender, typed);
+        };
+        let key = self.key(("lang", sender));
+        let known = self.languages.get(&key);
+        if let Some(lang) = typed {
+            if known != Some(lang)
+                && let Err(error) = store.save_language(sender, lang).await
+            {
+                tracing::warn!(%error, "could not save a language");
+            }
+            self.languages.insert(key, lang);
+            return lang;
+        }
+        if let Some(lang) = known {
+            return lang;
+        }
+        let saved = store.language(sender).await.unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not read a saved language");
+            None
+        });
+        // Remembered even when nothing was saved, so the next message doesn't ask again.
+        let lang = saved.unwrap_or(Lang::Km);
+        self.languages.insert(key, lang);
+        lang
+    }
+
+    /// `/lang`: always saved, even when it matches what was already known.
+    pub async fn set_language(
+        &self,
+        sender: u64,
+        lang: Lang,
+        store: Option<&Store>,
+    ) -> anyhow::Result<()> {
+        if let Some(store) = store {
+            store.save_language(sender, lang).await?;
+        }
+        self.languages.insert(self.key(("lang", sender)), lang);
+        Ok(())
+    }
+
+    pub fn forget_language(&self, sender: u64) {
+        self.languages.invalidate(&self.key(("lang", sender)));
+    }
+
     pub fn cached(&self, key: u64) -> Option<Arc<Reply>> {
         self.replies.get(&key)
     }
@@ -297,6 +352,50 @@ mod tests {
         assert_eq!(guard.language(2, None), Lang::En);
         assert_eq!(guard.language(2, Some(Lang::Km)), Lang::Km);
         assert_eq!(guard.language(1, None), Lang::Km);
+    }
+
+    #[tokio::test]
+    async fn without_a_database_the_language_stays_in_memory() {
+        let guard = Guard::new();
+        assert_eq!(
+            guard.saved_language(1, Some(Lang::En), None).await,
+            Lang::En
+        );
+        assert_eq!(guard.saved_language(1, None, None).await, Lang::En);
+        guard.set_language(1, Lang::Km, None).await.unwrap();
+        assert_eq!(guard.language(1, None), Lang::Km);
+        guard.forget_language(1);
+        guard.set_language(2, Lang::En, None).await.unwrap();
+        assert_eq!(guard.saved_language(2, None, None).await, Lang::En);
+        assert_eq!(guard.saved_language(1, None, None).await, Lang::Km);
+    }
+
+    #[tokio::test]
+    async fn a_saved_language_outlasts_a_restart() {
+        let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+            return;
+        };
+        let store = Store::connect(&url, "test-secret-that-is-at-least-32-bytes")
+            .await
+            .unwrap();
+        let user = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos() as u64;
+        Guard::new()
+            .set_language(user, Lang::En, Some(&store))
+            .await
+            .unwrap();
+        let restarted = Guard::new();
+        assert_eq!(
+            restarted.saved_language(user, None, Some(&store)).await,
+            Lang::En
+        );
+        restarted
+            .saved_language(user, Some(Lang::Km), Some(&store))
+            .await;
+        assert_eq!(store.language(user).await.unwrap(), Some(Lang::Km));
+        store.forget(user).await.unwrap();
     }
 
     #[test]
