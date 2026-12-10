@@ -4,7 +4,7 @@ use regex::Regex;
 
 use super::{Check, Signal, Subject};
 
-pub const RULES_VERSION: u32 = 22;
+pub const RULES_VERSION: u32 = 23;
 
 // Bare otp/pin only as whole Latin words, so "pink" or "shipping" don't count.
 const SECRET_CODE_KM: &str = r"(?:លេខកូដ(?:otp|pin|ផ្ទៀងផ្ទាត់|សម្ងាត់|\d+ខ្ទង់|ដែល(?:ទើបតែ)?(?:ទទួល|ផ្ញើ))|លេខសម្ងាត់|(?:^|[^a-z0-9])(?:otp|pin)(?:$|[^a-z0-9]))";
@@ -275,7 +275,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                     r"|\b(?:store|shop|business|merchant)(?:'s)? account (?:is |was |has been |got )?(?:blocked|frozen|locked|suspended)",
                 ),
                 concat!(
-                    r"(?:បង់|ផ្ទេរ|ផ្ញើ).{0,20}(?:ម្តងទៀត|បន្ថែម|ថ្មី)|ដោះ(?:សោ|ប្លុក|block)|ដោះស្រាយ",
+                    r"(?:បង់|ផ្ទេរ|ផ្ញើ).{0,20}(?:ម្តងទៀត|បន្ថែម|ថ្មី)|ដោះ(?:សោ|ប្លុក|block)",
                     r"|\b(?:pay|transfer|send)\b.{0,30}\b(?:again|another|more|extra)\b|\bun(?:block|freeze|lock)\b",
                 ),
             ],
@@ -302,7 +302,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 concat!(
                     r"មិនចាំបាច់(?:ប្រឡង|រៀន|មកផ្ទាល់)|(?:គ្មាន|អត់|ដោយមិន)ប្រឡង",
                     r"|\bwithout (?:a |the |any )?(?:test|exam|driving test)s?\b|\bno (?:test|exam)s? (?:needed|required)\b|\bno (?:test|exam)\b",
-                    r"|\b(?:guaranteed|100%) (?:legal|genuine|real|registered)\b",
+                    r"|\b(?:guaranteed|100%) (?:legal|registered)\b",
                 ),
             ],
             Some(NEWS_OR_WARNING),
@@ -976,6 +976,7 @@ mod tests {
         for text in [
             "អរគុណបង ហាងបានទទួលលុយហើយ នឹងដឹកជូនថ្ងៃស្អែក",
             "Sorry, I sent the wrong photo. Here is the right one.",
+            "ដោយសារខូចប្រព័ន្ធ ការផ្ទេរប្រាក់យឺតបន្តិច ក្រុមការងារកំពុងដោះស្រាយ",
             "ព័ត៌មាន៖ ជនសង្ស័យប្រាប់ជនរងគ្រោះថាផ្ទេរលុយខុស ហើយឱ្យបង់ម្តងទៀត",
         ] {
             assert!(!signals(text).contains(&Signal::WrongTransfer), "{text}");
@@ -1011,6 +1012,7 @@ mod tests {
             "អ្នកបើកបរយានយន្តទាំងអស់អាចប្រើប្រាស់បណ្ណបើកបរក្នុងទម្រង់ឌីជីថល តាមកម្មវិធី DG SuperApp",
             "ការធ្វើបណ្ណបើកបរ ត្រូវប្រឡងទ្រឹស្តី និងអនុវត្ត នៅមន្ទីរសាធារណការ",
             "Bring your passport and driving licence to the branch to open an account.",
+            "Leather passport holder, 100% genuine leather, free delivery.",
         ] {
             assert!(signals(text).is_empty(), "{:?}: {text}", signals(text));
         }
