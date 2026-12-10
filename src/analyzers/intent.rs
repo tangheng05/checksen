@@ -57,7 +57,7 @@ static THANKS: LazyLock<Regex> = LazyLock::new(|| {
 static VICTIM: LazyLock<Regex> = LazyLock::new(|| {
     compile(concat!(
         r"ខ្ញុំ.{0,30}(?:ត្រូវ(?:គេ|បាន)?បោក|ចាញ់បោក|បាត់(?:លុយ|ប្រាក់))",
-        r"|(?:ខ្ញុំ|បាន)(?:ផ្ញើ|ប្រាប់|ឱ្យ|វាយ|បញ្ចូល)(?:លេខ)?(?:កូដ|otp|pin|លេខសម្ងាត់)",
+        r"|ខ្ញុំ(?:បាន)?(?:ផ្ញើ|ប្រាប់|ឱ្យ|វាយ|បញ្ចូល)(?:លេខ)?(?:កូដ|otp|pin|លេខសម្ងាត់)",
         r"|ខ្ញុំ(?:បាន)?(?:ផ្ទេរ|បង់)(?:លុយ|ប្រាក់).{0,40}(?:ហើយ|រួច)",
         r"|(?:គណនី|telegram|facebook|fb).{0,20}(?:hack|ហែក|ត្រូវគេលួច)",
         r"|\b(?:i|we)\b.{0,15}\b(?:got|been|was|were|am|get) (?:scammed|hacked|cheated|tricked|robbed)\b",
@@ -164,7 +164,11 @@ pub fn detect(text: &str) -> Option<Intent> {
 }
 
 /// Either side can spot a victim or someone who opened a file; otherwise the model's reading wins.
-pub fn decide(rules: Option<Intent>, model: Option<Intent>, text: &str) -> Intent {
+/// A forward is someone else's words, so it is always checked.
+pub fn decide(rules: Option<Intent>, model: Option<Intent>, text: &str, forwarded: bool) -> Intent {
+    if forwarded {
+        return Intent::Check;
+    }
     if [rules, model].contains(&Some(Intent::AlreadyScammed)) {
         return Intent::AlreadyScammed;
     }
@@ -233,7 +237,12 @@ mod tests {
             assert_ne!(detect(text), Some(Intent::OpenedFile), "{text}");
         }
         assert_eq!(
-            decide(Some(Intent::OpenedFile), Some(Intent::OtherQuestion), "x"),
+            decide(
+                Some(Intent::OpenedFile),
+                Some(Intent::OtherQuestion),
+                "x",
+                false
+            ),
             Intent::OpenedFile
         );
     }
@@ -281,16 +290,43 @@ mod tests {
     #[test]
     fn model_wins_except_for_victims_and_long_rule_guesses() {
         let question = Some(Intent::OtherQuestion);
-        assert_eq!(decide(question, None, "is it real?"), Intent::OtherQuestion);
         assert_eq!(
-            decide(question, Some(Intent::Check), "is it real?"),
+            decide(question, None, "is it real?", false),
+            Intent::OtherQuestion
+        );
+        assert_eq!(
+            decide(question, Some(Intent::Check), "is it real?", false),
             Intent::Check
         );
-        assert_eq!(decide(question, None, &"a".repeat(200)), Intent::Check);
         assert_eq!(
-            decide(Some(Intent::AlreadyScammed), Some(Intent::Check), "x"),
+            decide(question, None, &"a".repeat(200), false),
+            Intent::Check
+        );
+        assert_eq!(
+            decide(
+                Some(Intent::AlreadyScammed),
+                Some(Intent::Check),
+                "x",
+                false
+            ),
             Intent::AlreadyScammed
         );
-        assert_eq!(decide(None, None, "x"), Intent::Check);
+        assert_eq!(decide(None, None, "x", false), Intent::Check);
+    }
+
+    #[test]
+    fn forwarded_messages_are_always_checked() {
+        let notice = "យើងបានផ្ញើលេខកូដ OTP ទៅលេខទូរស័ព្ទរបស់អ្នក សូមកុំប្រាប់អ្នកណា";
+        assert_ne!(detect(notice), Some(Intent::AlreadyScammed));
+        for intent in [
+            Intent::AlreadyScammed,
+            Intent::OtherQuestion,
+            Intent::OpenedFile,
+        ] {
+            assert_eq!(
+                decide(Some(intent), Some(intent), "តើអ្នកជានរណាទេ", true),
+                Intent::Check
+            );
+        }
     }
 }

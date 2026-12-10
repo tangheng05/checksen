@@ -903,7 +903,8 @@ async fn check_text(
     progress: &Progress<'_>,
 ) -> (Outcome, Option<MessageKind>) {
     let urls = urls_in(msg);
-    let rules = intent::detect(message);
+    let forwarded = msg.forward_origin().is_some();
+    let rules = intent::detect(message).filter(|_| !forwarded);
     if urls.is_empty() {
         if let Some(intent @ (Intent::Greeting | Intent::Thanks)) = rules
             && let Some(answer) = verdict::answer(intent, lang, services.ai)
@@ -928,7 +929,7 @@ async fn check_text(
         progress.model(CLASSIFIER_BUDGET),
     )
     .await;
-    let intent = intent::decide(rules, reading.intent, message);
+    let intent = intent::decide(rules, reading.intent, message, forwarded);
     let flagged = has_links
         || checks
             .iter()
