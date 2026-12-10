@@ -50,6 +50,17 @@ const MAX_LINKS_PER_MESSAGE: usize = 3;
 const MIN_TEXT_CHARS: usize = 20;
 const MAX_FRAGMENT_WORDS: usize = 4;
 const MAX_FRAGMENT_CHARS: usize = 40;
+const COMMANDS: [&str; 9] = [
+    "start",
+    "help",
+    "check",
+    "forget",
+    "protect",
+    "unprotect",
+    "review",
+    "export",
+    "stats",
+];
 const CLASSIFIER_BUDGET: Duration = Duration::from_secs(5);
 const SCREENSHOT_CLASSIFIER_BUDGET: Duration = Duration::from_secs(10);
 const TRANSCRIBE_BUDGET: Duration = Duration::from_secs(20);
@@ -639,11 +650,13 @@ async fn keep_typing(bot: Bot, chat: ChatId) {
 /// A command meant for this bot, without the slash or the @username suffix.
 fn command<'a>(msg: &'a Message, me: &Me) -> Option<&'a str> {
     let word = msg.text()?.strip_prefix('/')?.split_whitespace().next()?;
-    match word.split_once('@') {
-        Some((name, bot)) if bot.eq_ignore_ascii_case(me.username()) => Some(name),
-        Some(_) => None,
-        None => Some(word),
-    }
+    let name = match word.split_once('@') {
+        Some((name, bot)) if bot.eq_ignore_ascii_case(me.username()) => name,
+        Some(_) => return None,
+        None => word,
+    };
+    // Other bots' commands (/roll) in a group aren't meant for us.
+    COMMANDS.contains(&name).then_some(name)
 }
 
 /// In groups the bot only answers when asked, so it never replies to every message.
@@ -1839,6 +1852,13 @@ mod tests {
         assert_eq!(command_of("/check@CheckSen_bot").as_deref(), Some("check"));
         assert_eq!(command_of("/start@OtherBot"), None);
         assert_eq!(command_of("hello"), None);
+        assert_eq!(command_of("/roll"), None);
+        assert_eq!(target_id(&message("group", "/roll", None)), None);
+        assert_eq!(
+            target_id(&message("group", "/roll", Some(scam_message(false)))),
+            None
+        );
+        assert_eq!(target_id(&message("private", "/roll", None)), Some(2));
     }
 
     #[test]
