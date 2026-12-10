@@ -826,6 +826,25 @@ pub fn review_item(indicator: &Indicator, reporters: i64, lang: Lang) -> String 
 }
 
 /// A shared message shown to a reviewer, as Telegram HTML, with what CheckSen said about it.
+/// Leaves room for the header in Telegram's 4,096-character limit, which counts UTF-16 units.
+const MAX_SHARED_UTF16: usize = 3_500;
+
+fn shorten_utf16(text: &str, max: usize) -> String {
+    if text.encode_utf16().count() <= max {
+        return text.to_owned();
+    }
+    let mut used = 1;
+    let mut out: String = text
+        .chars()
+        .take_while(|c| {
+            used += c.len_utf16();
+            used <= max
+        })
+        .collect();
+    out.push('…');
+    out
+}
+
 pub fn shared_item(text: Option<&str>, level: &str, signals: &[String], lang: Lang) -> String {
     let said = match signals {
         [] => escape(level),
@@ -838,7 +857,7 @@ pub fn shared_item(text: Option<&str>, level: &str, signals: &[String], lang: La
     match text {
         Some(text) => format!(
             "{header}\n\n<blockquote expandable>{}</blockquote>\n\n{}",
-            escape(&inert(text)),
+            escape(&shorten_utf16(&inert(text), MAX_SHARED_UTF16)),
             lang.pick("តើវាជាការបោកប្រាស់មែនទេ?", "Is it a scam?")
         ),
         None => header,
@@ -2476,6 +2495,16 @@ mod tests {
             "{item}"
         );
         assert!(item.contains("<code>no_known_signals</code>"));
+    }
+
+    #[test]
+    fn long_shared_messages_fit_in_one_telegram_message() {
+        let signals = ["urgency".to_owned(), "asks_for_otp".to_owned()];
+        for text in ["a.".repeat(2_000), "😀".repeat(4_000)] {
+            let item = shared_item(Some(&text), "high_risk", &signals, Lang::Km);
+            assert!(item.encode_utf16().count() <= 4_096, "{}", item.len());
+            assert!(item.ends_with("តើវាជាការបោកប្រាស់មែនទេ?"));
+        }
     }
 
     #[test]
