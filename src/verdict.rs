@@ -80,8 +80,8 @@ pub const VOICE_UNHEARD: Text = text(
     "I couldn't make out the words in this voice message. Please type what they said.",
 );
 pub const ABOUT_CONTACT: Text = text(
-    "CheckSen មិនទាន់អាចពិនិត្យលេខទូរស័ព្ទ ឬឈ្មោះមនុស្សបានទេ។\n• បើគេអះអាងថាមកពីធនាគារ ឬក្រុមហ៊ុន សូមតេទៅលេខដែលមានក្នុងកម្មវិធី ឬគេហទំព័រផ្លូវការរបស់គេ មិនមែនលេខដែលគេឱ្យអ្នកទេ។\n• បើគេឱ្យបង់ប្រាក់ សូមផ្ញើ QR ឬសារដែលគេផ្ញើមក ឱ្យខ្ញុំពិនិត្យ។",
-    "CheckSen can't check phone numbers or people's names yet.\n• If they say they're from a bank or company, call the number in that company's official app or website, not a number they gave you.\n• If they want you to pay, send me their QR code or the message they sent, and I'll check it.",
+    "ដើម្បីពិនិត្យលេខមួយ សូមចែករំលែកទំនាក់ទំនង (Share contact) របស់គេមកខ្ញុំ ឬ forward សាររបស់គេមក។ ខ្ញុំនឹងប្រាប់ថាមានអ្នកផ្សេងរាយការណ៍លេខនោះឬអត់។ តែលេខមួយ មិនអាចបង្ហាញថាអ្នកណាជាម្ចាស់ពិតប្រាកដបានទេ៖\n• បើគេអះអាងថាមកពីធនាគារ ឬក្រុមហ៊ុន សូមតេទៅលេខដែលមានក្នុងកម្មវិធី ឬគេហទំព័រផ្លូវការរបស់គេ មិនមែនលេខដែលគេឱ្យអ្នកទេ។\n• បើគេឱ្យបង់ប្រាក់ សូមផ្ញើ QR ឬសារដែលគេផ្ញើមក ឱ្យខ្ញុំពិនិត្យ។",
+    "To check a number, share their contact card with me or forward a message from them, and I'll tell you whether others reported it. But a number alone can't show who's really behind it:\n• If they say they're from a bank or company, call the number in that company's official app or website, not a number they gave you.\n• If they want you to pay, send me their QR code or the message they sent, and I'll check it.",
 );
 pub const NOTHING_IN_PHOTO: Text = text(
     "រូបនេះមិនមាន QR កូដ ឬអក្សរសារ ដែលខ្ញុំអាចពិនិត្យបានទេ។ បើជារូប QR សូមថតឱ្យច្បាស់ ឱ្យឃើញ QR ទាំងមូល។ បើជាសារ សូមផ្ញើរូបថតអេក្រង់សារនោះ ឬចម្លងអក្សរមក។",
@@ -420,6 +420,10 @@ const SEND_FILE: Text = text(
 const OPENED_PAGE: Text = text(
     "🆘 បើអ្នកបានបើកវារួចហើយ៖\nសំខាន់គឺអ្វីដែលអ្នកបានវាយចូល។\n• បើបានវាយលេខសម្ងាត់ សូមប្តូរវាភ្លាម។\n• បើបានវាយលេខកូដធនាគារ ឬលេខកាត សូមតេទៅធនាគារ។",
     "🆘 If you already opened it:\nOnly what you typed into it matters.\n• Typed a password? Change it now.\n• Typed a bank code or card number? Call your bank.",
+);
+const CONTACT_UNREPORTED: Text = text(
+    "មិនទាន់មាននរណារាយការណ៍លេខនេះមក CheckSen នៅឡើយទេ។ លេខទូរស័ព្ទតែមួយ មិនអាចបង្ហាញថាអ្នកណាជាម្ចាស់ពិតប្រាកដបានទេ។",
+    "Nobody has reported this number to CheckSen yet. A phone number alone can't show who's really behind it.",
 );
 const NO_TEXT_SIGNALS: Text = text(
     "មិនឃើញពាក្យដែលអ្នកបោកប្រាស់តែងប្រើទេ តែសូមនៅតែប្រយ័ត្ន។",
@@ -956,6 +960,7 @@ fn summary(check: &Check, level: Level, top: Option<Signal>, lang: Lang) -> Opti
         Subject::File(_) => return None,
         Subject::Text if level == Level::NoKnownSignals => NO_TEXT_SIGNALS.get(lang).to_owned(),
         Subject::Text | Subject::Unreadable => Level::CantTell.label(lang).to_owned(),
+        Subject::Contact => CONTACT_UNREPORTED.get(lang).to_owned(),
     })
 }
 
@@ -1042,6 +1047,10 @@ fn action(check: &Check, level: Level, kind: Option<MessageKind>, lang: Lang) ->
         (Subject::Text | Subject::Unreadable, Level::NoKnownSignals) => {
             return kind_tip(kind, lang).map(str::to_owned);
         }
+        (Subject::Contact, Level::NoKnownSignals) => lang.pick(
+            "បើគេអះអាងថាមកពីធនាគារ ឬក្រុមហ៊ុន សូមតេទៅលេខដែលមានក្នុងកម្មវិធី ឬគេហទំព័រផ្លូវការរបស់គេវិញ។",
+            "If they say they're from a bank or company, call the number in its official app or website instead.",
+        ),
     };
     Some(text.to_owned())
 }
@@ -1205,7 +1214,7 @@ fn detail_section(
             }
         }
         Subject::File(file) if !is_lead => lines.push(file_card(file, None, None, lang)),
-        Subject::File(_) | Subject::Text | Subject::Unreadable => {}
+        Subject::File(_) | Subject::Text | Subject::Contact | Subject::Unreadable => {}
     }
     if lines.len() == usize::from(labeled) {
         return String::new();
@@ -2074,6 +2083,7 @@ fn about_qr(check: &Check) -> bool {
 fn subject_name(subject: &Subject, lang: Lang) -> &'static str {
     match subject {
         Subject::Text => lang.pick("💬 សារ", "💬 Message"),
+        Subject::Contact => lang.pick("👤 ទំនាក់ទំនង", "👤 Contact"),
         Subject::Link(_) => lang.pick("🔗 តំណ", "🔗 Link"),
         Subject::Khqr(_) => "💳 KHQR",
         Subject::File(_) => lang.pick("📎 ឯកសារ", "📎 File"),
@@ -2448,6 +2458,40 @@ mod tests {
         };
         assert_eq!(decide(&check), Level::Suspicious);
         assert!(render_km(&[check]).contains("មានអ្នកប្រើ ៤ នាក់ បានរាយការណ៍ថាលេខទូរស័ព្ទ"));
+    }
+
+    #[test]
+    fn shared_contact_cards_say_whether_the_number_was_reported() {
+        use crate::analyzers::contacts;
+        let card = |signals| Check {
+            subject: Subject::Contact,
+            signals,
+        };
+        for lang in [Lang::Km, Lang::En] {
+            let unreported = render(&[card(vec![])], About::default(), lang);
+            assert!(
+                unreported.contains(CONTACT_UNREPORTED.get(lang)),
+                "{unreported}"
+            );
+            assert!(
+                unreported.contains(BANK_APP_ADVICE.get(lang)),
+                "{unreported}"
+            );
+            assert!(!unreported.contains(NO_TEXT_SIGNALS.get(lang)));
+            assert!(!unreported.contains("សុវត្ថិភាព") && !unreported.to_lowercase().contains("safe"));
+        }
+        let reported = card(vec![Signal::ReportedScam(IndicatorKind::Phone, 5)]);
+        assert_eq!(decide(&reported), Level::Suspicious);
+        assert!(render_km(&[reported]).contains("មានអ្នកប្រើ ៥ នាក់"));
+        let wing = About {
+            number_of: contacts::owner_of("85523999989"),
+            ..About::default()
+        };
+        let official = render(&[card(vec![])], wing, Lang::En);
+        assert!(
+            official.contains("📞 This is Wing's hotline 023 999 989"),
+            "{official}"
+        );
     }
 
     #[test]

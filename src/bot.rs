@@ -6,7 +6,7 @@ use futures::future::join_all;
 use teloxide::net::Download;
 use teloxide::prelude::*;
 use teloxide::types::{
-    ChatAction, Document, FileId, InlineKeyboardButton, InlineKeyboardButtonKind,
+    ChatAction, Contact, Document, FileId, InlineKeyboardButton, InlineKeyboardButtonKind,
     InlineKeyboardMarkup, Me, MessageEntityKind, MessageId, MessageOrigin, ParseMode, PhotoSize,
     Recipient, ReplyParameters, Voice,
 };
@@ -384,6 +384,7 @@ async fn watch(bot: Bot, msg: Message, services: Arc<Services>) {
     let checkable = msg.text().is_some()
         || msg.caption().is_some()
         || msg.photo().is_some()
+        || msg.contact().is_some()
         || msg.document().is_some_and(file_ok);
     if !checkable || sent_by_bot(&msg) || !services.guard.admit_group(msg.chat.id.0) {
         return;
@@ -692,8 +693,6 @@ fn fixed_reply(msg: &Message) -> Option<&'static Text> {
         Some(&verdict::CANT_LISTEN)
     } else if msg.sticker().is_some() || msg.animation().is_some() {
         Some(&verdict::GREETING)
-    } else if msg.contact().is_some() {
-        Some(&verdict::ABOUT_CONTACT)
     } else if msg.location().is_some() || msg.venue().is_some() {
         Some(&verdict::NOTHING_TO_CHECK)
     } else {
@@ -764,6 +763,10 @@ fn cache_key(guard: &Guard, msg: &Message, lang: Lang) -> Option<u64> {
             urls,
         )));
     }
+    if let Some(contact) = msg.contact() {
+        let number = indicators::phone(&contact.phone_number).map(|phone| phone.value);
+        return Some(guard.key((RULES_VERSION, lang, "contact", number)));
+    }
     if let Some(voice) = msg.voice() {
         return Some(guard.key((
             RULES_VERSION,
@@ -825,6 +828,8 @@ async fn check(
         check_photo(bot, msg, photo, lang, services, progress).await
     } else if let Some(voice) = msg.voice() {
         check_voice(bot, msg, voice, lang, services, progress).await
+    } else if let Some(contact) = msg.contact() {
+        (check_contact(contact, lang, services).await, None)
     } else if let Some(payload) = msg.text().filter(|text| khqr::looks_like_khqr(text)) {
         let checks = vec![khqr::check(payload)];
         let checks = reports::with_reports(checks, services.store.as_deref()).await;
@@ -858,7 +863,11 @@ async fn check(
         official: sender.as_ref().and_then(senders::official),
         names: contacts::mentioned(text),
         number_of: indicators::in_text(text)
-            .iter()
+            .into_iter()
+            .chain(
+                msg.contact()
+                    .and_then(|card| indicators::phone(&card.phone_number)),
+            )
             .find_map(|found| contacts::owner_of(&found.value)),
         heard: None,
     };
@@ -923,6 +932,26 @@ fn sender(msg: &Message) -> Option<Sender> {
         name,
         username,
     })
+}
+
+/// Only the card's number is checked: against reports and the official numbers. Its name is
+/// whatever the sender typed, so it is never shown or kept.
+async fn check_contact(contact: &Contact, lang: Lang, services: &Services) -> Outcome {
+    let Some(phone) = indicators::phone(&contact.phone_number) else {
+        return Outcome::text(verdict::ABOUT_CONTACT.get(lang), true);
+    };
+    let mut check = Check {
+        subject: Subject::Contact,
+        signals: Vec::new(),
+    };
+    let found = [phone];
+    reports::flag_reported(services.store.as_deref(), &found, &mut check, &mut []).await;
+    let [phone] = found;
+    let reportable = match contacts::owner_of(&phone.value) {
+        Some(_) => Vec::new(),
+        None => vec![phone],
+    };
+    Outcome::of(vec![check]).reporting(reportable)
 }
 
 async fn check_text(
@@ -1991,6 +2020,45 @@ mod tests {
             .map(|indicator| indicator.value.as_str())
             .collect();
         assert_eq!(values, ["85512345678", "fast_loan_kh"]);
+    }
+
+    fn contact_card(number: &str) -> Message {
+        serde_json::from_value(serde_json::json!({
+            "message_id": 5, "date": 0,
+            "chat": {"id": 7, "type": "private", "first_name": "Sok"},
+            "from": {"id": 7, "is_bot": false, "first_name": "Sok"},
+            "contact": {"phone_number": number, "first_name": "ABA Support"},
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn shared_contact_cards_are_checked_by_their_number() {
+        let guard = Guard::new();
+        let card = contact_card("+85512345678");
+        assert!(fixed_reply(&card).is_none());
+        let key = |msg: &Message| cache_key(&guard, msg, Lang::En);
+        assert!(key(&card).is_some());
+        assert_eq!(key(&card), key(&contact_card("012 345 678")));
+        assert_ne!(key(&card), key(&contact_card("+85512345679")));
+
+        let bot = Bot::new("0:test");
+        let services = services();
+        let progress = Progress::new(&bot, &card, Lang::En);
+        let (reply, _) = check(&bot, &card, &[], Lang::En, &services, &progress).await;
+        let values: Vec<&str> = reply.reportable.iter().map(|i| i.value.as_str()).collect();
+        assert_eq!(values, ["85512345678"]);
+        assert_eq!(reply.summary.unwrap().subject, "contact");
+        assert!(!reply.text.contains("ABA Support"));
+
+        let wing = contact_card("+855 23 999 989");
+        let (reply, _) = check(&bot, &wing, &[], Lang::En, &services, &progress).await;
+        assert!(reply.reportable.is_empty());
+        assert!(
+            reply.text.contains("This is Wing's hotline"),
+            "{}",
+            reply.text
+        );
     }
 
     #[test]

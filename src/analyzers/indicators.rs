@@ -75,6 +75,22 @@ static PHONE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?:\+?855[\s.-]?|0)([1-9]\d)[\s.-]?(\d{3})[\s.-]?(\d{3,4})").expect("valid regex")
 });
 
+/// The number on a shared contact card. Cambodian numbers are written as `in_text` writes
+/// them; others keep their country code, as Telegram gives it.
+pub fn phone(number: &str) -> Option<Indicator> {
+    if let Some(found) = in_text(number)
+        .into_iter()
+        .find(|found| found.kind == IndicatorKind::Phone)
+    {
+        return Some(found);
+    }
+    let digits: String = number.chars().filter(char::is_ascii_digit).collect();
+    (8..=15).contains(&digits.len()).then_some(Indicator {
+        kind: IndicatorKind::Phone,
+        value: digits,
+    })
+}
+
 /// Phone numbers and Telegram usernames in a message, without Telegram's own accounts.
 pub fn in_text(message: &str) -> Vec<Indicator> {
     let digits: String = message
@@ -158,6 +174,17 @@ mod tests {
         );
         assert_eq!(domain("www.ababank.com"), None);
         assert_eq!(domain("t.me"), None);
+    }
+
+    #[test]
+    fn a_shared_contacts_number_is_normalized_like_one_in_a_message() {
+        let phone = |number: &str| phone(number).map(|found| found.value);
+        assert_eq!(phone("+85512345678").as_deref(), Some("85512345678"));
+        assert_eq!(phone("85512345678").as_deref(), Some("85512345678"));
+        assert_eq!(phone("012 345 678").as_deref(), Some("85512345678"));
+        assert_eq!(phone("+66 81 234 5678").as_deref(), Some("66812345678"));
+        assert_eq!(phone("1234"), None);
+        assert_eq!(phone("not a number"), None);
     }
 
     #[test]

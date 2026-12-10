@@ -34,6 +34,8 @@ pub struct Check {
 pub enum Subject {
     Unreadable,
     Text,
+    /// A shared contact card; only its number is checked, never kept.
+    Contact,
     Khqr(Box<DecodedKhqr>),
     Link(LinkInfo),
     File(Box<FileInfo>),
@@ -45,6 +47,7 @@ impl Subject {
         match self {
             Self::Unreadable => "unreadable",
             Self::Text => "text",
+            Self::Contact => "contact",
             Self::Khqr(_) => "khqr",
             Self::Link(_) => "link",
             Self::File(_) => "file",
