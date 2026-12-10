@@ -6,9 +6,9 @@ use futures::future::join_all;
 use teloxide::net::Download;
 use teloxide::prelude::*;
 use teloxide::types::{
-    ChatAction, Contact, Document, FileId, InlineKeyboardButton, InlineKeyboardButtonKind,
-    InlineKeyboardMarkup, Me, MessageEntityKind, MessageId, MessageOrigin, ParseMode, PhotoSize,
-    Recipient, ReplyParameters, Voice,
+    Audio, ChatAction, Contact, Document, FileId, FileMeta, InlineKeyboardButton,
+    InlineKeyboardButtonKind, InlineKeyboardMarkup, Me, MessageEntityKind, MessageId,
+    MessageOrigin, ParseMode, PhotoSize, Recipient, ReplyParameters, Voice,
 };
 use tokio::sync::Mutex;
 use url::Url;
@@ -20,7 +20,7 @@ use checksen::analyzers::indicators::{self, Indicator};
 use checksen::analyzers::intent::{self, FollowUp, Intent};
 use checksen::analyzers::link::{self, LinkChecker};
 use checksen::analyzers::llm::{
-    self, Classifier, Media, MessageKind, Reading, ScamCategory, Transcriber,
+    self, AudioFormat, Classifier, Media, MessageKind, Reading, ScamCategory, Transcriber,
 };
 use checksen::analyzers::scan::{self, ClamAv, VirusTotalClient};
 use checksen::analyzers::senders::{self, Sender};
@@ -770,7 +770,10 @@ fn mentions(msg: &Message, me: &Me) -> bool {
 fn fixed_reply(msg: &Message) -> Option<&'static Text> {
     if msg.caption().is_some() {
         None
-    } else if msg.audio().is_some() || msg.video().is_some() || msg.video_note().is_some() {
+    } else if msg.audio().is_some_and(|audio| listenable(audio).is_none())
+        || msg.video().is_some()
+        || msg.video_note().is_some()
+    {
         Some(&verdict::CANT_LISTEN)
     } else if msg.sticker().is_some() || msg.animation().is_some() {
         Some(&verdict::GREETING)
@@ -856,12 +859,17 @@ fn cache_key(guard: &Guard, msg: &Message, lang: Lang) -> Option<u64> {
         let number = indicators::phone(&contact.phone_number).map(|phone| phone.value);
         return Some(guard.key((RULES_VERSION, lang, "contact", number)));
     }
-    if let Some(voice) = msg.voice() {
+    let listened = msg.voice().map(|voice| &voice.file).or_else(|| {
+        msg.audio()
+            .filter(|audio| listenable(audio).is_some())
+            .map(|audio| &audio.file)
+    });
+    if let Some(file) = listened {
         return Some(guard.key((
             RULES_VERSION,
             lang,
             "voice",
-            &voice.file.unique_id.0,
+            &file.unique_id.0,
             caption,
             urls,
         )));
@@ -916,7 +924,14 @@ async fn check(
     } else if let Some(photo) = largest_photo(msg) {
         check_photo(bot, msg, photo, lang, services, progress).await
     } else if let Some(voice) = msg.voice() {
-        check_voice(bot, msg, voice, lang, services, progress).await
+        let media = Media::Voice;
+        check_voice(bot, msg, &voice.file, media, lang, services, progress).await
+    } else if let Some((audio, format)) = msg
+        .audio()
+        .and_then(|audio| Some((audio, listenable(audio)?)))
+    {
+        let media = Media::Audio(format);
+        check_voice(bot, msg, &audio.file, media, lang, services, progress).await
     } else if let Some(contact) = msg.contact() {
         (check_contact(contact, lang, services).await, None)
     } else if let Some(payload) = checked_text(msg).filter(|text| khqr::looks_like_khqr(text)) {
@@ -1609,20 +1624,22 @@ async fn check_album(
     )
 }
 
-/// A voice message is written down, then checked like a typed one with its caption. Groups and
-/// deployments without AI don't listen.
+/// A voice message or short audio file is written down, then checked like a typed message with
+/// its caption. Groups and deployments without AI don't listen, but still read the caption.
 async fn check_voice(
     bot: &Bot,
     msg: &Message,
-    voice: &Voice,
+    file: &FileMeta,
+    media: Media,
     lang: Lang,
     services: &Services,
     progress: &Progress<'_>,
 ) -> (Outcome, Option<MessageKind>) {
     let Some(listener) = progress.listener(services) else {
-        return (Outcome::text(verdict::CANT_LISTEN.get(lang), true), None);
+        let cant = Outcome::text(verdict::CANT_LISTEN.get(lang), true);
+        return caption_or(msg, services, progress, cant).await;
     };
-    if too_long(voice) {
+    if msg.voice().is_some_and(too_long) {
         return (Outcome::text(verdict::VOICE_TOO_LONG.get(lang), true), None);
     }
     let unheard = |cacheable| Outcome::text(verdict::VOICE_UNHEARD.get(lang), cacheable);
@@ -1631,8 +1648,8 @@ async fn check_voice(
         return (unheard(false), None);
     }
     progress.step(Step::Listen).await;
-    let heard = match download(bot, &voice.file.id).await {
-        Ok(audio) => llm::transcribe(&audio, Media::Voice, listener, LISTEN_BUDGET).await,
+    let heard = match download(bot, &file.id).await {
+        Ok(audio) => llm::transcribe(&audio, media, listener, LISTEN_BUDGET).await,
         Err(error) => Err(error),
     };
     let transcript = match heard {
@@ -1659,6 +1676,14 @@ async fn check_voice(
 
 fn too_long(voice: &Voice) -> bool {
     voice.duration.seconds() > MAX_VOICE_SECONDS || voice.file.size > MAX_VOICE_BYTES
+}
+
+/// An audio file short and small enough to listen to, like a voice message, in a format
+/// Gemini reads. Anything else is left to its caption.
+fn listenable(audio: &Audio) -> Option<AudioFormat> {
+    let short = audio.duration.seconds() <= MAX_VOICE_SECONDS && audio.file.size <= MAX_VOICE_BYTES;
+    let mime = audio.mime_type.as_ref().map(|mime| mime.essence_str());
+    AudioFormat::of(mime, audio.file_name.as_deref()).filter(|_| short)
 }
 
 /// Checks the caption when the image itself gave nothing, otherwise replies with `fallback`.
@@ -2185,6 +2210,55 @@ pub mod tests {
             unchecked(&typed, verdict::Ai::Off, Lang::En),
             verdict::help(verdict::Ai::Off, Lang::En)
         );
+    }
+
+    fn audio_file(mime: &str, seconds: u32, size: u32, caption: Option<&str>) -> Message {
+        let mut json = serde_json::json!({
+            "message_id": 8, "date": 0,
+            "chat": {"id": 7, "type": "private", "first_name": "Sok"},
+            "from": {"id": 7, "is_bot": false, "first_name": "Sok"},
+            "audio": {"file_id": "a", "file_unique_id": "a1", "duration": seconds,
+                      "mime_type": mime, "file_size": size, "file_name": "call.bin"},
+        });
+        if let Some(caption) = caption {
+            json["caption"] = caption.into();
+        }
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[tokio::test]
+    async fn short_audio_files_are_listened_to_like_voice_messages() {
+        let guard = Guard::new();
+        let short = audio_file("audio/mpeg", 90, 1_000_000, None);
+        assert_eq!(listenable(short.audio().unwrap()), Some(AudioFormat::Mp3));
+        assert!(fixed_reply(&short).is_none());
+        assert!(cache_key(&guard, &short, Lang::En).is_some());
+        for unheard in [
+            audio_file("audio/mpeg", 121, 1_000_000, None),
+            audio_file("audio/mpeg", 60, MAX_VOICE_BYTES + 1, None),
+            audio_file("audio/flac", 60, 1_000_000, None),
+        ] {
+            assert_eq!(listenable(unheard.audio().unwrap()), None);
+            assert_eq!(
+                fixed_reply(&unheard).unwrap().get(Lang::En),
+                verdict::CANT_LISTEN.get(Lang::En)
+            );
+        }
+
+        // Without AI nothing listens; a caption is still read.
+        let bot = Bot::new("0:test");
+        let services = services();
+        let progress = Progress::new(&bot, &short, Lang::En);
+        let (reply, _) = check(&bot, &short, &[], Lang::En, &services, &progress).await;
+        assert_eq!(reply.text, verdict::CANT_LISTEN.get(Lang::En));
+        let captioned = audio_file(
+            "audio/mpeg",
+            90,
+            1_000_000,
+            Some("Send me the OTP code now"),
+        );
+        let (reply, _) = check(&bot, &captioned, &[], Lang::En, &services, &progress).await;
+        assert_eq!(reply.summary.unwrap().level, Level::HighRisk.name());
     }
 
     fn contact_card(number: &str) -> Message {

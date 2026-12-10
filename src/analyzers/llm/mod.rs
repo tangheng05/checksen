@@ -132,11 +132,56 @@ pub trait Classifier: Send + Sync {
     ) -> BoxFuture<'a, anyhow::Result<Classification>>;
 }
 
-/// What a transcriber is given: a JPEG screenshot, or a Telegram voice message (OGG Opus).
+/// What a transcriber is given: a JPEG screenshot, a Telegram voice message (OGG Opus), or a
+/// short audio file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Media {
     Image,
     Voice,
+    Audio(AudioFormat),
+}
+
+/// Audio files that can be listened to, as Gemini names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AudioFormat {
+    Mp3,
+    M4a,
+    Ogg,
+    Wav,
+}
+
+impl AudioFormat {
+    pub fn mime(self) -> &'static str {
+        match self {
+            Self::Mp3 => "audio/mp3",
+            Self::M4a => "audio/m4a",
+            Self::Ogg => "audio/ogg",
+            Self::Wav => "audio/wav",
+        }
+    }
+
+    /// From the file's MIME type, or its name when Telegram gives none it knows.
+    pub fn of(mime: Option<&str>, file_name: Option<&str>) -> Option<Self> {
+        let by_mime = mime.and_then(|mime| {
+            Some(match mime.to_ascii_lowercase().as_str() {
+                "audio/mpeg" | "audio/mp3" => Self::Mp3,
+                "audio/mp4" | "audio/m4a" | "audio/x-m4a" => Self::M4a,
+                "audio/ogg" | "audio/opus" => Self::Ogg,
+                "audio/wav" | "audio/x-wav" | "audio/wave" => Self::Wav,
+                _ => return None,
+            })
+        });
+        by_mime.or_else(|| {
+            let (_, extension) = file_name?.rsplit_once('.')?;
+            Some(match extension.to_ascii_lowercase().as_str() {
+                "mp3" => Self::Mp3,
+                "m4a" => Self::M4a,
+                "ogg" | "oga" | "opus" => Self::Ogg,
+                "wav" => Self::Wav,
+                _ => return None,
+            })
+        })
+    }
 }
 
 pub trait Transcriber: Send + Sync {
@@ -441,6 +486,23 @@ mod tests {
 
     use super::*;
     use crate::analyzers::{Subject, text};
+
+    #[test]
+    fn audio_files_are_known_by_type_or_name() {
+        let of = AudioFormat::of;
+        assert_eq!(of(Some("audio/mpeg"), None), Some(AudioFormat::Mp3));
+        assert_eq!(
+            of(Some("audio/x-m4a"), Some("a.m4a")),
+            Some(AudioFormat::M4a)
+        );
+        assert_eq!(of(None, Some("Call.WAV")), Some(AudioFormat::Wav));
+        assert_eq!(
+            of(Some("application/octet-stream"), Some("note.ogg")),
+            Some(AudioFormat::Ogg)
+        );
+        assert_eq!(of(Some("audio/flac"), Some("song.flac")), None);
+        assert_eq!(of(None, None), None);
+    }
 
     struct Fake(fn() -> anyhow::Result<Classification>);
 

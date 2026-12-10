@@ -122,6 +122,7 @@ fn transcribe_body(media: &[u8], kind: Media) -> Value {
     let (mime, prompt) = match kind {
         Media::Image => ("image/jpeg", TRANSCRIBE_PROMPT),
         Media::Voice => ("audio/ogg", LISTEN_PROMPT),
+        Media::Audio(format) => (format.mime(), LISTEN_PROMPT),
     };
     json!({
             "systemInstruction": {"parts": [{"text": prompt}]},
@@ -188,7 +189,7 @@ fn response_text(body: &[u8]) -> anyhow::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::analyzers::llm::ScamCategory;
+    use crate::analyzers::llm::{AudioFormat, ScamCategory};
 
     #[test]
     fn voice_is_sent_as_audio_with_the_listening_prompt() {
@@ -206,6 +207,22 @@ mod tests {
             image["contents"][0]["parts"][0]["inlineData"]["mimeType"],
             "image/jpeg"
         );
+        for (format, mime) in [
+            (AudioFormat::Mp3, "audio/mp3"),
+            (AudioFormat::M4a, "audio/m4a"),
+            (AudioFormat::Ogg, "audio/ogg"),
+            (AudioFormat::Wav, "audio/wav"),
+        ] {
+            let audio = transcribe_body(b"audio", Media::Audio(format));
+            assert_eq!(
+                audio["contents"][0]["parts"][0]["inlineData"]["mimeType"],
+                mime
+            );
+            assert_eq!(
+                audio["systemInstruction"]["parts"][0]["text"],
+                LISTEN_PROMPT
+            );
+        }
     }
 
     async fn respond(socket: tokio::net::TcpStream) -> std::io::Result<()> {
