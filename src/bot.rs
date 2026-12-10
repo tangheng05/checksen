@@ -244,9 +244,9 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
             return Ok(());
         }
         Some(name @ ("protect" | "unprotect")) => {
-            let (protected, store) = (&services.protected, services.store.as_deref());
             let on = name == "protect";
-            return protect::command(&bot, &msg, &me, protected, store, on, lang).await;
+            let delete = protect::mode(command_args(&msg)).filter(|_| on);
+            return protect::command(&bot, &msg, &me, &services, on, delete, lang).await;
         }
         Some(name @ ("review" | "export" | "stats"))
             if msg.chat.is_private() && services.admins.contains(msg.from.as_ref()) =>
@@ -437,8 +437,41 @@ async fn watch(bot: Bot, msg: Message, services: Arc<Services>) {
     }
     services.stats.count(summary);
     let keyboard = reports::keyboard(services.store.as_deref(), guard, &reply, lang);
-    if let Err(error) = progress.finish(&reply, keyboard).await {
+    let deleted = removes(&reply, services.protected.deletes(msg.chat.id))
+        && match bot.delete_message(msg.chat.id, msg.id).await {
+            Ok(_) => true,
+            // Usually the bot lacks the right to delete; it still warns.
+            Err(error) => {
+                tracing::warn!(%error, "could not delete a high risk message");
+                false
+            }
+        };
+    let warning = match deleted {
+        true => Arc::new(removed_note(&reply, lang)),
+        false => reply,
+    };
+    if let Err(error) = progress.finish(&warning, keyboard).await {
         tracing::warn!(%error, "could not warn a protected group");
+    }
+}
+
+/// Only High risk messages are deleted, and only in groups that chose `/protect delete`.
+fn removes(reply: &Reply, deletes: bool) -> bool {
+    deletes
+        && reply
+            .summary
+            .as_ref()
+            .is_some_and(|summary| summary.level == Level::HighRisk.name())
+}
+
+fn removed_note(reply: &Reply, lang: Lang) -> Reply {
+    Reply {
+        text: format!(
+            "{}\n\n{}",
+            verdict::escape(verdict::REMOVED.get(lang)),
+            reply.text
+        ),
+        ..reply.clone()
     }
 }
 
@@ -1848,6 +1881,15 @@ pub mod tests {
             ..reply(Level::HighRisk, Vec::new())
         };
         assert!(!worth_warning(&answer));
+
+        assert!(removes(&reply(Level::HighRisk, Vec::new()), true));
+        assert!(!removes(&reply(Level::HighRisk, Vec::new()), false));
+        let phone = indicators::in_text("Call 012 345 678");
+        assert!(!removes(&reply(Level::Suspicious, phone), true));
+        assert!(!removes(&answer, true));
+        let note = removed_note(&reply(Level::HighRisk, Vec::new()), Lang::En);
+        assert!(note.text.starts_with("🗑 I removed a message"));
+        assert!(note.summary.is_some());
     }
 
     #[test]

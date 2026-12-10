@@ -338,8 +338,21 @@ pub const WEEKLY_DRAFT: Text = text(
 );
 pub const STATS_FAILED: Text = text("មិនអាចទាញយកចំនួនបានទេ។", "Couldn't load the numbers.");
 pub const PROTECT_ON: Text = text(
-    "🛡 CheckSen កំពុងការពារក្រុមនេះ។ ខ្ញុំនឹងពិនិត្យសារ តំណ សារបញ្ជូនបន្ត កូដ QR និងឯកសារ ដោយស្ងាត់ៗ ហើយនិយាយតែពេលឃើញសញ្ញាបោកប្រាស់ច្បាស់ៗប៉ុណ្ណោះ។ សារក្នុងក្រុមនេះមិនត្រូវបានផ្ញើទៅ AI ឬរក្សាទុកឡើយ។ ផ្ញើ /unprotect ដើម្បីបិទ។",
-    "🛡 CheckSen is now protecting this group. I'll quietly check messages, links, forwarded posts, QR codes and files, and only speak up when something clearly looks like a scam. Messages here are never sent to AI or saved. Send /unprotect to turn this off.",
+    "🛡 CheckSen កំពុងការពារក្រុមនេះ។ ខ្ញុំនឹងពិនិត្យសារ តំណ សារបញ្ជូនបន្ត កូដ QR និងឯកសារ ដោយស្ងាត់ៗ ហើយនិយាយតែពេលឃើញសញ្ញាបោកប្រាស់ច្បាស់ៗប៉ុណ្ណោះ។ សារក្នុងក្រុមនេះមិនត្រូវបានផ្ញើទៅ AI ឬរក្សាទុកឡើយ។ ផ្ញើ /protect delete ដើម្បីឱ្យខ្ញុំលុបសារបោកប្រាស់ច្បាស់ៗ ឬ /unprotect ដើម្បីបិទ។",
+    "🛡 CheckSen is now protecting this group. I'll quietly check messages, links, forwarded posts, QR codes and files, and only speak up when something clearly looks like a scam. Messages here are never sent to AI or saved. Send /protect delete to have me delete clear scams, or /unprotect to turn this off.",
+);
+pub const PROTECT_ON_DELETE: Text = text(
+    "🛡 CheckSen កំពុងការពារក្រុមនេះ។ ខ្ញុំនឹងពិនិត្យសារ តំណ សារបញ្ជូនបន្ត កូដ QR និងឯកសារ ដោយស្ងាត់ៗ។ សារដែលមានហានិភ័យខ្ពស់ ខ្ញុំនឹងលុបចោល ហើយប្រាប់ក្រុមពីមូលហេតុ។ សារដែលគួរឱ្យសង្ស័យ ខ្ញុំគ្រាន់តែព្រមានប៉ុណ្ណោះ។ សារក្នុងក្រុមនេះមិនត្រូវបានផ្ញើទៅ AI ឬរក្សាទុកឡើយ។ ផ្ញើ /protect warn ដើម្បីឈប់លុប ឬ /unprotect ដើម្បីបិទ។",
+    "🛡 CheckSen is now protecting this group. I'll quietly check messages, links, forwarded posts, QR codes and files. I'll delete High risk messages and tell the group why, and only warn about Suspicious ones. Messages here are never sent to AI or saved. Send /protect warn to stop deleting, or /unprotect to turn this off.",
+);
+pub const PROTECT_NEEDS_DELETE: Text = text(
+    "🛡 ការការពារបានបើកហើយ។ ដើម្បីឱ្យខ្ញុំលុបសារបោកប្រាស់បាន សូមដាក់ខ្ញុំជា admin ដែលមានសិទ្ធិ «Delete messages»។ មុនពេលនោះ ខ្ញុំគ្រាន់តែព្រមានប៉ុណ្ណោះ។",
+    "🛡 Protection is on. To let me delete scams, make me an admin with the \"Delete messages\" right. Until then, I'll only warn.",
+);
+/// Heads a group warning whose message was deleted.
+pub const REMOVED: Text = text(
+    "🗑 ខ្ញុំបានលុបសារមួយចេញពីក្រុមនេះ ព្រោះវាមានហានិភ័យខ្ពស់។",
+    "🗑 I removed a message from this group because it's high risk.",
 );
 pub const PROTECT_NEEDS_ADMIN: Text = text(
     "🛡 ការការពារបានបើកហើយ។ ជំហានមួយទៀត៖ សូមដាក់ខ្ញុំជា admin របស់ក្រុមនេះ ដើម្បីឱ្យខ្ញុំមើលឃើញសារ។ ខ្ញុំមិនត្រូវការសិទ្ធិពិសេសអ្វីទេ។",

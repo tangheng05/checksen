@@ -24,6 +24,7 @@ const LANGUAGE_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const REPORT_BUTTON_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const CONTEXT_TTL: Duration = Duration::from_secs(30 * 60);
 
+#[derive(Clone)]
 pub struct Reply {
     pub text: String,
     pub account: Option<String>,

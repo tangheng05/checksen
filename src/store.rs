@@ -624,10 +624,26 @@ impl Store {
         )
     }
 
-    pub async fn protected_chats(&self) -> anyhow::Result<Vec<i64>> {
-        Ok(sqlx::query_scalar("SELECT chat_id FROM protected_chats")
-            .fetch_all(&self.pool)
-            .await?)
+    /// Each protected group, and whether it deletes High risk messages.
+    pub async fn protected_chats(&self) -> anyhow::Result<Vec<(i64, bool)>> {
+        Ok(
+            sqlx::query_as("SELECT chat_id, delete_high_risk FROM protected_chats")
+                .fetch_all(&self.pool)
+                .await?,
+        )
+    }
+
+    /// Protects the group too, since only protected groups are checked.
+    pub async fn set_delete_high_risk(&self, chat: i64, delete: bool) -> anyhow::Result<()> {
+        sqlx::query(
+            "INSERT INTO protected_chats (chat_id, delete_high_risk) VALUES ($1, $2)
+             ON CONFLICT (chat_id) DO UPDATE SET delete_high_risk = $2",
+        )
+        .bind(chat)
+        .bind(delete)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     pub async fn set_protected(&self, chat: i64, on: bool) -> anyhow::Result<()> {
@@ -1051,9 +1067,50 @@ mod tests {
         let chat = -(unique_user() as i64 % 1_000_000_000_000);
         store.set_protected(chat, true).await.unwrap();
         store.set_protected(chat, true).await.unwrap();
-        assert!(store.protected_chats().await.unwrap().contains(&chat));
+        assert!(
+            store
+                .protected_chats()
+                .await
+                .unwrap()
+                .contains(&(chat, false))
+        );
         store.set_protected(chat, false).await.unwrap();
-        assert!(!store.protected_chats().await.unwrap().contains(&chat));
+        let saved = store.protected_chats().await.unwrap();
+        assert!(!saved.iter().any(|(id, _)| *id == chat));
+    }
+
+    #[tokio::test]
+    async fn groups_that_delete_scams_keep_the_setting() {
+        let Some(store) = database().await else {
+            return;
+        };
+        let chat = -(unique_user() as i64 % 1_000_000_000_000) - 7;
+        store.set_delete_high_risk(chat, true).await.unwrap();
+        assert!(
+            store
+                .protected_chats()
+                .await
+                .unwrap()
+                .contains(&(chat, true))
+        );
+        // A plain /protect later doesn't turn deleting off.
+        store.set_protected(chat, true).await.unwrap();
+        assert!(
+            store
+                .protected_chats()
+                .await
+                .unwrap()
+                .contains(&(chat, true))
+        );
+        store.set_delete_high_risk(chat, false).await.unwrap();
+        assert!(
+            store
+                .protected_chats()
+                .await
+                .unwrap()
+                .contains(&(chat, false))
+        );
+        store.set_protected(chat, false).await.unwrap();
     }
 
     #[tokio::test]
