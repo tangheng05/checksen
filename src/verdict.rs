@@ -208,6 +208,17 @@ static PRIVACY: LazyLock<PerAi> = LazyLock::new(|| {
 pub fn help(ai: Ai, lang: Lang) -> &'static str {
     HELP.get(ai, lang)
 }
+
+/// `/start` with a deep link's payload (t.me/CheckSen_bot?start=report) opens that answer.
+pub fn start(payload: Option<&str>, ai: Ai, lang: Lang) -> &'static str {
+    match payload {
+        Some("report") => HOW_TO_REPORT.get(lang),
+        Some("codes") => ABOUT_CODES.get(lang),
+        Some("privacy") => PRIVACY.get(ai, lang),
+        Some("help") => help(ai, lang),
+        _ => WELCOME.get(lang),
+    }
+}
 const OTHER_QUESTION: Text = text(
     "ខ្ញុំអាចជួយពិនិត្យតែសារ តំណ កូដ QR រូបថតអេក្រង់ និងឯកសារ ដែលអ្នកសង្ស័យប៉ុណ្ណោះ។ សូម forward ឬចម្លងសារនោះមកខ្ញុំ ខ្ញុំនឹងប្រាប់ថាវាមានសញ្ញាបោកប្រាស់ឬអត់។",
     "I can only check messages, links, QR codes, screenshots and files you're unsure about. Forward or paste the message to me and I'll tell you whether it has scam signs.",
@@ -2384,6 +2395,27 @@ mod tests {
             assert!(
                 help(Ai::Shared, lang).contains("🚩") && HOW_TO_REPORT.get(lang).contains("🚩")
             );
+        }
+    }
+
+    #[test]
+    fn deep_links_open_the_matching_answer() {
+        for lang in [Lang::Km, Lang::En] {
+            assert_eq!(
+                start(Some("report"), Ai::Off, lang),
+                HOW_TO_REPORT.get(lang)
+            );
+            assert_eq!(start(Some("codes"), Ai::Off, lang), ABOUT_CODES.get(lang));
+            assert_eq!(
+                start(Some("help"), Ai::Shared, lang),
+                help(Ai::Shared, lang)
+            );
+            assert_eq!(
+                start(Some("privacy"), Ai::Off, lang),
+                answer(Intent::AsksPrivacy, lang, Ai::Off).unwrap()
+            );
+            assert_eq!(start(Some("nonsense"), Ai::Off, lang), WELCOME.get(lang));
+            assert_eq!(start(None, Ai::Off, lang), WELCOME.get(lang));
         }
     }
 

@@ -260,7 +260,7 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
             }
             return Ok(());
         }
-        Some("start") => Some(verdict::WELCOME.get(lang)),
+        Some("start") => Some(verdict::start(command_args(&msg), services.ai, lang)),
         Some("help") => Some(verdict::help(services.ai, lang)),
         _ => fixed_reply(target).map(|text| text.get(lang)),
     };
@@ -663,7 +663,10 @@ fn command<'a>(msg: &'a Message, me: &Me) -> Option<&'a str> {
 /// In groups the bot only answers when asked, so it never replies to every message.
 fn target<'a>(msg: &'a Message, me: &Me, command: Option<&str>) -> Option<&'a Message> {
     let asked = command.is_some() || mentions(msg, me);
+    // Text after /check is what to check, even in a reply.
+    let typed = command == Some("check") && command_args(msg).is_some();
     if asked
+        && !typed
         && matches!(command, None | Some("check"))
         && let Some(replied) = msg.reply_to_message()
     {
@@ -674,6 +677,25 @@ fn target<'a>(msg: &'a Message, me: &Me, command: Option<&str>) -> Option<&'a Me
         .and_then(|replied| replied.from.as_ref())
         .is_some_and(|user| user.id == me.id);
     (msg.chat.is_private() || asked || replies_to_bot).then_some(msg)
+}
+
+/// What follows a command, like the payload of /start or the text of /check.
+fn command_args(msg: &Message) -> Option<&str> {
+    let text = msg.text()?.strip_prefix('/')?;
+    let (_, args) = text.split_once(char::is_whitespace)?;
+    Some(args.trim()).filter(|args| !args.is_empty())
+}
+
+/// The text to check: a message's own, or what follows /check. Other commands have none.
+fn checked_text(msg: &Message) -> Option<&str> {
+    let text = msg.text()?;
+    let Some(command) = text.strip_prefix('/') else {
+        return Some(text);
+    };
+    let word = command.split_whitespace().next()?;
+    (word == "check" || word.starts_with("check@"))
+        .then(|| command_args(msg))
+        .flatten()
 }
 
 fn mentions(msg: &Message, me: &Me) -> bool {
@@ -702,7 +724,7 @@ fn fixed_reply(msg: &Message) -> Option<&'static Text> {
 
 /// The answer to a typed question about the result this person just got, if it is one.
 fn follow_up(msg: &Message, guard: &Guard, sender: u64, lang: Lang) -> Option<String> {
-    let text = msg.text()?;
+    let text = msg.text().filter(|text| !text.starts_with('/'))?;
     if msg.forward_origin().is_some() || !urls_in(msg).is_empty() {
         return None;
     }
@@ -777,7 +799,7 @@ fn cache_key(guard: &Guard, msg: &Message, lang: Lang) -> Option<u64> {
             urls,
         )));
     }
-    if let Some(message) = msg.text().filter(|text| !text.starts_with('/')) {
+    if let Some(message) = checked_text(msg) {
         return Some(guard.key((RULES_VERSION, lang, "text", message, urls, caption)));
     }
     if let Some(document) = msg.document() {
@@ -830,11 +852,11 @@ async fn check(
         check_voice(bot, msg, voice, lang, services, progress).await
     } else if let Some(contact) = msg.contact() {
         (check_contact(contact, lang, services).await, None)
-    } else if let Some(payload) = msg.text().filter(|text| khqr::looks_like_khqr(text)) {
+    } else if let Some(payload) = checked_text(msg).filter(|text| khqr::looks_like_khqr(text)) {
         let checks = vec![khqr::check(payload)];
         let checks = reports::with_reports(checks, services.store.as_deref()).await;
         (Outcome::of(checks), None)
-    } else if let Some(message) = msg.text() {
+    } else if let Some(message) = checked_text(msg) {
         check_text(msg, message, lang, services, progress).await
     } else if let Some(document) = msg.document() {
         check_document(bot, msg, document, lang, services, progress).await
@@ -848,11 +870,14 @@ async fn check(
         apply_sender(&mut outcome, sender);
     }
     // What a voice message said counts too, so a spoken "I'm from Wing" gets Wing's contact.
-    let text = [msg.text().or(msg.caption()), outcome.heard.as_deref()]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join("\n");
+    let text = [
+        checked_text(msg).or(msg.caption()),
+        outcome.heard.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("\n");
     let text = text.as_str();
     let about = verdict::About {
         forwarded_from: sender
@@ -1888,6 +1913,36 @@ mod tests {
             None
         );
         assert_eq!(target_id(&message("private", "/roll", None)), Some(2));
+    }
+
+    #[test]
+    fn check_with_text_checks_that_text() {
+        let guard = Guard::new();
+        let key = |msg: &Message| cache_key(&guard, msg, Lang::En);
+        let typed = message("private", "/check Send me the OTP code now", None);
+        assert_eq!(checked_text(&typed), Some("Send me the OTP code now"));
+        assert!(key(&typed).is_some());
+        assert_eq!(
+            key(&typed),
+            key(&message("private", "Send me the OTP code now", None))
+        );
+        assert_eq!(key(&message("private", "/check", None)), None);
+        assert_eq!(key(&message("private", "/help me", None)), None);
+        let args_win = message(
+            "group",
+            "/check pay 5$ to unlock",
+            Some(scam_message(false)),
+        );
+        assert_eq!(target_id(&args_win), Some(2));
+        assert_eq!(
+            checked_text(&message("group", "/check@CheckSen_bot  hi there", None)),
+            Some("hi there")
+        );
+        assert_eq!(
+            command_args(&message("private", "/start report", None)),
+            Some("report")
+        );
+        assert_eq!(command_args(&message("private", "/start", None)), None);
     }
 
     #[test]
