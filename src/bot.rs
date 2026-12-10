@@ -29,12 +29,12 @@ use checksen::analyzers::{self, Check, Signal, Subject, khqr, text};
 use checksen::verdict::{self, Lang, Level, Step, Text};
 
 use crate::admin::{self, Admins};
-use crate::devices;
 use crate::guard::{Admission, Guard, ModelCall, Reply, Summary};
 use crate::protect::{self, Protected};
 use crate::reports;
 use crate::stats::{self, Stats};
 use crate::store::Store;
+use crate::{devices, guide};
 
 const MAX_PHOTO_BYTES: u32 = 10 * 1024 * 1024;
 /// Long enough for any scam call script; longer ones are music or lectures.
@@ -50,10 +50,11 @@ const MAX_LINKS_PER_MESSAGE: usize = 3;
 const MIN_TEXT_CHARS: usize = 20;
 const MAX_FRAGMENT_WORDS: usize = 4;
 const MAX_FRAGMENT_CHARS: usize = 40;
-const COMMANDS: [&str; 9] = [
+const COMMANDS: [&str; 10] = [
     "start",
     "help",
     "check",
+    "scams",
     "forget",
     "protect",
     "unprotect",
@@ -260,6 +261,10 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
             }
             return Ok(());
         }
+        Some("scams") => return send_guide(&bot, target, lang).await,
+        Some("start") if command_args(&msg) == Some("scams") => {
+            return send_guide(&bot, target, lang).await;
+        }
         Some("start") => Some(verdict::start(command_args(&msg), services.ai, lang)),
         Some("help") => Some(verdict::help(services.ai, lang)),
         _ => fixed_reply(target).map(|text| text.get(lang)),
@@ -273,6 +278,13 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         return Ok(());
     };
     respond(&bot, target, &[], key, sender, lang, &services).await
+}
+
+async fn send_guide(bot: &Bot, to: &Message, lang: Lang) -> ResponseResult<()> {
+    answer(bot, to, verdict::scams_guide(lang))
+        .reply_markup(guide::keyboard(lang))
+        .await?;
+    Ok(())
 }
 
 /// Answers a whole album once, after its last part arrived.
@@ -1905,6 +1917,7 @@ mod tests {
         assert_eq!(command_of("/start").as_deref(), Some("start"));
         assert_eq!(command_of("/check@CheckSen_bot").as_deref(), Some("check"));
         assert_eq!(command_of("/start@OtherBot"), None);
+        assert_eq!(command_of("/scams").as_deref(), Some("scams"));
         assert_eq!(command_of("hello"), None);
         assert_eq!(command_of("/roll"), None);
         assert_eq!(target_id(&message("group", "/roll", None)), None);

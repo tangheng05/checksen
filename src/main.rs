@@ -3,6 +3,7 @@ mod bot;
 mod devices;
 mod feedback;
 mod guard;
+mod guide;
 mod protect;
 mod reports;
 mod stats;
@@ -167,6 +168,11 @@ async fn main() -> anyhow::Result<()> {
             )
             .branch(
                 Update::filter_callback_query()
+                    .filter(guide::is_guide)
+                    .endpoint(guide::handle_callback),
+            )
+            .branch(
+                Update::filter_callback_query()
                     .filter(feedback::is_feedback)
                     .endpoint(feedback::handle_callback),
             )
@@ -184,85 +190,78 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Everyone sees /help and /forget; reviewers also see their commands, in their own chat.
+/// The command menu's descriptions in one language.
+struct Menu {
+    help: &'static str,
+    scams: &'static str,
+    forget: &'static str,
+    protect: &'static str,
+    unprotect: &'static str,
+    review: &'static str,
+    export: &'static str,
+    stats: &'static str,
+}
+
+const KHMER_MENU: Menu = Menu {
+    help: "របៀបប្រើ CheckSen",
+    scams: "ល្បិចបោកប្រាស់ទូទៅ និងរបៀបសម្គាល់",
+    forget: "លុបការរាយការណ៍ និងសារដែលខ្ញុំបានចែករំលែក",
+    protect: "ពិនិត្យសារក្នុងក្រុមនេះដោយស្ងាត់ៗ",
+    unprotect: "ឈប់ពិនិត្យក្រុមនេះ",
+    review: "ពិនិត្យការរាយការណ៍ និងសារដែលបានចែករំលែក",
+    export: "នាំចេញសារដែលបានសម្គាល់",
+    stats: "ចំនួនក្នុង ៧ ថ្ងៃចុងក្រោយ",
+};
+
+const ENGLISH_MENU: Menu = Menu {
+    help: "How to use CheckSen",
+    scams: "Common scams and how to spot them",
+    forget: "Delete my reports and shared messages",
+    protect: "Quietly check this group's messages",
+    unprotect: "Stop checking this group",
+    review: "Review reports and shared messages",
+    export: "Export labelled messages as test rows",
+    stats: "Numbers for the last 7 days",
+};
+
+/// Everyone sees /help, /scams and /forget; group admins see /protect; reviewers also see
+/// their commands, in their own chat.
 async fn register_commands(bot: &Bot, admins: &admin::Admins) {
-    let everyone = |help: &str, forget: &str| {
-        vec![
-            BotCommand::new("help", help),
-            BotCommand::new("forget", forget),
-        ]
-    };
-    let reviewer = |help: &str, forget: &str, review: &str, export: &str, stats: &str| {
-        let mut commands = everyone(help, forget);
-        commands.extend([
-            BotCommand::new("review", review),
-            BotCommand::new("export", export),
-            BotCommand::new("stats", stats),
+    let mut requests = Vec::new();
+    for (menu, lang) in [(&KHMER_MENU, None), (&ENGLISH_MENU, Some("en"))] {
+        let everyone = vec![
+            BotCommand::new("help", menu.help),
+            BotCommand::new("scams", menu.scams),
+            BotCommand::new("forget", menu.forget),
+        ];
+        let group_admins = vec![
+            BotCommand::new("help", menu.help),
+            BotCommand::new("scams", menu.scams),
+            BotCommand::new("protect", menu.protect),
+            BotCommand::new("unprotect", menu.unprotect),
+        ];
+        let mut reviewer = everyone.clone();
+        reviewer.extend([
+            BotCommand::new("review", menu.review),
+            BotCommand::new("export", menu.export),
+            BotCommand::new("stats", menu.stats),
         ]);
-        commands
-    };
-    let mut requests = vec![
-        bot.set_my_commands(everyone(
-            "របៀបប្រើ CheckSen",
-            "លុបការរាយការណ៍ និងសារដែលខ្ញុំបានចែករំលែក",
-        )),
-        bot.set_my_commands(everyone(
-            "How to use CheckSen",
-            "Delete my reports and shared messages",
-        ))
-        .language_code("en"),
-    ];
-    for (help, protect, unprotect, lang) in [
-        (
-            "របៀបប្រើ CheckSen",
-            "ពិនិត្យសារក្នុងក្រុមនេះដោយស្ងាត់ៗ",
-            "ឈប់ពិនិត្យក្រុមនេះ",
-            None,
-        ),
-        (
-            "How to use CheckSen",
-            "Quietly check this group's messages",
-            "Stop checking this group",
-            Some("en"),
-        ),
-    ] {
-        let mut request = bot
-            .set_my_commands(vec![
-                BotCommand::new("help", help),
-                BotCommand::new("protect", protect),
-                BotCommand::new("unprotect", unprotect),
-            ])
-            .scope(BotCommandScope::AllChatAdministrators);
-        if let Some(lang) = lang {
-            request = request.language_code(lang);
+        let mut scoped = vec![
+            bot.set_my_commands(everyone),
+            bot.set_my_commands(group_admins)
+                .scope(BotCommandScope::AllChatAdministrators),
+        ];
+        for admin in admins.ids() {
+            let chat_id = Recipient::Id(ChatId::from(*admin));
+            scoped.push(
+                bot.set_my_commands(reviewer.clone())
+                    .scope(BotCommandScope::Chat { chat_id }),
+            );
         }
-        requests.push(request);
-    }
-    for admin in admins.ids() {
-        let scope = BotCommandScope::Chat {
-            chat_id: Recipient::Id(ChatId::from(*admin)),
-        };
-        requests.push(
-            bot.set_my_commands(reviewer(
-                "របៀបប្រើ CheckSen",
-                "លុបការរាយការណ៍ និងសារដែលខ្ញុំបានចែករំលែក",
-                "ពិនិត្យការរាយការណ៍ និងសារដែលបានចែករំលែក",
-                "នាំចេញសារដែលបានសម្គាល់",
-                "ចំនួនក្នុង ៧ ថ្ងៃចុងក្រោយ",
-            ))
-            .scope(scope.clone()),
-        );
-        requests.push(
-            bot.set_my_commands(reviewer(
-                "How to use CheckSen",
-                "Delete my reports and shared messages",
-                "Review reports and shared messages",
-                "Export labelled messages as test rows",
-                "Numbers for the last 7 days",
-            ))
-            .scope(scope)
-            .language_code("en"),
-        );
+        requests.extend(scoped.into_iter().map(|request| match lang {
+            Some(lang) => request.language_code(lang),
+            None => request,
+        }));
     }
     for request in requests {
         if let Err(error) = request.await {

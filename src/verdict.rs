@@ -56,8 +56,8 @@ const fn text(km: &'static str, en: &'static str) -> Text {
 
 /// What CheckSen does; `help` adds what it keeps and which AI sees messages.
 const HELP_BODY: Text = text(
-    "សូមផ្ញើសារ តំណ (link) កូដ KHQR រូបថតអេក្រង់ ឬឯកសារ ដែលអ្នកសង្ស័យ មកទីនេះ។ ខ្ញុំនឹងប្រាប់ថា QR បង់ប្រាក់ទៅអ្នកណា តំណនាំទៅគេហទំព័រណា ឯកសារនោះជាអ្វីពិតប្រាកដ និងសារនោះមានសញ្ញាបោកប្រាស់ឬអត់។\n\nបើអ្នកដឹងថាវាជាការបោកប្រាស់ ចុច 🚩 នៅក្រោមចម្លើយរបស់ខ្ញុំ។ ពេលមានអ្នក ៣ នាក់រាយការណ៍ CheckSen នឹងព្រមានអ្នកដទៃ ហើយក្រុមការងាររបស់យើងនឹងពិនិត្យវា។ បើខ្ញុំឆ្លើយខុស សូមចុច 👎។\n\nក្នុងក្រុម admin អាចផ្ញើ /protect ហើយខ្ញុំនឹងព្រមានក្រុមដោយស្ងាត់ៗ ពេលឃើញសារបោកប្រាស់។",
-    "Send me a message, link, KHQR code, screenshot or file you're unsure about. I'll tell you who a QR really pays, where a link goes, what a file really is, and whether a message has scam signs.\n\nIf you know it's a scam, tap 🚩 under my reply. Once 3 people report it, CheckSen warns others, and our team reviews it. If I got something wrong, tap 👎.\n\nIn a group, an admin can send /protect and I'll quietly warn the group about scams.",
+    "សូមផ្ញើសារ តំណ (link) កូដ KHQR រូបថតអេក្រង់ ឬឯកសារ ដែលអ្នកសង្ស័យ មកទីនេះ។ ខ្ញុំនឹងប្រាប់ថា QR បង់ប្រាក់ទៅអ្នកណា តំណនាំទៅគេហទំព័រណា ឯកសារនោះជាអ្វីពិតប្រាកដ និងសារនោះមានសញ្ញាបោកប្រាស់ឬអត់។\n\nបើអ្នកដឹងថាវាជាការបោកប្រាស់ ចុច 🚩 នៅក្រោមចម្លើយរបស់ខ្ញុំ។ ពេលមានអ្នក ៣ នាក់រាយការណ៍ CheckSen នឹងព្រមានអ្នកដទៃ ហើយក្រុមការងាររបស់យើងនឹងពិនិត្យវា។ បើខ្ញុំឆ្លើយខុស សូមចុច 👎។\n\nក្នុងក្រុម admin អាចផ្ញើ /protect ហើយខ្ញុំនឹងព្រមានក្រុមដោយស្ងាត់ៗ ពេលឃើញសារបោកប្រាស់។\n\nផ្ញើ /scams ដើម្បីស្គាល់ល្បិចបោកប្រាស់ទូទៅ និងរបៀបសម្គាល់វា។",
+    "Send me a message, link, KHQR code, screenshot or file you're unsure about. I'll tell you who a QR really pays, where a link goes, what a file really is, and whether a message has scam signs.\n\nIf you know it's a scam, tap 🚩 under my reply. Once 3 people report it, CheckSen warns others, and our team reviews it. If I got something wrong, tap 👎.\n\nIn a group, an admin can send /protect and I'll quietly warn the group about scams.\n\nSend /scams to learn the most common scams and how to spot them.",
 );
 pub const WELCOME: Text = text(
     "សួស្តី! ខ្ញុំជា CheckSen 👋\nមុនចុចតំណ ឬបង់ប្រាក់ ផ្ញើវាមកខ្ញុំពិនិត្យសិន៖\n• សារដែលអ្នកសង្ស័យ (forward មកក៏បាន)\n• តំណ (link)\n• រូប KHQR ឬរូបថតអេក្រង់\n• ឯកសារ ដូចជា .apk\n\nខ្ញុំនឹងប្រាប់កម្រិតហានិភ័យ និងហេតុផល ក្នុងរយៈពេលប៉ុន្មានវិនាទី។ ចុច /help ដើម្បីដឹងបន្ថែម។\n\nI reply in English too: just write to me in English.",
@@ -449,6 +449,244 @@ const SCREENSHOT_UNREAD: Text = text(
     "I can't read the text in this image right now. Try again a bit later, or copy the message and send it as text.",
 );
 
+/// A common scam in the /scams guide: how it goes, how to spot it, and what to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scam {
+    Codes,
+    MoveMoney,
+    Officials,
+    Prize,
+    Jobs,
+    Shopping,
+    Apps,
+    Family,
+    Sextortion,
+}
+
+struct Card {
+    title: Text,
+    how: Text,
+    spot: Text,
+    act: Text,
+}
+
+const SCAMS_INTRO: Text = text(
+    "📚 ល្បិចបោកប្រាស់ដែលគេប្រើញឹកញាប់នៅកម្ពុជា។ ចុចលើមួយ ដើម្បីមើលរបៀបដែលគេបោក សញ្ញាសម្គាល់ និងអ្វីដែលត្រូវធ្វើ។",
+    "📚 Scams common in Cambodia. Tap one to see how it goes, how to spot it and what to do.",
+);
+// The National Police's Kapea Scams app, launched in August 2026.
+const SCAMS_REPORT: Text = text(
+    "🚩 ដើម្បីរាយការណ៍៖ តេទៅធនាគាររបស់អ្នក តាមលេខផ្លូវការក្នុងកម្មវិធី ឬនៅលើកាត ហើយរាយការណ៍ទៅនគរបាលជាតិ តាមកម្មវិធី Kapea Scams។",
+    "🚩 To report a scam: call your bank on the official number in its app or on your card, and report it to the National Police in the Kapea Scams app.",
+);
+const SCAMS_POINTER: Text = text(
+    "📚 ស្វែងយល់ពីល្បិចបោកប្រាស់ទូទៅ៖ /scams",
+    "📚 Common scams and how to spot them: /scams",
+);
+pub const SCAMS_BACK_BUTTON: Text = text("◀️ ល្បិចទាំងអស់", "◀️ All scams");
+
+const CODES_CARD: Card = Card {
+    title: text("🔑 លេខកូដ OTP", "🔑 Codes and OTPs"),
+    how: text(
+        "មាននរណាម្នាក់ធ្វើជាធនាគារ Wing Telegram ឬមិត្តភក្តិ ប្រាប់ថាគេផ្ញើលេខកូដមកអ្នកខុស ឬថាអ្នកត្រូវបញ្ជាក់គណនី រួចសុំឱ្យអ្នកប្រាប់លេខកូដនោះ។",
+        "Someone posing as a bank, Wing, Telegram or a friend says a code was sent to you by mistake, or that you must confirm your account, and asks you to read the code back.",
+    ),
+    spot: text(
+        "អ្នកណាក៏ដោយដែលសុំលេខកូដ OTP លេខ PIN លេខសម្ងាត់ ឬលេខកូដចូល Telegram។ ធនាគារ និង Telegram ពិតប្រាកដ មិនដែលសុំទេ។",
+        "Anyone asking for an OTP, PIN, password or Telegram login code. Real banks and Telegram never ask.",
+    ),
+    act: text(
+        "កុំប្រាប់លេខកូដទៅនរណាឡើយ។ បើប្រាប់រួចហើយ សូមតេទៅធនាគារតាមលេខក្នុងកម្មវិធី ហើយក្នុង Telegram ចូល Settings → Devices បិទឧបករណ៍ដែលអ្នកមិនស្គាល់។",
+        "Never share a code with anyone. If you already did, call your bank on the number in its app, and in Telegram end unknown sessions in Settings → Devices.",
+    ),
+};
+const MOVE_MONEY_CARD: Card = Card {
+    title: text("🏦 «ផ្ទេរលុយទៅគណនីថ្មី»", "🏦 \"Move your money\" calls"),
+    how: text(
+        "អ្នកតេមកប្រាប់ថាគេមកពីធនាគាររបស់អ្នក ធនាគារជាតិ ឬប៉ូលិស ថាគណនីរបស់អ្នកកំពុងរងការវាយប្រហារ ឬជាប់ពាក់ព័ន្ធនឹងបទល្មើស ដូច្នេះអ្នកត្រូវផ្ទេរលុយទៅគណនីផ្សេងដែលគេឱ្យ ដើម្បីការពារវា។",
+        "A caller says they're from your bank, the National Bank or the police. Your account is under attack or tied to a crime, so you must move your money to another account they give you, to protect it.",
+    ),
+    spot: text(
+        "គ្មានធនាគារ ឬមន្ត្រីពិតណាម្នាក់ ឱ្យអ្នកផ្ទេរលុយទៅគណនីផ្សេងទេ។ ពួកគេច្រើនតែឱ្យអ្នកកាន់ទូរស័ព្ទជាប់ ហើយហាមមិនឱ្យប្រាប់នរណាម្នាក់។",
+        "No real bank or official ever asks you to move money to another account. They often keep you on the phone and tell you not to tell anyone.",
+    ),
+    act: text(
+        "បិទទូរស័ព្ទ។ តេទៅធនាគាររបស់អ្នកដោយខ្លួនឯង តាមលេខក្នុងកម្មវិធី ឬនៅលើកាត។ កុំផ្ទេរលុយដើម្បី «ការពារ» វាឡើយ។",
+        "Hang up. Call your bank yourself, on the number in its app or on your card. Never transfer money to \"protect\" it.",
+    ),
+};
+const OFFICIALS_CARD: Card = Card {
+    title: text("👮 ប៉ូលិស និងមន្ត្រីក្លែងក្លាយ", "👮 Fake police and officials"),
+    how: text(
+        "មាននរណាម្នាក់តេ ឬ video call មក ស្លៀកពាក់ជាប៉ូលិស តុលាការ ពន្ធដារ ឬគយ។ គេថាឈ្មោះអ្នកជាប់ក្នុងករណីលាងលុយ ឬគ្រឿងញៀន ឬថាកញ្ចប់ឥវ៉ាន់ក្នុងឈ្មោះអ្នកត្រូវបានរឹបអូស ហើយទាមទារឱ្យបង់ប្រាក់ពិន័យ ឬ «ប្រាក់កក់» ដើម្បីដោះស្រាយ។",
+        "Someone calls or video-calls dressed as police, a court, tax or customs officer. They say your name came up in a money laundering or drug case, or a parcel in your name was seized, and demand a fine or a \"deposit\" to clear you.",
+    ),
+    spot: text(
+        "ការគំរាមចាប់ខ្លួន ការហាមមិនឱ្យប្រាប់អ្នកដទៃ ការឱ្យបង់ពិន័យតាមការផ្ទេរ ឬ QR និង «មន្ត្រី» ដែលទាក់ទងតាម Telegram WhatsApp ឬ video call។",
+        "Threats of arrest, demands for secrecy, fines paid by transfer or QR, and \"officers\" who reach you on Telegram, WhatsApp or video calls.",
+    ),
+    act: text(
+        "ប៉ូលិសពិតមិនប្រមូលប្រាក់ពិន័យតាមទូរស័ព្ទ ឬ QR ទេ។ បិទទូរស័ព្ទ ហើយកុំបង់។ បើមិនប្រាកដ សូមទៅប៉ុស្តិ៍ប៉ូលិសក្បែរផ្ទះដោយផ្ទាល់។",
+        "Real police don't collect fines by phone or QR. Hang up and don't pay. If you're unsure, go to your local police post in person.",
+    ),
+};
+const PRIZE_CARD: Card = Card {
+    title: text("🎁 រង្វាន់ដែលត្រូវបង់ថ្លៃ", "🎁 Prizes that need a fee"),
+    how: text(
+        "សារប្រាប់ថាអ្នកឈ្នះទូរស័ព្ទ ឡាន ឬលុយ ពីការចាប់រង្វាន់ ច្រើនតែប្រើឈ្មោះធនាគារ ឬក្រុមហ៊ុនទូរស័ព្ទ។ ដើម្បីទទួល អ្នកត្រូវបង់ថ្លៃសេវា ពន្ធ ឬថ្លៃដឹកជញ្ជូនសិន ឬចូលគណនីតាមតំណមួយ។",
+        "A message says you won a phone, a car or cash in a lucky draw, often in a bank's or a phone company's name. To get it, you must first pay a fee, tax or delivery cost, or log in through a link.",
+    ),
+    spot: text(
+        "អ្នកមិនដែលចូលរួមសោះ ត្រូវបង់លុយមុនទទួលរង្វាន់ ហើយតំណនោះមិនមែនជាគេហទំព័ររបស់ក្រុមហ៊ុនផ្ទាល់ទេ។",
+        "You never entered, you must pay before you get the prize, and the link isn't the company's own site.",
+    ),
+    act: text(
+        "រង្វាន់ពិត មិនដែលឱ្យបង់ថ្លៃ ឬប្រាប់លេខកូដទេ។ កុំបង់ ហើយកុំចុចតំណ។ សូមពិនិត្យនៅលើទំព័រ ឬកម្មវិធីផ្លូវការរបស់ក្រុមហ៊ុននោះ។",
+        "Real prizes never need a fee or a code. Don't pay or click. Check on the company's official page or app.",
+    ),
+};
+const JOBS_CARD: Card = Card {
+    title: text(
+        "💼 ការងារងាយៗ និងការងារបរទេស",
+        "💼 Easy jobs and jobs abroad",
+    ),
+    how: text(
+        "គេផ្តល់លុយងាយៗ សម្រាប់ចុច like វីដេអូ ដាក់ពិន្ទុសណ្ឋាគារ ឬ «ជួយបង្កើនការកម្ម៉ង់»។ ការងារដំបូងៗបានលុយបន្តិច បន្ទាប់មកអ្នកត្រូវដាក់លុយបន្ថែម ដើម្បីបើកការងារធំជាងនេះ ហើយដកលុយមិនចេញ។ ខ្លះទៀតផ្តល់ការងារប្រាក់ខែខ្ពស់នៅបរទេស ធ្វើដំណើរឥតគិតថ្លៃ ហើយមនុស្សត្រូវជាប់ក្នុងទីតាំងបោកប្រាស់ (compound) ដោយត្រូវបង្ខំឱ្យធ្វើការ។",
+        "You're offered easy money for liking videos, rating hotels or \"boosting orders\". The first tasks pay a little, then you must deposit more to unlock bigger ones, and you can't withdraw. Others offer well-paid jobs abroad with free travel, and people end up trapped in scam compounds, forced to work.",
+    ),
+    spot: text(
+        "ត្រូវបង់លុយដើម្បីធ្វើការ កម្រៃជើងសាដែលត្រូវដាក់ប្រាក់សិន អ្នកជ្រើសរើសដែលទាក់ទងតែតាម Telegram និងការងារបរទេសដែលគ្មានកិច្ចសន្យាត្រឹមត្រូវ តែចង់បានលិខិតឆ្លងដែនរបស់អ្នក។",
+        "Paying to work, commissions that need a deposit first, recruiters who only use Telegram, and jobs abroad with no proper contract that want your passport.",
+    ),
+    act: text(
+        "កុំបង់លុយដើម្បីបានការងារឡើយ។ ពិនិត្យក្រុមហ៊ុនដោយខ្លួនឯង ប្រាប់គ្រួសារថាអ្នកទៅណា ហើយកុំប្រគល់លិខិតឆ្លងដែនឱ្យនរណា។",
+        "Never pay to get a job. Check the company yourself, tell your family where you're going, and never hand over your passport.",
+    ),
+};
+const SHOPPING_CARD: Card = Card {
+    title: text(
+        "🛍 លក់ Live ហាងក្លែងក្លាយ និង «ផ្ទេរខុសគណនី»",
+        "🛍 Live sales, fake shops and \"wrong transfers\"",
+    ),
+    how: text(
+        "ហាងលើ Facebook Live ឬ Page ដែលលក់ថោក ឱ្យបង់ប្រាក់កក់ រួចបាត់ខ្លួន ឬផ្ញើទំនិញផ្សេង។ ឬមាននរណាម្នាក់ប្រាប់ថាគេផ្ទេរលុយចូលគណនីអ្នកខុស ហើយសុំឱ្យផ្ទេរត្រឡប់ទៅវិញ ពេលខ្លះទៅគណនីផ្សេង ឬផ្ញើវិក្កយបត្រក្លែងក្លាយមក។",
+        "A shop on Facebook Live or a page with cheap prices takes a deposit, then disappears or sends something else. Or someone says they paid into your account by mistake and asks you to send it back, sometimes to a different account, or with a fake receipt.",
+    ),
+    spot: text(
+        "តម្លៃថោកពេក Page ទើបបង្កើតថ្មី ឱ្យបង់មុនតែប៉ុណ្ណោះ និងបង្ខំឱ្យបង់ឱ្យលឿនពេល Live។ ចំពោះ «ផ្ទេរខុស» លុយនោះមិនមានក្នុងកម្មវិធីធនាគាររបស់អ្នកពិតប្រាកដទេ ឬគេចង់ឱ្យផ្ទេរទៅគណនីផ្សេង។",
+        "Prices far too low, new pages, pay-first only, and pressure to pay during the live. For a \"wrong transfer\", the money isn't really in your bank app, or they want it sent to another account.",
+    ),
+    act: text(
+        "បើអាច សូមបង់ពេលទទួលទំនិញ ហើយពិនិត្យឈ្មោះក្នុងកម្មវិធីធនាគារ មុនបង់។ បើគេថាផ្ទេរខុស សូមពិនិត្យក្នុងកម្មវិធីធនាគាររបស់អ្នកផ្ទាល់ ហើយឱ្យធនាគារជាអ្នកដោះស្រាយការផ្ទេរត្រឡប់។",
+        "Pay on delivery when you can, and check the name in your bank app before you pay. If someone says they paid you by mistake, check your own bank app, and let your bank handle any refund.",
+    ),
+};
+const APPS_CARD: Card = Card {
+    title: text("📲 កម្មវិធី និងឯកសារពីតំណ", "📲 Apps and files from a link"),
+    how: text(
+        "គេផ្ញើឯកសារ .apk ឬឯកសារផ្សេង ឬតំណឱ្យ «ធ្វើបច្ចុប្បន្នភាព» កម្មវិធីធនាគារ ពន្ធ អគ្គិសនី ឬដឹកជញ្ជូន។ ពេលដំឡើងរួច វាអានលេខកូដ SMS ហើយបញ្ជាទូរស័ព្ទរបស់អ្នក ដើម្បីដកលុយពីគណនី។",
+        "You're sent an .apk or another file, or a link to \"update\" a bank, tax, electricity or delivery app. Once installed, it reads your SMS codes and controls your phone to empty your account.",
+    ),
+    spot: text(
+        "កម្មវិធីដែលផ្ញើតាមការជជែក ឬពីគេហទំព័រក្រៅពី Google Play ឬ App Store និងកម្មវិធីដែលសុំសិទ្ធិ Accessibility ឬ SMS។",
+        "Apps sent in a chat or from sites other than Google Play or the App Store, and apps that ask for Accessibility or SMS access.",
+    ),
+    act: text(
+        "ដំឡើងកម្មវិធីតែពី Google Play ឬ App Store ប៉ុណ្ណោះ។ ផ្ញើឯកសារមកខ្ញុំពិនិត្យ មុនបើក។ បើបានដំឡើងរួចហើយ សូមបិទអ៊ីនធឺណិត ហើយតេទៅធនាគារ។",
+        "Only install apps from Google Play or the App Store. Send me the file before you open it. If you installed one, turn off the internet and call your bank.",
+    ),
+};
+const FAMILY_CARD: Card = Card {
+    title: text(
+        "👪 សាច់ញាតិ ឬមិត្តភក្តិសុំខ្ចីលុយ",
+        "👪 Family or friends asking to borrow",
+    ),
+    how: text(
+        "សារពី «លេខថ្មី» ប្រាប់ថាជាកូន សាច់ញាតិ ឬមិត្តភក្តិរបស់អ្នក។ ឬគណនី Telegram ឬ Facebook របស់មិត្តដែលត្រូវគេលួច សុំខ្ចីលុយបន្ទាន់ ច្រើនតែផ្ញើ KHQR ក្នុងឈ្មោះអ្នកផ្សេង។",
+        "A message from a \"new number\" says it's your child, relative or friend. Or a friend's hacked Telegram or Facebook asks to borrow money urgently, often with a KHQR in someone else's name.",
+    ),
+    spot: text(
+        "លេខថ្មី មូលហេតុបន្ទាន់ មិនព្រមនិយាយតាមទូរស័ព្ទ ហើយ QR បង់ទៅឈ្មោះដែលមិនមែនជារបស់គេ។",
+        "A new number, an urgent reason, no time to talk on the phone, and a QR that pays a name that isn't theirs.",
+    ),
+    act: text(
+        "តេទៅគេតាមលេខចាស់ដែលអ្នកមាន ឬសួររឿងដែលមានតែគេទេដែលដឹង។ កុំបង់ ទាល់តែបាននិយាយជាមួយគេផ្ទាល់។",
+        "Call them on the old number you already have, or ask something only they would know. Don't pay until you've spoken to them.",
+    ),
+};
+const SEXTORTION_CARD: Card = Card {
+    title: text(
+        "🔒 ការគំរាមចែកចាយរូបឯកជន",
+        "🔒 Threats to share private photos",
+    ),
+    how: text(
+        "នរណាម្នាក់ដែលអ្នកស្គាល់តាមអនឡាញ បបួលអ្នកឱ្យ video call ឬផ្ញើរូបឯកជន រួចគំរាមផ្ញើវាទៅគ្រួសារ និងមិត្តភក្តិរបស់អ្នក បើអ្នកមិនបង់លុយ។",
+        "Someone you met online gets you to video-chat or send private photos, then threatens to send them to your family and friends unless you pay.",
+    ),
+    spot: text(
+        "មិត្តអនឡាញថ្មី ដែលប្រញាប់ចង់ video call ឬសុំរូបឯកជន រួចទាមទារលុយ។",
+        "A new online friend who rushes to video calls or private photos, then demands money.",
+    ),
+    act: text(
+        "កុំបង់ ព្រោះបង់ហើយគេនឹងទាមទារបន្ថែមទៀត។ ឈប់ឆ្លើយតប ទុករូបថតអេក្រង់ បិទ (block) គណនីនោះ ហើយរាយការណ៍ក្នុងកម្មវិធីនោះ និងទៅប៉ូលិស។ នេះមិនមែនជាកំហុសរបស់អ្នកទេ។",
+        "Don't pay: paying only brings more demands. Stop replying, keep screenshots, block them, and report the account in that app and to the police. It's not your fault.",
+    ),
+};
+
+impl Scam {
+    pub const ALL: [Self; 9] = [
+        Self::Codes,
+        Self::MoveMoney,
+        Self::Officials,
+        Self::Prize,
+        Self::Jobs,
+        Self::Shopping,
+        Self::Apps,
+        Self::Family,
+        Self::Sextortion,
+    ];
+
+    fn card(self) -> &'static Card {
+        match self {
+            Self::Codes => &CODES_CARD,
+            Self::MoveMoney => &MOVE_MONEY_CARD,
+            Self::Officials => &OFFICIALS_CARD,
+            Self::Prize => &PRIZE_CARD,
+            Self::Jobs => &JOBS_CARD,
+            Self::Shopping => &SHOPPING_CARD,
+            Self::Apps => &APPS_CARD,
+            Self::Family => &FAMILY_CARD,
+            Self::Sextortion => &SEXTORTION_CARD,
+        }
+    }
+
+    pub fn button(self, lang: Lang) -> &'static str {
+        self.card().title.get(lang)
+    }
+
+    /// The card as plain text, ending with where to report.
+    pub fn steps(self, lang: Lang) -> String {
+        let card = self.card();
+        let (how, spot, act) = match lang {
+            Lang::Km => ("🎭 របៀបដែលគេបោក", "🔎 សញ្ញាសម្គាល់", "👉 អ្វីដែលត្រូវធ្វើ"),
+            Lang::En => ("🎭 How it goes", "🔎 How to spot it", "👉 What to do"),
+        };
+        format!(
+            "{}\n\n{how}\n{}\n\n{spot}\n{}\n\n{act}\n{}\n\n{}",
+            card.title.get(lang),
+            card.how.get(lang),
+            card.spot.get(lang),
+            card.act.get(lang),
+            SCAMS_REPORT.get(lang)
+        )
+    }
+}
+
+/// The /scams list, as plain text; its buttons open each card.
+pub fn scams_guide(lang: Lang) -> String {
+    format!("{}\n\n{}", SCAMS_INTRO.get(lang), SCAMS_REPORT.get(lang))
+}
+
 pub fn forgotten(removed: u64, lang: Lang) -> String {
     match lang {
         Lang::Km => {
@@ -806,6 +1044,10 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
         } else {
             details.push(reminder.to_owned());
         }
+    }
+    // Only in a fold that is there anyway, so the reply's first lines stay as they are.
+    if !details.is_empty() && matches!(level, Level::HighRisk | Level::Suspicious) {
+        details.push(SCAMS_POINTER.get(lang).to_owned());
     }
     if let Some(heard) = heard {
         let excerpt: String = heard.chars().take(HEARD_CHARS).collect();
@@ -2396,6 +2638,48 @@ mod tests {
                 help(Ai::Shared, lang).contains("🚩") && HOW_TO_REPORT.get(lang).contains("🚩")
             );
         }
+    }
+
+    #[test]
+    fn scam_cards_say_how_to_spot_it_and_where_to_report() {
+        for lang in [Lang::Km, Lang::En] {
+            let guide = scams_guide(lang);
+            assert!(guide.ends_with(SCAMS_REPORT.get(lang)));
+            for scam in Scam::ALL {
+                let card = scam.steps(lang);
+                assert_eq!(Lang::of(&card), Some(lang), "{card}");
+                assert!(card.starts_with(scam.button(lang)));
+                assert!(card.ends_with(SCAMS_REPORT.get(lang)));
+                assert_eq!(card.matches("\n\n").count(), 4, "{card}");
+                assert!(!card.contains("សុវត្ថិភាព") && !card.to_lowercase().contains("safe"));
+            }
+            // Hotline numbers change; the guide points to the bank's own and the police app.
+            let all: String = Scam::ALL.iter().map(|scam| scam.steps(lang)).collect();
+            assert!(!all.chars().any(|c| c.is_ascii_digit()), "{all}");
+            assert!(SCAMS_REPORT.get(lang).contains("Kapea Scams"));
+        }
+    }
+
+    #[test]
+    fn flagged_replies_with_details_point_to_the_scams_guide() {
+        let fake_link = render(
+            &[link_check(vec![
+                Signal::Lookalike("ABA"),
+                Signal::NewDomain,
+            ])],
+            About::default(),
+            Lang::En,
+        );
+        let fold = fake_link.split("<blockquote expandable>").nth(1).unwrap();
+        assert!(fold.contains(SCAMS_POINTER.en), "{fake_link}");
+        let plain = render(&[link_check(vec![])], About::default(), Lang::En);
+        assert!(!plain.contains("/scams"), "{plain}");
+        let otp = render(
+            &[crate::analyzers::text::check("Send me the OTP code now")],
+            About::default(),
+            Lang::Km,
+        );
+        assert!(!otp.contains("blockquote"), "{otp}");
     }
 
     #[test]
