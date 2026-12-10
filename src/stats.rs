@@ -23,7 +23,13 @@ pub struct Stats(Mutex<HashMap<Counted, i64>>);
 
 impl Stats {
     pub fn count(&self, summary: &Summary) {
+        self.count_on(summary, today());
+    }
+
+    /// Dated when counted, so checks just before midnight Sunday stay in their week.
+    fn count_on(&self, summary: &Summary, day: NaiveDate) {
         let counted = Counted {
+            day,
             subject: summary.subject,
             level: summary.level,
             category: summary.category,
@@ -261,5 +267,22 @@ mod tests {
         let monday = NaiveDate::from_ymd_opt(2026, 10, 19).unwrap();
         assert_eq!(monday_of(sunday), monday);
         assert_eq!(monday_of(monday), monday);
+    }
+
+    #[test]
+    fn checks_keep_the_day_they_were_counted_on() {
+        let stats = Stats::default();
+        let summary = Summary {
+            level: "high_risk",
+            subject: "text",
+            category: "loan",
+            signals: Vec::new(),
+        };
+        let sunday = NaiveDate::from_ymd_opt(2026, 10, 25).unwrap();
+        stats.count_on(&summary, sunday);
+        stats.count_on(&summary, sunday + Days::new(1));
+        let mut days: Vec<NaiveDate> = stats.counts().keys().map(|counted| counted.day).collect();
+        days.sort();
+        assert_eq!(days, [sunday, sunday + Days::new(1)]);
     }
 }

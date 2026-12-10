@@ -98,6 +98,8 @@ fn decode<T: Copy>(table: &[(T, char)], code: &str) -> Option<T> {
 /// What a check is counted under in the daily numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Counted {
+    /// Cambodia's date.
+    pub day: NaiveDate,
     pub subject: &'static str,
     pub level: &'static str,
     pub category: &'static str,
@@ -554,17 +556,18 @@ impl Store {
         Ok(())
     }
 
-    /// Adds checks counted in memory to today's numbers, in one query.
+    /// Adds checks counted in memory to their day's numbers, in one query.
     pub async fn add_checks(&self, counts: &[(Counted, i64)]) -> anyhow::Result<()> {
+        let days: Vec<NaiveDate> = counts.iter().map(|(key, _)| key.day).collect();
         let subjects: Vec<&str> = counts.iter().map(|(key, _)| key.subject).collect();
         let levels: Vec<&str> = counts.iter().map(|(key, _)| key.level).collect();
         let categories: Vec<&str> = counts.iter().map(|(key, _)| key.category).collect();
         let checks: Vec<i64> = counts.iter().map(|(_, checks)| *checks).collect();
         sqlx::query(
             "INSERT INTO daily_checks (day, subject, level, category, checks)
-             SELECT (now() AT TIME ZONE 'Asia/Phnom_Penh')::date, subject, level, category, checks
-             FROM unnest($1::text[], $2::text[], $3::text[], $4::int8[])
-                  AS counted (subject, level, category, checks)
+             SELECT day, subject, level, category, checks
+             FROM unnest($1::text[], $2::text[], $3::text[], $4::int8[], $5::date[])
+                  AS counted (subject, level, category, checks, day)
              ON CONFLICT (day, subject, level, category)
              DO UPDATE SET checks = daily_checks.checks + EXCLUDED.checks",
         )
@@ -572,6 +575,7 @@ impl Store {
         .bind(&levels)
         .bind(&categories)
         .bind(&checks)
+        .bind(&days)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -968,7 +972,9 @@ mod tests {
         };
         // A subject no real check uses, so other tests and old rows don't change the totals.
         let subject: &'static str = Box::leak(format!("test{}", unique_user()).into_boxed_str());
+        let sunday = NaiveDate::from_ymd_opt(2001, 1, 7).unwrap();
         let counted = |level, category| Counted {
+            day: sunday,
             subject,
             level,
             category,
@@ -999,6 +1005,7 @@ mod tests {
                 .fetch_one(&store.pool)
                 .await
                 .unwrap();
+        assert_eq!(day, sunday);
         let totals = store.totals(day, day + chrono::Days::new(1)).await.unwrap();
         assert!(totals.checks >= 11 && totals.high_risk >= 5 && totals.suspicious >= 1);
         assert!(
