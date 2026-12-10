@@ -375,8 +375,7 @@ async fn watch(bot: Bot, msg: Message, services: Arc<Services>) {
         || msg.caption().is_some()
         || msg.photo().is_some()
         || msg.document().is_some_and(file_ok);
-    let from_bot = msg.from.as_ref().is_some_and(|user| user.is_bot);
-    if !checkable || from_bot || !services.guard.admit_group(msg.chat.id.0) {
+    if !checkable || sent_by_bot(&msg) || !services.guard.admit_group(msg.chat.id.0) {
         return;
     }
     let guard = &services.guard;
@@ -703,10 +702,17 @@ fn follow_up(msg: &Message, guard: &Guard, sender: u64, lang: Lang) -> Option<St
     }
 }
 
+/// Posts sent as a channel or by an anonymous admin carry a shared bot in `from`.
+fn sent_by_bot(msg: &Message) -> bool {
+    msg.sender_chat.is_none() && msg.from.as_ref().is_some_and(|user| user.is_bot)
+}
+
 fn sender_id(msg: &Message) -> u64 {
-    msg.from
-        .as_ref()
-        .map_or(msg.chat.id.0 as u64, |user| user.id.0)
+    match (&msg.sender_chat, &msg.from) {
+        (Some(chat), _) => chat.id.0 as u64,
+        (None, Some(user)) => user.id.0,
+        (None, None) => msg.chat.id.0 as u64,
+    }
 }
 
 fn language(guard: &Guard, sender: u64, msg: &Message) -> Lang {
@@ -1872,6 +1878,32 @@ mod tests {
         assert_eq!(
             Lang::of(&prose("is this real? https://aba.com")),
             Some(Lang::En)
+        );
+    }
+
+    #[test]
+    fn posts_sent_as_a_channel_or_anonymous_admin_are_checked() {
+        let post = |from_id: u64, sender_chat: Option<i64>| -> Message {
+            let mut json = serde_json::json!({
+                "message_id": 1, "date": 0,
+                "chat": {"id": -5, "type": "supergroup", "title": "Family"},
+                "from": {"id": from_id, "is_bot": true, "first_name": "Bot"},
+                "text": "Send me the OTP code now",
+            });
+            if let Some(id) = sender_chat {
+                json["sender_chat"] =
+                    serde_json::json!({"id": id, "type": "channel", "title": "News"});
+            }
+            serde_json::from_value(json).unwrap()
+        };
+        assert!(sent_by_bot(&post(99, None)));
+        let channel = post(136_817_688, Some(-1_001));
+        let anonymous = post(1_087_968_824, Some(-5));
+        assert!(!sent_by_bot(&channel) && !sent_by_bot(&anonymous));
+        assert_ne!(sender_id(&channel), sender_id(&anonymous));
+        assert_ne!(
+            sender_id(&channel),
+            sender_id(&post(136_817_688, Some(-1_002)))
         );
     }
 
