@@ -49,7 +49,7 @@ const fn brand(
     }
 }
 
-const BRANDS: [Brand; 11] = [
+const BRANDS: [Brand; 15] = [
     brand(
         "ABA",
         &["aba", "ababank"],
@@ -80,6 +80,11 @@ const BRANDS: [Brand; 11] = [
     brand("Sathapana", &["sathapana"], &["sathapana"], &[]),
     brand("Hattha", &["hattha", "hatthabank"], &["hatthabank"], &[]),
     brand("PRASAC", &["prasac"], &["prasac"], &[]),
+    // "smart" and "truemoney" alone are left out: smart is a common word, truemoney.com is Thai.
+    brand("Smart", &["smartaxiata"], &["smartaxiata"], &[]),
+    brand("Cellcard", &["cellcard"], &["cellcard"], &[]),
+    brand("Metfone", &["metfone"], &["metfone"], &[]),
+    brand("TrueMoney", &[], &["truemoneykh", "truemoneycambodia"], &[]),
     brand("Telegram", &["telegram"], &["telegram"], &[]),
 ];
 
@@ -827,6 +832,11 @@ mod tests {
             "canadiantire.com",
             "chipmong.com",
             "telegraph.co.uk",
+            "www.cellcard.com.kh",
+            "metfone.com.kh",
+            "www.truemoney.com.kh",
+            "truemoney.com",
+            "smartphone.com",
         ] {
             assert!(lookalike_signals(host).is_empty(), "{host}");
         }
@@ -868,6 +878,10 @@ mod tests {
             ("telegrams.org-web.net", "Telegram"),
             ("cambodia-e-arrival.com", GOVERNMENT),
             ("cambodiaimmigration.org", GOVERNMENT),
+            ("cellcard-gift.com", "Cellcard"),
+            ("metfone-topup.xyz", "Metfone"),
+            ("smartaxiata-reward.com", "Smart"),
+            ("truemoneykh.online", "TrueMoney"),
         ];
         for (host, brand) in cases {
             assert_eq!(
