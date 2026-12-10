@@ -11,6 +11,8 @@ use checksen::verdict::{Context, Lang};
 const CHECKS_PER_WINDOW: u32 = 30;
 /// Messages nobody asked about in one protected group, so a busy group can't crowd out people.
 const GROUP_CHECKS_PER_WINDOW: u32 = 200;
+/// Telegram sends a query as the person types, so a single check takes several.
+const INLINE_CHECKS_PER_WINDOW: u32 = 200;
 const WINDOW: Duration = Duration::from_secs(60 * 60);
 const REPLY_TTL: Duration = Duration::from_secs(60 * 60);
 const MODEL_CALLS_PER_DAY: u32 = 5_000;
@@ -184,6 +186,14 @@ impl Guard {
         count.fetch_add(1, Ordering::Relaxed) < GROUP_CHECKS_PER_WINDOW
     }
 
+    /// Inline queries, which Telegram sends as the person types.
+    pub fn admit_inline(&self, user: u64) -> bool {
+        let count = self
+            .checks
+            .get_with(self.key(("inline", user)), || Arc::new(AtomicU32::new(0)));
+        count.fetch_add(1, Ordering::Relaxed) < INLINE_CHECKS_PER_WINDOW
+    }
+
     pub fn allow_model_call(&self, call: ModelCall) -> bool {
         let day = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -235,6 +245,17 @@ mod tests {
         assert!(!guard.admit_group(-100));
         assert!(guard.admit_group(-200));
         assert_eq!(guard.admit(-100i64 as u64), Admission::Allowed);
+    }
+
+    #[test]
+    fn inline_checks_have_their_own_limit() {
+        let guard = Guard::new();
+        for _ in 0..INLINE_CHECKS_PER_WINDOW {
+            assert!(guard.admit_inline(1));
+        }
+        assert!(!guard.admit_inline(1));
+        assert!(guard.admit_inline(2));
+        assert_eq!(guard.admit(1), Admission::Allowed);
     }
 
     #[test]

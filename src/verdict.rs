@@ -100,6 +100,10 @@ pub const NOTHING_TO_CHECK: Text = text(
     "គ្មានអ្វីត្រូវពិនិត្យក្នុងទីតាំងទេ។ សូមផ្ញើសារ តំណ ឬ QR ដែលអ្នកសង្ស័យ មកវិញ។",
     "There's nothing to check in a location. Send me a message, link or QR code you're unsure about.",
 );
+const QR_IN_CHAT: Text = text(
+    "ផ្ញើ QR នេះទៅ CheckSen ក្នុងការជជែកផ្ទាល់ ដើម្បីដឹងថាវាបង់ទៅអ្នកណា។",
+    "Send this QR to CheckSen in a private chat to see who it really pays.",
+);
 pub const UNCHECKABLE: Text = text(
     "គ្មានអ្វីត្រូវពិនិត្យក្នុងនេះទេ។ សូម forward សារ តំណ ឬឯកសារ ដែលអ្នកសង្ស័យ មកខ្ញុំ។",
     "There's nothing here for me to check. Forward me the message, link or file you're unsure about.",
@@ -1083,6 +1087,45 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
         ));
     }
     lines.join("\n")
+}
+
+/// A verdict for inline mode: the level, one line on why, one action and the reminder.
+pub struct Short {
+    pub title: String,
+    pub description: String,
+    /// Telegram HTML.
+    pub text: String,
+}
+
+/// Inline results are posted into other chats, so they never show a QR's payee or amount.
+pub fn short(checks: &[Check], lang: Lang) -> Option<Short> {
+    let lead = lead(checks)?;
+    let level = decide(lead);
+    let line = match (top_signal(lead, level), &lead.subject) {
+        (Some(signal), _) => reason(signal, lang),
+        (None, Subject::Khqr(_)) => QR_IN_CHAT.get(lang).to_owned(),
+        (None, _) => summary(lead, level, None, lang).unwrap_or_default(),
+    };
+    let action = match (&lead.subject, level) {
+        (Subject::Khqr(_), Level::NoKnownSignals) => None,
+        _ => action(lead, level, None, lang),
+    };
+    let reminder = match level {
+        Level::HighRisk => ACTED_ADVICE.get(lang),
+        _ => BANK_APP_ADVICE.get(lang),
+    };
+    let title = level.label_for(&lead.subject, lang).to_owned();
+    let mut lines = vec![format!("<b>{}</b>", escape(&title)), escape(&line)];
+    if let Some(action) = action {
+        lines.push(format!("👉 {}", escape(&action)));
+    }
+    lines.push(String::new());
+    lines.push(escape(reminder));
+    Some(Short {
+        title,
+        description: line,
+        text: lines.join("\n"),
+    })
 }
 
 /// A reported contact shown to a reviewer, as Telegram HTML.
@@ -3286,6 +3329,34 @@ mod tests {
         assert_eq!(Lang::of("សួស្តី hi"), Some(Lang::Km));
         assert_eq!(Lang::of("Your account is locked"), Some(Lang::En));
         assert_eq!(Lang::of("012 345 678"), None);
+    }
+
+    #[test]
+    fn inline_verdicts_are_short_and_never_show_a_payee() {
+        for lang in [Lang::Km, Lang::En] {
+            let otp = short(
+                &[crate::analyzers::text::check("Send me the OTP code now")],
+                lang,
+            )
+            .unwrap();
+            assert_eq!(otp.title, Level::HighRisk.label(lang));
+            assert_eq!(otp.description, reason(Signal::OtpRequest, lang));
+            assert!(otp.text.starts_with(&format!("<b>{}</b>\n", otp.title)));
+            assert!(otp.text.contains("\n👉 ") && otp.text.ends_with(ACTED_ADVICE.get(lang)));
+            assert!(!otp.text.contains("blockquote"));
+
+            let qr = short(&[khqr::check(INDIVIDUAL_KHR_500)], lang).unwrap();
+            assert!(!qr.text.contains("jonhsmith") && !qr.description.contains("jonhsmith"));
+            assert!(!qr.text.contains("500") && qr.text.ends_with(BANK_APP_ADVICE.get(lang)));
+
+            let link = short(&[link_check(vec![Signal::Lookalike("ABA")])], lang).unwrap();
+            assert!(!link.text.contains("ababank-verify.com"), "{}", link.text);
+            for reply in [otp, qr, link] {
+                assert!(!reply.text.contains("សុវត្ថិភាព"));
+                assert!(!reply.text.to_lowercase().contains("safe"));
+            }
+        }
+        assert!(short(&[], Lang::En).is_none());
     }
 
     #[test]

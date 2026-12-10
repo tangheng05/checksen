@@ -50,6 +50,10 @@ The bot replies when someone mentions @CheckSen_bot, replies to it, or sends `/c
 
 A group admin can also send `/protect`. The bot then quietly checks every message, link, KHQR photo and file, and only speaks up when something is High risk, or Suspicious with a contact or account to pay. On the benchmarks that rule warned on none of the 209 genuine messages. Protected groups never reach the AI or VirusTotal, are capped at 200 checks an hour, and need the bot as an admin with no special rights. `/unprotect` turns it off.
 
+### In any chat
+
+Type `@CheckSen_bot` and then a message or link in any chat to get a short verdict you can send there: the level, one line on why, and what to do. It uses the rules and reports only: no AI, no file lookups, links aren't opened, and a QR's payee is never shown. Inline mode has to be turned on for the bot in [@BotFather](https://t.me/BotFather) with `/setinline`.
+
 ## How it works
 
 ```mermaid

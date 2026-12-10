@@ -46,7 +46,7 @@ const QUIET_MAX_FILE_BYTES: u32 = 20 * 1024 * 1024;
 const BIG_FILE_BYTES: u32 = 20 * 1024 * 1024;
 const CLAMAV_BUDGET: Duration = Duration::from_secs(30);
 const VIRUSTOTAL_BUDGET: Duration = Duration::from_secs(6);
-const MAX_LINKS_PER_MESSAGE: usize = 3;
+pub const MAX_LINKS_PER_MESSAGE: usize = 3;
 const MIN_TEXT_CHARS: usize = 20;
 const MAX_FRAGMENT_WORDS: usize = 4;
 const MAX_FRAGMENT_CHARS: usize = 40;
@@ -1691,7 +1691,7 @@ fn prose(message: &str) -> String {
 
 /// A name or a few words, like a product name, rather than a message someone received.
 /// Khmer uses few spaces, so a short word count alone would also catch real Khmer sentences.
-fn too_short(message: &str) -> bool {
+pub fn too_short(message: &str) -> bool {
     let message = message.trim();
     let chars = message.chars().count();
     chars < MIN_TEXT_CHARS
@@ -1704,12 +1704,12 @@ fn prose_chars(message: &str) -> usize {
     prose(message).chars().count()
 }
 
-fn url_from_entity_text(text: &str) -> Option<Url> {
+pub fn url_from_entity_text(text: &str) -> Option<Url> {
     link::parse_http_url(text).or_else(|| link::parse_http_url(&format!("http://{text}")))
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     #[test]
@@ -2053,7 +2053,7 @@ mod tests {
         );
     }
 
-    fn services() -> Services {
+    pub fn services() -> Services {
         Services {
             links: Arc::new(LinkChecker::new().unwrap()),
             classifier: None,

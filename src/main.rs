@@ -4,6 +4,7 @@ mod devices;
 mod feedback;
 mod guard;
 mod guide;
+mod inline;
 mod protect;
 mod reports;
 mod stats;
@@ -150,6 +151,7 @@ async fn main() -> anyhow::Result<()> {
         dptree::entry()
             .branch(Update::filter_message().endpoint(bot::handle))
             .branch(Update::filter_edited_message().endpoint(bot::watch_protected))
+            .branch(Update::filter_inline_query().endpoint(inline::handle))
             .branch(Update::filter_my_chat_member().endpoint(protect::on_membership))
             .branch(
                 Update::filter_callback_query()

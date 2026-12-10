@@ -1,0 +1,134 @@
+//! `@CheckSen_bot <text or link>` in any chat: a short verdict from the rules alone. No AI,
+//! no file lookups, and links are never opened, so a one-time link isn't used up.
+
+use std::sync::Arc;
+
+use futures::future::join_all;
+use teloxide::prelude::*;
+use teloxide::types::{
+    InlineQuery, InlineQueryResult, InlineQueryResultArticle, InputMessageContent,
+    InputMessageContentText, ParseMode,
+};
+use url::Url;
+
+use checksen::analyzers::indicators;
+use checksen::analyzers::{Check, khqr, text};
+use checksen::verdict;
+
+use crate::bot::{self, Services};
+use crate::reports;
+
+/// Seconds Telegram may reuse an answer; reports can change it.
+const CACHE_SECONDS: u32 = 30;
+
+pub async fn handle(bot: Bot, query: InlineQuery, services: Arc<Services>) -> ResponseResult<()> {
+    let user = query.from.id.0;
+    let lang = services.guard.language(user, None);
+    let results = if !services.guard.admit_inline(user) {
+        let limited = verdict::RATE_LIMITED.get(lang);
+        vec![article(limited, "", InputMessageContentText::new(limited))]
+    } else {
+        match verdict::short(&checks(query.query.trim(), &services).await, lang) {
+            Some(short) => {
+                let html = InputMessageContentText::new(short.text).parse_mode(ParseMode::Html);
+                vec![article(&short.title, &short.description, html)]
+            }
+            None => Vec::new(),
+        }
+    };
+    bot.answer_inline_query(query.id, results)
+        .cache_time(CACHE_SECONDS)
+        .is_personal(true)
+        .await?;
+    Ok(())
+}
+
+fn article(title: &str, description: &str, text: InputMessageContentText) -> InlineQueryResult {
+    let mut article =
+        InlineQueryResultArticle::new("verdict", title, InputMessageContent::Text(text));
+    if !description.is_empty() {
+        article = article.description(description);
+    }
+    InlineQueryResult::Article(article)
+}
+
+/// Nothing for text too short to judge, since Telegram asks again with every letter typed.
+async fn checks(message: &str, services: &Services) -> Vec<Check> {
+    let store = services.store.as_deref();
+    if khqr::looks_like_khqr(message) {
+        return reports::with_reports(vec![khqr::check(message)], store).await;
+    }
+    let urls = links_in(message);
+    let mut text_check = text::check(message);
+    if urls.is_empty() && text_check.signals.is_empty() && bot::too_short(message) {
+        return Vec::new();
+    }
+    let show_text = urls.is_empty();
+    let mut link_checks = join_all(
+        urls.into_iter()
+            .map(|url| services.links.check_without_visiting(url)),
+    )
+    .await;
+    let mut reportable = indicators::in_text(message);
+    reportable.extend(link_checks.iter().filter_map(reports::link_domain));
+    reports::flag_reported(store, &reportable, &mut text_check, &mut link_checks).await;
+    let mut checks = Vec::new();
+    if show_text
+        || text_check
+            .signals
+            .iter()
+            .any(|signal| signal.weight() > 0.0)
+    {
+        checks.push(text_check);
+    }
+    checks.extend(link_checks);
+    checks
+}
+
+/// Inline queries carry no entities, so links are read from the words.
+fn links_in(message: &str) -> Vec<Url> {
+    let mut urls: Vec<Url> = Vec::new();
+    let words = message
+        .split_whitespace()
+        .map(|word| word.trim_end_matches(['.', ',', ')', '!', '?', '។']))
+        // Times and prices (6.30, 1.5$) have dots too.
+        .filter(|word| word.contains('.') && word.chars().any(char::is_alphabetic));
+    for url in words.filter_map(bot::url_from_entity_text) {
+        if urls.iter().all(|seen| seen.host() != url.host()) {
+            urls.push(url);
+        }
+    }
+    urls.truncate(bot::MAX_LINKS_PER_MESSAGE);
+    urls
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use checksen::analyzers::Subject;
+
+    #[test]
+    fn links_are_found_in_plain_words() {
+        let urls: Vec<String> = links_in("Verify at aba-verify.top/login, or https://bit.ly/x.")
+            .iter()
+            .map(Url::to_string)
+            .collect();
+        assert_eq!(urls, ["http://aba-verify.top/login", "https://bit.ly/x"]);
+        assert!(links_in("Meet at 6.30 tonight").is_empty());
+    }
+
+    #[tokio::test]
+    async fn text_is_checked_by_the_rules_and_fragments_are_skipped() {
+        let services = bot::tests::services();
+        let otp = checks("Send me the OTP code now", &services).await;
+        assert!(matches!(
+            otp[..],
+            [Check {
+                subject: Subject::Text,
+                ..
+            }]
+        ));
+        assert_eq!(verdict::decide(&otp[0]), verdict::Level::HighRisk);
+        assert!(checks("Hi mum", &services).await.is_empty());
+    }
+}
