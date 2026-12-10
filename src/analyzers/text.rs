@@ -4,10 +4,10 @@ use regex::Regex;
 
 use super::{Check, Signal, Subject};
 
-pub const RULES_VERSION: u32 = 21;
+pub const RULES_VERSION: u32 = 22;
 
-const SECRET_CODE_KM: &str =
-    r"(?:លេខកូដ(?:otp|pin|ផ្ទៀងផ្ទាត់|សម្ងាត់|\d+ខ្ទង់|ដែល(?:ទើបតែ)?(?:ទទួល|ផ្ញើ))|លេខសម្ងាត់|otp|pin)";
+// Bare otp/pin only as whole Latin words, so "pink" or "shipping" don't count.
+const SECRET_CODE_KM: &str = r"(?:លេខកូដ(?:otp|pin|ផ្ទៀងផ្ទាត់|សម្ងាត់|\d+ខ្ទង់|ដែល(?:ទើបតែ)?(?:ទទួល|ផ្ញើ))|លេខសម្ងាត់|(?:^|[^a-z0-9])(?:otp|pin)(?:$|[^a-z0-9]))";
 const SECRET_CODE_EN: &str = r"(?:otp|pin|password|passcode|one[- ]time (?:password|pin|code)|(?:verification|security|sms) code|\d[- ]digit code|code (?:we|i|you) (?:just )?(?:sent|received|got))\b";
 const NEWS_OR_WARNING: &str = r"ព័ត៌មាន៖|ក្រើនរំលឹក|ជនសង្ស័យ|ជនឆបោក|ជនខិលខូច|ជនរងគ្រោះ|ក្លែងបន្លំ|ការបន្លំ|បញ្ឆោត|សូមប្រយ័ត្ន|\bnews\b|\bwarns\b|\bnever (?:ask|charge)";
 const ACCOUNT_PROBLEM: &str = r"គណនី.{0,20}(?:ខូច|មានបញ្ហា)|\baccount\b.{0,30}\b(?:compromised|damaged|at risk|has a problem)|\bproblem with your (?:bank )?account";
@@ -53,9 +53,10 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 km = SECRET_CODE_KM,
                 en = SECRET_CODE_EN,
             )],
-            Some(
+            Some(concat!(
                 r"(?:កុំ|មិនត្រូវ|មិនដែល)(?:ប្រាប់|ផ្ញើ|ផ្តល់|ចែករំលែក)|\b(?:do not|don't|never) (?:share|give|send|tell)",
-            ),
+                r"|\b(?:location|map|drop(?:ped)?) pin\b|\bpin (?:the |your |my )?location|\bwi-?fi\b|វ៉ាយហ្វាយ",
+            )),
         ),
         Rule::new(
             Signal::UpfrontFee,
@@ -69,6 +70,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 concat!(
                     r"បង់.{0,30}មុន(?:សិន|ពេល(?:បើក|ទទួល))|ជាមុន|ថ្លៃសេវា|ថ្លៃរដ្ឋបាល|ថ្លៃពិនិត្យ|ថ្លៃដំណើរការ|ថ្លៃឯកសណ្ឋាន|ថ្លៃបណ្តុះបណ្តាល",
                     r"|ថ្លៃដឹកជញ្ជូន|បង់ពន្ធ|ប្រាក់កក់|ប្រាក់ធានា|ដាក់ប្រាក់|ចំណាយ(?:ប្រាក់)?.{0,20}ដើម្បី(?:ទទួល|បើក)",
+                    r"|បង់.{0,30}ដើម្បី(?:ស្នើ)?(?:យក|បើក|ដក)(?:ប្រាក់)?រង្វាន់",
                     r"|\b(?:processing|admin|administration|registration|insurance|delivery|redelivery|activation|unlock|commission|service) fee",
                     r"|\bpay\b.{0,40}\b(?:first (?:to|before)|to (?:claim|receive|release|unlock))\b|\bfirst pay|\bupfront\b",
                     r"|\btransfer the fee|\b(?:pay|send|make|transfer)\b.{0,20}\bdeposit\b|\bdeposit (?:of|fee)\b",
@@ -175,12 +177,31 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         Rule::new(
             Signal::PrizeBait,
             &[concat!(
-                r"អ្នកបានឈ្នះ|អ្នកជាអ្នកឈ្នះ|អ្នក(?:បាន)?ទទួលបាន(?:ប្រាក់)?រង្វាន់|អ្នកត្រូវបានជ្រើសរើស.{0,30}(?:រង្វាន់|ថវិកា)|ថវិកាជំនួយ",
+                r"អ្នកត្រូវបានជ្រើសរើស.{0,30}(?:រង្វាន់|ថវិកា)|ថវិកាជំនួយ",
                 r"|ស្ទង់មតិ.{0,60}(?:ឈ្នះ|រង្វាន់)|(?:ឈ្នះ|ទទួលបាន)រង្វាន់.{0,40}គ្រាន់តែ(?:ឆ្លើយ|ចែករំលែក|ស៊ែរ|ចុច)",
-                r"|\byou(?:'ve| have)? won\b|\byou (?:are|have been selected as) (?:the |a )?(?:lucky )?winner",
-                r"|\bclaim your (?:prize|reward|winnings)|\breceive your (?:cash )?(?:prize|reward)",
+                r"|\bclaim your (?:prize|reward|winnings)",
                 r"|\b(?:won|win|get|got) (?:a |an |the )?(?:cash )?(?:reward|prize)s? (?:just )?for (?:answering|completing|taking|sharing)",
+                // Fake aid and foundation handouts.
+                r"|អំណោយ(?:ដល់)?ប្រជាពលរដ្ឋ.{0,40}(?:(?:\$|ដុល្លារ|អឺរ៉ូ|usd)\s?\d|\d[\d,.]*\s?(?:\$|ដុល្លារ|អឺរ៉ូ|usd))",
+                r"|មូលនិធិ.{0,20}(?:សុខុមាលភាព|ជំនួយ)|\baid to (?:the )?people\b|\bwelfare fund\b",
+                r"|\beach (?:person|family|citizen) (?:will )?(?:receives?|gets?) (?:\$|usd|€)\s?\d",
             )],
+            Some(NEWS_OR_WARNING),
+        ),
+        // Real winners are told so too, so a bare win only counts when it asks for something.
+        Rule::new(
+            Signal::PrizeBait,
+            &[
+                concat!(
+                    r"អ្នកបានឈ្នះ|អ្នកជាអ្នកឈ្នះ|អ្នក(?:បាន)?ទទួលបាន(?:ប្រាក់)?រង្វាន់",
+                    r"|\byou(?:'ve| have)? won\b|\byou (?:are|have been selected as) (?:the |a )?(?:lucky )?winner",
+                    r"|\breceive your (?:cash )?(?:prize|reward)",
+                ),
+                concat!(
+                    r"ចុច|តំណ|ឆាត|តេឡេក្រាម|បំពេញ|ផ្ញើ|បង់|ផ្ទេរ|ចូលគណនី|ចូលទៅកាន់|https?://|t\.me/|bit\.ly",
+                    r"|\b(?:click|tap|link|telegram|inbox|log ?in|sign in|fill|send|pay|transfer|whatsapp|credentials)\b",
+                ),
+            ],
             Some(NEWS_OR_WARNING),
         ),
         Rule::new(
@@ -199,6 +220,100 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 r"|\bhigh (?:returns?|profits?)\b.{0,30}\b(?:short time|quickly|fast|days?|weeks?)\b|ចំណេញខ្ពស់.{0,20}រយៈពេលខ្លី",
                 r"|ចូលហ៊ុន.{0,40}(?:សំងាត់|សម្ងាត់)|(?:សំងាត់|សម្ងាត់).{0,40}ចូលហ៊ុន|ប្រមូលលុយជា(?:សំងាត់|សម្ងាត់)|\binsider (?:tips?|info)|\bbefore (?:it'?s|it is) (?:public|announced)",
             )],
+            Some(NEWS_OR_WARNING),
+        ),
+        // Investment offers in the name of the National Bank or an official.
+        Rule::new(
+            Signal::InvestmentBait,
+            &[
+                r"ធនាគារជាតិ|ឯកឧត្តម|លោកជំទាវ|\b(?:nbc|national bank|governor|minister|excellency)\b",
+                r"វិនិយោគ|\binvest",
+                concat!(
+                    r"ចំណេញ.{0,20}(?:\d+\s?%|\$\s?\d|\d[\d,.]*\s?(?:\$|ដុល្លារ))|\d+\s?%.{0,20}(?:ក្នុងមួយ|ប្រចាំ|រៀងរាល់)(?:ថ្ងៃ|សប្តាហ៍|ខែ)",
+                    r"|\b(?:profits?|returns?|earn)\b.{0,30}(?:\d+\s?%|\$\s?\d)",
+                ),
+            ],
+            Some(NEWS_OR_WARNING),
+        ),
+        Rule::new(
+            Signal::RecoveryScam,
+            &[
+                concat!(
+                    r"ជួយ(?:យក|ទាមទារ|ដក)(?:លុយ|ប្រាក់).{0,40}មកវិញ|សេវា(?:ទាមទារ|យក)(?:លុយ|ប្រាក់).{0,20}មកវិញ",
+                    r"|ទាមទារ(?:លុយ|ប្រាក់)(?:ដែល)?(?:ត្រូវ(?:គេ|បាន)?(?:បោក|ឆបោក)|បាត់).{0,20}មកវិញ",
+                    r"|\bwe (?:can )?(?:help (?:you )?)?(?:recover|get back|retrieve) (?:all )?(?:your )?(?:lost |stolen |scammed )?(?:money|funds|crypto)|\bfunds? recovery\b",
+                    r"|\b(?:help|helps|helping) (?:you )?(?:recover|get back|retrieve) (?:your )?(?:lost |stolen |scammed )?(?:money|funds|crypto)",
+                    r"|\brecover (?:your )?(?:lost|stolen|scammed) (?:money|funds|crypto)",
+                ),
+                r"ថ្លៃ|កម្រៃ|ភាគរយ|ពន្ធ|\d+\s?%|\b(?:fees?|commission|deposit|tax|upfront|advance)\b",
+            ],
+            Some(NEWS_OR_WARNING),
+        ),
+        Rule::new(
+            Signal::ShopBait,
+            &[
+                concat!(
+                    r"បញ្ចុះតម្លៃ.{0,15}[5-9]\d\s?%|តម្លៃបោះដុំ|លក់(?:ចោល|ខាត|ជម្រុះ)|ជម្រុះស្តុក",
+                    r"|\b[5-9]\d\s?% (?:off|discount)\b|\b(?:clearance|wholesale price|closing down)\b",
+                    r"|\bfirst \d+ (?:customers|buyers)\b",
+                ),
+                concat!(
+                    r"(?:ផ្ទេរ|បង់)(?:លុយ|ប្រាក់)?មុន|ស្កេន\s?(?:qr|ខ្យូអរ)|t\.me/",
+                    r"|\bscan (?:the |our |this )?qr\b|\b(?:pay|transfer|deposit) (?:first|in advance|before delivery)\b",
+                    r"|\b(?:contact|message|inbox|chat with) us (?:on|via) telegram\b",
+                ),
+            ],
+            Some(NEWS_OR_WARNING),
+        ),
+        // A fake seller says the payment went astray and the shop's account is blocked.
+        Rule::new(
+            Signal::WrongTransfer,
+            &[
+                concat!(
+                    r"(?:ផ្ញើ|ផ្ទេរ)(?:លុយ|ប្រាក់)?.{0,20}ខុស|គណនី(?:ហាង|អាជីវកម្ម|របស់ហាង).{0,30}(?:block|ប្លុក|បិទ|ផ្អាក|បង្កក|ជាប់)|ខូចប្រព័ន្ធ",
+                    r"|\b(?:transferred|sent|paid) (?:it |the money |money )?(?:to|into) (?:the |a )?wrong\b",
+                    r"|\b(?:store|shop|business|merchant)(?:'s)? account (?:is |was |has been |got )?(?:blocked|frozen|locked|suspended)",
+                ),
+                concat!(
+                    r"(?:បង់|ផ្ទេរ|ផ្ញើ).{0,20}(?:ម្តងទៀត|បន្ថែម|ថ្មី)|ដោះ(?:សោ|ប្លុក|block)|ដោះស្រាយ",
+                    r"|\b(?:pay|transfer|send)\b.{0,30}\b(?:again|another|more|extra)\b|\bun(?:block|freeze|lock)\b",
+                ),
+            ],
+            Some(NEWS_OR_WARNING),
+        ),
+        Rule::new(
+            Signal::Extortion,
+            &[
+                r"រូប(?:ថត)?(?:អាសអាភាស|ស្រាត|សិច)|វីដេអូ(?:សិច|ស្រាត|អាសអាភាស)|\b(?:nude|naked|intimate|private|sexy|explicit) (?:photos?|pictures?|pics|videos?|images?)\b|\bsex(?:ual)? videos?\b",
+                r"ផុស|ចែក|បង្ហោះ|ផ្ញើ(?:ទៅ|ឱ្យ)|\b(?:post|share|send|leak|upload|publish)\w*\b.{0,40}\b(?:friends|family|contacts|everyone|online|facebook|parents|wife|husband)\b",
+                r"ផ្ទេរ|បង់|ផ្ញើលុយ|\b(?:pay|transfer)\b|\bsend (?:me )?(?:\$|usd|money)",
+            ],
+            Some(&format!(
+                r"{NEWS_OR_WARNING}|ជនបោកប្រាស់|អ្នកបោកប្រាស់|\bscammers?\b|\b(?:never|don't|do not) send\b"
+            )),
+        ),
+        Rule::new(
+            Signal::FakeDocument,
+            &[
+                concat!(
+                    r"(?:ធ្វើ|រត់ការ|ទិញ)(?:ប័ណ្ណ|បណ្ណ)បើកបរ|(?:ធ្វើ|រត់ការ)(?:លិខិតឆ្លងដែន|អត្តសញ្ញាណប័ណ្ណ|សំបុត្រកំណើត|សញ្ញាបត្រ)",
+                    r"|\b(?:driving|driver'?s?) licen[cs]es?\b|\bpassports?\b|\bbirth certificates?\b|\bdiplomas?\b",
+                ),
+                concat!(
+                    r"មិនចាំបាច់(?:ប្រឡង|រៀន|មកផ្ទាល់)|(?:គ្មាន|អត់|ដោយមិន)ប្រឡង",
+                    r"|\bwithout (?:a |the |any )?(?:test|exam|driving test)s?\b|\bno (?:test|exam)s? (?:needed|required)\b|\bno (?:test|exam)\b",
+                    r"|\b(?:guaranteed|100%) (?:legal|genuine|real|registered)\b",
+                ),
+            ],
+            Some(NEWS_OR_WARNING),
+        ),
+        Rule::new(
+            Signal::FakeDocument,
+            &[
+                r"(?:ធ្វើ|រត់ការ)(?:ប័ណ្ណ|បណ្ណ)បើកបរ|(?:ធ្វើ|រត់ការ)(?:លិខិតឆ្លងដែន|អត្តសញ្ញាណប័ណ្ណ|សំបុត្រកំណើត|សញ្ញាបត្រ)",
+                r"ស្របច្បាប់",
+                r"ទទួល|រហ័ស|ឆាប់បាន|តេឡេក្រាម|\b(?:inbox|telegram)\b",
+            ],
             Some(NEWS_OR_WARNING),
         ),
         Rule::new(
@@ -491,7 +606,7 @@ mod tests {
                 Signal::JobBait,
                 "Like and follow channels, earn $5 per task",
             ),
-            (Signal::PrizeBait, "អ្នកបានឈ្នះរង្វាន់ម៉ូតូ"),
+            (Signal::PrizeBait, "អ្នកបានឈ្នះរង្វាន់ម៉ូតូ សូមចុចតំណដើម្បីទទួល"),
             (
                 Signal::PrizeBait,
                 "You have won an iPhone, claim your prize",
@@ -767,6 +882,162 @@ mod tests {
             1,
             "{found:?}"
         );
+    }
+
+    #[test]
+    fn otp_words_inside_other_words_are_not_otp_requests() {
+        for text in [
+            "តើមានពណ៌ pink ទេ? ជួយប្រាប់ផង",
+            "ថ្លៃ shipping ប៉ុន្មាន? ជួយប្រាប់ផង",
+            "សូមផ្ញើ location pin មក",
+            "Can you send me the location pin for the shop?",
+            "លេខសម្ងាត់ wifi ហាងកាហ្វេ ជួយប្រាប់ផង",
+        ] {
+            assert!(!signals(text).contains(&Signal::OtpRequest), "{text}");
+        }
+        for text in [
+            "សូមផ្ញើលេខpin មកខ្ញុំ",
+            "សូមផ្ញើ PIN មកខ្ញុំភ្លាម",
+            "លេខ OTP ដែលទើបទទួល ជួយប្រាប់ផង",
+        ] {
+            assert!(signals(text).contains(&Signal::OtpRequest), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_win_alone_is_not_enough() {
+        let winner = "អបអរសាទរ អ្នកបានឈ្នះកាបូបស្ពាយ ១។ សូមទាក់ទងមកលេខសេវាអតិថិជនឥតគិតថ្លៃ 1800 សម្រាប់ការបើករង្វាន់។";
+        assert!(signals(winner).is_empty(), "{:?}", signals(winner));
+        assert!(
+            signals("Congratulations, you have won a TV! Call our hotline to arrange pickup.")
+                .is_empty()
+        );
+        for text in [
+            "អ្នកបានឈ្នះរង្វាន់ទូរទស្សន៍ Inbox មកដើម្បីទទួល",
+            "You have won $500! Tap the link to receive it.",
+        ] {
+            assert!(signals(text).contains(&Signal::PrizeBait), "{text}");
+        }
+        let fee = check("អ្នកបានឈ្នះរង្វាន់ពីធនាគារ។ បង់ 50,000 រៀល ដើម្បីស្នើយករង្វាន់!");
+        assert_eq!(
+            crate::verdict::decide(&fee),
+            crate::verdict::Level::HighRisk
+        );
+    }
+
+    #[test]
+    fn fake_aid_is_prize_bait() {
+        for text in [
+            "អំណោយដល់ប្រជាពលរដ្ឋកម្ពុជា $1,500 ចុះឈ្មោះនៅទីនេះ",
+            "មូលនិធិសុខុមាលភាព ចែកថវិកាដល់គ្រួសារក្រីក្រ",
+            "Government aid to the people: each person receives $300, register now",
+        ] {
+            assert!(signals(text).contains(&Signal::PrizeBait), "{text}");
+        }
+        for text in [
+            "លោកអភិបាលខេត្តបានចែកអំណោយដល់ប្រជាពលរដ្ឋរងគ្រោះដោយទឹកជំនន់ រួមមានអង្ករ និងមី",
+            "France provides 300 million euros in aid for priority sectors in Cambodia",
+        ] {
+            assert!(signals(text).is_empty(), "{:?}: {text}", signals(text));
+        }
+    }
+
+    #[test]
+    fn fake_shops_that_want_payment_first_are_flagged() {
+        for text in [
+            "លក់ជម្រុះស្តុក បញ្ចុះតម្លៃ 70% ផ្ទេរលុយមុន ដឹកជូនដល់ផ្ទះ",
+            "ស្តុកថ្មី តម្លៃបោះដុំ ទិញ ១០ ឈុតឡើង សូមស្កេន QR បង់មុន",
+            "Only the first 200 customers get 80% off! Contact us on Telegram to order.",
+            "Clearance sale, scan the QR to pay and we ship today: t.me/bestshop_kh",
+        ] {
+            let found = signals(text);
+            assert!(found.contains(&Signal::ShopBait), "{found:?}: {text}");
+        }
+        for text in [
+            "សម្លៀកបំពាក់ថ្មីមកដល់ហើយ! បញ្ចុះតម្លៃ ២០% ចាប់ពីថ្ងៃនេះដល់ចុងសប្តាហ៍។ អញ្ជើញមកហាងយើង។",
+            "Flash sale today only! 30% off all phone cases at our store. Scan the QR to pay at the counter.",
+            "ABA cardholders get 50% off at partner restaurants this weekend.",
+            "ព័ត៌មាន៖ ប៉ូលិសព្រមានពីហាងអនឡាញក្លែងក្លាយ ដែលបញ្ចុះតម្លៃ 80% ហើយឱ្យផ្ទេរលុយមុន",
+        ] {
+            assert!(!signals(text).contains(&Signal::ShopBait), "{text}");
+        }
+    }
+
+    #[test]
+    fn sellers_asking_to_pay_again_are_flagged() {
+        for text in [
+            "បងផ្ទេរលុយខុសគណនីហើយ គណនីហាងត្រូវ block សូមបង់ម្តងទៀតដើម្បីដោះស្រាយ",
+            "ដោយសារបងផ្ញើខុស ធ្វើឱ្យខូចប្រព័ន្ធ សូមផ្ទេរបន្ថែម $30 ដើម្បីដោះប្លុក",
+            "You transferred to the wrong account and our store account is blocked. Please pay again to unblock it.",
+        ] {
+            let found = signals(text);
+            assert!(found.contains(&Signal::WrongTransfer), "{found:?}: {text}");
+        }
+        for text in [
+            "អរគុណបង ហាងបានទទួលលុយហើយ នឹងដឹកជូនថ្ងៃស្អែក",
+            "Sorry, I sent the wrong photo. Here is the right one.",
+            "ព័ត៌មាន៖ ជនសង្ស័យប្រាប់ជនរងគ្រោះថាផ្ទេរលុយខុស ហើយឱ្យបង់ម្តងទៀត",
+        ] {
+            assert!(!signals(text).contains(&Signal::WrongTransfer), "{text}");
+        }
+    }
+
+    #[test]
+    fn sextortion_is_extortion() {
+        for text in [
+            "ខ្ញុំមានវីដេអូស្រាតរបស់អ្នក បើមិនផ្ទេរ $500 ទេ ខ្ញុំនឹងផុសលើហ្វេសប៊ុក",
+            "I have your intimate photos. Pay $300 or I'll send them to all your friends and family.",
+        ] {
+            assert!(signals(text).contains(&Signal::Extortion), "{text}");
+        }
+        for text in [
+            "Never send intimate photos to strangers online; scammers may ask you to pay.",
+            "ព័ត៌មាន៖ ប៉ូលិសចាប់ជនសង្ស័យដែលគំរាមផុសរូបស្រាត ដើម្បីទារលុយ",
+        ] {
+            assert!(!signals(text).contains(&Signal::Extortion), "{text}");
+        }
+    }
+
+    #[test]
+    fn fake_document_offers_are_flagged() {
+        for text in [
+            "អនុសាខាក្រសួងតាមអនឡាញ ទទួលរៀបចំធ្វើបណ្ណបើកបរគ្រប់ប្រភេទស្របច្បាប់",
+            "ធ្វើប័ណ្ណបើកបរ មិនចាំបាច់ប្រឡង បានក្នុង ៣ ថ្ងៃ",
+            "Get your driving licence without a test, guaranteed legal, inbox us",
+        ] {
+            assert!(signals(text).contains(&Signal::FakeDocument), "{text}");
+        }
+        for text in [
+            "អ្នកបើកបរយានយន្តទាំងអស់អាចប្រើប្រាស់បណ្ណបើកបរក្នុងទម្រង់ឌីជីថល តាមកម្មវិធី DG SuperApp",
+            "ការធ្វើបណ្ណបើកបរ ត្រូវប្រឡងទ្រឹស្តី និងអនុវត្ត នៅមន្ទីរសាធារណការ",
+            "Bring your passport and driving licence to the branch to open an account.",
+        ] {
+            assert!(signals(text).is_empty(), "{:?}: {text}", signals(text));
+        }
+    }
+
+    #[test]
+    fn official_investment_and_recovery_offers_are_flagged() {
+        for text in [
+            "ធនាគារជាតិនៃកម្ពុជា បើកគម្រោងវិនិយោគ ចំណេញ 10% ក្នុងមួយថ្ងៃ",
+            "H.E. the Minister invites you to invest in our platform, profits of 30% every week",
+        ] {
+            assert!(signals(text).contains(&Signal::InvestmentBait), "{text}");
+        }
+        for text in [
+            "យើងខ្ញុំជួយទាមទារប្រាក់ដែលត្រូវគេបោកមកវិញ គិតថ្លៃសេវាតែ 10% ប៉ុណ្ណោះ",
+            "We can help you recover your lost money from scammers. Small fee upfront.",
+        ] {
+            assert!(signals(text).contains(&Signal::RecoveryScam), "{text}");
+        }
+        for text in [
+            "ឯកឧត្តមរដ្ឋមន្ត្រីបានជំរុញការវិនិយោគលើវិស័យកសិកម្ម",
+            "The NBC governor said foreign investment grew 8% this year.",
+            "ខ្ញុំចង់យកលុយមកវិញ ព្រោះឥវ៉ាន់ខូច",
+            "ព័ត៌មាន៖ ជនឆបោកសន្យាជួយទាមទារប្រាក់មកវិញ ហើយទារថ្លៃសេវា",
+        ] {
+            assert!(signals(text).is_empty(), "{:?}: {text}", signals(text));
+        }
     }
 
     #[test]

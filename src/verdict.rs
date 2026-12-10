@@ -609,6 +609,9 @@ fn rule_category(signal: Signal) -> Option<ScamCategory> {
         Signal::GamblingBait => ScamCategory::Gambling,
         Signal::Extortion => ScamCategory::Extortion,
         Signal::RecruitmentBait => ScamCategory::Recruitment,
+        Signal::ShopBait | Signal::WrongTransfer => ScamCategory::Shop,
+        Signal::FakeDocument => ScamCategory::Authority,
+        Signal::RecoveryScam => ScamCategory::OtherScam,
         _ => return None,
     })
 }
@@ -1351,6 +1354,22 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "សារនេះផ្សាយល្បែងភ្នាល់ ឬកាស៊ីណូអនឡាញ។ ល្បែងស៊ីសងអនឡាញខុសច្បាប់នៅកម្ពុជា ហើយគេហទំព័របែបនេះច្រើនតែមិនឱ្យដកលុយវិញទេ។",
             "This message advertises online betting or a casino. Online gambling is illegal in Cambodia, and sites like this often won't let you withdraw your money.",
         ),
+        Signal::ShopBait => (
+            "សារនេះលក់ឥវ៉ាន់ថោកពេក ឬបញ្ចុះតម្លៃខ្លាំង ហើយឱ្យផ្ទេរលុយមុន ឬទៅឆាតតាម Telegram។ ហាងក្លែងក្លាយតែងបាត់ខ្លួនក្រោយទទួលបានលុយ។ សូមទិញពីហាងដែលអ្នកស្គាល់ ឬបង់លុយពេលទទួលឥវ៉ាន់។",
+            "This message offers goods too cheap or at a huge discount, and asks you to pay first or move to Telegram. Fake shops disappear once they're paid. Buy from shops you know, or pay on delivery.",
+        ),
+        Signal::WrongTransfer => (
+            "សារនេះប្រាប់ថាអ្នកផ្ទេរលុយខុស ឬគណនីហាងត្រូវបានបិទ ហើយឱ្យបង់ម្តងទៀតដើម្បីដោះស្រាយ។ ហាងពិតមិនឱ្យអ្នកបង់ពីរដងទេ។ សូមតេទៅហាងតាមលេខដែលអ្នកស្គាល់ ឬសួរធនាគាររបស់អ្នក។",
+            "This message says your payment went to the wrong account or the shop's account is blocked, and asks you to pay again to fix it. Real shops don't make you pay twice. Call the shop on a number you know, or ask your bank.",
+        ),
+        Signal::FakeDocument => (
+            "សារនេះទទួលធ្វើបណ្ណបើកបរ លិខិតឆ្លងដែន ឬឯកសាររដ្ឋផ្សេងទៀត ដោយមិនបាច់ប្រឡង ឬមិនបាច់ទៅស្ថាប័នផ្ទាល់។ ឯកសារបែបនេះជាឯកសារក្លែងក្លាយ ឬគេយកលុយហើយបាត់ខ្លួន។ សូមធ្វើតែនៅស្ថាប័នរដ្ឋ ឬតាមកម្មវិធីផ្លូវការប៉ុណ្ណោះ។",
+            "This message offers a driving licence, passport or other official document without the usual test or office visit. Documents like this are fake, or the money just disappears. Only apply at the government office or through its official app.",
+        ),
+        Signal::RecoveryScam => (
+            "សារនេះសន្យាថានឹងជួយយកលុយដែលអ្នកត្រូវគេបោកមកវិញ បើអ្នកបង់ថ្លៃជាមុន។ នេះជាការបោកប្រាស់ជាន់ទីពីរ។ សូមរាយការណ៍ទៅប៉ូលិស ឬធនាគាររបស់អ្នកដោយផ្ទាល់ ដែលមិនគិតថ្លៃឡើយ។",
+            "This message promises to get back money you lost to a scam if you pay a fee first. That's a second scam. Report it to the police or your bank directly; they don't charge for that.",
+        ),
         Signal::DisguisedFile { shown, real } => {
             let (shown, real) = (file_kind_name(shown, lang), file_kind_name(real, lang));
             return match lang {
@@ -1380,10 +1399,10 @@ fn reason(signal: Signal, lang: Lang) -> String {
         Signal::FakeBankApp(brand) => {
             return match lang {
                 Lang::Km => format!(
-                    "កម្មវិធីនេះប្រើឈ្មោះ {brand}។ ធនាគារមិនដែលផ្ញើកម្មវិធីតាម Telegram ទេ។ សូមដំឡើងតែពី Play Store ឬ App Store ប៉ុណ្ណោះ។"
+                    "កម្មវិធីនេះប្រើឈ្មោះ {brand}។ ធនាគារ កាបូបអេឡិចត្រូនិក និងក្រុមហ៊ុនទូរស័ព្ទ មិនដែលផ្ញើកម្មវិធីតាម Telegram ទេ។ សូមដំឡើងតែពី Play Store ឬ App Store ប៉ុណ្ណោះ។"
                 ),
                 Lang::En => format!(
-                    "This app uses the name {brand}. Banks never send apps over Telegram. Only install apps from the Play Store or App Store."
+                    "This app uses the name {brand}. Banks, wallets and phone companies never send apps over Telegram. Only install apps from the Play Store or App Store."
                 ),
             };
         }

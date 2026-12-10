@@ -85,6 +85,10 @@ pub enum Signal {
     MalwareFile,
     GamblingBait,
     PayBeforeMeeting,
+    ShopBait,
+    WrongTransfer,
+    FakeDocument,
+    RecoveryScam,
     Urgency,
     BrandClaim(&'static str),
     PasswordPage,
@@ -150,6 +154,8 @@ impl Signal {
             | Self::DonationRequest
             | Self::RecruitmentBait
             | Self::GamblingBait
+            | Self::ShopBait
+            | Self::FakeDocument
             | Self::FlaggedByFewEngines(_)
             | Self::AppPower(Power::ReadsSms | Power::ControlsScreen) => 0.4,
             Self::Malformed
@@ -171,6 +177,8 @@ impl Signal {
             | Self::TelegramTakeover
             | Self::Extortion
             | Self::PayBeforeMeeting
+            | Self::WrongTransfer
+            | Self::RecoveryScam
             | Self::MalwareFile
             | Self::DangerousFile(_)
             | Self::ProgramInArchive
@@ -193,7 +201,7 @@ impl Signal {
     }
 }
 
-const TEXT_RULE_SIGNALS: [(Signal, &str); 21] = [
+const TEXT_RULE_SIGNALS: [(Signal, &str); 25] = [
     (Signal::OtpRequest, "otp_request"),
     (Signal::UpfrontFee, "upfront_fee"),
     (Signal::MoveMoneyOut, "move_money_out"),
@@ -214,6 +222,10 @@ const TEXT_RULE_SIGNALS: [(Signal, &str); 21] = [
     (Signal::MalwareFile, "malware_file"),
     (Signal::GamblingBait, "gambling_bait"),
     (Signal::PayBeforeMeeting, "pay_before_meeting"),
+    (Signal::ShopBait, "shop_bait"),
+    (Signal::WrongTransfer, "wrong_transfer"),
+    (Signal::FakeDocument, "fake_document"),
+    (Signal::RecoveryScam, "recovery_scam"),
     (Signal::Urgency, "urgency"),
 ];
 
