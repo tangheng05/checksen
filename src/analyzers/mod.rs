@@ -125,6 +125,7 @@ pub enum Signal {
     },
     EscapingArchive,
     LockedArchive,
+    LockedDocument,
     KnownMalware(Detector),
     FlaggedByFewEngines(u16),
     AppPower(Power),
@@ -169,7 +170,7 @@ impl Signal {
 
     pub fn weight(self) -> f32 {
         match self {
-            Self::NotKhqr | Self::ModelUnavailable => 0.0,
+            Self::NotKhqr | Self::ModelUnavailable | Self::LockedDocument => 0.0,
             Self::Urgency
             | Self::PasswordPage
             | Self::ImpersonatedAccount(_)

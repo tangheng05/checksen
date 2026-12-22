@@ -94,6 +94,10 @@ pub struct Inside {
     pub package: Option<String>,
     pub powers: Vec<Power>,
     pub links: Vec<Url>,
+    pub locked: bool,
+    pub pictures: bool,
+    /// Only the start was read.
+    pub cut: bool,
 }
 
 pub fn look(kind: FileKind, bytes: &[u8]) -> Inside {
@@ -109,6 +113,7 @@ pub fn look(kind: FileKind, bytes: &[u8]) -> Inside {
             .into_iter()
             .filter_map(|(found, signal)| found.then_some(signal))
             .collect(),
+            locked: is_locked_office(bytes),
             ..Inside::default()
         },
         FileKind::Pdf => pdf(bytes),
@@ -161,7 +166,7 @@ fn single_app(bytes: &[u8]) -> Inside {
         package: package_name(&manifest, &strings)
             .map(|name| name.chars().take(MAX_PACKAGE_CHARS).collect()),
         powers,
-        links: Vec::new(),
+        ..Inside::default()
     }
 }
 
@@ -409,6 +414,15 @@ fn holds_program(bytes: &[u8]) -> bool {
     })
 }
 
+/// Office wraps a document that needs a password in an old-style file with this stream.
+fn is_locked_office(bytes: &[u8]) -> bool {
+    let name: Vec<u8> = "EncryptedPackage"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    bytes.starts_with(OLE) && bytes.windows(name.len()).any(|window| window == name)
+}
+
 const MAX_RELATION_FILES: usize = 20;
 static REMOTE_PART: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?is)<Relationship\s[^>]*/(?:attachedTemplate|oleObject|frame)["'][^>]*>"#)
@@ -455,7 +469,32 @@ static PDF_URI: LazyLock<BytesRegex> = LazyLock::new(|| {
 static PDF_FILE_NAME: LazyLock<BytesRegex> =
     LazyLock::new(|| BytesRegex::new(r"(?-u)/U?F\s*\(([^()]{1,255})\)").expect("valid regex"));
 
+static PDF_LOCK: LazyLock<BytesRegex> = LazyLock::new(|| {
+    BytesRegex::new(r"(?-u)/Encrypt\s*(?:\d+\s+\d+\s+R|<<)").expect("valid regex")
+});
+static PDF_PICTURE: LazyLock<BytesRegex> =
+    LazyLock::new(|| BytesRegex::new(r"(?-u)/Subtype\s*/Image\b").expect("valid regex"));
+const MAX_PICTURE_HEADER: usize = 1_000;
+/// Smaller pictures are icons and lines, too small for a QR code.
+static BIG_WIDTH: LazyLock<BytesRegex> =
+    LazyLock::new(|| BytesRegex::new(r"(?-u)/Width\s+[1-9]\d{2,}").expect("valid regex"));
+
+fn has_big_picture(bytes: &[u8]) -> bool {
+    PDF_PICTURE.find_iter(bytes).any(|found| {
+        // A picture's settings sit between "obj" and "stream".
+        let before = &bytes[found.start().saturating_sub(MAX_PICTURE_HEADER)..found.start()];
+        let after = &bytes[found.end()..bytes.len().min(found.end() + MAX_PICTURE_HEADER)];
+        let start = before.windows(3).rposition(|part| part == b"obj");
+        let end = after.windows(6).position(|part| part == b"stream");
+        BIG_WIDTH.is_match(&before[start.unwrap_or(0)..])
+            || BIG_WIDTH.is_match(&after[..end.unwrap_or(after.len())])
+    })
+}
+
 fn pdf(bytes: &[u8]) -> Inside {
+    let locked = PDF_LOCK.is_match(bytes);
+    let pictures = !locked && has_big_picture(bytes);
+    let cut = bytes.len() > MAX_PDF_BYTES;
     // Harmful PDFs are small; a big one is scanned only at the start, where its objects begin.
     let bytes = &bytes[..bytes.len().min(MAX_PDF_BYTES)];
     // Objects can hide in compressed streams, and names can be spelled with #hex escapes.
@@ -500,6 +539,9 @@ fn pdf(bytes: &[u8]) -> Inside {
     Inside {
         signals,
         links: pick_links(links),
+        locked,
+        pictures,
+        cut,
         ..Inside::default()
     }
 }

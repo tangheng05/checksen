@@ -797,8 +797,20 @@ impl Level {
                 "⚪ មិនទាន់រកឃើញសញ្ញាគ្រោះថ្នាក់ទេ",
                 "⚪ No signs of danger found yet",
             ),
+            (Self::CantTell, Subject::File(_)) => lang.pick(
+                "❔ មើលខាងក្នុងឯកសារនេះមិនបានទេ",
+                "❔ Couldn't look inside this file",
+            ),
             _ => self.label(lang),
         }
+    }
+}
+
+/// Why nothing inside a file was seen, if so.
+fn unread(subject: &Subject) -> Option<Unread> {
+    match subject {
+        Subject::File(file) => file.unread.filter(|why| why.hides_all()),
+        _ => None,
     }
 }
 
@@ -814,7 +826,7 @@ pub fn decide(check: &Check) -> Level {
         Level::HighRisk
     } else if score >= 0.4 {
         Level::Suspicious
-    } else if matches!(check.subject, Subject::Unreadable) {
+    } else if matches!(check.subject, Subject::Unreadable) || unread(&check.subject).is_some() {
         Level::CantTell
     } else {
         Level::NoKnownSignals
@@ -1133,7 +1145,9 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
         fold.push(format!("{heading}\n{}", details.join("\n\n")));
     }
     let risky_file = checks.iter().find_map(|check| match &check.subject {
-        Subject::File(info) if decide(check) != Level::NoKnownSignals => Some(info),
+        Subject::File(info) if matches!(decide(check), Level::HighRisk | Level::Suspicious) => {
+            Some(info)
+        }
         _ => None,
     });
     if let Some(info) = risky_file {
@@ -1357,6 +1371,15 @@ fn link_summary(link: &LinkInfo, lang: Lang) -> String {
 
 fn action(check: &Check, level: Level, kind: Option<MessageKind>, lang: Lang) -> Option<String> {
     let text = match (&check.subject, level) {
+        (Subject::File(file), Level::CantTell) if file.unread == Some(Unread::Locked) => lang
+            .pick(
+                "កុំបើកវា បើគេផ្ញើលេខសម្ងាត់មកក្នុងសារជាមួយគ្នា។ សូមទូរស័ព្ទទៅសួរអ្នកផ្ញើសិន តាមលេខដែលអ្នកស្គាល់។",
+                "Don't open it if the password came in the same message. Call the sender on a number you know first.",
+            ),
+        (Subject::File(_), Level::CantTell | Level::NoKnownSignals) => lang.pick(
+            "ទោះមកពីអ្នកស្គាល់ក៏ដោយ សូមតេសួរគេសិន មុនបើក ព្រោះគណនីរបស់គេអាចត្រូវគេលួច។",
+            "Even from someone you know, call them to check before opening it. Their account may be hacked.",
+        ),
         (_, Level::CantTell) => return None,
         (Subject::File(_), Level::HighRisk) => lang.pick(
             "កុំបើក ឬដំឡើងឯកសារនេះ ហើយលុបវាចោល។",
@@ -1365,10 +1388,6 @@ fn action(check: &Check, level: Level, kind: Option<MessageKind>, lang: Lang) ->
         (Subject::File(_), Level::Suspicious) => lang.pick(
             "កុំបើកឯកសារនេះ ទាល់តែអ្នកស្គាល់អ្នកផ្ញើ ហើយបានសួរគេផ្ទាល់។",
             "Don't open it unless you know the sender and have asked them directly.",
-        ),
-        (Subject::File(_), Level::NoKnownSignals) => lang.pick(
-            "ទោះមកពីអ្នកស្គាល់ក៏ដោយ សូមតេសួរគេសិន មុនបើក ព្រោះគណនីរបស់គេអាចត្រូវគេលួច។",
-            "Even from someone you know, call them to check before opening it. Their account may be hacked.",
         ),
         (Subject::Unreadable, Level::HighRisk)
             if check.signals.contains(&Signal::TelegramLogin) =>
@@ -1917,9 +1936,13 @@ fn reason(signal: Signal, lang: Lang) -> String {
                 Lang::En => format!("This link downloads {kind} instead of opening a page."),
             };
         }
+        Signal::LockedDocument => (
+            "ឯកសារនេះជាប់សោ ទើបខ្ញុំមើលខាងក្នុងមិនបាន។ ធនាគារក៏មានផ្ញើរបាយការណ៍ជាប់សោដែរ ប៉ុន្តែជនខិលខូចក៏ចាក់សោឯកសារ ដើម្បីលាក់អ្វីដែលនៅខាងក្នុងដែរ។",
+            "This document is locked, so I couldn't look inside. Banks do send locked statements, but scammers also lock files to hide what's in them.",
+        ),
         Signal::LockedArchive => (
-            "ឯកសារបង្ហាប់នេះដាក់លេខសម្ងាត់ ដូច្នេះកម្មវិធីកំចាត់មេរោគមិនអាចមើលខាងក្នុងបានទេ។ ជនបោកប្រាស់តែងប្រើល្បិចនេះ។",
-            "This archive is password-protected, so antivirus can't look inside. Scammers often do this.",
+            "ឯកសារបង្ហាប់នេះជាប់លេខសម្ងាត់ ដូច្នេះទាំងខ្ញុំ ទាំងកម្មវិធីកម្ចាត់មេរោគ មើលខាងក្នុងមិនបានទេ។ ជនខិលខូចច្រើនតែធ្វើបែបនេះ។",
+            "This archive is locked with a password, so neither I nor antivirus can look inside. Scammers often do this.",
         ),
         Signal::KnownMalware(Detector::MalwareBazaar) => (
             "MalwareBazaar ដែលជាបញ្ជីមេរោគសាធារណៈ ស្គាល់ឯកសារនេះថាជាមេរោគ។",
@@ -1930,13 +1953,13 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "URLhaus, a public list of links that spread malware, lists this link. Don't download anything from it.",
         ),
         Signal::KnownMalware(Detector::ClamAv) => (
-            "កម្មវិធីកំចាត់មេរោគ ClamAV រកឃើញមេរោគក្នុងឯកសារនេះ។",
+            "កម្មវិធីកម្ចាត់មេរោគ ClamAV រកឃើញមេរោគក្នុងឯកសារនេះ។",
             "ClamAV antivirus found a virus in this file.",
         ),
         Signal::KnownMalware(Detector::VirusTotal(engines)) => {
             return match lang {
                 Lang::Km => format!(
-                    "កម្មវិធីកំចាត់មេរោគ {} ក្នុង VirusTotal ស្គាល់ឯកសារនេះថាជាមេរោគ។",
+                    "កម្មវិធីកម្ចាត់មេរោគ {} ក្នុង VirusTotal ស្គាល់ឯកសារនេះថាជាមេរោគ។",
                     khmer_digits(engines.into())
                 ),
                 Lang::En => {
@@ -1947,7 +1970,7 @@ fn reason(signal: Signal, lang: Lang) -> String {
         Signal::FlaggedByFewEngines(engines) => {
             return match lang {
                 Lang::Km => format!(
-                    "កម្មវិធីកំចាត់មេរោគ {} ក្នុង VirusTotal សង្ស័យឯកសារនេះ។",
+                    "កម្មវិធីកម្ចាត់មេរោគ {} ក្នុង VirusTotal សង្ស័យឯកសារនេះ។",
                     khmer_digits(engines.into())
                 ),
                 Lang::En => {
@@ -2363,12 +2386,50 @@ fn file_card(file: &FileInfo, summary: Option<&str>, about: Option<&str>, lang: 
         ),
         Some(Unread::Archive) => lines.push(
             lang.pick(
-                "⚠️ មិនអាចពិនិត្យមើលអ្វីៗទាំងអស់នៅខាងក្នុងឯកសារបង្ហាប់នេះបានទេ",
-                "⚠️ Couldn't check everything inside this archive",
+                "⚠️ ខ្ញុំបើកឯកសារបង្ហាប់ប្រភេទនេះមិនបានទេ ឬវាខូចហើយ",
+                "⚠️ I can't open this kind of archive, or it's damaged",
+            )
+            .to_owned(),
+        ),
+        Some(Unread::Locked) => {
+            // Skipped when the summary already says so.
+            let said = [Signal::LockedArchive, Signal::LockedDocument]
+                .iter()
+                .any(|&signal| summary == Some(reason(signal, lang).as_str()));
+            if !said {
+                lines.push(
+                    lang.pick(
+                        "🔒 ជាប់លេខសម្ងាត់ ទើបខ្ញុំមើលខាងក្នុងមិនបាន",
+                        "🔒 Locked with a password, so I couldn't look inside",
+                    )
+                    .to_owned(),
+                );
+            }
+        }
+        Some(Unread::Part) => lines.push(
+            lang.pick(
+                "⚠️ ពិនិត្យខាងក្នុងឯកសារនេះមិនបានទាំងអស់ទេ",
+                "⚠️ Couldn't check everything inside this file",
+            )
+            .to_owned(),
+        ),
+        Some(Unread::UnknownType) => lines.push(
+            lang.pick(
+                "⚠️ ខ្ញុំមិនស្គាល់ប្រភេទឯកសារនេះទេ ទើបមើលខាងក្នុងមិនបាន",
+                "⚠️ I don't know this type of file, so I couldn't look inside",
             )
             .to_owned(),
         ),
         None => {}
+    }
+    if file.pictures {
+        lines.push(
+            lang.pick(
+                "🖼 PDF នេះមានរូបភាពដែលខ្ញុំអានមិនបាន។ បើមាន QR នៅក្នុងនោះ សូមផ្ញើរូបថត QR មកខ្ញុំ",
+                "🖼 This PDF has pictures I can't read. If there's a QR code in it, send me a photo of the QR",
+            )
+            .to_owned(),
+        );
     }
     let mut scans = Vec::new();
     if let Some(clean) = file.scans.clamav_clean {
@@ -2880,22 +2941,6 @@ mod tests {
     }
 
     #[test]
-    fn archives_not_fully_checked_say_so_in_the_reply() {
-        use crate::analyzers::file::{Content, Scans, inspect};
-        let check = inspect(
-            "files.cab",
-            None,
-            Content::Bytes(b"MSCF\0\0"),
-            Scans::default(),
-        );
-        let reply = render(&[check], About::default(), Lang::En);
-        assert!(
-            reply.contains("Couldn't check everything inside"),
-            "{reply}"
-        );
-    }
-
-    #[test]
     fn the_guide_covers_telegram_account_theft() {
         let card = Scam::Telegram.steps(Lang::En);
         for part in ["QR", "vote", "Settings → Devices", "Two-Step Verification"] {
@@ -3260,6 +3305,66 @@ mod tests {
             Lang::En,
         );
         assert!(big.contains("Couldn't look inside: the file is over 50 MB"));
+    }
+
+    #[test]
+    fn files_that_were_not_read_never_look_checked() {
+        use crate::analyzers::file::{Content, Scans, inspect};
+        use crate::analyzers::inside::tests::zipped;
+        let reply = |name: &str, content: Content| {
+            let check = inspect(name, None, content, Scans::default());
+            (decide(&check), render(&[check], About::default(), Lang::En))
+        };
+        let locked = b"%PDF-1.7\ntrailer<</Encrypt 5 0 R>>";
+        for (name, content, why) in [
+            ("a.pdf", Content::Bytes(locked), "This document is locked"),
+            (
+                "a.bz2",
+                Content::Bytes(b"BZh91AY"),
+                "can't open this kind of archive",
+            ),
+            ("a.pdf", Content::Unread(Unread::TooBig(100)), "over 100 MB"),
+            (
+                "a.pdf",
+                Content::Unread(Unread::DownloadFailed),
+                "download failed",
+            ),
+        ] {
+            let (level, text) = reply(name, content);
+            assert_eq!(level, Level::CantTell, "{why}");
+            assert!(
+                text.starts_with("<b>❔ Couldn't look inside this file</b>"),
+                "{text}"
+            );
+            assert!(text.contains(why), "{text}");
+            assert!(text.contains("👉"), "{text}");
+            assert!(!text.contains("No signs") && !text.contains("🆘"), "{text}");
+        }
+        let (_, text) = reply("a.pdf", Content::Bytes(locked));
+        let shown = text.split("<blockquote").next().unwrap();
+        assert!(shown.contains("👉 Don't open it if the password came in the same message"));
+
+        let nested = zipped(&[("inner.zip", b"PK")]);
+        for (name, bytes, note) in [
+            (
+                "a.zip",
+                nested.as_slice(),
+                "Couldn't check everything inside this file",
+            ),
+            ("a.xyz", b"\x01\x02\0", "don't know this type of file"),
+            (
+                "a.pdf",
+                b"%PDF-1.7\n<</Subtype/Image/Width 600>>",
+                "send me a photo of the QR",
+            ),
+        ] {
+            let (level, text) = reply(name, Content::Bytes(bytes));
+            assert_eq!(level, Level::NoKnownSignals, "{name}");
+            assert!(text.contains(note), "{text}");
+        }
+        // A program's name is warning enough, read or not.
+        let (level, _) = reply("a.apk", Content::Unread(Unread::TooBig(100)));
+        assert_eq!(level, Level::Suspicious);
     }
 
     #[test]

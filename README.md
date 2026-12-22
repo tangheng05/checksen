@@ -53,7 +53,7 @@ Deep links open an answer directly: `t.me/CheckSen_bot?start=` followed by `repo
 | 🔴 ហានិភ័យខ្ពស់ (High risk) | Clear scam signs. Don't pay, and don't share any code. |
 | 🟠 គួរឱ្យសង្ស័យ (Suspicious) | Some warning signs. Check through an official number or app first. |
 | ⚪ មិនទាន់រកឃើញសញ្ញាបោកប្រាស់ទេ (No scam signs found yet) | No known tricks found. For files: no signs of danger found yet. |
-| ❔ មិនអាចពិនិត្យបាន (Can't tell) | The image was unclear or couldn't be read. |
+| ❔ មិនអាចពិនិត្យបាន (Can't check) | The image was unclear, or the bot couldn't look inside the file. |
 
 The bot never says anything is "safe". Replies about payments remind you to check the recipient's name in your own bank app before paying.
 
@@ -163,7 +163,7 @@ The website in `web/` is static, with Khmer at `/` and English at `/en`. Preview
 
 - **Videos** aren't checked, only their caption, and neither are audio files over 2 minutes or 5 MB. Without AI, voice messages and audio files aren't listened to either; the bot asks for a screenshot or the text instead.
 - **Phone numbers** can only be checked against reports and the few official numbers listed, so an unreported number says nothing about who's behind it.
-- **Some files can't be read inside:** password-locked archives, and formats like bz2 or xz. The bot says so.
+- **Some files can't be read inside:** locked files, formats like bz2 or xz, and pictures in PDFs. The bot says so.
 - **Antivirus only knows known malware,** so a clean file result still says to only open files from people you trust.
 - **Official contacts** cover four institutions so far, so the bot never calls a number unofficial.
 - **Planned:** webhooks and Google Web Risk.

@@ -80,6 +80,8 @@ pub struct FileInfo {
     pub links: Vec<Url>,
     /// Kinds of programs packed inside an archive.
     pub inside: Vec<FileKind>,
+    /// A PDF with pictures, which aren't read.
+    pub pictures: bool,
 }
 
 /// What the bot got of the file's bytes.
@@ -95,8 +97,23 @@ pub enum Unread {
     /// Over the download limit, in MB.
     TooBig(u32),
     DownloadFailed,
-    /// An archive that can't be opened, or not all of it.
+    /// An archive of a kind the bot can't open, or a damaged one.
     Archive,
+    /// Locked with a password.
+    Locked,
+    /// Only some of what's inside was seen.
+    Part,
+    UnknownType,
+}
+
+impl Unread {
+    /// Nothing inside was seen, so finding no signs says nothing about the file.
+    pub fn hides_all(self) -> bool {
+        matches!(
+            self,
+            Self::TooBig(_) | Self::DownloadFailed | Self::Archive | Self::Locked
+        )
+    }
 }
 
 /// What the antivirus checks said; `None` means that check didn't run.
@@ -524,9 +541,15 @@ pub fn inspect(name: &str, mime: Option<&str>, content: Content, scans: Scans) -
         if entries.encrypted {
             signals.push(Signal::LockedArchive);
         }
-        if entries.cut || kinds.contains(&FileKind::Archive) {
-            unread = Some(Unread::Archive);
-        }
+        unread = if entries.encrypted {
+            Some(Unread::Locked)
+        } else if entries.cut && kinds.is_empty() && entries.names.is_empty() {
+            Some(Unread::Archive)
+        } else if entries.cut || kinds.contains(&FileKind::Archive) {
+            Some(Unread::Part)
+        } else {
+            None
+        };
     }
 
     let inside = match (real, bytes) {
@@ -534,6 +557,14 @@ pub fn inspect(name: &str, mime: Option<&str>, content: Content, scans: Scans) -
         _ => inside::Inside::default(),
     };
     signals.extend(inside.signals);
+    if inside.locked {
+        signals.push(Signal::LockedDocument);
+        unread = Some(Unread::Locked);
+    } else if inside.cut {
+        unread = Some(Unread::Part);
+    } else if real.is_none() && bytes.is_some_and(|bytes| !is_plain_text(bytes)) {
+        unread = Some(Unread::UnknownType);
+    }
 
     lookup_signals(scans.virustotal, scans.malwarebazaar, &mut signals);
     if let Some(packed) = &scans.packed {
@@ -559,9 +590,23 @@ pub fn inspect(name: &str, mime: Option<&str>, content: Content, scans: Scans) -
             powers: inside.powers,
             links: inside.links,
             inside: programs,
+            pictures: inside.pictures,
         })),
         signals: unique,
     }
+}
+
+fn is_plain_text(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(4096)];
+    // The cut can fall in the middle of a letter.
+    let whole = match std::str::from_utf8(head) {
+        Ok(_) => true,
+        Err(error) => error.error_len().is_none(),
+    };
+    whole
+        && !head
+            .iter()
+            .any(|byte| byte.is_ascii_control() && !byte.is_ascii_whitespace())
 }
 
 fn lookup_signals(virustotal: Option<VirusTotal>, bazaar: Option<bool>, signals: &mut Vec<Signal>) {
@@ -1006,6 +1051,61 @@ mod tests {
     }
 
     #[test]
+    fn locked_files_say_they_were_not_read() {
+        let zip = zip_with(&[("data.bin", true)]);
+        assert_eq!(unread("a.zip", &zip), Some(Unread::Locked));
+
+        let mut office = OLE.to_vec();
+        office.resize(600, 0);
+        office.extend("EncryptedPackage".encode_utf16().flat_map(u16::to_le_bytes));
+        let pdf = b"%PDF-1.7\ntrailer<</Encrypt 5 0 R/Root 1 0 R>>\n%%EOF";
+        for (name, bytes) in [("a.docx", office.as_slice()), ("a.pdf", pdf)] {
+            assert_eq!(unread(name, bytes), Some(Unread::Locked), "{name}");
+            assert_eq!(signals(name, bytes), [Signal::LockedDocument], "{name}");
+        }
+        assert_eq!(unread("a.pdf", b"%PDF-1.7\n(/Encryption guide)"), None);
+    }
+
+    #[test]
+    fn unknown_types_say_so_unless_they_are_plain_text() {
+        assert_eq!(
+            unread("a.xyz", b"\x01\x02\0\xff"),
+            Some(Unread::UnknownType)
+        );
+        assert_eq!(unread("notes.xyz", "សួស្តី\r\n hi".as_bytes()), None);
+        assert_eq!(unread("a.pdf", b"%PDF-1.7"), None);
+    }
+
+    #[test]
+    fn pictures_in_pdfs_are_noticed() {
+        let pictures = |pdf: &[u8]| match inspect(
+            "a.pdf",
+            None,
+            Content::Bytes(pdf),
+            Scans::default(),
+        )
+        .subject
+        {
+            Subject::File(file) => file.pictures,
+            _ => false,
+        };
+        assert!(pictures(
+            b"%PDF-1.7\n<</Type/XObject/Subtype /Image/Width 600/Height 600>>"
+        ));
+        assert!(!pictures(
+            b"%PDF-1.7\n<</Type/XObject/Subtype/Image/Width 24/Height 24>>"
+        ));
+        assert!(!pictures(b"%PDF-1.7\n<</Type/Page/Width 600>>"));
+        // Settings can hold a block of their own before the picture's type.
+        assert!(pictures(
+            b"%PDF-1.7\n4 0 obj<</DecodeParms<</Colors 3>>/Subtype/Image/Width 600>>stream"
+        ));
+        assert!(!pictures(
+            b"%PDF-1.7\n4 0 obj<</Subtype/Image/Width 600>>stream\ntrailer<</Encrypt 5 0 R>>"
+        ));
+    }
+
+    #[test]
     fn archives_that_could_not_be_looked_through_say_so() {
         let mut huge = zip_with(&[("a.txt", false)]);
         let end = huge.len() - 22;
@@ -1015,7 +1115,6 @@ mod tests {
             ("files.cab", b"MSCF\0\0\0\0".to_vec()),
             ("files.bz2", b"BZh91AY".to_vec()),
             ("huge.zip", huge),
-            ("nested.zip", zip_with(&[("inner.7z", false)])),
         ] {
             assert_eq!(unread(name, &bytes), Some(Unread::Archive), "{name}");
         }
@@ -1023,7 +1122,9 @@ mod tests {
             .map(|n| (format!("{n}.txt"), false))
             .collect();
         let many: Vec<(&str, bool)> = many.iter().map(|(n, e)| (n.as_str(), *e)).collect();
-        assert_eq!(unread("many.zip", &zip_with(&many)), Some(Unread::Archive));
+        assert_eq!(unread("many.zip", &zip_with(&many)), Some(Unread::Part));
+        let nested = zip_with(&[("inner.7z", false)]);
+        assert_eq!(unread("nested.zip", &nested), Some(Unread::Part));
         assert_eq!(unread("ok.zip", &zip_with(&[("a.txt", false)])), None);
     }
 
@@ -1034,7 +1135,7 @@ mod tests {
             &tar_with(&[("zeros.bin", &vec![0; 80 * 1024 * 1024])]),
         );
         assert!(bomb.len() < 1024 * 1024);
-        assert_eq!(unread("files.tar.gz", &bomb), Some(Unread::Archive));
+        assert_eq!(unread("files.tar.gz", &bomb), Some(Unread::Part));
     }
 
     #[test]
@@ -1105,7 +1206,7 @@ mod tests {
                 Subject::File(file) => file.unread,
                 _ => None,
             };
-        assert_eq!(check(&joined), Some(Unread::Archive));
+        assert_eq!(check(&joined), Some(Unread::Part));
         assert_eq!(check(&zipped(&[("readme.txt", b"hi")])), None);
     }
 
