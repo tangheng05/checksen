@@ -35,8 +35,10 @@ mark { color: inherit; background: linear-gradient(#FFB9AE, #FFB9AE) no-repeat 0
   .lights { width: 210%; left: -55%; top: 54px; }
   .copy { left: 0; right: 0; top: 14%; justify-items: center; text-align: center; } .two { top: 13%; } .btn { font-size: 18px; margin-top: 14px; padding: 13px 24px; }
   .disc { bottom: 5%; } .sen-box { left: calc(50% - var(--w) * .646); }
-  .msg { width: max(190px, calc(var(--w) * .634)); left: calc(50% - var(--w) * .085); }
+  .msg { --mw: max(226px, calc(var(--w) * .634)); width: var(--mw); left: min(calc(50% - var(--w) * .085), calc(100% - var(--mw) - 18px)); }
+  .paper { padding: .9em 1em .9em; line-height: 1.5; }
 }
+@media (orientation: portrait) and (max-height: 860px) { .stage { --w: min(82vw, 43svh); } }
 @media (orientation: portrait) and (max-height: 740px) {
   .stage { --w: calc(100svh - 425px); --d: 44svh; }
   .copy { top: 92px; } .big { font-size: 84px; } .mid { font-size: 32px; } .two .pop { font-size: 38px; } .say { font-size: 16px; } .btn { padding: 9px 22px; margin-top: 10px; }
