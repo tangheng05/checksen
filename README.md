@@ -21,25 +21,24 @@ A free Telegram bot that checks messages, links, KHQR codes, screenshots, voice 
 
 | You send | It checks |
 |---|---|
-| **KHQR code** | Who it really pays (name, account, bank, amount), and whether it is valid KHQR or was edited |
-| **Link** | Known phishing and malware lists, redirects, domain age, lookalikes of bank and government domains, app downloads, and password fields on unknown sites |
-| **Text** | Khmer and English scam patterns: OTP requests, upfront fees, account-freeze and police threats, scam-compound job ads, romance and charity scams, extortion, gambling ads, fake bank support accounts |
-| **Screenshot** | The text in it, read by AI and checked like a message, plus any QR codes and caption |
-| **Voice message or audio file** | What is said (Khmer or English, up to 2 minutes and 5 MB; mp3, m4a, ogg or wav), checked like a message; the reply shows what it heard |
-| **File** | Its real type, disguised names, programs inside archives, Android app permissions, macros, PDF scripts and fake login pages, plus antivirus lookups when set up |
-| **Shared contact** | Its phone number: whether people reported it, and whether it is a listed bank or telco hotline. The name on the card is never shown or kept |
-| **Reported contact** | Phone numbers, usernames and sites that 3 people reported with "🚩 Report as a scam"; reviewers confirm or clear each one |
-| **Sender** | Personal accounts named like a bank or Telegram, official channels, and messages from Telegram's own account |
-| **Question, or "I already paid"** | A fixed, reviewed answer: what to do now, how to report, and whether banks ever ask for codes |
+| **KHQR code** | Who it really pays, and whether the code is valid or was edited. Telegram login QRs are flagged |
+| **Link** | Known bad sites, where it really leads, domain age, bank and government lookalikes, app downloads, fake logins and "paste this command" pages |
+| **Text** | Khmer and English scam patterns: OTP requests, fees, threats, fake jobs and loans, account theft, remote-control apps and more |
+| **Screenshot** | Its text, read by AI, plus QR codes and caption |
+| **Voice or audio** | What is said, up to 2 minutes and 5 MB |
+| **File** | Its real type, disguised names, programs hidden in archives and documents, Android app permissions, macros, scripts and fake login pages, plus antivirus lookups when set up |
+| **Contact** | Whether the number was reported, or is a listed bank or telco hotline |
+| **Sender** | Accounts named like a bank or Telegram, and official channels |
+| **Question, or "I already paid"** | A fixed, reviewed answer: what to do and how to report |
 
-When a flagged message names a bank or telco, the reply adds its official contact, copied from its own website (so far Wing, ACLEDA, Canadia Bank and Smart).
+Numbers, usernames and sites that 3 people report are flagged for everyone, then reviewed. When a message names a listed bank or telco, the reply adds its official contact.
 
 ### Commands
 
 | Command | What it does |
 |---|---|
 | `/check <text or link>` | Checks the text after it; in a group, `/check` in reply to a message checks that message |
-| `/scams` | A guide to nine common scams: how each goes, how to spot it, what to do, and where to report |
+| `/scams` | A guide to ten common scams and what to do |
 | `/lang` | Switches replies between Khmer and English (`/lang km`, `/lang en`) |
 | `/forget` | Deletes your reports, ratings, shared messages and saved language |
 | `/help` | How to use the bot and what it keeps |
@@ -60,15 +59,13 @@ The bot never says anything is "safe". Replies about payments remind you to chec
 
 ### In groups
 
-The bot replies when someone mentions @CheckSen_bot, replies to it, or sends `/check` in reply to a message.
+The bot replies when someone mentions it, replies to it, or sends `/check` in reply to a message.
 
-A group admin can also send `/protect`. The bot then quietly checks every message, link, KHQR photo and file, and only speaks up when something is High risk, or Suspicious with a contact or account to pay. On the benchmarks that rule warned on none of the 209 genuine messages. Protected groups never reach the AI or VirusTotal, are capped at 200 checks an hour, and need the bot as an admin with no special rights. `/unprotect` turns it off.
-
-`/protect delete` also deletes High risk messages (never Suspicious ones) and posts the warning saying it removed one; it needs the bot to be an admin with the "Delete messages" right, and without it the bot only warns. `/protect warn` goes back to warning only.
+With `/protect`, it quietly checks every message and only speaks up when something is High risk, or Suspicious with a contact or account to pay. Nothing goes to the AI or VirusTotal, and it checks up to 200 messages an hour. `/protect delete` also deletes High risk messages, if the bot has the "Delete messages" right; `/protect warn` goes back to warnings only.
 
 ### In any chat
 
-Type `@CheckSen_bot` and then a message or link in any chat to get a short verdict you can send there: the level, one line on why, and what to do. It uses the rules and reports only: no AI, no file lookups, links aren't opened, and a QR's payee is never shown. Inline mode has to be turned on for the bot in [@BotFather](https://t.me/BotFather) with `/setinline`.
+Type `@CheckSen_bot` and a message or link to get a short verdict you can send there. It uses only the rules and reports, and never opens links. Turn inline mode on first with `/setinline` in [@BotFather](https://t.me/BotFather).
 
 ## How it works
 
@@ -88,7 +85,7 @@ flowchart LR
 - **Rules come first:** KHQR parsing and checksum validation (via [khqr-rs](https://github.com/tangheng05/khqr-rs)), domain age and lookalike checks, scam-wording rules, and file inspection.
 - **The AI is advisory.** It returns only a scam category and what the person wants (check, ask, get help), never free text. It can't raise a verdict to High risk without citing a signal the rules found, and low-confidence answers are dropped.
 - **Known threats are looked up.** Files are scanned by ClamAV on the server, and their SHA-256 is checked with VirusTotal and MalwareBazaar; links are checked with Google Safe Browsing and URLhaus. Any match is High risk on its own.
-- **Files are read, not opened.** Type, archive contents, app permissions, macros, PDF actions and HTML forms are read in memory. Links inside files are checked by name and reputation but never visited, so one-time links aren't used up.
+- **Files are read in memory, never run.** Links inside them are checked but never visited, so one-time links aren't used up.
 
 ## How well it works
 
@@ -96,8 +93,8 @@ Every change is scored in CI against labelled real-world messages. Recall is the
 
 | Benchmark | Rules only | Rules + Gemini (rules v8) |
 |---|---|---|
-| v1: 87 real messages, mostly English | 82.6% recall, 0% FP | 97.8% recall, 7.3% FP |
-| v2: 162 real Khmer messages | 82.4% recall, 3.1% FP | 97.1% recall, 3.9% FP |
+| v1: 87 real messages, mostly English | 87.0% recall, 0% FP | 97.8% recall, 7.3% FP |
+| v2: 162 real Khmer messages | 85.3% recall, 1.6% FP | 97.1% recall, 3.9% FP |
 | links: 77 lookalike, 44 official domains | 96.1% caught, 0% FP | no AI |
 
 Data, labels and how they were collected are in [`evals/`](evals/README.md). A pull request that lowers recall or raises false positives fails CI.
@@ -108,7 +105,7 @@ Data, labels and how they were collected are in [`evals/`](evals/README.md). A p
 |---|---|
 | Messages, images, audio, contact cards | Checked in memory, never saved. Replies are cached for an hour under a hash of the content |
 | AI | When on, text, screenshots, voice messages and short audio files go to Gemini's free tier, which Google may use to improve its products, so `/help` asks you to hide account numbers first. `GEMINI_PAID=true`, Claude, or `AI_MODE=off` avoid that; `/help` always describes the mode actually running |
-| Links | Sent to Safe Browsing and URLhaus when configured; links found in files go without their query string. Unknown sites are opened once to read the title; well-known services never are |
+| Links | Sent to Safe Browsing and URLhaus when configured; links found in files go without their query string. Unknown sites are opened to see where they lead and read the title; banks, email and logins never are |
 | Files | Downloaded into memory and discarded. ClamAV runs on the same server; VirusTotal and MalwareBazaar get only the SHA-256 |
 | Reports | When you tap "No" on a KHQR check or "🚩 Report as a scam", stored against the account, number, username or site, linked to a keyed hash of your Telegram ID. Shown only after 3 people report it |
 | 👍 / 👎 | Saves the level, rules version and signal names, never the message |
@@ -166,6 +163,7 @@ The website in `web/` is static, with Khmer at `/` and English at `/en`. Preview
 
 - **Videos** aren't checked, only their caption, and neither are audio files over 2 minutes or 5 MB. Without AI, voice messages and audio files aren't listened to either; the bot asks for a screenshot or the text instead.
 - **Phone numbers** can only be checked against reports and the few official numbers listed, so an unreported number says nothing about who's behind it.
+- **Some files can't be read inside:** password-locked archives, and formats like bz2 or xz. The bot says so.
 - **Antivirus only knows known malware,** so a clean file result still says to only open files from people you trust.
 - **Official contacts** cover four institutions so far, so the bot never calls a number unofficial.
 - **Planned:** webhooks and Google Web Risk.
