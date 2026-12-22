@@ -47,7 +47,7 @@
     ],
     [
       "AI checks",
-      "Text, screenshots, voice messages and short audio files are sent to Google Gemini's free tier. Google may use them to improve its products and people may review them. <strong>Hide account numbers and personal details before you send.</strong>"
+      "Text, screenshots, voice messages and short audio files are sent to Google Gemini. Google may use them to improve its products and people may review them. <strong>Hide account numbers and personal details before you send.</strong>"
     ],
     [
       "Reports",
@@ -282,7 +282,7 @@
       ],
       [
         "Text, screenshots and audio",
-        "Google Gemini (free tier)",
+        "Google Gemini",
         "Google may use it and people may read it. Hide account numbers first."
       ]
     ],
