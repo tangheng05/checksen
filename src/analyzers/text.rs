@@ -4,13 +4,16 @@ use regex::Regex;
 
 use super::{Check, Signal, Subject};
 
-pub const RULES_VERSION: u32 = 23;
+pub const RULES_VERSION: u32 = 24;
 
 // Bare otp/pin only as whole Latin words, so "pink" or "shipping" don't count.
 const SECRET_CODE_KM: &str = r"(?:លេខកូដ(?:otp|pin|ផ្ទៀងផ្ទាត់|សម្ងាត់|\d+ខ្ទង់|ដែល(?:ទើបតែ)?(?:ទទួល|ផ្ញើ))|លេខសម្ងាត់|(?:^|[^a-z0-9])(?:otp|pin)(?:$|[^a-z0-9]))";
 const SECRET_CODE_EN: &str = r"(?:otp|pin|password|passcode|one[- ]time (?:password|pin|code)|(?:verification|security|sms) code|\d[- ]digit code|code (?:we|i|you) (?:just )?(?:sent|received|got))\b";
 const NEWS_OR_WARNING: &str = r"ព័ត៌មាន៖|ក្រើនរំលឹក|ជនសង្ស័យ|ជនឆបោក|ជនខិលខូច|ជនរងគ្រោះ|ក្លែងបន្លំ|ការបន្លំ|បញ្ឆោត|សូមប្រយ័ត្ន|\bnews\b|\bwarns\b|\bnever (?:ask|charge)";
 const ACCOUNT_PROBLEM: &str = r"គណនី.{0,20}(?:ខូច|មានបញ្ហា)|\baccount\b.{0,30}\b(?:compromised|damaged|at risk|has a problem)|\bproblem with your (?:bank )?account";
+
+const REMOTE_APPS: &str = r"anydesk|teamviewer|quicksupport|rustdesk|ultraviewer|airdroid";
+const REMOTE_WARNING: &str = r"កុំ(?:ដំឡើង|ទាញយក|ស៊ែរ|ចែករំលែក|បង្ហាញ|បើក)|\b(?:never|do not|don['’]?t) (?:install|download|open|share)\b";
 
 struct Rule {
     signal: Signal,
@@ -68,10 +71,10 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                     r"|\bearn(?:ing)?\b.{0,20}(?:\$|usd|៛|\d)|\b(?:work|working) from home\b|\bpart[- ]time\b",
                 ),
                 concat!(
-                    r"បង់.{0,30}មុន(?:សិន|ពេល(?:បើក|ទទួល))|ជាមុន|ថ្លៃសេវា|ថ្លៃរដ្ឋបាល|ថ្លៃពិនិត្យ|ថ្លៃដំណើរការ|ថ្លៃឯកសណ្ឋាន|ថ្លៃបណ្តុះបណ្តាល",
+                    r"បង់.{0,30}មុន(?:សិន|ពេល(?:បើក|ទទួល))|ជាមុន|ថ្លៃសេវា|ថ្លៃរដ្ឋបាល|ថ្លៃពិនិត្យ|ថ្លៃដំណើរការ|ថ្លៃឯកសណ្ឋាន|ថ្លៃរត់(?:ការ)?ឯកសារ|ថ្លៃបណ្តុះបណ្តាល",
                     r"|ថ្លៃដឹកជញ្ជូន|បង់ពន្ធ|ប្រាក់កក់|ប្រាក់ធានា|ដាក់ប្រាក់|ចំណាយ(?:ប្រាក់)?.{0,20}ដើម្បី(?:ទទួល|បើក)",
                     r"|បង់.{0,30}ដើម្បី(?:ស្នើ)?(?:យក|បើក|ដក)(?:ប្រាក់)?រង្វាន់",
-                    r"|\b(?:processing|admin|administration|registration|insurance|delivery|redelivery|activation|unlock|commission|service) fee",
+                    r"|\b(?:processing|admin|administration|registration|insurance|delivery|redelivery|activation|unlock|commission|service|paperwork|document) fee",
                     r"|\bpay\b.{0,40}\b(?:first (?:to|before)|to (?:claim|receive|release|unlock))\b|\bfirst pay|\bupfront\b",
                     r"|\btransfer the fee|\b(?:pay|send|make|transfer)\b.{0,20}\bdeposit\b|\bdeposit (?:of|fee)\b",
                 ),
@@ -154,6 +157,86 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 r"(?:សាច់ញាតិ|កូន|ប្តី|ប្រពន្ធ|ឪពុក|ម្តាយ)(?:របស់)?អ្នក.{0,30}(?:គ្រោះថ្នាក់|ចាប់ខ្លួន|មន្ទីរពេទ្យ)|\byour (?:son|daughter|relative|husband|wife|father|mother)\b.{0,40}\b(?:accident|arrested|hospital)",
             ],
             Some(NEWS_OR_WARNING),
+        ),
+        // A hacked friend's account: their bank is blocked, so they need to borrow.
+        Rule::new(
+            Signal::FamilyImpersonation,
+            &[
+                concat!(
+                    r"(?:ធនាគារ|គណនី|កុង|កាត|\baba\b|\bacleda\b|\bwing\b).{0,30}(?:ជាប់|block|ប្លុក|បិទ|ចាក់សោ|បង្កក|ខូច|គាំង|មានបញ្ហា|ចូលមិនបាន)",
+                    r"|\b(?:bank|aba|acleda|wing|account|card|app)\b.{0,40}\b(?:locked|blocked|frozen|not working|down|problem)\b",
+                ),
+                concat!(
+                    r"ខ្ចី(?:លុយ|ប្រាក់|\$|\d)|(?:លុយ|ប្រាក់).{0,25}ខ្ចី",
+                    r"|\b(?:lend|loan) me (?:some )?(?:\$|\d|money|cash)|\bborrow (?:some )?(?:\$|\d|money|cash)",
+                ),
+            ],
+            Some(NEWS_OR_WARNING),
+        ),
+        Rule::new(
+            Signal::IdPhotoRequest,
+            &[
+                r"កម្ចី|ខ្ចី(?:លុយ|ប្រាក់)|\bloans?\b",
+                concat!(
+                    r"(?:រូប|ថត).{0,15}កាន់.{0,10}អត្តសញ្ញាណប័ណ្ណ|ផ្ញើ.{0,40}(?:អត្តសញ្ញាណប័ណ្ណ|សៀវភៅគ្រួសារ)",
+                    r"|\bholding (?:your|the|an?) id\b|\bsend\b.{0,40}\b(?:id card|your id|family book)\b",
+                ),
+            ],
+            Some(NEWS_OR_WARNING),
+        ),
+        Rule::new(
+            Signal::VoteLure,
+            &[
+                r"បោះឆ្នោត|\bvot(?:e|ing)\b",
+                concat!(
+                    r"(?:ឱ្យ|ជូន).{0,10}(?:ក្មួយ|កូន|ចៅ|ប្អូន|មិត្ត|ខ្ញុំ)|ប្រឡង(?:គូរ)?គំនូរ",
+                    r"|\bfor (?:my|our|a|this)\b.{0,20}\b(?:niece|nephew|son|daughter|child|kid|grand\w+|friend|sister|brother|student)\b",
+                    r"|\b(?:drawing|art|painting|kids?|children'?s?)\b.{0,15}\b(?:contest|competition)\b",
+                ),
+                r"https?://|t\.me/|តំណ|លីង|\blink\b",
+            ],
+            Some(NEWS_OR_WARNING),
+        ),
+        Rule::new(
+            Signal::PasteCommand,
+            &[
+                r"\bwin(?:dows)?(?: key)? ?\+ ?r(?:$|[^a-z])",
+                r"ctrl ?\+ ?v(?:$|[^a-z])|\bpaste\b|បិទភ្ជាប់",
+            ],
+            Some(NEWS_OR_WARNING),
+        ),
+        Rule::new(
+            Signal::PasteCommand,
+            &[
+                r"\b(?:terminal|powershell|command prompt|cmd)\b",
+                r"ctrl ?\+ ?v(?:$|[^a-z])|\bpaste\b|បិទភ្ជាប់",
+                r"\b(?:robot|human|captcha)\b|រ៉ូបូត|មនុស្សយន្ត|មនុស្សពិត",
+            ],
+            Some(NEWS_OR_WARNING),
+        ),
+        Rule::new(
+            Signal::PasteCommand,
+            &[
+                r"\b(?:powershell|pwsh)\b.{0,80}(?:\biex\b|\birm\b|-enc|-w(?:indowstyle)? h|downloadstring)|\bmshta\b.{0,10}https?://",
+            ],
+            Some(NEWS_OR_WARNING),
+        ),
+        Rule::new(
+            Signal::RemoteAccess,
+            &[
+                REMOTE_APPS,
+                r"ដំឡើង|ទាញយក|បើក|\b(?:install|download|open|get)\b",
+                r"ធនាគារ|គណនី|លុយ|ប្រាក់|\b(?:bank|aba|acleda|wing|refund|account|payment)\b",
+            ],
+            Some(&format!("{REMOTE_WARNING}|{NEWS_OR_WARNING}")),
+        ),
+        Rule::new(
+            Signal::RemoteAccess,
+            &[
+                r"(?:ស៊ែរ|ចែករំលែក|បង្ហាញ)អេក្រង់|\bshare (?:your |the )?screen\b|\bscreen[- ]?shar",
+                r"(?:កម្មវិធី|app) ?(?:ធនាគារ|aba|acleda|wing|bakong)|សងប្រាក់|\b(?:bank|banking|aba|acleda|wing|bakong)(?: mobile)? app\b|\b(?:refund|balance)\b",
+            ],
+            Some(&format!("{REMOTE_WARNING}|{NEWS_OR_WARNING}")),
         ),
         Rule::new(
             Signal::LoanBait,
@@ -329,6 +412,20 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         ),
         Rule::new(
             Signal::TelegramTakeover,
+            &[
+                r"តេឡេក្រាម|telegram",
+                concat!(
+                    r"(?:ស្កេន.{0,10}(?:qr|ខ្យូអរ)|\bscan\b.{0,20}\bqr\b).{0,60}(?:ផ្ទៀងផ្ទាត់|បញ្ជាក់|\bverif|\bunlock)",
+                    r"|(?:ផ្ទៀងផ្ទាត់|បញ្ជាក់|\bverif|\bunlock).{0,60}(?:ស្កេន.{0,10}(?:qr|ខ្យូអរ)|\bscan\b.{0,20}\bqr\b)",
+                    r"|\byes,? (?:it.?s|this is) me\b|(?:ចុច|យល់ព្រម).{0,15}\byes\b",
+                    r"|\b(?:approve|confirm|accept) the (?:log-?in|sign-?in)",
+                ),
+            ],
+            Some(NEWS_OR_WARNING),
+        ),
+        Rule::new(Signal::TelegramTakeover, &[r"\btg://login"], None),
+        Rule::new(
+            Signal::TelegramTakeover,
             &[r"\bfree premium\b|\bpremium gift\b|\bgift\b.{0,20}\bpremium\b"],
             Some(NEWS_OR_WARNING),
         ),
@@ -411,7 +508,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         Rule::new(
             Signal::MalwareFile,
             &[
-                r"\.(?:apk|xapk|apks|apkm|exe|scr|bat|vbs|vbe|ps1|msi|msc|chm|xll|cmd|sh|hta|lnk|jar|pif|jse|wsf|vhdx|appinstaller|mobileconfig)\b",
+                r"\.(?:apk|xapk|apks|apkm|exe|scr|bat|vbs|vbe|ps1|msi|msc|chm|xll|cmd|sh|hta|lnk|jar|pif|jse|wsf|vhdx|appinstaller|mobileconfig|msix|msu|diagcab|jnlp|rdp|sct|au3|a3x|pyw|pyz|pyzw)\b",
             ],
             None,
         ),
@@ -755,6 +852,120 @@ mod tests {
         ];
         for (signal, text) in cases {
             assert!(signals(text).contains(&signal), "{signal:?}: {text}");
+        }
+    }
+
+    #[test]
+    fn scams_from_the_december_2026_research_are_caught() {
+        let cases = [
+            (
+                Signal::FamilyImpersonation,
+                "បង ធនាគារខ្ញុំជាប់ block ខ្ចីលុយសិន $300 ស្អែកខ្ញុំសង",
+            ),
+            (
+                Signal::FamilyImpersonation,
+                "កុង ABA អូនមានបញ្ហា បងមានលុយឱ្យអូនខ្ចី 200$ សិនទេ",
+            ),
+            (
+                Signal::FamilyImpersonation,
+                "Bro my bank account is locked, can you lend me $300? I'll pay you back tomorrow",
+            ),
+            (
+                Signal::UpfrontFee,
+                "ដើម្បីទទួលប្រាក់កម្ចី សូមស្កេន QR នេះ វេរលុយជាថ្លៃរត់ឯកសារ $30",
+            ),
+            (Signal::UpfrontFee, "កម្ចីរបស់បងចេញហើយ សូមបង់ថ្លៃរត់ការឯកសារ 25$ សិន"),
+            (
+                Signal::UpfrontFee,
+                "Your loan is ready, pay the $30 paperwork fee by QR",
+            ),
+            (
+                Signal::IdPhotoRequest,
+                "យើងផ្តល់ប្រាក់កម្ចីអនឡាញ ងាយស្រួល សូមផ្ញើអត្តសញ្ញាណប័ណ្ណ សៀវភៅគ្រួសារ រូបថតកាន់អត្តសញ្ញាណប័ណ្ណ",
+            ),
+            (
+                Signal::IdPhotoRequest,
+                "Online loan up to $5000. Send your ID card, family book and a photo of you holding your ID",
+            ),
+            (
+                Signal::VoteLure,
+                "បងជួយបោះឆ្នោតឱ្យក្មួយខ្ញុំផង ប្រឡងគំនូរ ចុចតំណនេះ https://vote-kids.example",
+            ),
+            (
+                Signal::VoteLure,
+                "Hi! Please vote for my niece in the drawing contest, here is the link: https://vote.example",
+            ),
+            (
+                Signal::PasteCommand,
+                "ដើម្បីបញ្ជាក់ថាអ្នកមិនមែនជារ៉ូបូត សូមចុច Win+R រួចចុច Ctrl+V ហើយ Enter",
+            ),
+            (
+                Signal::PasteCommand,
+                "To prove you are human press Windows + R, then Ctrl + V and hit Enter",
+            ),
+            (
+                Signal::PasteCommand,
+                "Verify you are not a robot: open Terminal, paste the code and press Return",
+            ),
+            (
+                Signal::RemoteAccess,
+                "បុគ្គលិកធនាគារ៖ សូមដំឡើង AnyDesk ដើម្បីឱ្យយើងជួយដោះសោគណនីរបស់អ្នក",
+            ),
+            (
+                Signal::RemoteAccess,
+                "សូមស៊ែរអេក្រង់ ហើយបើកកម្មវិធី ABA យើងនឹងសងប្រាក់ជូនបង",
+            ),
+            (
+                Signal::RemoteAccess,
+                "This is ABA support. Install TeamViewer so we can refund your account",
+            ),
+            (
+                Signal::RemoteAccess,
+                "Please share your screen and open your bank app so I can check your balance",
+            ),
+            (
+                Signal::TelegramTakeover,
+                "សូមស្កេន QR នេះ ដើម្បីផ្ទៀងផ្ទាត់គណនី Telegram របស់អ្នក",
+            ),
+            (
+                Signal::TelegramTakeover,
+                "Telegram security: when the login message appears, tap \"Yes, it's me\" to keep your account",
+            ),
+        ];
+        for (signal, text) in cases {
+            assert!(signals(text).contains(&signal), "{signal:?}: {text}");
+            assert_ne!(
+                crate::verdict::decide(&check(text)),
+                crate::verdict::Level::NoKnownSignals,
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn genuine_messages_like_the_new_scams_are_not_flagged() {
+        for text in [
+            "My bank account is locked, I have to go to the branch tomorrow",
+            "គណនីធនាគារខ្ញុំជាប់ block ស្អែកទៅធនាគារ",
+            "Can you lend me your charger?",
+            "បងខ្ចីសៀវភៅអូនសិនបានទេ",
+            "ABA៖ កាតរបស់អ្នកត្រូវបានផ្អាកជាបណ្តោះអាសន្ន សូមទៅសាខាដែលនៅជិត",
+            "ឯកសារតម្រូវសម្រាប់កម្ចី៖ អត្តសញ្ញាណប័ណ្ណ សៀវភៅគ្រួសារ។ សូមអញ្ជើញមកសាខាដែលនៅជិត",
+            "To open an account at our branch, bring your ID card and one photo",
+            "Vote for the best dish on our menu this month!",
+            "សូមអញ្ជើញទៅបោះឆ្នោតនៅថ្ងៃអាទិត្យ តាមការិយាល័យបោះឆ្នោតជិតផ្ទះ",
+            "My daughter won the drawing contest at school today",
+            "Ctrl+C to copy and Ctrl+V to paste in Word",
+            "Open Terminal and run cargo test before you push",
+            "Can you share your screen on Zoom? I can't see the slides",
+            "I use AnyDesk to reach my office computer from home",
+            "Never install AnyDesk or share your screen if someone says they are from your bank",
+            "កុំដំឡើង AnyDesk ឬស៊ែរអេក្រង់ ទោះគេថាមកពីធនាគារក៏ដោយ",
+            "ស្កេន QR នេះ ដើម្បីចូលរួមឆានែល Telegram របស់យើង",
+            "Scan the QR to join our Telegram channel for daily menus",
+            "ការិយាល័យយើងទទួលរត់ឯកសារ ថ្លៃរត់ឯកសារ $20 ក្នុងមួយច្បាប់",
+        ] {
+            assert!(signals(text).is_empty(), "{:?}: {text}", signals(text));
         }
     }
 

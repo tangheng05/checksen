@@ -34,12 +34,22 @@ pub fn payloads_from_image(bytes: &[u8]) -> Vec<String> {
     payloads
 }
 
+fn is_telegram_login(payload: &str) -> bool {
+    let payload = payload.to_ascii_lowercase();
+    payload.starts_with("tg://login") || payload.starts_with("tg:login")
+}
+
 pub fn check(payload: &str) -> Check {
     let payload = payload.trim();
     if !looks_like_khqr(payload) {
+        let signal = if is_telegram_login(payload) {
+            Signal::TelegramLogin
+        } else {
+            Signal::NotKhqr
+        };
         return Check {
             subject: Subject::Unreadable,
-            signals: vec![Signal::NotKhqr],
+            signals: vec![signal],
         };
     }
 
@@ -105,6 +115,19 @@ pub(crate) mod tests {
     #[test]
     fn link_is_not_khqr() {
         assert_eq!(check("https://example.com/pay").signals, [Signal::NotKhqr]);
+        assert_eq!(check("tg://resolve?domain=x").signals, [Signal::NotKhqr]);
+    }
+
+    #[test]
+    fn telegram_login_codes_are_hard_signals() {
+        for payload in [
+            "tg://login?token=AQIDBAUG",
+            "TG://Login?token=x",
+            "tg:login?token=x",
+        ] {
+            assert_eq!(check(payload).signals, [Signal::TelegramLogin], "{payload}");
+        }
+        assert!(Signal::TelegramLogin.is_hard());
     }
 
     #[test]

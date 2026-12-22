@@ -2,13 +2,11 @@ use super::file::Entries;
 
 const RAR4: &[u8] = b"Rar!\x1a\x07\x00";
 const RAR5: &[u8] = b"Rar!\x1a\x07\x01\x00";
+const NTFS_STREAM: &[u8] = b"STM";
 
 /// Names of the files in a RAR, read from its headers without unpacking anything.
 pub(super) fn entries(bytes: &[u8], max: usize) -> Option<Entries> {
-    let mut entries = Entries {
-        names: Vec::new(),
-        encrypted: false,
-    };
+    let mut entries = Entries::default();
     if bytes.starts_with(RAR5) {
         rar5(bytes, max, &mut entries);
     } else if bytes.starts_with(RAR4) {
@@ -43,7 +41,7 @@ fn rar5_block(bytes: &[u8], at: usize, entries: &mut Entries) -> Option<usize> {
     let extra = if flags & 0x01 != 0 { reader.size()? } else { 0 };
     let data = if flags & 0x02 != 0 { reader.size()? } else { 0 };
     match kind {
-        2 => {
+        2 | 3 => {
             let file_flags = reader.vint()?;
             reader.vint()?;
             reader.vint()?;
@@ -57,13 +55,17 @@ fn rar5_block(bytes: &[u8], at: usize, entries: &mut Entries) -> Option<usize> {
             reader.vint()?;
             let length = reader.size()?;
             let name = header.get(reader.at..reader.at.checked_add(length)?)?;
-            if file_flags & 0x01 == 0 {
-                entries
-                    .names
-                    .push(String::from_utf8_lossy(name).into_owned());
-            }
             let extra = header.get(end.checked_sub(extra)?..)?;
-            entries.encrypted |= rar5_encrypted(extra);
+            if kind == 3 {
+                entries.escapes |= name == NTFS_STREAM && climbs_out(extra);
+            } else {
+                if file_flags & 0x01 == 0 {
+                    entries
+                        .names
+                        .push(String::from_utf8_lossy(name).into_owned());
+                }
+                entries.encrypted |= rar5_encrypted(extra);
+            }
         }
         4 => {
             entries.encrypted = true;
@@ -73,6 +75,13 @@ fn rar5_block(bytes: &[u8], at: usize, entries: &mut Entries) -> Option<usize> {
         _ => {}
     }
     end.checked_add(data)
+}
+
+/// WinRAR before 7.13 followed a path in a stream's name (CVE-2025-8088).
+fn climbs_out(stream: &[u8]) -> bool {
+    stream
+        .windows(3)
+        .any(|part| part == b"..\\" || part == b"../")
 }
 
 fn rar5_encrypted(extra: &[u8]) -> bool {
@@ -260,6 +269,27 @@ pub(crate) mod tests {
             archive.extend(rar5_block(2, 0, &fields, &extra, contents));
         }
         archive.extend(rar5_block(5, 0, &vint(0), &[], &[]));
+        archive
+    }
+
+    /// A stored RAR5 holding a file with an extra NTFS stream, named by its subdata record.
+    pub(crate) fn rar5_with_stream(file: &str, stream: &str) -> Vec<u8> {
+        let mut archive = rar5_with(&[(file, b"%PDF", false)]);
+        let end = rar5_block(5, 0, &vint(0), &[], &[]);
+        archive.truncate(archive.len() - end.len());
+        let mut fields = vint(0);
+        fields.extend(vint(2));
+        fields.extend(vint(0));
+        fields.extend(vint(0));
+        fields.extend(vint(0));
+        fields.extend(vint(3));
+        fields.extend(b"STM");
+        let mut record = vint(0x07);
+        record.extend(stream.as_bytes());
+        let mut extra = vint(record.len() as u64);
+        extra.extend(record);
+        archive.extend(rar5_block(3, 0, &fields, &extra, b"hi"));
+        archive.extend(end);
         archive
     }
 

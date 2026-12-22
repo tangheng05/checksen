@@ -504,6 +504,7 @@ pub enum Scam {
     Shopping,
     Apps,
     Family,
+    Telegram,
     Sextortion,
 }
 
@@ -658,6 +659,21 @@ const FAMILY_CARD: Card = Card {
         "Call them on the old number you already have, or ask something only they would know. Don't pay until you've spoken to them.",
     ),
 };
+const TELEGRAM_CARD: Card = Card {
+    title: text("✈️ ការលួចគណនី Telegram", "✈️ Telegram account theft"),
+    how: text(
+        "គណនីមិត្តភក្តិដែលត្រូវគេលួច បានផ្ញើតំណមកឱ្យជួយបោះឆ្នោតឱ្យក្មួយ ឬបើកយកកាដូ។ ទំព័រនោះសុំលេខទូរស័ព្ទ និងលេខកូដ ឱ្យស្កេន QR ឬឱ្យចុចយល់ព្រមចូលគណនី។ បើធ្វើតាម គេនឹងចូលគណនីរបស់អ្នកបាន ហើយដើរសុំលុយពីមិត្តភក្តិរបស់អ្នក។",
+        "A friend whose account was stolen sends a link to vote for their niece or claim a gift. The page asks for your phone number and a code, a QR scan, or a tap to approve a login. That lets them into your account, and they ask your friends for money.",
+    ),
+    spot: text(
+        "រាល់ការបោះឆ្នោត កាដូ ឬ «ការផ្ទៀងផ្ទាត់» ណាដែលសុំលេខកូដ Telegram ឱ្យស្កេន QR ឬឱ្យចុចយល់ព្រមចូលគណនី។",
+        "Any vote, gift or \"verification\" that needs a Telegram code, a QR scan or a login approval.",
+    ),
+    act: text(
+        "កុំស្កេន ឬចុចយល់ព្រមឱ្យសោះ។ បើជ្រុលជាធ្វើហើយ សូមចូល Settings → Devices រួចផ្តាច់ឧបករណ៍ដែលអ្នកមិនស្គាល់ចោល បើក Two-Step Verification ហើយប្រាប់មិត្តភក្តិថា គណនីរបស់អ្នកត្រូវគេលួចហើយ។",
+        "Don't scan or approve. If you already did, end unknown sessions in Settings → Devices, turn on Two-Step Verification, and tell your friends your account was stolen.",
+    ),
+};
 const SEXTORTION_CARD: Card = Card {
     title: text(
         "🔒 ការគំរាមចែកចាយរូបឯកជន",
@@ -678,7 +694,7 @@ const SEXTORTION_CARD: Card = Card {
 };
 
 impl Scam {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Codes,
         Self::MoveMoney,
         Self::Officials,
@@ -687,6 +703,7 @@ impl Scam {
         Self::Shopping,
         Self::Apps,
         Self::Family,
+        Self::Telegram,
         Self::Sextortion,
     ];
 
@@ -700,6 +717,7 @@ impl Scam {
             Self::Shopping => &SHOPPING_CARD,
             Self::Apps => &APPS_CARD,
             Self::Family => &FAMILY_CARD,
+            Self::Telegram => &TELEGRAM_CARD,
             Self::Sextortion => &SEXTORTION_CARD,
         }
     }
@@ -902,8 +920,12 @@ fn rule_category(signal: Signal) -> Option<ScamCategory> {
         Signal::InvestmentBait => ScamCategory::Investment,
         Signal::AccountRental | Signal::MoveMoneyOut => ScamCategory::Mule,
         Signal::FamilyImpersonation => ScamCategory::Family,
-        Signal::TelegramTakeover => ScamCategory::Telegram,
-        Signal::MalwareFile => ScamCategory::Malware,
+        Signal::TelegramTakeover | Signal::TelegramLogin | Signal::VoteLure => {
+            ScamCategory::Telegram
+        }
+        Signal::IdPhotoRequest => ScamCategory::Loan,
+        Signal::RemoteAccess => ScamCategory::Account,
+        Signal::MalwareFile | Signal::PasteCommand => ScamCategory::Malware,
         Signal::DonationRequest => ScamCategory::Charity,
         Signal::GamblingBait => ScamCategory::Gambling,
         Signal::Extortion => ScamCategory::Extortion,
@@ -1348,6 +1370,14 @@ fn action(check: &Check, level: Level, kind: Option<MessageKind>, lang: Lang) ->
             "ទោះមកពីអ្នកស្គាល់ក៏ដោយ សូមតេសួរគេសិន មុនបើក ព្រោះគណនីរបស់គេអាចត្រូវគេលួច។",
             "Even from someone you know, call them to check before opening it. Their account may be hacked.",
         ),
+        (Subject::Unreadable, Level::HighRisk)
+            if check.signals.contains(&Signal::TelegramLogin) =>
+        {
+            lang.pick(
+                "កុំស្កេនវាក្នុង Telegram ឱ្យសោះ។ បើជ្រុលជាស្កេនហើយ សូមចូល Settings → Devices ហើយផ្តាច់ឧបករណ៍ណាដែលអ្នកមិនស្គាល់ចោល។",
+                "Don't scan it in Telegram. If you already did, open Settings → Devices and end any session you don't know.",
+            )
+        }
         (Subject::Khqr(_) | Subject::Unreadable, Level::HighRisk) => {
             lang.pick("កុំបង់ប្រាក់តាម QR នេះ។", "Don't pay with this QR.")
         }
@@ -1566,6 +1596,26 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "QR នេះមិនមែន KHQR ឬតំណទេ។ ពេលនេះ CheckSen ពិនិត្យបានតែ KHQR និងតំណប៉ុណ្ណោះ។",
             "This QR isn't a KHQR or a link. For now CheckSen can only check KHQR codes and links.",
         ),
+        Signal::TelegramLogin => (
+            "QR នេះសម្រាប់ចូលគណនី Telegram មិនមែនសម្រាប់បង់ប្រាក់ ឬផ្ទៀងផ្ទាត់អ្វីទេ។ បើអ្នកស្កេនវាក្នុង Telegram អ្នកដែលបង្កើត QR នេះអាចចូលគណនីរបស់អ្នកបាន។",
+            "This QR is for logging in to Telegram, not for paying or verifying anything. If you scan it in Telegram, whoever made it can get into your account.",
+        ),
+        Signal::IdPhotoRequest => (
+            "សារនេះសុំរូបថតអត្តសញ្ញាណប័ណ្ណ ឬរូបអ្នកកាន់អត្តសញ្ញាណប័ណ្ណ ដើម្បីខ្ចីលុយ។ អ្នកឱ្យខ្ចីលុយក្លែងក្លាយ យករូបទាំងនេះទៅគំរាមកំហែងគេ។ សូមផ្តល់ឯកសារនៅសាខាផ្ទាល់ ឬក្នុងកម្មវិធីផ្លូវការរបស់អ្នកឱ្យខ្ចីប៉ុណ្ណោះ។",
+            "This message asks for photos of your ID, or of you holding it, to get a loan. Fake lenders use these photos to threaten people. Only give documents at a branch or in the lender's official app.",
+        ),
+        Signal::VoteLure => (
+            "សារនេះប្រាប់ឱ្យអ្នកចុចតំណដើម្បីបោះឆ្នោត។ ទំព័របោះឆ្នោតក្លែងក្លាយ តែងសុំលេខទូរស័ព្ទ និងលេខកូដ Telegram ដើម្បីលួចគណនីរបស់អ្នក។ កុំបញ្ចូលលេខកូដឱ្យសោះ ហើយសូមទូរស័ព្ទទៅសួរអ្នកផ្ញើសិន។",
+            "This message asks you to vote through a link. Fake voting pages ask for your phone number and Telegram code to steal your account. Don't enter a code, and call the sender first.",
+        ),
+        Signal::PasteCommand => (
+            "គេប្រាប់ឱ្យអ្នកចម្លងពាក្យបញ្ជាទៅដាក់ក្នុងកុំព្យូទ័រ។ មេរោគមួយចំនួនប្រើវិធីនេះ ដើម្បីបញ្ឆោតឱ្យអ្នកដំឡើងវាដោយខ្លួនឯង។ គ្មានការផ្ទៀងផ្ទាត់ពិតប្រាកដណាធ្វើបែបនេះឡើយ។",
+            "This tells you to paste a command into your computer. That's how some viruses get you to install them yourself. No real verification works this way.",
+        ),
+        Signal::RemoteAccess => (
+            "សារនេះប្រាប់ឱ្យអ្នកដំឡើងកម្មវិធីបញ្ជាពីចម្ងាយ ឬ share screen ហើយនិយាយពីរឿងធនាគារ ឬលុយកាក់។ គេអាចមើលឃើញលេខកូដ ហើយផ្ទេរលុយរបស់អ្នកបាន។ ធនាគារពិតប្រាកដ មិនដែលទាមទារបែបនេះឡើយ។",
+            "This message asks you to install a remote-control app or share your screen, and mentions your bank or money. They could see your codes and move your money. Real banks never ask for this.",
+        ),
         Signal::ChecksumInvalid => (
             "QR នេះអាចត្រូវគេកែ ឬខូច (លេខផ្ទៀងផ្ទាត់មិនត្រូវ)។ កុំបង់ប្រាក់តាម QR នេះ។",
             "This QR may have been edited or damaged (its check digits don't match). Don't pay with this QR.",
@@ -1617,6 +1667,22 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "ឈ្មោះគេហទំព័រនេះប្រើអក្សរចម្លែក ដើម្បីឱ្យមើលទៅដូចគេហទំព័រផ្សេង។",
             "This site's name uses unusual letters to look like a different site.",
         ),
+        Signal::DisguisedLink => (
+            "តំណនេះធ្វើឡើងឱ្យមើលទៅដូចគេហទំព័រមួយ តែពេលចុចទៅ វាបែរជាបើកគេហទំព័រផ្សេងទៅវិញ។",
+            "This link is made to look like one site, but it opens a different one.",
+        ),
+        Signal::BareAddress => (
+            "តំណនេះប្រើតែលេខសុទ្ធ គ្មានឈ្មោះគេហទំព័រទេ។ ធនាគារ និងក្រុមហ៊ុនពិតប្រាកដ មិនផ្ញើតំណបែបនេះឡើយ។",
+            "This link uses a bare number address instead of a website name. Real banks and companies don't send links like this.",
+        ),
+        Signal::TemporarySite => (
+            "តំណនេះបើកទៅគេហទំព័របណ្តោះអាសន្ន ដែលដំណើរការលើកុំព្យូទ័រផ្ទាល់ខ្លួនរបស់នរណាម្នាក់។ ក្រុមហ៊ុនពិតប្រាកដ មិនផ្ញើតំណបែបនេះឡើយ។",
+            "This link opens a temporary site running on someone's own computer. Real companies don't send links like this.",
+        ),
+        Signal::TelegramProxy => (
+            "តំណនេះធ្វើឱ្យ Telegram ភ្ជាប់តាម server របស់អ្នកដទៃ។ គេអាចមើលឃើញអាសយដ្ឋាន IPរបស់អ្នក ដូច្នេះសូមប្រើតែ proxy ពីមនុស្សដែលអ្នកទុកចិត្តប៉ុណ្ណោះ។",
+            "This link makes Telegram connect through someone else's server. They can see your internet address, so only use a proxy from someone you trust.",
+        ),
         Signal::NewDomain => (
             "គេហទំព័រនេះទើបបង្កើតថ្មី មិនទាន់បាន ៣០ ថ្ងៃផង។",
             "This site was created less than 30 days ago.",
@@ -1642,8 +1708,8 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "This message claims to be from the police, a court or a government office, and threatens you or asks for money. Real offices don't ask you to transfer money by message.",
         ),
         Signal::FamilyImpersonation => (
-            "សារនេះអះអាងថាជាសាច់ញាតិ ឬមិត្តភក្តិដែលប្តូរលេខថ្មី ហើយសុំលុយ។ សូមតេទៅលេខចាស់របស់គាត់ ដើម្បីបញ្ជាក់សិន។",
-            "This message claims to be a relative or friend with a new number asking for money. Call their old number to check first.",
+            "សារនេះសុំលុយដោយធ្វើជាសាច់ញាតិ ឬមិត្តភក្តិ ព្រោះតែដូរលេខថ្មី មានការបន្ទាន់ ឬមានបញ្ហាធនាគារ។ គណនីរបស់គេអាចត្រូវគេលួចហើយ។ សូមទូរស័ព្ទទៅលេខដែលអ្នកធ្លាប់ស្គាល់ ដើម្បីសួរបញ្ជាក់សិន។",
+            "This message asks for money as a relative or friend, because of a new number, an emergency or a problem with their bank. Their account may be hacked. Call the number you already know to check first.",
         ),
         Signal::AccountThreat => (
             "សារនេះគំរាមថានឹងបិទ ឬផ្អាកគណនីរបស់អ្នក ហើយឱ្យចុចតំណ ឬផ្ទៀងផ្ទាត់។",
@@ -1666,8 +1732,8 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "This message promises high profits or no losses. No investment can promise that.",
         ),
         Signal::TelegramTakeover => (
-            "សារនេះឱ្យផ្ទៀងផ្ទាត់ ឬការពារគណនី Telegram តាមតំណ។ Telegram មិនផ្ញើសារបែបនេះទេ ហើយតំណនោះអាចលួចគណនីរបស់អ្នក។",
-            "This message asks you to verify or protect your Telegram account through a link. Telegram doesn't send messages like this, and the link can steal your account.",
+            "សារនេះប្រាប់ឱ្យអ្នកផ្ទៀងផ្ទាត់ ឬការពារគណនី Telegram តាមរយៈតំណ ស្កេន QR ឬចុចយល់ព្រម។ Telegram មិនដែលផ្ញើសារបែបនេះទេ ហើយបើធ្វើតាម គេអាចនឹងលួចយកគណនីរបស់អ្នកបាន។",
+            "This message asks you to verify or protect your Telegram account with a link, a QR code or a tap to approve. Telegram doesn't send messages like this, and doing it can give your account away.",
         ),
         Signal::DonationRequest => (
             "សារនេះសុំឱ្យបរិច្ចាគលុយចូលគណនីមួយ។ ជនបោកប្រាស់ច្រើនតែយករឿងទាហាន ឬកុមារឈឺមកបញ្ឆោត។ សូមបរិច្ចាគតែតាមអង្គការដែលអ្នកស្គាល់ច្បាស់។",
@@ -1771,6 +1837,27 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "ឯកសារនេះមានកម្មវិធីលាក់នៅខាងក្នុង។",
             "This file has a program hidden inside it.",
         ),
+        Signal::DisguisedInArchive { shown, real } => {
+            let (shown, real) = (file_kind_name(shown, lang), file_kind_name(real, lang));
+            return match lang {
+                Lang::Km => format!("ខាងក្នុងមានឯកសារមួយ ដែលធ្វើពុតជា{shown} តែតាមពិតជា{real}។"),
+                Lang::En => {
+                    format!("A file inside pretends to be {shown}, but it's really {real}.")
+                }
+            };
+        }
+        Signal::EscapingArchive => (
+            "ឯកសារបង្ហាប់នេះព្យាយាមដាក់ឯកសារមួយទៅក្រៅថតដែលអ្នកពន្លា។ មេរោគប្រើល្បិចនេះ ដើម្បីដំណើរការដោយខ្លួនឯង ពេលបើកកុំព្យូទ័រ។",
+            "This archive tries to put a file outside the folder you unpack it to. Viruses use this trick to run by themselves when the computer starts.",
+        ),
+        Signal::AppPower(Power::ReadsNotifications) => (
+            "កម្មវិធីនេះអាចអាន notification របស់អ្នក រួមទាំងលេខកូដពីធនាគារ ឬ Telegram ផងដែរ។",
+            "This app can read your notifications, including codes from your bank or Telegram.",
+        ),
+        Signal::AppPower(Power::ReadsCards) => (
+            "កម្មវិធីនេះអាចប្រើ NFC ដើម្បីអានកាតធនាគារ ពេលយកមកដាក់ជិតទូរស័ព្ទ។",
+            "This app can use NFC to read a bank card held near the phone.",
+        ),
         Signal::AppPower(Power::ReadsSms) => (
             "កម្មវិធីនេះអាចអានសារ SMS របស់អ្នក រួមទាំងលេខកូដ OTP ពីធនាគារ។",
             "This app can read your text messages, including OTP codes from your bank.",
@@ -1794,6 +1881,18 @@ fn reason(signal: Signal, lang: Lang) -> String {
         Signal::StealsCodes => (
             "កម្មវិធីនេះអាចអានសារ SMS និងគ្រប់គ្រងអេក្រង់របស់អ្នក ដូចកម្មវិធីដែលលួចលុយពីគណនីធនាគារ។",
             "This app can read your text messages and take over your screen, the way apps that steal from bank accounts work.",
+        ),
+        Signal::TamperedApp => (
+            "កម្មវិធីនេះត្រូវគេខ្ចប់ខុសពីធម្មតា ដែលធ្វើឱ្យកម្មវិធីស្កេនពិនិត្យវាមិនបាន។ កម្មវិធីធម្មតាមិនដែលធ្វើបែបនេះឡើយ។",
+            "This app is packed in an unusual way that stops scanners from reading it. Normal apps don't do this.",
+        ),
+        Signal::LoadsOnOpen => (
+            "ឯកសារនេះព្យាយាមទាញយកអ្វីផ្សេងទៀតភ្លាមៗ នៅពេលអ្នកបើកវា។ មេរោគច្រើនតែឆ្លងចូលតាមវិធីនេះ។",
+            "This document tries to load something else as soon as you open it. Viruses are often delivered this way.",
+        ),
+        Signal::DropsFile => (
+            "គេហទំព័រនេះមានលាក់ឯកសារមួយនៅខាងក្នុង ហើយរក្សាទុកវាក្នុងឧបករណ៍របស់អ្នក។",
+            "This web page has a file hidden inside it that it saves to your device.",
         ),
         Signal::MacroDocument => (
             "ឯកសារនេះមាន macro ដែលអាចដំណើរការកូដ ពេលអ្នកចុច Enable Content។",
@@ -2187,7 +2286,10 @@ fn file_kind_name(kind: FileKind, lang: Lang) -> &'static str {
         FileKind::Audio => ("សំឡេង", "an audio file"),
         FileKind::Text => ("ឯកសារអក្សរ", "a text file"),
         FileKind::Document => ("ឯកសារ Word ឬ Excel", "a Word or Excel document"),
-        FileKind::Archive => ("ឯកសារបង្ហាប់ (zip ឬ rar)", "an archive (zip or rar)"),
+        FileKind::Archive => (
+            "ឯកសារបង្ហាប់ (ដូចជា zip, rar ឬ 7z)",
+            "an archive (like zip, rar or 7z)",
+        ),
         FileKind::WindowsProgram => ("កម្មវិធីកុំព្យូទ័រ Windows", "a Windows program"),
         FileKind::AndroidApp => ("កម្មវិធីទូរស័ព្ទ Android (.apk)", "an Android app (.apk)"),
         FileKind::OtherProgram => ("កម្មវិធី", "a program"),
@@ -2204,6 +2306,10 @@ fn file_kind_name(kind: FileKind, lang: Lang) -> &'static str {
         FileKind::DiskImage => (
             "ឯកសារ disk image ដែលអាចមានកម្មវិធី",
             "a disk image that can hold programs",
+        ),
+        FileKind::RemoteDesktop => (
+            "ឯកសារ remote desktop ដែលភ្ជាប់កុំព្យូទ័ររបស់អ្នកទៅកុំព្យូទ័រអ្នកដទៃ",
+            "a remote desktop file that connects your computer to someone else's",
         ),
     };
     lang.pick(km, en)
@@ -2252,6 +2358,13 @@ fn file_card(file: &FileInfo, summary: Option<&str>, about: Option<&str>, lang: 
             lang.pick(
                 "⚠️ មិនអាចពិនិត្យខាងក្នុងបានទេ ព្រោះទាញយកមិនបាន",
                 "⚠️ Couldn't look inside: the download failed",
+            )
+            .to_owned(),
+        ),
+        Some(Unread::Archive) => lines.push(
+            lang.pick(
+                "⚠️ មិនអាចពិនិត្យមើលអ្វីៗទាំងអស់នៅខាងក្នុងឯកសារបង្ហាប់នេះបានទេ",
+                "⚠️ Couldn't check everything inside this archive",
             )
             .to_owned(),
         ),
@@ -2325,6 +2438,8 @@ fn power_name(power: Power, lang: Lang) -> &'static str {
         Power::DrawsOverApps => lang.pick("បង្ហាញពីលើកម្មវិធីផ្សេង", "draw over apps"),
         Power::DeviceAdmin => lang.pick("គ្រប់គ្រងឧបករណ៍", "act as device admin"),
         Power::InstallsApps => lang.pick("ដំឡើងកម្មវិធីផ្សេង", "install apps"),
+        Power::ReadsNotifications => lang.pick("អាន notification", "read notifications"),
+        Power::ReadsCards => lang.pick("អានកាតតាម NFC", "read cards by NFC"),
     }
 }
 
@@ -2744,6 +2859,49 @@ mod tests {
             assert!(!all.chars().any(|c| c.is_ascii_digit()), "{all}");
             assert!(SCAMS_REPORT.get(lang).contains("Kapea Scams"));
         }
+    }
+
+    #[test]
+    fn telegram_login_codes_are_not_treated_as_payments() {
+        let check = khqr::check("tg://login?token=AQIDBAUG");
+        for lang in [Lang::Km, Lang::En] {
+            let reply = render(
+                &[khqr::check("tg://login?token=AQIDBAUG")],
+                About::default(),
+                lang,
+            );
+            assert!(reply.contains(Level::HighRisk.label(lang)), "{reply}");
+            assert!(reply.contains("Settings → Devices"), "{reply}");
+            assert!(!reply.contains("KHQR"), "{reply}");
+            assert!(!reply.contains("Don't pay with this QR"), "{reply}");
+            assert!(!reply.contains("កុំបង់ប្រាក់តាម QR"), "{reply}");
+        }
+        assert_eq!(scam_category(&check), Some(ScamCategory::Telegram));
+    }
+
+    #[test]
+    fn archives_not_fully_checked_say_so_in_the_reply() {
+        use crate::analyzers::file::{Content, Scans, inspect};
+        let check = inspect(
+            "files.cab",
+            None,
+            Content::Bytes(b"MSCF\0\0"),
+            Scans::default(),
+        );
+        let reply = render(&[check], About::default(), Lang::En);
+        assert!(
+            reply.contains("Couldn't check everything inside"),
+            "{reply}"
+        );
+    }
+
+    #[test]
+    fn the_guide_covers_telegram_account_theft() {
+        let card = Scam::Telegram.steps(Lang::En);
+        for part in ["QR", "vote", "Settings → Devices", "Two-Step Verification"] {
+            assert!(card.contains(part), "{part}: {card}");
+        }
+        assert!(Scam::ALL.contains(&Scam::Telegram));
     }
 
     #[test]
@@ -3212,7 +3370,7 @@ mod tests {
         assert!(
             context
                 .recap(Lang::En)
-                .contains("🟠 Suspicious\n👉 Don't open it")
+                .contains("🔴 High risk\n👉 Don't open or install")
         );
         assert!(context.opened(Lang::En).unwrap().contains(WINDOWS_STEPS.en));
         assert!(context.opened(Lang::Km).unwrap().contains(WINDOWS_STEPS.km));

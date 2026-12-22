@@ -6,9 +6,9 @@ use futures::future::join_all;
 use teloxide::net::Download;
 use teloxide::prelude::*;
 use teloxide::types::{
-    Audio, ChatAction, Contact, Document, FileId, FileMeta, InlineKeyboardButton,
-    InlineKeyboardButtonKind, InlineKeyboardMarkup, Me, MessageEntityKind, MessageId,
-    MessageOrigin, ParseMode, PhotoSize, Recipient, ReplyParameters, Voice,
+    Audio, ChatAction, Contact, FileId, FileMeta, InlineKeyboardButton, InlineKeyboardButtonKind,
+    InlineKeyboardMarkup, Me, MessageEntityKind, MessageId, MessageOrigin, ParseMode, PhotoSize,
+    Recipient, ReplyParameters, Voice,
 };
 use tokio::sync::Mutex;
 use url::Url;
@@ -227,6 +227,7 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
     if let Some(group) = target.media_group_id()
         && target.id == msg.id
         && (msg.photo().is_some() || msg.video().is_some())
+        && attachment(&msg).is_none()
     {
         let key = (msg.chat.id, group.0.clone());
         if services.albums.add(key.clone(), msg.clone()).await {
@@ -400,18 +401,17 @@ pub async fn watch_protected(
 
 /// Nothing goes to the model and nothing is shown while it checks.
 async fn watch(bot: Bot, msg: Message, services: Arc<Services>) {
-    let file_ok = |document: &Document| {
-        let media = document
-            .mime_type
-            .as_ref()
-            .is_some_and(|mime| matches!(mime.type_().as_str(), "video" | "audio"));
-        document.file.size <= QUIET_MAX_FILE_BYTES && !media
+    let file_ok = |found: Attachment| {
+        let media = found
+            .mime
+            .is_some_and(|mime| mime.starts_with("video/") || mime.starts_with("audio/"));
+        found.file.size <= QUIET_MAX_FILE_BYTES && (!media || found.disguised())
     };
     let checkable = msg.text().is_some()
         || msg.caption().is_some()
         || msg.photo().is_some()
         || msg.contact().is_some()
-        || msg.document().is_some_and(file_ok);
+        || attachment(&msg).is_some_and(file_ok);
     if !checkable || sent_by_bot(&msg) || !services.guard.admit_group(msg.chat.id.0) {
         return;
     }
@@ -537,9 +537,7 @@ impl Albums {
     }
 }
 
-/// A status message for slow checks that ticks off their steps, then is edited into the reply.
-/// How a check reports its steps. A quiet check, in a protected group where nobody asked,
-/// shows no steps and sends nothing to the model.
+/// Shows a slow check's steps in a message that becomes the reply; quiet checks skip it and the model.
 struct Progress<'a> {
     bot: &'a Bot,
     to: &'a Message,
@@ -767,8 +765,44 @@ fn mentions(msg: &Message, me: &Me) -> bool {
     })
 }
 
+/// A file to look inside: a document, or an app or web page sent as a video, GIF or song.
+struct Attachment<'a> {
+    file: &'a FileMeta,
+    name: &'a str,
+    mime: Option<&'a str>,
+}
+
+fn attachment(msg: &Message) -> Option<Attachment<'_>> {
+    let (file, name, mime) = if let Some(document) = msg.document() {
+        (&document.file, &document.file_name, &document.mime_type)
+    } else if let Some(video) = msg.video() {
+        (&video.file, &video.file_name, &video.mime_type)
+    } else if let Some(animation) = msg.animation() {
+        (&animation.file, &animation.file_name, &animation.mime_type)
+    } else {
+        let audio = msg.audio()?;
+        (&audio.file, &audio.file_name, &audio.mime_type)
+    };
+    let found = Attachment {
+        file,
+        name: name.as_deref().unwrap_or_default(),
+        mime: mime.as_ref().map(|mime| mime.essence_str()),
+    };
+    (msg.document().is_some() || found.disguised()).then_some(found)
+}
+
+impl Attachment<'_> {
+    fn disguised(&self) -> bool {
+        let kinds = [
+            file::kind_from_name(self.name),
+            self.mime.and_then(file::kind_from_mime),
+        ];
+        kinds.into_iter().flatten().any(FileKind::is_dangerous)
+    }
+}
+
 fn fixed_reply(msg: &Message) -> Option<&'static Text> {
-    if msg.caption().is_some() {
+    if msg.caption().is_some() || attachment(msg).is_some() {
         None
     } else if msg.audio().is_some_and(|audio| listenable(audio).is_none())
         || msg.video().is_some()
@@ -859,6 +893,16 @@ fn cache_key(guard: &Guard, msg: &Message, lang: Lang) -> Option<u64> {
         let number = indicators::phone(&contact.phone_number).map(|phone| phone.value);
         return Some(guard.key((RULES_VERSION, lang, "contact", number)));
     }
+    if let Some(found) = attachment(msg) {
+        return Some(guard.key((
+            RULES_VERSION,
+            lang,
+            "document",
+            &found.file.unique_id.0,
+            caption,
+            urls,
+        )));
+    }
     let listened = msg.voice().map(|voice| &voice.file).or_else(|| {
         msg.audio()
             .filter(|audio| listenable(audio).is_some())
@@ -876,16 +920,6 @@ fn cache_key(guard: &Guard, msg: &Message, lang: Lang) -> Option<u64> {
     }
     if let Some(message) = checked_text(msg) {
         return Some(guard.key((RULES_VERSION, lang, "text", message, urls, caption)));
-    }
-    if let Some(document) = msg.document() {
-        return Some(guard.key((
-            RULES_VERSION,
-            lang,
-            "document",
-            &document.file.unique_id.0,
-            caption,
-            urls,
-        )));
     }
     // A video or GIF can't be watched, but its caption can be read.
     msg.caption()
@@ -923,6 +957,8 @@ async fn check(
         check_album(bot, msg, album, lang, services, progress).await
     } else if let Some(photo) = largest_photo(msg) {
         check_photo(bot, msg, photo, lang, services, progress).await
+    } else if let Some(found) = attachment(msg) {
+        check_file(bot, msg, &found, lang, services, progress).await
     } else if let Some(voice) = msg.voice() {
         let media = Media::Voice;
         check_voice(bot, msg, &voice.file, media, lang, services, progress).await
@@ -940,13 +976,14 @@ async fn check(
         (Outcome::of(checks), None)
     } else if let Some(message) = checked_text(msg) {
         check_text(msg, message, lang, services, progress).await
-    } else if let Some(document) = msg.document() {
-        check_document(bot, msg, document, lang, services, progress).await
     } else if msg.caption().is_some() {
         caption_or(msg, services, progress, Outcome::of(Vec::new())).await
     } else {
         (Outcome::of(Vec::new()), None)
     };
+    if let Body::Checks(checks) = &mut outcome.body {
+        flag_disguised_links(checks, msg);
+    }
     let sender = sender(msg);
     if let Some(sender) = &sender {
         apply_sender(&mut outcome, sender);
@@ -979,6 +1016,32 @@ async fn check(
         heard: None,
     };
     outcome.finish(about, lang)
+}
+
+/// Marks the check of a link whose visible text is the address of another site.
+fn flag_disguised_links(checks: &mut [Check], msg: &Message) {
+    for entity in entities(msg) {
+        let MessageEntityKind::TextLink { url } = entity.kind() else {
+            continue;
+        };
+        if !link::shows_other_site(entity.text(), url) {
+            continue;
+        }
+        let opened = checks.iter_mut().find(|check| {
+            matches!(&check.subject, Subject::Link(link) if Some(link.host.as_str()) == url.host_str())
+        });
+        let Some(check) = opened else {
+            continue;
+        };
+        // A short link that ends at the site it shows hides nothing.
+        let honest = matches!(&check.subject, Subject::Link(link)
+            if link.redirected_to.as_deref()
+                .and_then(url_from_entity_text)
+                .is_some_and(|end| !link::shows_other_site(entity.text(), &end)));
+        if !honest && !check.signals.contains(&Signal::DisguisedLink) {
+            check.signals.push(Signal::DisguisedLink);
+        }
+    }
 }
 
 /// Banks and Telegram never write from personal accounts, and an official channel's notice
@@ -1188,25 +1251,24 @@ async fn download_photo(bot: &Bot, photo: &PhotoSize) -> anyhow::Result<Vec<u8>>
     download(bot, &photo.file.id).await
 }
 
-async fn check_document(
+async fn check_file(
     bot: &Bot,
     msg: &Message,
-    document: &Document,
+    found: &Attachment<'_>,
     lang: Lang,
     services: &Services,
     progress: &Progress<'_>,
 ) -> (Outcome, Option<MessageKind>) {
-    let name = document.file_name.as_deref().unwrap_or_default();
-    let mime = document.mime_type.as_ref().map(|mime| mime.essence_str());
-    let _turn = if (BIG_FILE_BYTES..=services.max_file_bytes).contains(&document.file.size) {
+    let Attachment { file, name, mime } = *found;
+    let _turn = if (BIG_FILE_BYTES..=services.max_file_bytes).contains(&file.size) {
         progress.step(Step::Download).await;
         services.big_files.acquire().await.ok()
     } else {
         None
     };
-    let bytes = if document.file.size <= services.max_file_bytes {
+    let bytes = if file.size <= services.max_file_bytes {
         progress.step(Step::Download).await;
-        download(bot, &document.file.id)
+        download(bot, &file.id)
             .await
             .map_err(|error| tracing::warn!(%error, "file download failed"))
             .map_err(|()| Unread::DownloadFailed)
@@ -1743,9 +1805,15 @@ fn urls_in(msg: &Message) -> Vec<Url> {
         });
     for url in linked.chain(buttons) {
         // One link per site, so a different site further down still gets checked.
-        if urls.iter().all(|seen| seen.host() != url.host()) {
+        let repeats = |seen: &Url| {
+            seen.host() == url.host() && (link::stands_out(seen) || !link::stands_out(&url))
+        };
+        if !urls.iter().any(repeats) {
             urls.push(url);
         }
+    }
+    if urls.len() > MAX_LINKS_PER_MESSAGE {
+        urls.sort_by_key(|url| !link::stands_out(url));
     }
     urls.truncate(MAX_LINKS_PER_MESSAGE);
     urls
@@ -1869,6 +1937,109 @@ pub mod tests {
         let captioned = forwarded_video(Some("គណនីរបស់អ្នកត្រូវបានផ្អាក សូមចុចប៊ូតុងខាងក្រោម"));
         assert!(fixed_reply(&captioned).is_none());
         assert!(cache_key(&guard, &captioned, Lang::Km).is_some());
+    }
+
+    #[test]
+    fn links_shown_as_another_site_are_flagged() {
+        let message = |shown: &str, url: &str| -> Message {
+            serde_json::from_value(serde_json::json!({
+                "message_id": 5, "date": 0,
+                "chat": {"id": 7, "type": "private", "first_name": "Sok"},
+                "from": {"id": 7, "is_bot": false, "first_name": "Sok"},
+                "text": shown,
+                "entities": [{"type": "text_link", "offset": 0, "length": shown.len(), "url": url}],
+            }))
+            .unwrap()
+        };
+        let signals = |msg: &Message| {
+            let mut checks = vec![Check {
+                subject: Subject::Link(link::LinkInfo {
+                    host: "evil.example".to_owned(),
+                    redirected_to: None,
+                    age_days: None,
+                    site: None,
+                    title: None,
+                    in_file: false,
+                }),
+                signals: Vec::new(),
+            }];
+            flag_disguised_links(&mut checks, msg);
+            checks.remove(0).signals
+        };
+        let fake = message("https://www.ababank.com", "https://evil.example/x");
+        assert_eq!(signals(&fake), [Signal::DisguisedLink]);
+        assert!(signals(&message("Click here", "https://evil.example/x")).is_empty());
+
+        let honest = message("https://www.ababank.com", "https://bit.ly/aba");
+        let mut checks = vec![Check {
+            subject: Subject::Link(link::LinkInfo {
+                host: "bit.ly".to_owned(),
+                redirected_to: Some("www.ababank.com".to_owned()),
+                age_days: None,
+                site: None,
+                title: None,
+                in_file: false,
+            }),
+            signals: Vec::new(),
+        }];
+        flag_disguised_links(&mut checks, &honest);
+        assert!(checks[0].signals.is_empty());
+    }
+
+    fn sent_video(name: &str, mime: &str, caption: Option<&str>) -> Message {
+        let mut json = serde_json::to_value(forwarded_video(caption)).unwrap();
+        json["video"]["file_name"] = name.into();
+        json["video"]["mime_type"] = mime.into();
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn programs_and_web_pages_sent_as_videos_are_checked_as_files() {
+        let guard = Guard::new();
+        for (name, mime) in [
+            ("clip.mp4.apk", "video/mp4"),
+            ("clip.htm", "video/mp4"),
+            ("clip.mp4", "text/html"),
+            ("clip", "application/vnd.android.package-archive"),
+        ] {
+            for caption in [None, Some("មើលវីដេអូនេះ")] {
+                let video = sent_video(name, mime, caption);
+                let found = attachment(&video).expect(name);
+                assert_eq!(found.name, name);
+                assert!(fixed_reply(&video).is_none(), "{name}");
+                assert!(cache_key(&guard, &video, Lang::Km).is_some(), "{name}");
+            }
+        }
+        let real = sent_video("clip.mp4", "video/mp4", None);
+        assert!(attachment(&real).is_none());
+        assert!(fixed_reply(&real).is_some());
+    }
+
+    #[test]
+    fn a_second_link_to_a_program_on_the_same_site_is_kept() {
+        let text = "https://site.example/ https://site.example/a https://site.example/a.apk";
+        let msg: Message = serde_json::from_value(serde_json::json!({
+            "message_id": 5, "date": 0,
+            "chat": {"id": 7, "type": "private", "first_name": "Sok"},
+            "from": {"id": 7, "is_bot": false, "first_name": "Sok"},
+            "text": text,
+            "entities": [
+                {"type": "url", "offset": 0, "length": 21},
+                {"type": "url", "offset": 22, "length": 22},
+                {"type": "url", "offset": 45, "length": 26},
+                {"type": "text_link", "offset": 0, "length": 5, "url": "tg://proxy?server=a.example&port=443"},
+            ],
+        }))
+        .unwrap();
+        let urls: Vec<String> = urls_in(&msg).iter().map(Url::to_string).collect();
+        assert_eq!(
+            urls,
+            [
+                "https://site.example/",
+                "https://site.example/a.apk",
+                "https://t.me/proxy?server=a.example&port=443",
+            ]
+        );
     }
 
     #[test]

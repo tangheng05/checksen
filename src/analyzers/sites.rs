@@ -198,6 +198,12 @@ const SITES: &[Site] = &[
     site("rebrand.ly", "Rebrandly", Shortener),
     site("shorturl.at", "ShortURL", Shortener),
     site("ow.ly", "Hootsuite", Shortener),
+    site("s.id", "s.id", Shortener),
+    site("t.ly", "T.LY", Shortener),
+    site("v.gd", "v.gd", Shortener),
+    site("rb.gy", "Rebrandly", Shortener),
+    site("tiny.cc", "Tiny.cc", Shortener),
+    site("qrco.de", "QR Code Generator", Shortener),
     site("sites.google.com", "Google Sites", Hosting),
     site("telegra.ph", "Telegraph", Hosting),
     site("linktr.ee", "Linktree", Hosting),
@@ -225,6 +231,10 @@ const SITES: &[Site] = &[
     site("replit.app", "Replit", Hosting),
     site("ngrok-free.app", "ngrok", Hosting),
     site("ngrok.io", "ngrok", Hosting),
+    site("trycloudflare.com", "Cloudflare Tunnel", Hosting),
+    site("surge.sh", "Surge", Hosting),
+    site("r2.dev", "Cloudflare R2", Hosting),
+    site("lovable.app", "Lovable", Hosting),
     site("000webhostapp.com", "000webhost", Hosting),
 ];
 

@@ -7,6 +7,7 @@ pub mod intent;
 pub mod khqr;
 pub mod link;
 pub mod llm;
+mod packed;
 pub(crate) mod rar;
 pub mod reputation;
 pub mod scan;
@@ -58,6 +59,8 @@ impl Subject {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Signal {
     NotKhqr,
+    /// A QR that signs another device in to the Telegram account that scans it.
+    TelegramLogin,
     ChecksumInvalid,
     DuplicateTag,
     Malformed,
@@ -65,6 +68,11 @@ pub enum Signal {
     Lookalike(&'static str),
     Punycode,
     NewDomain,
+    /// The link shows one site and opens another.
+    DisguisedLink,
+    BareAddress,
+    TemporarySite,
+    TelegramProxy,
     Reported(u32),
     ReportedScam(IndicatorKind, u32),
     ConfirmedScam(IndicatorKind),
@@ -92,29 +100,48 @@ pub enum Signal {
     WrongTransfer,
     FakeDocument,
     RecoveryScam,
+    IdPhotoRequest,
+    VoteLure,
+    PasteCommand,
+    RemoteAccess,
     Urgency,
     BrandClaim(&'static str),
     PasswordPage,
     ImpersonatedAccount(&'static str),
     ImpersonatedSender(&'static str),
-    DisguisedFile { shown: FileKind, real: FileKind },
+    DisguisedFile {
+        shown: FileKind,
+        real: FileKind,
+    },
     HiddenFileName,
     FakeBankApp(&'static str),
     DangerousFile(FileKind),
     KnownBadSite(Threat),
     KnownMalwareLink,
     ProgramInArchive,
+    DisguisedInArchive {
+        shown: FileKind,
+        real: FileKind,
+    },
+    EscapingArchive,
     LockedArchive,
     KnownMalware(Detector),
     FlaggedByFewEngines(u16),
     AppPower(Power),
     StealsCodes,
+    /// An app whose manifest is packed so that scanners can't read it.
+    TamperedApp,
     MacroDocument,
+    LoadsOnOpen,
+    DropsFile,
     PdfLaunch,
     PdfScript,
     SendsToAttacker,
     DownloadsProgram(FileKind),
-    Model { category: ScamCategory, cited: bool },
+    Model {
+        category: ScamCategory,
+        cited: bool,
+    },
     ModelUnavailable,
 }
 
@@ -124,8 +151,11 @@ impl Signal {
             self,
             Self::ChecksumInvalid
                 | Self::DuplicateTag
+                | Self::TelegramLogin
                 | Self::OtpRequest
                 | Self::DisguisedFile { .. }
+                | Self::DisguisedInArchive { .. }
+                | Self::EscapingArchive
                 | Self::HiddenFileName
                 | Self::FakeBankApp(_)
                 | Self::KnownMalware(_)
@@ -145,10 +175,18 @@ impl Signal {
             | Self::ImpersonatedAccount(_)
             | Self::LockedArchive
             | Self::PdfScript
-            | Self::AppPower(Power::DrawsOverApps | Power::DeviceAdmin | Power::InstallsApps) => {
-                0.2
-            }
+            | Self::AppPower(
+                Power::DrawsOverApps
+                | Power::DeviceAdmin
+                | Power::InstallsApps
+                | Power::ReadsNotifications
+                | Power::ReadsCards,
+            ) => 0.2,
             Self::Punycode
+            | Self::BareAddress
+            | Self::TemporarySite
+            | Self::TelegramProxy
+            | Self::TamperedApp
             | Self::AccountThreat
             | Self::LoanBait
             | Self::JobBait
@@ -168,8 +206,11 @@ impl Signal {
             | Self::FamilyImpersonation
             | Self::PaymentRedirect
             | Self::FaceScan
+            | Self::IdPhotoRequest
+            | Self::VoteLure
             | Self::Model { .. } => 0.5,
             Self::Lookalike(_)
+            | Self::DisguisedLink
             | Self::BrandClaim(_)
             | Self::ImpersonatedSender(_)
             | Self::Reported(_)
@@ -182,16 +223,23 @@ impl Signal {
             | Self::PayBeforeMeeting
             | Self::WrongTransfer
             | Self::RecoveryScam
+            | Self::PasteCommand
+            | Self::RemoteAccess
             | Self::MalwareFile
             | Self::DangerousFile(_)
             | Self::ProgramInArchive
             | Self::MacroDocument
+            | Self::LoadsOnOpen
+            | Self::DropsFile
             | Self::PdfLaunch
             | Self::DownloadsProgram(_) => 0.6,
             Self::ChecksumInvalid
             | Self::DuplicateTag
+            | Self::TelegramLogin
             | Self::OtpRequest
             | Self::DisguisedFile { .. }
+            | Self::DisguisedInArchive { .. }
+            | Self::EscapingArchive
             | Self::HiddenFileName
             | Self::FakeBankApp(_)
             | Self::KnownMalware(_)
@@ -204,7 +252,7 @@ impl Signal {
     }
 }
 
-const TEXT_RULE_SIGNALS: [(Signal, &str); 25] = [
+const TEXT_RULE_SIGNALS: [(Signal, &str); 29] = [
     (Signal::OtpRequest, "otp_request"),
     (Signal::UpfrontFee, "upfront_fee"),
     (Signal::MoveMoneyOut, "move_money_out"),
@@ -229,6 +277,10 @@ const TEXT_RULE_SIGNALS: [(Signal, &str); 25] = [
     (Signal::WrongTransfer, "wrong_transfer"),
     (Signal::FakeDocument, "fake_document"),
     (Signal::RecoveryScam, "recovery_scam"),
+    (Signal::IdPhotoRequest, "id_photo_request"),
+    (Signal::VoteLure, "vote_lure"),
+    (Signal::PasteCommand, "paste_command"),
+    (Signal::RemoteAccess, "remote_access"),
     (Signal::Urgency, "urgency"),
 ];
 

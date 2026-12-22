@@ -93,7 +93,9 @@ fn links_in(message: &str) -> Vec<Url> {
         .split_whitespace()
         .map(|word| word.trim_end_matches(['.', ',', ')', '!', '?', '។']))
         // Times and prices (6.30, 1.5$) have dots too.
-        .filter(|word| word.contains('.') && word.chars().any(char::is_alphabetic));
+        .filter(|word| word.contains('.') && word.chars().any(char::is_alphabetic))
+        // An email address would read as a link with a user name.
+        .filter(|word| word.contains("://") || !word.contains('@'));
     for url in words.filter_map(bot::url_from_entity_text) {
         if urls.iter().all(|seen| seen.host() != url.host()) {
             urls.push(url);
@@ -116,6 +118,7 @@ mod tests {
             .collect();
         assert_eq!(urls, ["http://aba-verify.top/login", "https://bit.ly/x"]);
         assert!(links_in("Meet at 6.30 tonight").is_empty());
+        assert!(links_in("Write to sok.dara@mail.example").is_empty());
     }
 
     #[tokio::test]
