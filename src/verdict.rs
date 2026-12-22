@@ -1058,23 +1058,30 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
             escape(&defang(&link.host))
         ));
     }
+    let files = checks
+        .iter()
+        .filter(|check| matches!(check.subject, Subject::File(_)))
+        .count();
+    if let Some(file) = lead_file
+        && files > 1
+    {
+        lines.push(format!("📎 {}", escape(&file_name(&file.name))));
+    }
     if let Some(summary) = &summary {
         lines.push(escape(summary));
+    }
+    if let Some(file) = lead_file {
+        lines.extend(
+            file_notes(file, summary.as_deref(), lang)
+                .iter()
+                .map(|note| escape(note)),
+        );
     }
     if let Some(action) = &action {
         lines.push(format!("👉 {}", escape(action)));
     }
     if let Some(contact) = &contact {
         lines.push(escape(contact));
-    }
-    if let Some(file) = lead_file {
-        lines.push(String::new());
-        lines.push(escape(&file_card(
-            file,
-            summary.as_deref(),
-            about.as_deref(),
-            lang,
-        )));
     }
     // Inline only where paying is still the decision; under "don't send money" it would read
     // as if paying were still an option.
@@ -1094,7 +1101,7 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
             check,
             checks.len() > 1,
             is_lead.then_some(top).flatten(),
-            is_lead,
+            is_lead.then_some((summary.as_deref(), about.as_deref())),
             lang,
         );
         if !section.is_empty() && !details.contains(&section) {
@@ -1126,7 +1133,7 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
         }
     }
     // Only in a fold that is there anyway, so the reply's first lines stay as they are.
-    if !details.is_empty() && matches!(level, Level::HighRisk | Level::Suspicious) {
+    if !details.is_empty() && !only_files && matches!(level, Level::HighRisk | Level::Suspicious) {
         details.push(SCAMS_POINTER.get(lang).to_owned());
     }
     if let Some(heard) = heard {
@@ -1140,10 +1147,6 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
         details.insert(0, format!("{heading}\n{}{more}", inert(&excerpt)));
     }
     let mut fold = Vec::new();
-    if !details.is_empty() {
-        let heading = lang.pick("ℹ️ ព័ត៌មានលម្អិត", "ℹ️ Details");
-        fold.push(format!("{heading}\n{}", details.join("\n\n")));
-    }
     let risky_file = checks.iter().find_map(|check| match &check.subject {
         Subject::File(info) if matches!(decide(check), Level::HighRisk | Level::Suspicious) => {
             Some(info)
@@ -1152,6 +1155,10 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
     });
     if let Some(info) = risky_file {
         fold.push(opened_steps(info, lang));
+    }
+    if !details.is_empty() {
+        let heading = lang.pick("ℹ️ ព័ត៌មានលម្អិត", "ℹ️ Details");
+        fold.push(format!("{heading}\n{}", details.join("\n\n")));
     }
     if !fold.is_empty() {
         lines.push(String::new());
@@ -1313,10 +1320,58 @@ fn top_signal(check: &Check, level: Level) -> Option<Signal> {
     }
 }
 
-/// `None` for a file with nothing found, since its card below says what it is.
+/// The program inside an archive that a lookup is about, when the archive itself wasn't flagged.
+fn flagged_inside(file: &FileInfo, signal: Signal) -> Option<&str> {
+    let packed = file.scans.packed.as_ref()?;
+    let count = |seen: Option<VirusTotal>| match seen {
+        Some(VirusTotal::Seen { malicious, .. }) => Some(malicious),
+        _ => None,
+    };
+    let inside_only = match signal {
+        Signal::KnownMalware(Detector::VirusTotal(engines)) => {
+            count(packed.virustotal) == Some(engines)
+                && count(file.scans.virustotal) != Some(engines)
+        }
+        Signal::KnownMalware(Detector::MalwareBazaar) => {
+            packed.malwarebazaar == Some(true) && file.scans.malwarebazaar != Some(true)
+        }
+        _ => false,
+    };
+    inside_only.then(|| packed.name.rsplit(['/', '\\']).next().unwrap_or_default())
+}
+
+fn inside_reason(signal: Signal, name: &str, lang: Lang) -> String {
+    let name = file_name(name);
+    match (signal, lang) {
+        (Signal::KnownMalware(Detector::VirusTotal(engines)), Lang::Km) => format!(
+            "មានកម្មវិធីកម្ចាត់មេរោគ {} កម្មវិធី ស្គាល់កម្មវិធីមួយនៅក្នុងឯកសារនេះថាជាមេរោគ៖ {name}",
+            khmer_digits(engines.into())
+        ),
+        (Signal::KnownMalware(Detector::VirusTotal(engines)), Lang::En) => {
+            format!("{engines} antivirus programs flag a program inside this file: {name}")
+        }
+        (_, Lang::Km) => {
+            format!("MalwareBazaar ដែលជាបញ្ជីមេរោគសាធារណៈ ស្គាល់កម្មវិធីមួយនៅក្នុងឯកសារនេះថាជាមេរោគ៖ {name}")
+        }
+        (_, Lang::En) => {
+            format!(
+                "MalwareBazaar, a public list of malware, lists a program inside this file: {name}"
+            )
+        }
+    }
+}
+
+/// `None` for a file with nothing found, since the level says it all.
 fn summary(check: &Check, level: Level, top: Option<Signal>, lang: Lang) -> Option<String> {
     if let Some(signal) = top {
-        return Some(reason(signal, lang));
+        let inside = match &check.subject {
+            Subject::File(file) => flagged_inside(file, signal),
+            _ => None,
+        };
+        return Some(match inside {
+            Some(name) => inside_reason(signal, name, lang),
+            None => reason(signal, lang),
+        });
     }
     Some(match &check.subject {
         Subject::Khqr(payee) => {
@@ -1554,9 +1609,11 @@ fn detail_section(
     check: &Check,
     labeled: bool,
     skip: Option<Signal>,
-    is_lead: bool,
+    // For the check the reply is about: its summary, and where the message came from.
+    lead: Option<(Option<&str>, Option<&str>)>,
     lang: Lang,
 ) -> String {
+    let is_lead = lead.is_some();
     let level = decide(check);
     let mut lines = Vec::new();
     // Sections are named by what they are; a second level is shown only for another check that
@@ -1577,6 +1634,9 @@ fn detail_section(
             Signal::KnownMalware(_) | Signal::FlaggedByFewEngines(_) | Signal::AppPower(_),
         ) => true,
         (Subject::File(file), Signal::DangerousFile(kind)) => is_lead && file.real == Some(*kind),
+        (Subject::File(file), Signal::ProgramInArchive) => {
+            is_lead && skip.is_some_and(|top| flagged_inside(file, top).is_some())
+        }
         _ => false,
     };
     lines.extend(
@@ -1600,8 +1660,14 @@ fn detail_section(
                 lines.push(note);
             }
         }
-        Subject::File(file) if !is_lead => lines.push(file_card(file, None, None, lang)),
-        Subject::File(_) | Subject::Text | Subject::Contact | Subject::Unreadable => {}
+        Subject::File(file) => {
+            let (summary, about) = lead.unwrap_or_default();
+            lines.push(file_card(file, summary, about, lang));
+            if !is_lead {
+                lines.extend(file_notes(file, None, lang));
+            }
+        }
+        Subject::Text | Subject::Contact | Subject::Unreadable => {}
     }
     if lines.len() == usize::from(labeled) {
         return String::new();
@@ -1853,8 +1919,8 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "This file's name has a hidden character that flips the text to hide its real type.",
         ),
         Signal::ProgramInArchive => (
-            "ឯកសារនេះមានកម្មវិធីលាក់នៅខាងក្នុង។",
-            "This file has a program hidden inside it.",
+            "ឯកសារនេះមានកម្មវិធីនៅខាងក្នុង។",
+            "This file has a program inside it.",
         ),
         Signal::DisguisedInArchive { shown, real } => {
             let (shown, real) = (file_kind_name(shown, lang), file_kind_name(real, lang));
@@ -1959,23 +2025,28 @@ fn reason(signal: Signal, lang: Lang) -> String {
         Signal::KnownMalware(Detector::VirusTotal(engines)) => {
             return match lang {
                 Lang::Km => format!(
-                    "កម្មវិធីកម្ចាត់មេរោគ {} ក្នុង VirusTotal ស្គាល់ឯកសារនេះថាជាមេរោគ។",
+                    "មានកម្មវិធីកម្ចាត់មេរោគ {} កម្មវិធី ស្គាល់ឯកសារនេះថាជាមេរោគ។",
                     khmer_digits(engines.into())
                 ),
                 Lang::En => {
-                    format!("{engines} antivirus engines on VirusTotal know this file as malware.")
+                    format!("{engines} antivirus programs know this file as malware.")
                 }
             };
         }
         Signal::FlaggedByFewEngines(engines) => {
             return match lang {
                 Lang::Km => format!(
-                    "កម្មវិធីកម្ចាត់មេរោគ {} ក្នុង VirusTotal សង្ស័យឯកសារនេះ។",
+                    "មានកម្មវិធីកម្ចាត់មេរោគ {} កម្មវិធី សង្ស័យលើឯកសារនេះ។",
                     khmer_digits(engines.into())
                 ),
                 Lang::En => {
                     format!(
-                        "{engines} antivirus engines on VirusTotal flag this file as suspicious."
+                        "{engines} antivirus {} this file.",
+                        if engines == 1 {
+                            "program suspects"
+                        } else {
+                            "programs suspect"
+                        }
                     )
                 }
             };
@@ -2343,20 +2414,9 @@ fn file_name(name: &str) -> String {
     inert(name).replace("[.]", "\u{2024}")
 }
 
-/// The file's name and type (unless the summary already gave it), where it came from, and the scan results.
-fn file_card(file: &FileInfo, summary: Option<&str>, about: Option<&str>, lang: Lang) -> String {
-    let mut name = format!("📎 {}", file_name(&file.name));
-    if let Some(real) = file
-        .real
-        .map(|real| file_kind_name(real, lang))
-        .filter(|real| !summary.is_some_and(|summary| summary.contains(real)))
-    {
-        name.push_str(&format!(" · {real}"));
-    }
-    let mut lines = vec![name];
-    if let Some(package) = &file.package {
-        lines.push(format!("📦 {}", file_name(package)));
-    }
+/// What an app can do and what the bot couldn't check, which people should see without tapping.
+fn file_notes(file: &FileInfo, summary: Option<&str>, lang: Lang) -> Vec<String> {
+    let mut lines = Vec::new();
     if !file.powers.is_empty() {
         let powers: Vec<&str> = file
             .powers
@@ -2368,9 +2428,6 @@ fn file_card(file: &FileInfo, summary: Option<&str>, about: Option<&str>, lang: 
             lang.pick("អាច៖", "Can:"),
             powers.join(" · ")
         ));
-    }
-    if let Some(about) = about {
-        lines.push(format!("↪️ {about}"));
     }
     match file.unread {
         Some(Unread::TooBig(limit)) => lines.push(match lang {
@@ -2430,6 +2487,26 @@ fn file_card(file: &FileInfo, summary: Option<&str>, about: Option<&str>, lang: 
             )
             .to_owned(),
         );
+    }
+    lines
+}
+
+/// The file's name and type (unless the summary already gave it), where it came from, and the scan results.
+fn file_card(file: &FileInfo, summary: Option<&str>, about: Option<&str>, lang: Lang) -> String {
+    let mut name = format!("📎 {}", file_name(&file.name));
+    if let Some(real) = file
+        .real
+        .map(|real| file_kind_name(real, lang))
+        .filter(|real| !summary.is_some_and(|summary| summary.contains(real)))
+    {
+        name.push_str(&format!(" · {real}"));
+    }
+    let mut lines = vec![name];
+    if let Some(package) = &file.package {
+        lines.push(format!("📦 {}", file_name(package)));
+    }
+    if let Some(about) = about {
+        lines.push(format!("↪️ {about}"));
     }
     let mut scans = Vec::new();
     if let Some(clean) = file.scans.clamav_clean {
@@ -3405,7 +3482,7 @@ mod tests {
             scans.clone(),
         )]);
         assert_eq!(reply.matches("ClamAV").count(), 1);
-        assert_eq!(reply.matches("VirusTotal").count(), 2);
+        assert_eq!(reply.matches("VirusTotal").count(), 1);
         assert!(reply.contains("🛡️ ការស្កេនមេរោគ៖\n• ClamAV: រកឃើញមេរោគ"));
         assert_eq!(reply.matches("🛡️").count(), 1);
 
@@ -3414,12 +3491,7 @@ mod tests {
             About::default(),
             Lang::En,
         );
-        let (card, steps) = program.split_once("🆘").unwrap();
-        assert_eq!(card.matches("Windows program").count(), 1);
-        assert!(
-            card.ends_with("<blockquote expandable>")
-                && steps.starts_with(" If you already opened it:")
-        );
+        assert_eq!(program.matches("a Windows program").count(), 1, "{program}");
     }
 
     #[test]
@@ -3517,6 +3589,49 @@ mod tests {
     }
 
     #[test]
+    fn a_flagged_program_is_not_called_the_file_itself() {
+        use crate::analyzers::file::{Content, Packed, Scans, VirusTotal, inspect};
+        use crate::analyzers::inside::tests::zipped;
+        let zip = zipped(&[("tools/setup.cmd", b"@echo off")]);
+        let seen = |malicious| {
+            Some(VirusTotal::Seen {
+                malicious,
+                engines: 61,
+            })
+        };
+        let reply = |outer, virustotal, malwarebazaar| {
+            let scans = Scans {
+                virustotal: outer,
+                packed: Some(Packed {
+                    name: "tools/setup.cmd".to_owned(),
+                    virustotal,
+                    malwarebazaar,
+                }),
+                ..Scans::default()
+            };
+            let check = inspect("tools.zip", None, Content::Bytes(&zip), scans);
+            render(&[check], About::default(), Lang::En)
+        };
+        let unknown = Some(VirusTotal::Unknown);
+        for (text, line) in [
+            (
+                reply(unknown, seen(22), None),
+                "22 antivirus programs flag a program inside this file: setup․cmd\n",
+            ),
+            (
+                reply(unknown, None, Some(true)),
+                "MalwareBazaar, a public list of malware, lists a program inside this file: setup․cmd\n",
+            ),
+        ] {
+            assert!(text.contains(line), "{text}");
+            assert!(!text.contains("this file as"), "{text}");
+            assert!(!text.contains("hidden"), "{text}");
+        }
+        let both = reply(seen(30), seen(22), None);
+        assert!(both.contains("30 antivirus programs know this file as malware"));
+    }
+
+    #[test]
     fn progress_ticks_off_finished_steps() {
         assert_eq!(
             progress(&[Step::Download], Step::Scan, Lang::En),
@@ -3547,34 +3662,41 @@ mod tests {
         assert_eq!(decide(&check), Level::HighRisk);
         let reply = render(&[check], About::default(), Lang::En);
         let (shown, folded) = reply.split_once("<blockquote").unwrap();
-        assert!(shown.contains("📦 com․aba․update\n🔓 Can: read SMS · draw over apps"));
+        assert!(shown.contains("🔓 Can: read SMS · draw over apps"));
+        assert!(!shown.contains("📦") && folded.contains("📦 com․aba․update"));
         assert!(!folded.contains("can read your text messages, including"));
         assert!(!reply.contains("com.aba.update"));
     }
 
     #[test]
-    fn file_facts_stay_outside_the_fold() {
+    fn file_replies_show_the_level_the_reason_and_the_action_first() {
         use crate::analyzers::file::{Content, Scans, VirusTotal, inspect};
-        let about = About {
+        let about = || About {
             forwarded_from: Some("Dara"),
-            kind: None,
-            official: None,
             ..About::default()
         };
-        let program = render(
-            &[inspect(
-                "photo.exe",
-                None,
-                Content::Unread(Unread::TooBig(20)),
-                Scans::default(),
-            )],
-            about,
-            Lang::En,
+        let program = inspect(
+            "photo.exe",
+            None,
+            Content::Unread(Unread::TooBig(20)),
+            Scans::default(),
         );
+        let program = render(&[program], about(), Lang::En);
         let (shown, folded) = program.split_once("<blockquote expandable>").unwrap();
-        assert!(shown.contains("📎 photo․exe\n↪️ Forwarded from Dara\n⚠️ Couldn't look inside"));
-        assert!(!shown.contains("Real type") && !shown.contains("Don't open or install it"));
-        assert!(folded.starts_with("🆘 If you already opened it:"));
+        let limit = shown.find("⚠️ Couldn't look inside").unwrap();
+        assert!(limit < shown.find("👉").unwrap(), "{shown}");
+        assert!(
+            !shown.contains("Forwarded") && !shown.contains("📎"),
+            "{shown}"
+        );
+        assert!(
+            folded.starts_with("🆘 If you already opened it:"),
+            "{folded}"
+        );
+        assert!(
+            folded.contains("📎 photo․exe\n↪️ Forwarded from Dara"),
+            "{folded}"
+        );
 
         let scans = Scans {
             clamav_clean: Some(true),
@@ -3582,18 +3704,27 @@ mod tests {
             malwarebazaar: Some(false),
             packed: None,
         };
-        let pdf = render(
-            &[inspect(
-                "bill.pdf",
-                None,
-                Content::Bytes(b"%PDF-1.7"),
-                scans,
-            )],
+        let pdf = inspect("bill.pdf", None, Content::Bytes(b"%PDF-1.7"), scans);
+        let pdf = render(&[pdf], about(), Lang::En);
+        let (shown, folded) = pdf.split_once("<blockquote expandable>").unwrap();
+        assert_eq!(shown.trim_end().lines().count(), 2, "{shown}");
+        assert!(folded.starts_with("ℹ️ Details\n📎 bill․pdf · a PDF\n↪️ Forwarded from Dara\n🛡️ Virus scans:\n• ClamAV: no virus found\n• MalwareBazaar: not on its malware list\n• VirusTotal: nobody has scanned this file yet"), "{folded}");
+    }
+
+    #[test]
+    fn a_reply_about_several_files_names_the_worst_one() {
+        use crate::analyzers::file::{Content, Scans, inspect};
+        let file = |name: &str, bytes| inspect(name, None, Content::Bytes(bytes), Scans::default());
+        let reply = render(
+            &[file("a.pdf", b"%PDF-1.7"), file("b.exe", b"MZ")],
             About::default(),
             Lang::En,
         );
-        assert!(!pdf.contains("blockquote"));
-        assert!(pdf.ends_with("📎 bill․pdf · a PDF\n🛡️ Virus scans:\n• ClamAV: no virus found\n• MalwareBazaar: not on its malware list\n• VirusTotal: nobody has scanned this file yet"));
+        let shown = reply.split("<blockquote").next().unwrap();
+        assert!(
+            shown.contains("📎 b․exe") && !shown.contains("a․pdf"),
+            "{shown}"
+        );
     }
 
     #[test]
