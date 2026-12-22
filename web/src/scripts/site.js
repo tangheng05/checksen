@@ -16,12 +16,13 @@ const fill = () => {
 gsap.set('.pool', { scale: 0 });
 gsap.set('.two .pop, .two .say, .two .btn', { autoAlpha: 0, y: 50 });
 gsap.set('.verdict', { autoAlpha: 0, scale: 2.2, rotation: 8 });
+document.documentElement.classList.add('ready');
 const tl = gsap.timeline({ paused: calm, defaults: { ease: 'none' } })
   .to({}, { duration: 0.12 })
   .to('.sen-box', { xPercent: -6, duration: 0.5, ease: 'sine.inOut' }, 0.12)
   .to(sun, { scale: fill, duration: 0.5, ease: 'power2.in' }, 0.12)
-  .to('.bar', { color: '#10201E', duration: 0.05 }, 0.55)
-  .to('.bar .small', { backgroundColor: '#fff', duration: 0.05 }, 0.55)
+  .to('.bar', { color: '#10201E', duration: 0.04 }, 0.38)
+  .to('.bar .small', { backgroundColor: '#fff', duration: 0.04 }, 0.38)
   .to('.hero .alt', { fill: '#E5432F', duration: 0.1 }, 0.45)
   .set('.one', { autoAlpha: 0 }, 0.62)
   .to('.pool', { scale: 1, duration: 0.28, ease: 'back.out(1.5)' }, 0.6)
@@ -37,6 +38,21 @@ ScrollTrigger.create({
   onUpdate: ({ progress }) => { if (calm) tl.progress(progress > 0.4 ? 1 : 0); at(progress); },
 });
 
+// Phones set to large text: let long titles wrap, and shrink Sen until the card is off the button.
+const fit = () => {
+  document.querySelectorAll('.title .pop, .one .mid').forEach((p) => { p.classList.remove('wrap'); p.classList.toggle('wrap', p.offsetWidth > innerWidth - 16); });
+  stage.style.removeProperty('--w');
+  stage.classList.remove('tight');
+  if (!portrait()) return;
+  const space = () => $('.msg').getBoundingClientRect().top - $('.one .btn').getBoundingClientRect().bottom;
+  const gap = space(), box = $('.sen-box').offsetWidth;
+  if (gap < 2) stage.style.setProperty('--w', `${Math.max(box * 0.5, box - (4 - gap) / 0.68)}px`);
+  stage.classList.toggle('tight', space() < 0);
+};
+document.fonts.ready.then(() => { if (scrollY < 40) fit(); });
+let fitWidth = innerWidth;
+addEventListener('resize', () => { if (innerWidth !== fitWidth) { fitWidth = innerWidth; fit(); } });
+
 // Eyes: whole pixels only, so he stays pixel art.
 const look = (e) => {
   const b = senEl.getBoundingClientRect(), dx = e.clientX - (b.left + b.width * 0.42), dy = e.clientY - (b.top + b.height * 0.55), d = Math.hypot(dx, dy) || 1;
@@ -49,8 +65,8 @@ const blink = () => { if (!busy && mood === 'open') { face('shut'); setTimeout((
 if (!calm) {
   setTimeout(blink, 2400);
   document.querySelectorAll('.bulb').forEach((b) => b.addEventListener('pointerenter', (e) => {
-    gsap.killTweensOf(b);
-    gsap.timeline().to(b, { rotation: e.movementX < 0 ? 28 : -28, duration: 0.14, ease: 'power2.out' }).to(b, { rotation: 0, duration: 1.8, ease: 'elastic.out(1, .22)' });
+    if (gsap.isTweening(b)) return;
+    gsap.timeline().to(b, { '--swing': e.movementX < 0 ? '26deg' : '-26deg', duration: 0.16, ease: 'power2.out' }).to(b, { '--swing': '0deg', duration: 1.6, ease: 'elastic.out(1, .28)' });
   }));
 }
 
@@ -92,7 +108,7 @@ const answer = (i) => {
   buddy.dataset.face = 'oh';
   if (!calm) gsap.fromTo('.buddy .hop', { yPercent: 0 }, { yPercent: -9, duration: 0.13, yoyo: true, repeat: 1, ease: 'power2.out' });
 };
-const queue = () => { clearTimeout(nextTimer); if (auto && inView) nextTimer = setTimeout(() => play((shown + 1) % picks.length), 7000); };
+const queue = () => { clearTimeout(nextTimer); if (auto && inView) nextTimer = setTimeout(() => (document.hidden ? queue() : play((shown + 1) % picks.length)), 7000); };
 const play = (i) => {
   shown = i;
   examples.classList.toggle('auto', auto);
@@ -117,7 +133,11 @@ const play = (i) => {
     .to(fly, { scale: 1.9, rotation: 200, duration: 0.42 }, 0)
     .to(fly, { scale: 0, duration: 0.1 });
 };
-picks.forEach((p, i) => p.addEventListener('click', () => { auto = false; $('.threads').setAttribute('aria-live', 'polite'); play(i); }));
+const showReply = (i) => {
+  const over = threads[i].getBoundingClientRect().bottom + 16 - innerHeight;
+  if (over > 0) glide(scrollY + Math.min(over, Math.max(0, $('.chat').getBoundingClientRect().top - 8)));
+};
+picks.forEach((p, i) => p.addEventListener('click', () => { auto = false; $('.threads').setAttribute('aria-live', 'polite'); play(i); showReply(i); }));
 ScrollTrigger.create({ trigger: '.demo', start: 'top 70%', end: 'bottom 20%', onToggle: ({ isActive }) => { inView = isActive; if (isActive && shown < 0) play(0); else if (isActive) queue(); else clearTimeout(nextTimer); } });
 
 // ---- what it checks: scrolling deals the cards one by one, and each deal washes in a new colour
@@ -126,7 +146,8 @@ const cards = [...checks.querySelectorAll('.card')], kinds = [...checks.querySel
 const COLOURS = ['mint', 'yellow', 'teal'];
 let dealt = 0, stampTimer;
 const react = (i) => {
-  const scam = !!cards[i].querySelector('.stamp');
+  const stamp = cards[i].querySelector('.stamp'), scam = !!stamp;
+  checks.classList.toggle('mild', scam && stamp.classList.contains('sus'));
   cards[i].classList.toggle('stamped', scam);
   checks.classList.toggle('alarm', scam);
   helper.dataset.face = scam ? 'oh' : 'smile';
@@ -153,7 +174,16 @@ const run = ScrollTrigger.create({
   onEnter: () => react(dealt),
   onUpdate: ({ progress }) => deal(Math.min(cards.length - 1, Math.floor(progress * cards.length))),
 });
-kinds.forEach((li, i) => li.querySelector('button').addEventListener('click', () => scrollTo({ top: run.start + ((i + 0.5) / cards.length) * (run.end - run.start), behavior: calm ? 'auto' : 'smooth' })));
+const spotOf = (i) => run.start + ((i + 0.5) / cards.length) * (run.end - run.start);
+kinds.forEach((li, i) => {
+  const button = li.querySelector('button');
+  button.addEventListener('click', () => glide(spotOf(i)));
+  button.addEventListener('focus', () => { if ((i !== dealt || !run.isActive) && button.matches(':focus-visible')) scrollTo({ top: spotOf(i), behavior: 'instant' }); });
+});
+// Turning the phone changes the scene's height, so go back to the card that was open.
+let held = null, width = innerWidth;
+addEventListener('resize', () => { if (innerWidth !== width) { width = innerWidth; if (run.isActive) held ??= dealt; } });
+ScrollTrigger.addEventListener('refresh', () => { if (held === null) return; const i = held; held = null; scrollTo({ top: spotOf(i), behavior: 'instant' }); });
 
 // ---- scroll cues, where the page is pinned and could look stuck
 const glide = (top) => scrollTo({ top, behavior: calm ? 'auto' : 'smooth' });
@@ -192,8 +222,9 @@ if (!calm && document.documentElement.dataset.season !== 'quiet') {
     el.style.setProperty('--at', `${12 + Math.random() * 60}%`);
     spot.prepend(el);
     const art = el.firstElementChild;
-    const leave = () => { gsap.killTweensOf(art); gsap.to(art, { yPercent: 105, duration: 0.25, ease: 'power2.in', onComplete: () => { el.remove(); setTimeout(peek, 9000 + Math.random() * 12000); } }); };
-    el.addEventListener('click', () => { sen.dataset.face = 'happy'; gsap.fromTo(art, { yPercent: 0 }, { yPercent: -14, yoyo: true, repeat: 1, duration: 0.14, onComplete: leave }); }, { once: true });
+    let left = false;
+    const leave = () => { if (left) return; left = true; gsap.killTweensOf(art); gsap.to(art, { yPercent: 105, duration: 0.25, ease: 'power2.in', onComplete: () => { el.remove(); setTimeout(peek, 9000 + Math.random() * 12000); } }); };
+    el.addEventListener('click', () => { if (left) return; sen.dataset.face = 'happy'; gsap.fromTo(art, { yPercent: 0 }, { yPercent: -14, yoyo: true, repeat: 1, duration: 0.14, onComplete: leave }); }, { once: true });
     gsap.fromTo(art, { yPercent: 105 }, { yPercent: 0, duration: 0.5, ease: 'back.out(1.7)', onComplete: () => gsap.delayedCall(2.6, () => art.isConnected && !gsap.isTweening(art) && leave()) });
   };
   setTimeout(peek, 3000);

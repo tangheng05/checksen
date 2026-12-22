@@ -3,15 +3,15 @@
   <url>
     <loc>https://checksen.horizxon.tech/</loc>
     <lastmod>2026-12-22</lastmod>
-    <xhtml:link rel="alternate" hreflang="km" href="https://checksen.horizxon.tech/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://checksen.horizxon.tech/en"/>
+    <xhtml:link rel="alternate" hreflang="km" href="https://checksen.horizxon.tech/km"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://checksen.horizxon.tech/"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://checksen.horizxon.tech/"/>
   </url>
   <url>
-    <loc>https://checksen.horizxon.tech/en</loc>
+    <loc>https://checksen.horizxon.tech/km</loc>
     <lastmod>2026-12-22</lastmod>
-    <xhtml:link rel="alternate" hreflang="km" href="https://checksen.horizxon.tech/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://checksen.horizxon.tech/en"/>
+    <xhtml:link rel="alternate" hreflang="km" href="https://checksen.horizxon.tech/km"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://checksen.horizxon.tech/"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://checksen.horizxon.tech/"/>
   </url>
 </urlset>

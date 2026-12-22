@@ -1,0 +1,29 @@
+---
+import '@fontsource/dangrek';
+import '@fontsource/lilita-one';
+import '@fontsource-variable/kantumruy-pro';
+import '../styles/site.css';
+import { sen, GLASS } from '../art/sen.js';
+import km from '../text/km.json';
+import en from '../text/en.json';
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <meta name="theme-color" content="#0C8077" />
+  <title>{en.lost.title} | CheckSen</title>
+  <link rel="icon" href="/assets/favicon.ico?v=2" sizes="any" />
+  <link rel="icon" href="/assets/favicon.svg?v=2" type="image/svg+xml" />
+</head>
+<body>
+  <main class="lost">
+    <svg viewBox="-34 -48 68 51" aria-hidden="true" set:html={sen({ face: 'oh', left: 32, right: 122, hold: GLASS })} />
+    <h1>{en.lost.title}</h1>
+    <p lang="km">{km.lost.title}</p>
+    <p class="links"><a class="btn" href="/">{en.lost.home}</a><a class="btn" href="/km" lang="km">{km.lost.home}</a></p>
+  </main>
+</body>
+</html>

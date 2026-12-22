@@ -2,6 +2,7 @@
   "framework": "astro",
   "cleanUrls": true,
   "trailingSlash": false,
+  "redirects": [{ "source": "/en", "destination": "/", "permanent": false }],
   "headers": [
     {
       "source": "/assets/(.*)",

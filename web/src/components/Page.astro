@@ -10,7 +10,6 @@ const figure = (o, box = '-34 -48 68 51') => `<svg viewBox="${box}" aria-hidden=
 const wave = [8, 14, 20, 12, 24, 16, 9, 18, 26, 14, 10, 22, 17, 8, 13, 21, 11, 7];
 const seasons = Object.entries(t.hero.bait);
 const icons = [code, hook, bug, coin, mic].map((draw) => draw());
-const [job, fee] = t.hero.bait.normal;
 ---
 <Layout t={t}>
 <a class="skip" href="#examples">{t.skip}</a>
@@ -70,7 +69,7 @@ const [job, fee] = t.hero.bait.normal;
           </div>
           <div class="typing" aria-hidden="true"><i></i><i></i><i></i></div>
           <div class={`bub in ${x.level}`}>{x.reply.map((l, k) => k ? <p>{l}</p> : <p><strong>{l}</strong></p>)}</div>
-          <div class="kb">🚩 {t.examples.report}</div>
+          {x.report && <div class="kb">🚩 {t.examples.report}</div>}
         </div>))}
       </div>
       <div class="type" aria-hidden="true"><i></i><b></b></div>
@@ -96,9 +95,9 @@ const [job, fee] = t.hero.bait.normal;
       <div class="card shot"><i></i><i></i><i></i><i></i><span class="beam"></span></div>
       <div class="card linkc"><span class="url">https://xyz-<mark>verify-login</mark>.top</span><b>XYZ Bank</b><small>Internet Banking</small><span class="field">••••••</span><Fragment set:html={hook()} /><b class="stamp">{t.hero.high}</b></div>
       <div class="card filec"><span class="file"><i>APK</i><span><b>XYZ Bank.apk</b><small>6.2 MB</small></span></span><Fragment set:html={bug()} /><b class="stamp">{t.hero.high}</b></div>
-      <div class="card who"><span class="initial">X</span><span><b>XYZ Bank Support</b><small>@xyz_support_kh</small></span><b class="stamp">{t.hero.high}</b></div>
+      <div class="card who"><span class="initial">X</span><span><b>XYZ Bank Support</b><small>@xyz_support_kh</small></span><b class="stamp sus">{t.hero.sus}</b></div>
       <div class="card"><span class="voice"><i class="play"></i><span class="wave">{wave.map((h) => <b style={`height:${h}px`} />)}</span></span><p><b>🎙 {t.checks.heard[0]}</b> {t.checks.heard[1]}</p><b class="stamp">{t.hero.high}</b></div>
-      <div class="card"><p>{job} {fee}</p><p class="warn">{t.checks.group}</p><b class="stamp">{t.hero.high}</b></div>
+      <div class="card"><p>{t.checks.job}</p><p class="warn">{t.checks.group}</p><b class="stamp sus">{t.hero.sus}</b></div>
     </div>
     <div class="helper" set:html={figure({ face: 'smile', left: 32, right: 122, hold: GLASS })} />
     <button class="cue"><span>{t.scroll}</span><svg viewBox="0 0 11 12" aria-hidden="true"><path d="M4 0h3v5h4v2h-1v1h-1v1h-1v1h-1v1h-1v1h-1v-1h-1v-1h-1v-1h-1v-1h-1v-1h-1v-2h4z" /></svg></button>
