@@ -40,16 +40,25 @@ ScrollTrigger.create({
 
 // Phones set to large text: let long titles wrap, and shrink Sen until the card is off the button.
 const fit = () => {
+  const msg = $('.msg'), box = $('.sen-box'), one = $('.one'), btn = $('.one .btn');
   document.querySelectorAll('.title .pop, .one .mid').forEach((p) => { p.classList.remove('wrap'); p.classList.toggle('wrap', p.offsetWidth > innerWidth - 16); });
   stage.style.removeProperty('--w');
+  stage.style.removeProperty('--d');
+  msg.style.removeProperty('--mw');
   stage.classList.remove('tight');
   if (!portrait()) return;
-  const space = () => $('.msg').getBoundingClientRect().top - $('.one .btn').getBoundingClientRect().bottom;
-  const gap = space(), box = $('.sen-box').offsetWidth;
-  if (gap < 2) stage.style.setProperty('--w', `${Math.max(box * 0.5, box - (4 - gap) / 0.68)}px`);
+  // Offsets ignore the pop-in animation; the card's tilt lifts one corner.
+  const space = () => msg.offsetTop - msg.offsetWidth * 0.035 - (one.offsetTop + btn.offsetTop + btn.offsetHeight + 7);
+  const full = box.offsetWidth;
+  if (space() < 2) msg.style.setProperty('--mw', `${Math.min(innerWidth - 64, msg.offsetWidth * 1.35)}px`);
+  for (let i = 0; i < 4 && space() < 2 && box.offsetWidth > full * 0.5; i++) stage.style.setProperty('--w', `${Math.max(full * 0.5, box.offsetWidth - (6 - space()) / 0.68)}px`);
   stage.classList.toggle('tight', space() < 0);
+  const over = one.offsetTop + btn.offsetTop + btn.offsetHeight + 16 - sun.offsetTop;
+  if (over > 0) { stage.style.setProperty('--d', `${sun.offsetWidth - over}px`); ScrollTrigger.refresh(); }
 };
-document.fonts.ready.then(() => { if (scrollY < 40) fit(); });
+const refit = new ResizeObserver(() => { if (scrollY < 40) fit(); });
+refit.observe($('.one'));
+refit.observe($('.paper'));
 let fitWidth = innerWidth;
 addEventListener('resize', () => { if (innerWidth !== fitWidth) { fitWidth = innerWidth; fit(); } });
 
