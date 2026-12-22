@@ -1,0 +1,21 @@
+{
+  "name": "checksen-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "icons": "node scripts/icons.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/kantumruy-pro": "^5.3.1",
+    "@fontsource/dangrek": "^5.3.1",
+    "@fontsource/lilita-one": "^5.3.1",
+    "astro": "^7.5.3",
+    "gsap": "^3.15.1"
+  },
+  "devDependencies": {
+    "sharp": "^0.35.6"
+  }
+}

@@ -13,8 +13,8 @@
       "type": "image/png"
     }
   ],
-  "theme_color": "#0E716B",
-  "background_color": "#FFFFFF",
+  "theme_color": "#0C8077",
+  "background_color": "#0C8077",
   "display": "browser",
   "description": "Check messages, links and KHQR codes for scams before you pay.",
   "lang": "km",

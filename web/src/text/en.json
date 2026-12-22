@@ -1,0 +1,309 @@
+{
+  "title": "CheckSen: free Cambodia scam checker for messages, links, KHQR codes and files",
+  "description": "Not sure if a message, link, KHQR code, file or app is a scam? Forward it to CheckSen on Telegram. It replies in Khmer or English with the risk, the reasons and what to do, in seconds. Free, nothing to install.",
+  "ogTitle": "CheckSen: check before you click or pay",
+  "faq": [
+    [
+      "How can I tell if a KHQR code is real or edited?",
+      "Send a photo of the QR to CheckSen. It shows the real recipient name, account, bank and amount, and checks the code's check digits. Before paying, always check the recipient's name in your own bank app."
+    ],
+    [
+      "Do banks ever ask for my OTP code by phone or Telegram?",
+      "No. Real banks and companies never ask for your OTP code, PIN or password. Anyone who asks for them is most likely a scammer."
+    ],
+    [
+      "Is CheckSen free? Do I need to install an app?",
+      "It's free and there's nothing to install. Open @CheckSen_bot in Telegram and send it a message, link, photo or file."
+    ],
+    [
+      "I already paid a scammer. What should I do?",
+      "Call your bank right away on the number on your card or in its app, and ask them to stop the transfer. Keep screenshots of the messages and the payment receipt, and report it to the police. Don't pay anyone who promises to get your money back for a fee."
+    ],
+    [
+      "Can CheckSen promise a message is fine?",
+      "No. It can only say whether it found known scam signs. A new trick may not be caught yet, so when in doubt, check through your bank's official number or app."
+    ],
+    [
+      "Can CheckSen check a file or app for viruses?",
+      "Yes. It looks inside to see what the file really is, so a “PDF” that is really a program gets caught, shows what an Android app is allowed to do, and checks it with ClamAV, VirusTotal and MalwareBazaar. A brand-new virus may not be known yet, so only open files from people you trust."
+    ],
+    [
+      "Can I add CheckSen to a family or work group?",
+      "Yes. Add @CheckSen_bot to the group. It stays quiet until someone mentions @CheckSen_bot, replies to one of its messages, or replies to a message with /check. A group admin can also send /protect: it then quietly checks messages, links, QR codes and files, and only speaks up when something clearly looks like a scam. With /protect delete, it also deletes clear scams and says why. Messages in the group are never sent to AI or saved."
+    ]
+  ],
+  "details": [
+    [
+      "Messages and images",
+      "Not saved, unless you choose to share one after tapping 👎. The reply is kept in memory for an hour, keyed only by a hash of the content."
+    ],
+    [
+      "Links",
+      "Checked with Google Safe Browsing and abuse.ch's URLhaus, which say whether they are known phishing or malware sites."
+    ],
+    [
+      "Files",
+      "Checked in memory and deleted. ClamAV runs on our own server; VirusTotal and MalwareBazaar get only the file's fingerprint (a hash), never the file. Links inside are checked without being opened."
+    ],
+    [
+      "AI checks",
+      "Text, screenshots, voice messages and short audio files are sent to Google Gemini's free tier. Google may use them to improve its products and people may review them. <strong>Hide account numbers and personal details before you send.</strong>"
+    ],
+    [
+      "Reports",
+      "Stored against that QR account, phone number, username or website, linked only to a keyed hash of your Telegram ID. Shown only after 3 different people report it, and our team reviews each one. Send <code>/forget</code> to delete yours."
+    ],
+    [
+      "Feedback",
+      "👍 or 👎 saves only the risk level and the signals found, never the message. After 👎 in a private chat you can choose to share the message with our team: it is kept for 30 days at most, and its text may join our public test messages with personal details removed. <code>/forget</code> deletes it."
+    ],
+    [
+      "Language",
+      "The language you choose with <code>/lang</code> or write to the bot in is kept for 30 days, linked only to a keyed hash of your Telegram ID. <code>/forget</code> deletes it."
+    ]
+  ],
+  "lang": "en",
+  "path": "/en",
+  "other": {
+    "path": "/",
+    "lang": "km",
+    "label": "ខ្មែរ"
+  },
+  "locale": "en_US",
+  "otherLocale": "km_KH",
+  "open": "Open CheckSen in Telegram",
+  "openShort": "Open in Telegram",
+  "skip": "Skip to the content",
+  "sen": "Sen, the CheckSen mascot. Tap to make him jump.",
+  "nav": [
+    [
+      "#examples",
+      "Replies"
+    ],
+    [
+      "#checks",
+      "What it checks"
+    ],
+    [
+      "#privacy",
+      "Privacy"
+    ],
+    [
+      "#faq",
+      "Questions"
+    ]
+  ],
+  "hero": {
+    "title": "CheckSen",
+    "sub": "Before you tap or pay",
+    "free": "Free, nothing to install",
+    "result": [
+      "A clear answer"
+    ],
+    "fast": "In seconds",
+    "high": "High risk",
+    "bait": {
+      "christmas": [
+        "Merry Christmas! You won a gift.",
+        "Pay $2 for delivery first to get it."
+      ],
+      "newyear": [
+        "Happy New Year! You won $200.",
+        "Send us your OTP code to get the money."
+      ],
+      "normal": [
+        "Earn $50 a day from home!",
+        "Pay a $10 sign-up fee first."
+      ]
+    }
+  },
+  "examples": {
+    "title": [
+      "Tap an example",
+      "to see the reply"
+    ],
+    "from": "Forwarded from",
+    "details": "Details",
+    "report": "Report as a scam",
+    "items": [
+      {
+        "name": "A message asking for an OTP",
+        "level": "high",
+        "fwd": "XYZ Bank Support",
+        "text": "Hi, I'm from XYZ Bank. Your account will be frozen within 24 hours. Send me the OTP code you just received right away.",
+        "reply": [
+          "🔴 High risk",
+          "This message asks for an OTP code or password. Real banks and companies never ask for these.",
+          "👉 Don't reply, don't share any code, and don't send money."
+        ]
+      },
+      {
+        "name": "A link posing as a bank",
+        "level": "high",
+        "link": "https://xyz-verify-login.top/account",
+        "reply": [
+          "🔴 High risk",
+          "This site's name looks like XYZ, but it isn't the official site.",
+          "👉 Don't open this link or enter anything on it."
+        ]
+      },
+      {
+        "name": "An “XYZ Bank” app (.apk)",
+        "level": "high",
+        "file": [
+          "XYZ Bank.apk",
+          "6.2 MB"
+        ],
+        "reply": [
+          "🔴 High risk",
+          "This app uses the name XYZ. Banks never send apps over Telegram.",
+          "👉 Don't open or install this file. Delete it.",
+          "🔓 Can: read SMS · control the screen"
+        ]
+      },
+      {
+        "name": "A job that pays too much",
+        "level": "sus",
+        "fwd": "Lucky Job Center",
+        "text": "Hiring typing and chat staff, salary $1000, in Poipet. No experience needed. Call 097 XXX XXXX",
+        "reply": [
+          "🟠 Suspicious",
+          "This message promises easy work for too much money, like clicking likes or typing.",
+          "👉 Check through an official number or app before you do what it asks."
+        ]
+      },
+      {
+        "name": "A voice message from “XYZ Bank”",
+        "level": "high",
+        "voice": "0:12",
+        "reply": [
+          "🔴 High risk",
+          "This message asks for an OTP code or password. Real banks and companies never ask for these.",
+          "👉 Don't reply, don't share any code, and don't send money."
+        ]
+      }
+    ]
+  },
+  "checks": {
+    "title": [
+      "Send it",
+      "anything"
+    ],
+    "items": [
+      [
+        "message",
+        "Messages",
+        "OTP requests, fake jobs, threats"
+      ],
+      [
+        "khqr",
+        "KHQR codes",
+        "The real payee, and any edits"
+      ],
+      [
+        "shot",
+        "Screenshots",
+        "Reads the text, then checks it"
+      ],
+      [
+        "link",
+        "Links",
+        "Where it goes, and who it copies"
+      ],
+      [
+        "file",
+        "Files and apps",
+        "What an app can do, and viruses"
+      ],
+      [
+        "sender",
+        "Senders",
+        "Accounts posing as a bank"
+      ],
+      [
+        "voice",
+        "Voice messages",
+        "Voice notes and short audio files, written down then checked"
+      ],
+      [
+        "group",
+        "Groups",
+        "An admin sends /protect; it speaks up only on scams, or deletes them with /protect delete"
+      ]
+    ],
+    "message": [
+      "Your account will be frozen. Send me the",
+      "OTP code",
+      "right away."
+    ],
+    "heard": [
+      "What I heard:",
+      "Please tell me the code we just sent you."
+    ],
+    "group": "This message asks you to pay first…"
+  },
+  "reports": {
+    "title": [
+      "Your reports",
+      "warn everyone"
+    ],
+    "steps": [
+      "Tap “Report”",
+      "Three people report the same thing",
+      "We review it, then everyone is warned"
+    ],
+    "digits": [
+      "0",
+      "1",
+      "2",
+      "3"
+    ],
+    "note": "Only the number, username, site or QR account is kept, with your ID scrambled. Send <code>/forget</code> to delete your reports, anything you shared and your saved language."
+  },
+  "privacy": {
+    "title": [
+      "Your messages",
+      "aren't kept"
+    ],
+    "except": "The one exception is a message you choose to share with our team after tapping 👎.",
+    "you": [
+      "You send",
+      "Messages, links, photos, files"
+    ],
+    "bot": "Checked in memory, then deleted",
+    "to": [
+      [
+        "Links",
+        "Google Safe Browsing, URLhaus"
+      ],
+      [
+        "Files: only a fingerprint (hash)",
+        "VirusTotal, MalwareBazaar"
+      ],
+      [
+        "Text, screenshots and audio",
+        "Google Gemini (free tier)",
+        "Google may use it and people may read it. Hide account numbers first."
+      ]
+    ],
+    "more": "Read the details",
+    "code": "The code is open on"
+  },
+  "faqTitle": [
+    "Good to know"
+  ],
+  "faqNote": "Still unsure? Ask CheckSen itself: it answers questions too.",
+  "end": {
+    "title": [
+      "Not sure?",
+      "Check first."
+    ],
+    "sub": "Send it to CheckSen before you tap, open or pay.",
+    "scan": "or scan with your phone",
+    "note": "An independent project, not a service of any bank or government agency.",
+    "issue": "Report a problem",
+    "licence": "Open source, MIT licence",
+    "by": "Made by"
+  },
+  "scroll": "Scroll down"
+}

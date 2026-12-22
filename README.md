@@ -2,7 +2,7 @@
 
 # CheckSen (ឆែកសិន)
 
-[![Telegram](https://img.shields.io/badge/Telegram-@CheckSen__bot-0E716B?logo=telegram&logoColor=white)](https://t.me/CheckSen_bot)
+[![Telegram](https://img.shields.io/badge/Telegram-@CheckSen__bot-0C8077?logo=telegram&logoColor=white)](https://t.me/CheckSen_bot)
 [![Website](https://img.shields.io/badge/website-checksen.horizxon.tech-0E716B)](https://checksen.horizxon.tech)
 [![CI](https://github.com/tangheng05/checksen/actions/workflows/ci.yml/badge.svg)](https://github.com/tangheng05/checksen/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-5CC4B8.svg)](LICENSE)
@@ -157,7 +157,7 @@ cargo run --bin eval -- --llm gemini # the same benchmark with the AI classifier
 
 CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` and the benchmark.
 
-The website in `web/` is static, with Khmer at `/` and English at `/en`. Preview it with `python3 -m http.server -d web`; on Vercel, set the Root Directory to `web` and the preset to Other.
+The website in `web/` is built with Astro, with Khmer at `/` and English at `/en`. Run it with `cd web && npm install && npm run dev`; on Vercel, set the Root Directory to `web`. `npm run icons` redraws the icons.
 
 ## Known limitations
 

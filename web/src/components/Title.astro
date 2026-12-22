@@ -1,0 +1,4 @@
+---
+const { lines, as: Tag = 'h2', class: cls = '' } = Astro.props;
+---
+<Tag class={`title ${cls}`}>{lines.map((l) => <><span class="pop" data-t={l}>{l}</span>{' '}</>)}</Tag>

@@ -1,0 +1,174 @@
+---
+import Layout from './Layout.astro';
+import Title from './Title.astro';
+import { lightString } from '../art/scene.js';
+import { sen, GLASS } from '../art/sen.js';
+import { padlock, hook, bug, shield, code, coin, mic, question } from '../art/stickers.js';
+const { t } = Astro.props;
+const bot = 'https://t.me/CheckSen_bot', repo = 'https://github.com/tangheng05/checksen';
+const figure = (o, box = '-34 -48 68 51') => `<svg viewBox="${box}" aria-hidden="true">${sen(o)}</svg>`;
+const wave = [8, 14, 20, 12, 24, 16, 9, 18, 26, 14, 10, 22, 17, 8, 13, 21, 11, 7];
+const seasons = Object.entries(t.hero.bait);
+const icons = [code, hook, bug, coin, mic].map((draw) => draw());
+const [job, fee] = t.hero.bait.normal;
+---
+<Layout t={t}>
+<a class="skip" href="#examples">{t.skip}</a>
+<section class="hero" id="top">
+  <div class="stage">
+    <div class="copy one">
+      <h1 class="pop big" data-t={t.hero.title}>{t.hero.title}</h1>
+      <p class="pop mid" data-t={t.hero.sub}>{t.hero.sub}</p>
+      <a class="btn" href={bot}>{t.open}</a>
+      <p class="free">{t.hero.free}</p>
+    </div>
+    <div class="disc sun"></div>
+    <div class="disc pool"></div>
+    <div class="lights" set:html={lightString(1600, 30, 11)} />
+    <div class="floor"></div>
+    <div class="copy two">
+      <Title lines={t.hero.result} />
+      <p class="say">{t.hero.fast}</p>
+      <a class="btn" href={bot}>{t.open}</a>
+    </div>
+    <div class="msg">
+      <div class="paper">{seasons.map(([id, [a, b]]) => <p class={`bait bait-${id}`}>{a} <mark>{b}</mark></p>)}</div>
+      <div class="verdict">{t.hero.high}</div>
+    </div>
+    <button class="sen-box" aria-label={t.sen}><span class="shade"></span><span class="hop"><Fragment set:html={figure({ left: 32, right: 122, hold: GLASS })} /></span><span class="zz" aria-hidden="true"><i>z</i><i>z</i><i>z</i></span></button>
+    <button class="cue"><span>{t.scroll}</span><svg viewBox="0 0 11 12" aria-hidden="true"><path d="M4 0h3v5h4v2h-1v1h-1v1h-1v1h-1v1h-1v1h-1v-1h-1v-1h-1v-1h-1v-1h-1v-1h-1v-2h4z" /></svg></button>
+    <header class="bar">
+      <a class="brand" href="#top">CheckSen</a>
+      <nav>{t.nav.map(([href, name]) => <a href={href}>{name}</a>)}</nav>
+      <a class="lang" href={t.other.path} hreflang={t.other.lang} lang={t.other.lang}>{t.other.label}</a>
+      <a class="btn small" href={bot}>{t.openShort}</a>
+    </header>
+  </div>
+</section>
+
+<main>
+<section class="sec dark examples" id="examples">
+  <div class="wrap">
+    <div class="side">
+      <Title lines={t.examples.title} />
+      <ul class="picks">{t.examples.items.map((x, i) => <li><button class="pick" aria-pressed={i === 0 ? 'true' : 'false'}><span class="icon" set:html={icons[i]} /><span class="name">{x.name}</span></button></li>)}</ul>
+      <p class="picked" aria-hidden="true">{t.examples.items[0].name}</p>
+    </div>
+    <div class="demo">
+    <div class="disc4"></div>
+    <div class="buddy"><span class="hop"><Fragment set:html={figure({ face: 'smile', left: 30, right: 112 })} /></span></div>
+    <div class="chat">
+      <div class="chat-head"><span class="ava" set:html={figure({ face: 'smile', legs: false }, '-16 -33 32 32')} /><b>CheckSen</b></div>
+      <div class="threads">{t.examples.items.map((x, i) => (
+        <div class="thread" data-level={x.level} hidden={i > 0}>
+          <div class="bub out">
+            {x.fwd && <small>{t.examples.from} {x.fwd}</small>}
+            {x.text}
+            {x.link && <span class="url">{x.link}</span>}
+            {x.file && <span class="file"><i>APK</i><span><b>{x.file[0]}</b><small>{x.file[1]}</small></span></span>}
+            {x.voice && <span class="voice"><i class="play"></i><span class="wave">{wave.map((h) => <b style={`height:${h}px`} />)}</span><small>{x.voice}</small></span>}
+          </div>
+          <div class="typing" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class={`bub in ${x.level}`}>{x.reply.map((l, k) => k ? <p>{l}</p> : <p><strong>{l}</strong></p>)}</div>
+          <div class="kb">🚩 {t.examples.report}</div>
+        </div>))}
+      </div>
+      <div class="type" aria-hidden="true"><i></i><b></b></div>
+    </div>
+    </div>
+  </div>
+</section>
+
+<div class="bloom" style="--from:#0B3B37">
+<section class="checks" id="checks" data-wash="mint">
+  <div class="scene">
+    <div class="wash"></div>
+    <div class="disc2"></div>
+    <div class="floor"></div>
+    <div class="panel">
+      <Title lines={t.checks.title} />
+      <ol class="kinds">{t.checks.items.map(([, name, text], i) => <li class={i ? '' : 'on'}><h3><button>{name}</button></h3><div><p>{text}</p></div></li>)}</ol>
+      <div class="bits" aria-hidden="true">{t.checks.items.map((_, i) => <i class={i ? '' : 'on'} />)}</div>
+    </div>
+    <div class="cards" aria-hidden="true">
+      <div class="card on"><p>{t.checks.message[0]} <mark>{t.checks.message[1]}</mark> {t.checks.message[2]}</p><b class="stamp">{t.hero.high}</b></div>
+      <div class="card qr"><div class="khqr">KHQR</div><small>SOK DARA</small><b>50,000 ៛</b><img src="/assets/khqr-demo.svg" alt="" loading="lazy" width="150" height="150" /></div>
+      <div class="card shot"><i></i><i></i><i></i><i></i><span class="beam"></span></div>
+      <div class="card linkc"><span class="url">https://xyz-<mark>verify-login</mark>.top</span><b>XYZ Bank</b><small>Internet Banking</small><span class="field">••••••</span><Fragment set:html={hook()} /><b class="stamp">{t.hero.high}</b></div>
+      <div class="card filec"><span class="file"><i>APK</i><span><b>XYZ Bank.apk</b><small>6.2 MB</small></span></span><Fragment set:html={bug()} /><b class="stamp">{t.hero.high}</b></div>
+      <div class="card who"><span class="initial">X</span><span><b>XYZ Bank Support</b><small>@xyz_support_kh</small></span><b class="stamp">{t.hero.high}</b></div>
+      <div class="card"><span class="voice"><i class="play"></i><span class="wave">{wave.map((h) => <b style={`height:${h}px`} />)}</span></span><p><b>🎙 {t.checks.heard[0]}</b> {t.checks.heard[1]}</p><b class="stamp">{t.hero.high}</b></div>
+      <div class="card"><p>{job} {fee}</p><p class="warn">{t.checks.group}</p><b class="stamp">{t.hero.high}</b></div>
+    </div>
+    <div class="helper" set:html={figure({ face: 'smile', left: 32, right: 122, hold: GLASS })} />
+    <button class="cue"><span>{t.scroll}</span><svg viewBox="0 0 11 12" aria-hidden="true"><path d="M4 0h3v5h4v2h-1v1h-1v1h-1v1h-1v1h-1v1h-1v-1h-1v-1h-1v-1h-1v-1h-1v-1h-1v-2h4z" /></svg></button>
+  </div>
+</section>
+</div>
+
+<section class="sec teal reports" id="reports">
+  <div class="wrap">
+    <div class="report-row">
+      <div>
+        <Title lines={t.reports.title} />
+        <ol class="three">{t.reports.steps.map((s) => <li><p>{s}</p></li>)}</ol>
+      </div>
+      <div class="guard">
+        <div class="disc5"></div>
+        <div class="guard-sen" set:html={figure({ face: 'smile', left: 48, right: 48 })} />
+        <Fragment set:html={shield()} />
+        <p class="count" data-digits={t.reports.digits.join('')}><span>{t.reports.digits[3]}</span> / {t.reports.digits[3]}</p>
+      </div>
+    </div>
+    <p class="note" set:html={t.reports.note} />
+  </div>
+</section>
+
+<section class="sec dark privacy" id="privacy">
+  <div class="wrap">
+    <div class="lock-row"><div><Title lines={t.privacy.title} /><p class="lead">{t.privacy.except}</p></div><div class="vault"><div class="disc5"></div><Fragment set:html={padlock()} /></div></div>
+    <div class="flow" data-peek="narrow">
+      <div class="node"><small>{t.privacy.you[0]}</small><b>{t.privacy.you[1]}</b></div>
+      <div class="node core"><b>CheckSen</b><small>{t.privacy.bot}</small></div>
+      <div class="dests" data-peek="wide">{t.privacy.to.map(([what, who, warn]) => <div class:list={['node', warn && 'hot']}><small>{what}</small><b>{who}</b>{warn && <p>{warn}</p>}</div>)}</div>
+    </div>
+    <details class="fine"><summary>{t.privacy.more}</summary><dl>{t.details.map(([k, v]) => <div><dt>{k}</dt><dd set:html={v} /></div>)}</dl></details>
+    <p class="lead">{t.privacy.code} <a href={repo}>GitHub</a>{t.lang === 'km' ? '។' : '.'}</p>
+  </div>
+</section>
+
+<div class="bloom" style="--from:#0B3B37">
+<section class="sec sunny" id="faq">
+  <div class="wrap faq">
+    <div class="side"><Title lines={t.faqTitle} /><p class="lead">{t.faqNote}</p><Fragment set:html={question()} /></div>
+    <div class="qas" data-peek>{t.faq.map(([q, a]) => <details><summary>{q}</summary><p>{a}</p></details>)}</div>
+  </div>
+</section>
+</div>
+</main>
+
+<section class="end">
+  <div class="end-stage">
+    <div class="disc3"></div>
+    <div class="wrap">
+      <div class="copy3">
+        <Title lines={t.end.title} />
+        <p class="lead">{t.end.sub} {t.hero.free}{t.lang === 'km' ? '។' : '.'}</p>
+        <a class="btn" href={bot}>{t.open}</a>
+        <div class="scan-me"><img src="/assets/telegram-qr.svg" alt="QR: t.me/CheckSen_bot" width="120" height="120" loading="lazy" /><p>{t.end.scan}<b>t.me/CheckSen_bot</b></p></div>
+      </div>
+    </div>
+    <button class="waver" aria-label={t.sen}><span class="hop"><Fragment set:html={figure({ face: 'happy', left: 30, right: 150 })} /></span></button>
+  </div>
+  <footer class="dark">
+    <div class="wrap">
+      <div><b class="brand">CheckSen</b><p>{t.end.note}</p></div>
+      <nav>{t.nav.map(([href, name]) => <a href={href}>{name}</a>)}</nav>
+      <nav><a href={bot}>Telegram</a><a href={repo}>GitHub</a><a href={`${repo}/issues`}>{t.end.issue}</a><a href={t.other.path} hreflang={t.other.lang} lang={t.other.lang}>{t.other.label}</a></nav>
+      <p class="legal">© 2026 CheckSen. {t.end.licence}. {t.end.by} <a href="https://hengg.foo">Tang Heng</a></p>
+    </div>
+  </footer>
+</section>
+<template id="peeker"><button class="peeker" tabindex="-1" aria-hidden="true"><Fragment set:html={figure({ face: 'smile', left: 150, right: 30, legs: false }, '-24 -48 48 44')} /></button></template>
+</Layout>
+<script>import '../scripts/site.js';</script>

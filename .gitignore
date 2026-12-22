@@ -3,3 +3,6 @@
 
 CLAUDE.md
 .claude/
+node_modules
+web/dist
+web/.astro
