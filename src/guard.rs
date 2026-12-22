@@ -15,6 +15,7 @@ const CHECKS_PER_WINDOW: u32 = 30;
 const GROUP_CHECKS_PER_WINDOW: u32 = 200;
 /// Telegram sends a query as the person types, so a single check takes several.
 const INLINE_CHECKS_PER_WINDOW: u32 = 200;
+const BIG_FILES_PER_WINDOW: u32 = 10;
 const WINDOW: Duration = Duration::from_secs(60 * 60);
 const REPLY_TTL: Duration = Duration::from_secs(60 * 60);
 const MODEL_CALLS_PER_DAY: u32 = 5_000;
@@ -22,6 +23,8 @@ const SCREENSHOT_CALLS_PER_DAY: u32 = 1_000;
 const VOICE_CALLS_PER_DAY: u32 = 500;
 // VirusTotal's free key allows 500 lookups a day.
 const FILE_LOOKUPS_PER_DAY: u32 = 450;
+/// One person gets at most a tenth of a day's budget.
+const SHARES_PER_BUDGET: u32 = 10;
 const LANGUAGE_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const REPORT_BUTTON_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const CONTEXT_TTL: Duration = Duration::from_secs(30 * 60);
@@ -83,6 +86,7 @@ pub struct Guard {
     checks: Cache<u64, Arc<AtomicU32>>,
     replies: Cache<u64, Arc<Reply>>,
     model_calls: Cache<(ModelCall, u64), Arc<AtomicU32>>,
+    shares: Cache<u64, Arc<AtomicU32>>,
     languages: Cache<u64, Lang>,
     report_buttons: Cache<u64, Arc<Vec<Indicator>>>,
     feedback_buttons: Cache<u64, Arc<Summary>>,
@@ -104,6 +108,10 @@ impl Guard {
                 .build(),
             model_calls: Cache::builder()
                 .max_capacity(16)
+                .time_to_live(Duration::from_secs(25 * 60 * 60))
+                .build(),
+            shares: Cache::builder()
+                .max_capacity(100_000)
                 .time_to_live(Duration::from_secs(25 * 60 * 60))
                 .build(),
             languages: Cache::builder()
@@ -197,10 +205,26 @@ impl Guard {
         count.fetch_add(1, Ordering::Relaxed) < INLINE_CHECKS_PER_WINDOW
     }
 
-    pub fn allow_model_call(&self, call: ModelCall) -> bool {
+    /// Big files take a scanner for a minute or more, so each person gets only a few.
+    pub fn admit_big_file(&self, sender: u64) -> bool {
+        let count = self
+            .checks
+            .get_with(self.key(("big", sender)), || Arc::new(AtomicU32::new(0)));
+        count.fetch_add(1, Ordering::Relaxed) < BIG_FILES_PER_WINDOW
+    }
+
+    /// Counts against the day's budget, and against this person's share of it, so nobody can use
+    /// up everyone's.
+    pub fn allow_model_call(&self, call: ModelCall, sender: u64) -> bool {
         let day = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_secs() / 86_400);
+        let own = self.shares.get_with(self.key((call, day, sender)), || {
+            Arc::new(AtomicU32::new(0))
+        });
+        if own.fetch_add(1, Ordering::Relaxed) >= call.daily_limit() / SHARES_PER_BUDGET {
+            return false;
+        }
         let calls = self
             .model_calls
             .get_with((call, day), || Arc::new(AtomicU32::new(0)));
@@ -328,20 +352,41 @@ mod tests {
     #[test]
     fn model_calls_stop_at_the_daily_cap() {
         let guard = Guard::new();
-        for _ in 0..MODEL_CALLS_PER_DAY {
-            assert!(guard.allow_model_call(ModelCall::Text));
+        for call in 0..MODEL_CALLS_PER_DAY {
+            assert!(guard.allow_model_call(ModelCall::Text, call.into()));
         }
-        assert!(!guard.allow_model_call(ModelCall::Text));
+        assert!(!guard.allow_model_call(ModelCall::Text, u64::MAX));
+        assert!(guard.allow_model_call(ModelCall::Screenshot, u64::MAX));
     }
 
     #[test]
-    fn screenshot_cap_is_separate_from_the_text_cap() {
+    fn one_person_cannot_use_up_the_day_for_everyone() {
         let guard = Guard::new();
-        for _ in 0..SCREENSHOT_CALLS_PER_DAY {
-            assert!(guard.allow_model_call(ModelCall::Screenshot));
+        for call in [
+            ModelCall::Text,
+            ModelCall::Screenshot,
+            ModelCall::Voice,
+            ModelCall::FileLookup,
+        ] {
+            let allowed = (0..call.daily_limit())
+                .filter(|_| guard.allow_model_call(call, 1))
+                .count() as u32;
+            assert!(
+                (1..=call.daily_limit() / 10).contains(&allowed),
+                "{call:?} {allowed}"
+            );
+            assert!(guard.allow_model_call(call, 2), "{call:?}");
         }
-        assert!(!guard.allow_model_call(ModelCall::Screenshot));
-        assert!(guard.allow_model_call(ModelCall::Text));
+    }
+
+    #[test]
+    fn big_files_have_their_own_smaller_limit() {
+        let guard = Guard::new();
+        let allowed = (0..CHECKS_PER_WINDOW)
+            .filter(|_| guard.admit_big_file(1))
+            .count();
+        assert_eq!(allowed, 10);
+        assert!(guard.admit_big_file(2));
     }
 
     #[test]

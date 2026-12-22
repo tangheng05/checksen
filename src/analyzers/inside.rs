@@ -5,7 +5,6 @@ use std::collections::HashSet;
 use std::io::Read;
 use std::sync::LazyLock;
 
-use flate2::read::ZlibDecoder;
 use regex::Regex;
 use regex::bytes::Regex as BytesRegex;
 use url::Url;
@@ -13,16 +12,14 @@ use zip::CompressionMethod;
 
 use super::Signal;
 use super::file::{self, FileKind};
+use super::pictures::{self, Pictures};
 use super::{link, sites};
 
 const MAX_ENTRY_BYTES: u64 = 4 * 1024 * 1024;
-const MAX_NESTED_APP_BYTES: u64 = 30 * 1024 * 1024;
-const MAX_HTML_BYTES: usize = 2 * 1024 * 1024;
-const MAX_ZIPPED_PAGES: usize = 10;
-const MAX_PDF_BYTES: usize = 20 * 1024 * 1024;
-const MAX_PDF_STREAMS: usize = 200;
-const MAX_STREAM_BYTES: u64 = 1024 * 1024;
-const MAX_INFLATED_BYTES: usize = 8 * 1024 * 1024;
+const MAX_NESTED_APP_BYTES: u64 = 150 * 1024 * 1024;
+const MAX_HTML_BYTES: usize = 20 * 1024 * 1024;
+const MAX_STREAM_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_INFLATED_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_STRINGS: usize = 50_000;
 /// Permission and package names are short; offsets can all point at one long string.
 const MAX_STRING_CHARS: usize = 512;
@@ -95,8 +92,9 @@ pub struct Inside {
     pub powers: Vec<Power>,
     pub links: Vec<Url>,
     pub locked: bool,
-    pub pictures: bool,
-    /// Only the start was read.
+    pub qrs: Vec<String>,
+    pub pictures: Pictures,
+    /// Some of it was too big to read.
     pub cut: bool,
 }
 
@@ -196,15 +194,17 @@ fn archive(bytes: &[u8]) -> Inside {
                 .file_names()
                 .filter_map(Result::ok)
                 .filter(|name| file::kind_from_name(name) == Some(FileKind::WebPage))
-                .take(MAX_ZIPPED_PAGES)
                 .map(|name| name.into_owned())
                 .collect()
         })
         .unwrap_or_default();
+    let mut room = MAX_HTML_BYTES;
     for page in pages {
-        let Some(html) = zip_entry(bytes, &page, MAX_HTML_BYTES as u64) else {
+        let Some(html) = zip_entry(bytes, &page, room as u64) else {
+            inside.cut = true;
             continue;
         };
+        room -= html.len();
         for signal in web_page(&html).signals {
             if !inside.signals.contains(&signal) {
                 inside.signals.push(signal);
@@ -223,8 +223,13 @@ fn nested_app(bytes: &[u8]) -> Option<Inside> {
         .filter(|name| !name.starts_with("config.") && !name.starts_with("split_"))
         .find(|name| file::kind_from_name(name) == Some(FileKind::AndroidApp))?
         .into_owned();
-    let inner = zip_entry(bytes, &name, MAX_NESTED_APP_BYTES)?;
-    Some(single_app(&inner))
+    Some(match zip_entry(bytes, &name, MAX_NESTED_APP_BYTES) {
+        Some(inner) => single_app(&inner),
+        None => Inside {
+            cut: true,
+            ..Inside::default()
+        },
+    })
 }
 
 /// An entry declared bigger than `cap` is skipped rather than read, so a padded manifest goes unread;
@@ -458,9 +463,6 @@ fn loads_on_open(bytes: &[u8]) -> bool {
     })
 }
 
-static PDF_STREAM: LazyLock<BytesRegex> = LazyLock::new(|| {
-    BytesRegex::new(r"(?s-u)>>\s*stream\r?\n(.*?)endstream").expect("valid regex")
-});
 static PDF_SCRIPT: LazyLock<BytesRegex> =
     LazyLock::new(|| BytesRegex::new(r"(?-u)/JavaScript|/JS[\s/(<\[]").expect("valid regex"));
 static PDF_URI: LazyLock<BytesRegex> = LazyLock::new(|| {
@@ -472,50 +474,47 @@ static PDF_FILE_NAME: LazyLock<BytesRegex> =
 static PDF_LOCK: LazyLock<BytesRegex> = LazyLock::new(|| {
     BytesRegex::new(r"(?-u)/Encrypt\s*(?:\d+\s+\d+\s+R|<<)").expect("valid regex")
 });
-static PDF_PICTURE: LazyLock<BytesRegex> =
-    LazyLock::new(|| BytesRegex::new(r"(?-u)/Subtype\s*/Image\b").expect("valid regex"));
-const MAX_PICTURE_HEADER: usize = 1_000;
-/// Smaller pictures are icons and lines, too small for a QR code.
-static BIG_WIDTH: LazyLock<BytesRegex> =
-    LazyLock::new(|| BytesRegex::new(r"(?-u)/Width\s+[1-9]\d{2,}").expect("valid regex"));
+/// Long enough not to turn up by chance in a picture or font.
+static PDF_ACTION: LazyLock<BytesRegex> = LazyLock::new(|| {
+    BytesRegex::new(r"(?-u)/Launch|/JavaScript|/EmbeddedFile").expect("valid regex")
+});
 
-fn has_big_picture(bytes: &[u8]) -> bool {
-    PDF_PICTURE.find_iter(bytes).any(|found| {
-        // A picture's settings sit between "obj" and "stream".
-        let before = &bytes[found.start().saturating_sub(MAX_PICTURE_HEADER)..found.start()];
-        let after = &bytes[found.end()..bytes.len().min(found.end() + MAX_PICTURE_HEADER)];
-        let start = before.windows(3).rposition(|part| part == b"obj");
-        let end = after.windows(6).position(|part| part == b"stream");
-        BIG_WIDTH.is_match(&before[start.unwrap_or(0)..])
-            || BIG_WIDTH.is_match(&after[..end.unwrap_or(after.len())])
-    })
+/// A PDF's own words, without its pictures and fonts: short names like "/JS" turn up by chance in
+/// those. Objects can hide in compressed streams, and names can be spelled with #hex escapes.
+fn pdf_text(bytes: &[u8]) -> (Vec<u8>, bool) {
+    let (mut text, mut from, mut cut) = (Vec::new(), 0, false);
+    let mut room = MAX_INFLATED_BYTES;
+    for stream in pictures::streams(bytes) {
+        text.extend(unescape_names(&bytes[from..stream.start]));
+        from = stream.end;
+        let cap = MAX_STREAM_BYTES.min(room);
+        let mut data = match pictures::is_picture(&stream) {
+            true => Vec::new(),
+            false => pictures::inflate(stream.data, cap),
+        };
+        cut |= data.len() as u64 == cap;
+        room -= data.len() as u64;
+        if data.is_empty() {
+            data = stream.data.to_vec();
+        }
+        let data = unescape_names(&data);
+        let head = &data[..data.len().min(4096)];
+        let binary = head.iter().filter(|byte| !byte.is_ascii()).count() * 3 > head.len();
+        if !binary || PDF_ACTION.is_match(&data) {
+            text.extend(data);
+        }
+    }
+    text.extend(unescape_names(&bytes[from..]));
+    (text, cut)
 }
 
 fn pdf(bytes: &[u8]) -> Inside {
     let locked = PDF_LOCK.is_match(bytes);
-    let pictures = !locked && has_big_picture(bytes);
-    let cut = bytes.len() > MAX_PDF_BYTES;
-    // Harmful PDFs are small; a big one is scanned only at the start, where its objects begin.
-    let bytes = &bytes[..bytes.len().min(MAX_PDF_BYTES)];
-    // Objects can hide in compressed streams, and names can be spelled with #hex escapes.
-    let mut text = unescape_names(bytes);
-    for stream in PDF_STREAM
-        .captures_iter(bytes)
-        .filter_map(|captures| captures.get(1))
-        .take(MAX_PDF_STREAMS)
-    {
-        if text.len() >= bytes.len() + MAX_INFLATED_BYTES {
-            break;
-        }
-        let mut inflated = Vec::new();
-        if ZlibDecoder::new(stream.as_bytes())
-            .take(MAX_STREAM_BYTES)
-            .read_to_end(&mut inflated)
-            .is_ok()
-        {
-            text.extend(unescape_names(&inflated));
-        }
-    }
+    let (qrs, pictures) = match locked {
+        true => Default::default(),
+        false => pictures::qr_codes(bytes),
+    };
+    let (text, cut) = pdf_text(bytes);
 
     let contains = |needle: &[u8]| text.windows(needle.len()).any(|window| window == needle);
     let mut signals = Vec::new();
@@ -540,6 +539,7 @@ fn pdf(bytes: &[u8]) -> Inside {
         signals,
         links: pick_links(links),
         locked,
+        qrs,
         pictures,
         cut,
         ..Inside::default()
@@ -619,6 +619,7 @@ fn web_page(bytes: &[u8]) -> Inside {
     Inside {
         signals,
         links: pick_links(links),
+        cut: bytes.len() > MAX_HTML_BYTES,
         ..Inside::default()
     }
 }

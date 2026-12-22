@@ -36,15 +36,17 @@ use crate::stats::{self, Stats};
 use crate::store::Store;
 use crate::{devices, guide, language};
 
-const MAX_PHOTO_BYTES: u32 = 10 * 1024 * 1024;
+const MAX_PHOTO_BYTES: u32 = file::BIG_PICTURE_BYTES as u32;
 /// Long enough for any scam call script; longer ones are music or lectures.
 const MAX_VOICE_SECONDS: u32 = 120;
 const MAX_VOICE_BYTES: u32 = 5 * 1024 * 1024;
 /// Groups share films and music; quiet checks leave big files to people who ask.
 const QUIET_MAX_FILE_BYTES: u32 = 20 * 1024 * 1024;
-/// Files over this wait their turn, so a few people sending 100 MB files can't run the server out of memory.
+/// Files over this wait their turn, so a few people sending 150 MB files can't run the server out of memory.
 const BIG_FILE_BYTES: u32 = 20 * 1024 * 1024;
 const CLAMAV_BUDGET: Duration = Duration::from_secs(30);
+/// A little over clamd's own MaxScanTime.
+const BIG_CLAMAV_BUDGET: Duration = Duration::from_secs(190);
 const VIRUSTOTAL_BUDGET: Duration = Duration::from_secs(6);
 pub const MAX_LINKS_PER_MESSAGE: usize = 3;
 const MIN_TEXT_CHARS: usize = 20;
@@ -82,6 +84,7 @@ pub struct Services {
     pub abusech: Option<Arc<AbuseCh>>,
     pub max_file_bytes: u32,
     pub big_files: tokio::sync::Semaphore,
+    pub small_files: tokio::sync::Semaphore,
     pub albums: Albums,
     pub admins: Admins,
     pub stats: Arc<Stats>,
@@ -357,7 +360,7 @@ async fn respond(
         return Ok(());
     }
 
-    let progress = Progress::new(bot, target, lang);
+    let progress = Progress::new(bot, target, lang).asked_by(sender);
     let reply = match guard.cached(key) {
         Some(reply) => reply,
         None => {
@@ -537,11 +540,19 @@ impl Albums {
     }
 }
 
+/// How long the model may take, and whose daily share it uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Turn {
+    budget: Duration,
+    asker: u64,
+}
+
 /// Shows a slow check's steps in a message that becomes the reply; quiet checks skip it and the model.
 struct Progress<'a> {
     bot: &'a Bot,
     to: &'a Message,
     lang: Lang,
+    asker: u64,
     quiet: bool,
     shown: Mutex<Shown>,
 }
@@ -559,6 +570,7 @@ impl<'a> Progress<'a> {
             bot,
             to,
             lang,
+            asker: sender_id(to),
             quiet: false,
             shown: Mutex::default(),
         }
@@ -571,9 +583,15 @@ impl<'a> Progress<'a> {
         }
     }
 
-    /// How long the classifier may take, or None when it must not be asked.
-    fn model(&self, budget: Duration) -> Option<Duration> {
-        (!self.quiet).then_some(budget)
+    /// The person who asked, who may not have written the message.
+    fn asked_by(self, asker: u64) -> Self {
+        Self { asker, ..self }
+    }
+
+    /// How long the classifier may take and for whom, or None when it must not be asked.
+    fn model(&self, budget: Duration) -> Option<Turn> {
+        let asker = self.asker;
+        (!self.quiet).then_some(Turn { budget, asker })
     }
 
     fn transcriber<'s>(&self, services: &'s Services) -> Option<&'s dyn Transcriber> {
@@ -1185,15 +1203,15 @@ async fn text_checks(
     urls: Vec<Url>,
     show_text: bool,
     services: &Services,
-    budget: Option<Duration>,
+    turn: Option<Turn>,
 ) -> (Vec<Check>, Reading, Vec<Indicator>) {
     let text_check = text::check(message);
     // A bare link is covered by the link check; the model only sees real text.
     let classify = prose_chars(message) >= MIN_TEXT_CHARS || !text_check.signals.is_empty();
     let ((text_check, reading), link_checks) = tokio::join!(
         async {
-            match budget.filter(|_| classify) {
-                Some(budget) => classify_text(text_check, message, services, budget).await,
+            match turn.filter(|_| classify) {
+                Some(turn) => classify_text(text_check, message, services, turn).await,
                 None => (text_check, Reading::default()),
             }
         },
@@ -1231,11 +1249,11 @@ async fn classify_text(
     mut text_check: Check,
     message: &str,
     services: &Services,
-    budget: Duration,
+    turn: Turn,
 ) -> (Check, Reading) {
     match services.classifier.as_deref() {
-        Some(classifier) if services.guard.allow_model_call(ModelCall::Text) => {
-            llm::classify(text_check, message, classifier, budget).await
+        Some(classifier) if services.guard.allow_model_call(ModelCall::Text, turn.asker) => {
+            llm::classify(text_check, message, classifier, turn.budget).await
         }
         Some(_) => {
             tracing::warn!("daily classifier budget used up");
@@ -1260,11 +1278,20 @@ async fn check_file(
     progress: &Progress<'_>,
 ) -> (Outcome, Option<MessageKind>) {
     let Attachment { file, name, mime } = *found;
-    let _turn = if (BIG_FILE_BYTES..=services.max_file_bytes).contains(&file.size) {
-        progress.step(Step::Download).await;
-        services.big_files.acquire().await.ok()
-    } else {
+    let turn = if file.size > services.max_file_bytes {
         None
+    } else {
+        let big = file.size >= BIG_FILE_BYTES;
+        if big && !services.guard.admit_big_file(progress.asker) {
+            return (Outcome::text(verdict::RATE_LIMITED.get(lang), false), None);
+        }
+        progress.step(Step::Download).await;
+        let turns = if big {
+            &services.big_files
+        } else {
+            &services.small_files
+        };
+        turns.acquire().await.ok()
     };
     let bytes = if file.size <= services.max_file_bytes {
         progress.step(Step::Download).await;
@@ -1281,6 +1308,7 @@ async fn check_file(
         && image.len() <= MAX_PHOTO_BYTES as usize
         && file::kind_from_bytes(image) == Some(FileKind::Image)
     {
+        drop(turn);
         let file_check = file::inspect(name, mime, Content::Bytes(image), Scans::default());
         let (mut outcome, kind) = check_image(image.clone(), msg, lang, services, progress).await;
         if !file_check.signals.is_empty()
@@ -1321,11 +1349,27 @@ async fn check_file(
             (file::inspect(name, mime, unread, Scans::default()), false)
         }
     };
-    let links = match &file_check.subject {
-        Subject::File(file) => file.links.clone(),
-        _ => Vec::new(),
+    drop(turn);
+    let (links, qrs) = match &file_check.subject {
+        Subject::File(file) => (file.links.clone(), file.qrs.clone()),
+        _ => Default::default(),
     };
     let mut checks = vec![file_check];
+    let qr_checks = join_all(
+        qrs.iter()
+            .map(|payload| analyzers::check_packed_qr(payload, &services.links)),
+    )
+    .await;
+    // A ticket or Wi-Fi code in a document isn't worth a section; a payment or a bad link is.
+    checks.extend(
+        reports::with_reports(qr_checks, services.store.as_deref())
+            .await
+            .into_iter()
+            .filter(|check| {
+                matches!(check.subject, Subject::Khqr(_))
+                    || check.signals.iter().any(|signal| signal.weight() > 0.0)
+            }),
+    );
     if !links.is_empty() {
         progress.step(Step::CheckLinks).await;
         let link_checks = join_all(
@@ -1367,6 +1411,14 @@ async fn check_file(
 
 /// Runs the configured antivirus checks; the flag is false when one of them failed.
 /// VirusTotal's small daily allowance is kept for people who asked, not quiet group checks.
+fn clamav_budget(bytes: usize) -> Duration {
+    if bytes < BIG_FILE_BYTES as usize {
+        CLAMAV_BUDGET
+    } else {
+        BIG_CLAMAV_BUDGET
+    }
+}
+
 async fn scan(bytes: &[u8], services: &Services, progress: &Progress<'_>) -> (Scans, bool) {
     let sha256 = scan::fingerprint(bytes);
     // Unpacking takes a moment for a big program, so other tasks run meanwhile.
@@ -1374,7 +1426,7 @@ async fn scan(bytes: &[u8], services: &Services, progress: &Progress<'_>) -> (Sc
         .map(|(name, program)| (name, scan::fingerprint(&program)));
     let clamav = async {
         let clamav = services.clamav.as_ref()?;
-        match tokio::time::timeout(CLAMAV_BUDGET, clamav.is_clean(bytes)).await {
+        match tokio::time::timeout(clamav_budget(bytes.len()), clamav.is_clean(bytes)).await {
             Ok(Ok(clean)) => Some(Ok(clean)),
             Ok(Err(error)) => {
                 tracing::warn!(%error, "ClamAV scan failed");
@@ -1401,6 +1453,7 @@ async fn scan(bytes: &[u8], services: &Services, progress: &Progress<'_>) -> (Sc
         && !matches!(virustotal, Some(Err(())))
         && !matches!(malwarebazaar, Some(Err(())));
     let scans = Scans {
+        unfinished: matches!(clamav, Some(Err(()))),
         clamav_clean: clamav.and_then(Result::ok),
         virustotal: virustotal.and_then(Result::ok),
         malwarebazaar: malwarebazaar.and_then(Result::ok),
@@ -1417,7 +1470,10 @@ async fn lookups(
 ) -> (Option<Result<VirusTotal, ()>>, Option<Result<bool, ()>>) {
     let virustotal = async {
         let virustotal = services.virustotal.as_ref().filter(|_| !progress.quiet)?;
-        if !services.guard.allow_model_call(ModelCall::FileLookup) {
+        if !services
+            .guard
+            .allow_model_call(ModelCall::FileLookup, progress.asker)
+        {
             tracing::warn!("daily VirusTotal budget used up");
             return Some(Err(()));
         }
@@ -1535,7 +1591,10 @@ async fn check_image(
         return caption_or(msg, services, progress, Outcome::of(Vec::new())).await;
     };
     let unread = || Outcome::text(verdict::screenshot_unread(lang), false);
-    if !services.guard.allow_model_call(ModelCall::Screenshot) {
+    if !services
+        .guard
+        .allow_model_call(ModelCall::Screenshot, progress.asker)
+    {
         tracing::warn!("daily screenshot budget used up");
         return caption_or(msg, services, progress, unread()).await;
     }
@@ -1626,7 +1685,10 @@ async fn check_album(
     {
         progress.step(Step::ReadText).await;
         let read = join_all(without_qr.iter().map(|image| async move {
-            if !services.guard.allow_model_call(ModelCall::Screenshot) {
+            if !services
+                .guard
+                .allow_model_call(ModelCall::Screenshot, progress.asker)
+            {
                 tracing::warn!("daily screenshot budget used up");
                 return Err(());
             }
@@ -1705,7 +1767,10 @@ async fn check_voice(
         return (Outcome::text(verdict::VOICE_TOO_LONG.get(lang), true), None);
     }
     let unheard = |cacheable| Outcome::text(verdict::VOICE_UNHEARD.get(lang), cacheable);
-    if !services.guard.allow_model_call(ModelCall::Voice) {
+    if !services
+        .guard
+        .allow_model_call(ModelCall::Voice, progress.asker)
+    {
         tracing::warn!("daily voice budget used up");
         return (unheard(false), None);
     }
@@ -2160,9 +2225,22 @@ pub mod tests {
             None
         );
         assert_eq!(
-            Progress::new(&bot, &msg, Lang::En).model(CLASSIFIER_BUDGET),
-            Some(CLASSIFIER_BUDGET)
+            Progress::new(&bot, &msg, Lang::En)
+                .asked_by(7)
+                .model(CLASSIFIER_BUDGET),
+            Some(Turn {
+                budget: CLASSIFIER_BUDGET,
+                asker: 7
+            })
         );
+    }
+
+    #[test]
+    fn big_files_get_time_for_the_whole_virus_scan() {
+        // Measured on the server: a 90 MB zip takes ClamAV 51 seconds.
+        let zip = 90 * 1024 * 1024;
+        assert!(clamav_budget(zip) >= Duration::from_secs(100));
+        assert!(clamav_budget(1024) <= Duration::from_secs(30));
     }
 
     fn target_id(msg: &Message) -> Option<i32> {
@@ -2316,6 +2394,7 @@ pub mod tests {
             abusech: None,
             max_file_bytes: 0,
             big_files: tokio::sync::Semaphore::new(1),
+            small_files: tokio::sync::Semaphore::new(1),
             albums: Albums::default(),
             admins: Admins::default(),
             stats: Arc::default(),

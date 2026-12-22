@@ -1,6 +1,6 @@
 # Self-hosting
 
-The README's [Quickstart](../README.md#quickstart) runs the bot locally. This page covers keeping it running on a Linux server, scanning files with ClamAV, and checking files up to 100 MB.
+The README's [Quickstart](../README.md#quickstart) runs the bot locally. This page covers keeping it running on a Linux server, scanning files with ClamAV, and checking files up to 150 MB.
 
 ## systemd
 
@@ -31,9 +31,9 @@ sudo systemctl enable --now clamav-freshclam clamav-daemon
 echo 'CLAMD_ADDRESS=/var/run/clamav/clamd.ctl' >> /opt/checksen/.env
 ```
 
-## Files up to 100 MB
+## Files up to 150 MB
 
-Telegram only lets bots download 20 MB through its servers. To check files up to 100 MB, run Telegram's own Bot API server next to the bot in `--local` mode. It saves each file before the bot reads and deletes it, so keep its folder in memory with tmpfs. Get an `api_id` and `api_hash` from [my.telegram.org](https://my.telegram.org), then:
+Telegram only lets bots download 20 MB through its servers. To check files up to 150 MB, run Telegram's own Bot API server next to the bot in `--local` mode. It saves each file before the bot reads and deletes it, so keep its folder in memory with tmpfs. Get an `api_id` and `api_hash` from [my.telegram.org](https://my.telegram.org), then:
 
 ```sh
 sudo mkdir -p /var/lib/telegram-bot-api
@@ -49,7 +49,7 @@ echo 'TELEGRAM_API_URL=http://127.0.0.1:8081' >> /opt/checksen/.env
 The bot must run on the same machine, since it reads files from that folder. ClamAV skips anything over 25 MB by default, so raise its limits too (big files need a few hundred MB of free RAM while they're checked):
 
 ```sh
-sudo sed -i 's/^StreamMaxLength .*/StreamMaxLength 100M/; s/^MaxFileSize .*/MaxFileSize 100M/; s/^MaxScanSize .*/MaxScanSize 400M/' /etc/clamav/clamd.conf
+sudo sed -i 's/^StreamMaxLength .*/StreamMaxLength 150M/; s/^MaxFileSize .*/MaxFileSize 150M/; s/^MaxScanSize .*/MaxScanSize 400M/; s/^MaxScanTime .*/MaxScanTime 180000/' /etc/clamav/clamd.conf
 sudo systemctl restart clamav-daemon
 ```
 

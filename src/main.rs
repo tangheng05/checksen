@@ -106,13 +106,13 @@ async fn main() -> anyhow::Result<()> {
     let token = env_var("TELOXIDE_TOKEN").context("set TELOXIDE_TOKEN (see .env.example)")?;
     let (bot, max_file_mb) = match env_var("TELEGRAM_API_URL") {
         Some(url) => {
-            tracing::info!("using a local Bot API server; files up to 100 MB are checked");
+            tracing::info!("using a local Bot API server; files up to 150 MB are checked");
             // It downloads the whole file before answering getFile, so allow more time.
             let client = teloxide::net::default_reqwest_settings()
-                .timeout(Duration::from_secs(60))
+                .timeout(Duration::from_secs(180))
                 .build()?;
             let url = url.parse().context("TELEGRAM_API_URL is not a valid URL")?;
-            (Bot::with_client(token, client).set_api_url(url), 100)
+            (Bot::with_client(token, client).set_api_url(url), 150)
         }
         // The most a bot may download through Telegram's own servers.
         None => (Bot::new(token), 20),
@@ -136,7 +136,8 @@ async fn main() -> anyhow::Result<()> {
         virustotal,
         abusech,
         max_file_bytes: max_file_mb * 1024 * 1024,
-        big_files: tokio::sync::Semaphore::new(2),
+        big_files: tokio::sync::Semaphore::new(3),
+        small_files: tokio::sync::Semaphore::new(8),
         albums: bot::Albums::default(),
         admins,
         stats: stats.clone(),

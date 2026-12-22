@@ -8,6 +8,7 @@ pub mod khqr;
 pub mod link;
 pub mod llm;
 mod packed;
+pub mod pictures;
 pub(crate) mod rar;
 pub mod reputation;
 pub mod scan;
@@ -302,6 +303,14 @@ impl Signal {
 
     pub fn rule_names() -> impl Iterator<Item = &'static str> {
         TEXT_RULE_SIGNALS.iter().map(|(_, name)| *name)
+    }
+}
+
+/// A QR code found inside a file, whose link is judged without opening it.
+pub async fn check_packed_qr(payload: &str, links: &LinkChecker) -> Check {
+    match link::parse_http_url(payload) {
+        Some(url) => links.check_without_visiting(url).await,
+        None => khqr::check(payload),
     }
 }
 

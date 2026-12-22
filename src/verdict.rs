@@ -9,6 +9,7 @@ use crate::analyzers::inside::Power;
 use crate::analyzers::intent::Intent;
 use crate::analyzers::link::{self, LinkInfo};
 use crate::analyzers::llm::{MessageKind, ScamCategory};
+use crate::analyzers::pictures::Pictures;
 use crate::analyzers::reputation::Threat;
 use crate::analyzers::sites::{Kind, Site};
 use crate::analyzers::{Check, Signal, Subject};
@@ -1018,7 +1019,7 @@ pub fn lead(checks: &[Check]) -> Option<&Check> {
 const HEARD_CHARS: usize = 300;
 
 /// Telegram HTML: the verdict, one line on what it is, one action, then the details folded away.
-/// A file's name, type and scan results stay outside the fold.
+/// What the bot couldn't check in a file stays outside the fold.
 pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
     let Some(lead) = lead(checks) else {
         return escape(&no_qr_found(lang));
@@ -2479,7 +2480,16 @@ fn file_notes(file: &FileInfo, summary: Option<&str>, lang: Lang) -> Vec<String>
         ),
         None => {}
     }
-    if file.pictures {
+    if file.scans.unfinished {
+        lines.push(
+            lang.pick(
+                "⚠️ ការស្កេនមេរោគមិនចប់ទេ។ សូមផ្ញើឯកសារនេះមកសាកម្តងទៀត",
+                "⚠️ The virus scan didn't finish. Send this file again to retry",
+            )
+            .to_owned(),
+        );
+    }
+    if file.pictures == Pictures::Unread {
         lines.push(
             lang.pick(
                 "🖼 PDF នេះមានរូបភាពដែលខ្ញុំអានមិនបាន។ បើមាន QR នៅក្នុងនោះ សូមផ្ញើរូបថត QR មកខ្ញុំ",
@@ -2507,6 +2517,15 @@ fn file_card(file: &FileInfo, summary: Option<&str>, about: Option<&str>, lang: 
     }
     if let Some(about) = about {
         lines.push(format!("↪️ {about}"));
+    }
+    if file.pictures == Pictures::Searched {
+        lines.push(
+            lang.pick(
+                "🖼 ខ្ញុំបានពិនិត្យរូបភាពក្នុង PDF នេះ ដើម្បីរកមើល QR ហើយ តែខ្ញុំអានអក្សរនៅក្នុងនោះមិនបានទេ",
+                "🖼 I checked the pictures in this PDF for QR codes, but I can't read the words in them",
+            )
+            .to_owned(),
+        );
     }
     let mut scans = Vec::new();
     if let Some(clean) = file.scans.clamav_clean {
@@ -3431,7 +3450,7 @@ mod tests {
             ("a.xyz", b"\x01\x02\0", "don't know this type of file"),
             (
                 "a.pdf",
-                b"%PDF-1.7\n<</Subtype/Image/Width 600>>",
+                b"%PDF-1.7\n4 0 obj<</Subtype/Image/Width 600/Height 600/Filter/JPXDecode>>stream\nx\nendstream",
                 "send me a photo of the QR",
             ),
         ] {
@@ -3473,7 +3492,7 @@ mod tests {
                 engines: 68,
             }),
             malwarebazaar: Some(true),
-            packed: None,
+            ..Scans::default()
         };
         let reply = render_km(&[inspect(
             "eicar.txt",
@@ -3702,13 +3721,41 @@ mod tests {
             clamav_clean: Some(true),
             virustotal: Some(VirusTotal::Unknown),
             malwarebazaar: Some(false),
-            packed: None,
+            ..Scans::default()
         };
         let pdf = inspect("bill.pdf", None, Content::Bytes(b"%PDF-1.7"), scans);
         let pdf = render(&[pdf], about(), Lang::En);
         let (shown, folded) = pdf.split_once("<blockquote expandable>").unwrap();
         assert_eq!(shown.trim_end().lines().count(), 2, "{shown}");
         assert!(folded.starts_with("ℹ️ Details\n📎 bill․pdf · a PDF\n↪️ Forwarded from Dara\n🛡️ Virus scans:\n• ClamAV: no virus found\n• MalwareBazaar: not on its malware list\n• VirusTotal: nobody has scanned this file yet"), "{folded}");
+    }
+
+    #[test]
+    fn a_virus_scan_that_did_not_finish_is_not_hidden() {
+        use crate::analyzers::file::{Content, Scans, inspect};
+        let scans = Scans {
+            unfinished: true,
+            malwarebazaar: Some(false),
+            ..Scans::default()
+        };
+        let check = inspect("a.pdf", None, Content::Bytes(b"%PDF-1.7"), scans);
+        let reply = render(&[check], About::default(), Lang::En);
+        let shown = reply.split("<blockquote").next().unwrap();
+        assert!(shown.contains("⚠️ The virus scan didn't finish"), "{shown}");
+    }
+
+    #[test]
+    fn searched_pictures_are_only_mentioned_in_the_details() {
+        use crate::analyzers::file::{Content, Scans, inspect};
+        let pdf = crate::analyzers::pictures::tests::pdf_with_qr();
+        let check = inspect("a.pdf", None, Content::Bytes(&pdf), Scans::default());
+        let reply = render(&[check], About::default(), Lang::En);
+        let (shown, folded) = reply.split_once("<blockquote").unwrap();
+        assert!(!shown.contains("🖼"), "{shown}");
+        assert!(
+            folded.contains("🖼 I checked the pictures in this PDF for QR codes"),
+            "{folded}"
+        );
     }
 
     #[test]

@@ -1,28 +1,86 @@
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use image::GrayImage;
 use khqr_core::KhqrError;
-use rxing::{BarcodeFormat, DecodeHints};
+use rxing::{BarcodeFormat, DecodeHints, RXingResult};
 
 use super::{Check, Signal, Subject};
 
-const MAX_QRS_PER_IMAGE: usize = 3;
+pub(super) const MAX_QRS_PER_IMAGE: usize = 3;
+/// Bigger pictures are shrunk first; a QR code stays readable and the search stays quick.
+const MAX_SIDE: u32 = 3_000;
+const MIN_SIDE: u32 = 200;
 const EMV_HEADER: &str = "000201";
 
 pub fn looks_like_khqr(text: &str) -> bool {
     text.trim().starts_with(EMV_HEADER)
 }
 
-pub fn payloads_from_image(bytes: &[u8]) -> Vec<String> {
-    let mut hints = DecodeHints {
+fn hints() -> DecodeHints {
+    DecodeHints {
         PossibleFormats: Some(HashSet::from([BarcodeFormat::QR_CODE])),
         ..Default::default()
-    };
-    let Ok(results) = rxing::helpers::detect_multiple_in_buffer_with_hints(bytes, &mut hints)
-    else {
-        return Vec::new();
-    };
+    }
+}
 
+pub fn payloads_from_image(bytes: &[u8]) -> Vec<String> {
+    rxing::helpers::detect_multiple_in_buffer_with_hints(bytes, &mut hints())
+        .map(payloads)
+        .unwrap_or_default()
+}
+
+/// Also tries the picture with black and white swapped, as some PDFs store it.
+pub(super) fn payloads_from_gray(picture: GrayImage) -> Vec<String> {
+    let mut picture = framed(picture);
+    let found = search(&picture);
+    if !found.is_empty() {
+        return found;
+    }
+    image::imageops::invert(&mut picture);
+    search(&picture)
+}
+
+/// At a size that's quick to search, with the white edge a QR code needs around it.
+fn framed(picture: GrayImage) -> GrayImage {
+    let (width, height) = picture.dimensions();
+    let longest = width.max(height).max(1);
+    if longest > MAX_SIDE {
+        let side = |side: u32| (u64::from(side) * u64::from(MAX_SIDE) / u64::from(longest)) as u32;
+        return image::imageops::thumbnail(&picture, side(width).max(1), side(height).max(1));
+    }
+    if longest >= MIN_SIDE {
+        return picture;
+    }
+    let (scale, edge) = (6, 30);
+    GrayImage::from_fn(
+        width * scale + 2 * edge,
+        height * scale + 2 * edge,
+        |x, y| {
+            let at =
+                |v: u32, side: u32| v.checked_sub(edge).map(|v| v / scale).filter(|&v| v < side);
+            match (at(x, width), at(y, height)) {
+                (Some(x), Some(y)) => *picture.get_pixel(x, y),
+                _ => image::Luma([255]),
+            }
+        },
+    )
+}
+
+fn search(picture: &GrayImage) -> Vec<String> {
+    let (width, height) = picture.dimensions();
+    let luma = picture.as_raw().clone();
+    // One odd picture shouldn't stop the rest of the file from being checked.
+    std::panic::catch_unwind(|| {
+        rxing::helpers::detect_multiple_in_luma_with_hints(luma, width, height, &mut hints())
+    })
+    .ok()
+    .and_then(Result::ok)
+    .map(payloads)
+    .unwrap_or_default()
+}
+
+fn payloads(results: Vec<RXingResult>) -> Vec<String> {
     let mut payloads: Vec<String> = Vec::new();
     for result in results {
         let text = result.getText().to_owned();

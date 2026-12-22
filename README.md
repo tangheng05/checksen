@@ -125,7 +125,7 @@ docker compose up -d postgres        # optional, only for reports
 cargo run --release --bin checksen
 ```
 
-For systemd, ClamAV and files up to 100 MB, see [docs/self-hosting.md](docs/self-hosting.md).
+For systemd, ClamAV and files up to 150 MB, see [docs/self-hosting.md](docs/self-hosting.md).
 
 ## Configuration
 
@@ -145,7 +145,7 @@ For systemd, ClamAV and files up to 100 MB, see [docs/self-hosting.md](docs/self
 | `ABUSECH_AUTH_KEY` | | [abuse.ch](https://auth.abuse.ch/) key for URLhaus and MalwareBazaar (at most 5,000 lookups a day) |
 | `CLAMD_ADDRESS` | | ClamAV socket path or `host:port` |
 | `VIRUSTOTAL_API_KEY` | | [VirusTotal](https://www.virustotal.com/gui/my-apikey) fingerprint lookups (500 a day) |
-| `TELEGRAM_API_URL` | | [Local Bot API server](docs/self-hosting.md#files-up-to-100-mb), raising the file limit from 20 MB to 100 MB |
+| `TELEGRAM_API_URL` | | [Local Bot API server](docs/self-hosting.md#files-up-to-150-mb), raising the file limit from 20 MB to 150 MB |
 
 ## Development
 
@@ -163,7 +163,7 @@ The website in `web/` is static, with Khmer at `/` and English at `/en`. Preview
 
 - **Videos** aren't checked, only their caption, and neither are audio files over 2 minutes or 5 MB. Without AI, voice messages and audio files aren't listened to either; the bot asks for a screenshot or the text instead.
 - **Phone numbers** can only be checked against reports and the few official numbers listed, so an unreported number says nothing about who's behind it.
-- **Some files can't be read inside:** locked files, formats like bz2 or xz, and pictures in PDFs. The bot says so.
+- **Some files can't be read inside:** locked files, formats like bz2 or xz, and words in a PDF's pictures. The bot says so.
 - **Antivirus only knows known malware,** so a clean file result still says to only open files from people you trust.
 - **Official contacts** cover four institutions so far, so the bot never calls a number unofficial.
 - **Planned:** webhooks and Google Web Risk.
