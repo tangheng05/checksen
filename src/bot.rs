@@ -32,6 +32,7 @@ use checksen::verdict::{self, Lang, Level, Step, Text};
 
 use crate::admin::{self, Admins};
 use crate::guard::{Admission, Guard, ModelCall, Reply, Summary};
+use crate::private::Owners;
 use crate::protect::{self, Protected};
 use crate::reports;
 use crate::share;
@@ -55,9 +56,10 @@ pub const MAX_LINKS_PER_MESSAGE: usize = 3;
 const MIN_TEXT_CHARS: usize = 20;
 const MAX_FRAGMENT_WORDS: usize = 4;
 const MAX_FRAGMENT_CHARS: usize = 40;
-const COMMANDS: [&str; 12] = [
+const COMMANDS: [&str; 13] = [
     "start",
     "lang",
+    "guard",
     "help",
     "check",
     "scams",
@@ -104,6 +106,7 @@ pub struct Services {
     pub listener: Option<Arc<dyn Transcriber>>,
     /// Inline mode is on, so a button can put a message into another chat.
     pub inline: bool,
+    pub owners: Owners,
 }
 
 enum Body {
@@ -295,6 +298,14 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         Some("start") if command_args(&msg) == Some("quiz") => {
             return quiz::send(&bot, target, lang).await;
         }
+        // The steps say "here", which is only right in the person's own chat.
+        Some("guard") if msg.chat.is_private() => Some(verdict::GUARD_HOW.get(lang)),
+        Some("guard") => Some(verdict::help(services.ai, lang)),
+        Some("start")
+            if !msg.chat.is_private() && command_args(&msg).is_some_and(verdict::opens_guard) =>
+        {
+            Some(verdict::help(services.ai, lang))
+        }
         Some("start") => Some(verdict::start(command_args(&msg), services.ai, lang)),
         Some("help") => Some(verdict::help(services.ai, lang)),
         _ => own_answer(target, &me)
@@ -448,8 +459,8 @@ pub async fn guest_reply(
     reply
 }
 
-/// The buttons under a reply someone asked for; only their own chat offers to warn family.
-fn buttons(
+/// The buttons under a reply; only someone's own chat with the bot offers to warn family.
+pub fn buttons(
     services: &Services,
     reply: &Reply,
     private: bool,
@@ -480,20 +491,27 @@ pub async fn watch_protected(
     Ok(())
 }
 
-/// Nothing goes to the model and nothing is shown while it checks.
-async fn watch(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
+/// Whether a message nobody asked about has something to check that isn't too big.
+pub fn quietly_checkable(msg: &Message) -> bool {
     let file_ok = |found: Attachment| {
         let media = found
             .mime
             .is_some_and(|mime| mime.starts_with("video/") || mime.starts_with("audio/"));
         found.file.size <= QUIET_MAX_FILE_BYTES && (!media || found.disguised())
     };
-    let checkable = msg.text().is_some()
+    msg.text().is_some()
         || msg.caption().is_some()
         || msg.photo().is_some()
         || msg.contact().is_some()
-        || attachment(&msg).is_some_and(file_ok);
-    let skipped = !checkable || sent_by_bot(&msg) || own_page(&msg) || forwards_from(&msg, me.id);
+        || attachment(msg).is_some_and(file_ok)
+}
+
+/// Nothing goes to the model and nothing is shown while it checks.
+async fn watch(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
+    let skipped = !quietly_checkable(&msg)
+        || sent_by_bot(&msg)
+        || own_page(&msg)
+        || forwards_from(&msg, me.id);
     if skipped || !services.guard.admit_group(msg.chat.id.0) {
         return;
     }
@@ -536,6 +554,27 @@ async fn watch(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
             "could not warn a protected group"
         );
     }
+}
+
+/// Checks a message in one of `owner`'s private chats using nothing outside this server, and
+/// returns a reply only when it is worth warning them about.
+pub async fn check_private(
+    bot: &Bot,
+    msg: &Message,
+    owner: u64,
+    lang: Lang,
+    services: &Services,
+) -> Option<Arc<Reply>> {
+    if !quietly_checkable(msg) {
+        return None;
+    }
+    let guard = &services.guard;
+    let from = msg.from.as_ref()?.id.0;
+    // Who wrote it counts too, so the same words under a new name are checked again.
+    let key = guard.key(("private", from, writer(msg), cache_key(guard, msg, lang)?));
+    let progress = Progress::private(bot, msg, lang, owner);
+    let reply = cached_or_checked(msg, &[], key, services, &progress).await;
+    worth_warning(&reply).then_some(reply)
 }
 
 /// Only High risk messages are deleted, and only in groups that chose `/protect delete`.
@@ -674,10 +713,6 @@ impl<'a> Progress<'a> {
     }
 
     /// For a message in `owner`'s private chat.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the private chat guard comes next")
-    )]
     fn private(bot: &'a Bot, to: &'a Message, lang: Lang, owner: u64) -> Self {
         Self {
             care: Care::Private,
@@ -990,7 +1025,7 @@ impl Attachment<'_> {
 }
 
 /// The bot's own page passed on as it was, with no other link hidden in it.
-fn own_page(msg: &Message) -> bool {
+pub fn own_page(msg: &Message) -> bool {
     let hides = |kind: &MessageEntityKind| {
         matches!(
             kind,
@@ -1035,7 +1070,7 @@ fn forwards_from(msg: &Message, bot: UserId) -> bool {
 }
 
 /// Checking the bot's own words would find scam signs in its warning about a scam.
-fn own_answer(msg: &Message, me: &Me) -> Option<&'static Text> {
+pub fn own_answer(msg: &Message, me: &Me) -> Option<&'static Text> {
     let own = [&msg.from, &msg.via_bot]
         .into_iter()
         .flatten()
@@ -1230,8 +1265,11 @@ async fn check(
         flag_disguised_links(checks, msg, progress.care);
     }
     let sender = sender(msg);
+    let writer = writer(msg).filter(|_| progress.care == Care::Private);
     if let Some(sender) = &sender {
-        apply_sender(&mut outcome, sender);
+        apply_sender(&mut outcome, sender, Signal::ImpersonatedSender);
+    } else if let Some(writer) = &writer {
+        apply_sender(&mut outcome, writer, Signal::ImpersonatedWriter);
     }
     // What a voice message said counts too, so a spoken "I'm from Wing" gets Wing's contact.
     let text = [
@@ -1299,12 +1337,12 @@ fn flag_disguised_links(checks: &mut [Check], msg: &Message, care: Care) {
 
 /// Banks and Telegram never write from personal accounts, and an official channel's notice
 /// is only flagged on a rule's evidence, not the model's guess alone.
-fn apply_sender(outcome: &mut Outcome, sender: &Sender) {
+fn apply_sender(outcome: &mut Outcome, sender: &Sender, posing: fn(&'static str) -> Signal) {
     let Body::Checks(checks) = &mut outcome.body else {
         return;
     };
     if let Some(brand) = senders::impersonated(sender) {
-        let signal = Signal::ImpersonatedSender(brand);
+        let signal = posing(brand);
         match checks.first_mut() {
             Some(check) => check.signals.push(signal),
             None => checks.push(Check {
@@ -1357,6 +1395,16 @@ fn sender(msg: &Message) -> Option<Sender> {
     })
 }
 
+/// Whoever wrote the message itself, rather than who it was forwarded from.
+fn writer(msg: &Message) -> Option<Sender> {
+    let from = msg.from.as_ref()?;
+    Some(Sender {
+        personal: true,
+        name: from.full_name(),
+        username: from.username.clone(),
+    })
+}
+
 /// Only the card's number is checked: against reports and the official numbers. Its name is
 /// whatever the sender typed, so it is never shown or kept.
 async fn check_contact(contact: &Contact, lang: Lang, services: &Services) -> Outcome {
@@ -1385,9 +1433,11 @@ async fn check_text(
     progress: &Progress<'_>,
 ) -> (Outcome, Option<MessageKind>) {
     let urls = urls_in(msg);
-    let forwarded = msg.forward_origin().is_some();
+    // In a private chat the words weren't meant for the bot either.
+    let private = progress.care == Care::Private;
+    let forwarded = private || msg.forward_origin().is_some();
     let rules = intent::detect(message).filter(|_| !forwarded);
-    if urls.is_empty() {
+    if urls.is_empty() && !private {
         if let Some(intent @ (Intent::Greeting | Intent::Thanks)) = rules
             && let Some(answer) = verdict::answer(intent, lang, services.ai)
         {
@@ -2807,6 +2857,32 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn asking_for_the_guard_shows_its_steps_only_in_the_persons_own_chat() {
+        use crate::guest::tests::{ok, telegram};
+        for (text, steps) in [
+            ("/guard", true),
+            ("/start guard", true),
+            ("/start bizChat123", true),
+            ("/start", false),
+        ] {
+            for chat in ["private", "group"] {
+                let msg = message(chat, text, None);
+                let sent = serde_json::to_value(&msg).unwrap();
+                let (bot, calls) = telegram(move |_, _| ok(sent.clone())).await;
+                handle(bot, msg, me(), Arc::new(services())).await.unwrap();
+                let shown = calls.of("sendMessage").remove(0)["text"].clone();
+                // The steps say "here", which would be wrong in a group.
+                let expected = match (steps, chat) {
+                    (true, "private") => verdict::GUARD_HOW.get(Lang::Km),
+                    (true, _) => verdict::help(verdict::Ai::Off, Lang::Km),
+                    (false, _) => verdict::WELCOME.get(Lang::Km),
+                };
+                assert_eq!(shown, expected, "{text} in a {chat}");
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn quiet_checks_skip_a_shared_warning_without_counting_it() {
         let services = Arc::new(services());
         // One check left in this group's limit.
@@ -3138,6 +3214,7 @@ pub mod tests {
             ai: verdict::Ai::Off,
             listener: None,
             inline: false,
+            owners: Owners::default(),
         }
     }
 
@@ -3813,6 +3890,37 @@ pub mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn the_private_chat_guard_asks_nobody_and_shares_no_cached_reply() {
+        let (services, outside) = Outside::services();
+        let bot = Bot::new("0:test");
+        let mut msg =
+            serde_json::to_value(links(&["https://ababank-verify.top/".to_owned()])).unwrap();
+        msg["text"] = format!("https://ababank-verify.top/ {PAY_TO_VERIFY}").into();
+        let msg: Message = serde_json::from_value(msg).unwrap();
+        let warned = check_private(&bot, &msg, 70, Lang::En, &services).await;
+        assert!(warned.unwrap().text.contains("ababank-verify[.]top"));
+        assert_eq!((outside.names(), outside.asked_ai()), (0, 0));
+
+        // The same words are cached apart for each way of checking, and for each name.
+        let text = message("private", "Call 012 345 678 about the parcel", None);
+        assert!(
+            check_private(&bot, &text, 70, Lang::En, &services)
+                .await
+                .is_none()
+        );
+        let key = cache_key(&services.guard, &text, Lang::En).unwrap();
+        assert!(services.guard.cached(key).is_none());
+        let mut renamed = serde_json::to_value(&text).unwrap();
+        renamed["from"]["first_name"] = "ABA Bank Support".into();
+        let renamed = serde_json::from_value(renamed).unwrap();
+        assert!(
+            check_private(&bot, &renamed, 70, Lang::En, &services)
+                .await
+                .is_some()
+        );
+    }
+
     fn zipped(entries: &[(&str, &[u8])]) -> Vec<u8> {
         use std::io::Write;
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -3984,6 +4092,7 @@ pub mod tests {
             protected: _,
             ai: _,
             inline: _,
+            owners: _,
         } = services;
     }
 
@@ -4199,7 +4308,7 @@ pub mod tests {
                 name: "Telegram Tips".to_owned(),
                 username: Some("TelegramTips".to_owned()),
             };
-            apply_sender(&mut outcome, &channel);
+            apply_sender(&mut outcome, &channel, Signal::ImpersonatedSender);
             let (reply, _) = outcome.finish(verdict::About::default(), Lang::En);
             signals.push(reply.summary.unwrap().signals.len());
         }

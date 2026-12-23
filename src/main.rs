@@ -9,6 +9,7 @@ mod guide;
 mod inline;
 mod language;
 mod panics;
+mod private;
 mod protect;
 mod quiz;
 mod reports;
@@ -131,6 +132,11 @@ async fn main() -> anyhow::Result<()> {
     if !inline {
         tracing::warn!("inline mode is off; no \"Warn my family\" button (see /setinline)");
     }
+    if !me.can_connect_to_business {
+        tracing::warn!(
+            "Secretary Mode is off; turn it on for this bot in @BotFather to let people connect it to their private chats"
+        );
+    }
     tokio::spawn(guest::log_mode(bot.clone()));
     register_commands(&bot, &admins).await;
     let clamav = ClamAv::from_env();
@@ -166,6 +172,7 @@ async fn main() -> anyhow::Result<()> {
         ai,
         listener,
         inline,
+        owners: private::Owners::default(),
     });
     tokio::spawn(stats::send_weekly_drafts(bot.clone(), services.clone()));
 
@@ -202,6 +209,9 @@ fn handlers() -> UpdateHandler<RequestError> {
     dptree::entry()
         .branch(Update::filter_message().endpoint(bot::handle))
         .branch(Update::filter_edited_message().endpoint(bot::watch_protected))
+        .branch(Update::filter_business_connection().endpoint(private::on_connection))
+        .branch(Update::filter_business_message().endpoint(private::watch))
+        .branch(Update::filter_edited_business_message().endpoint(private::watch))
         .branch(Update::filter_inline_query().endpoint(inline::handle))
         .branch(Update::filter_my_chat_member().endpoint(protect::on_membership))
         .branch(
@@ -248,6 +258,7 @@ struct Menu {
     scams: &'static str,
     quiz: &'static str,
     lang: &'static str,
+    guard: &'static str,
     forget: &'static str,
     protect: &'static str,
     unprotect: &'static str,
@@ -261,6 +272,7 @@ const KHMER_MENU: Menu = Menu {
     scams: "ល្បិចបោកប្រាស់ទូទៅ និងរបៀបសម្គាល់",
     quiz: "ល្បែង៖ បោក ឬអត់?",
     lang: "ប្តូរភាសា (ខ្មែរ ឬ English)",
+    guard: "ជួយមើលឆាតឯកជនរបស់ខ្ញុំ",
     forget: "លុបការរាយការណ៍ និងសារដែលខ្ញុំបានចែករំលែក",
     protect: "ពិនិត្យសារក្នុងក្រុមនេះដោយស្ងាត់ៗ",
     unprotect: "ឈប់ពិនិត្យក្រុមនេះ",
@@ -274,6 +286,7 @@ const ENGLISH_MENU: Menu = Menu {
     scams: "Common scams and how to spot them",
     quiz: "Quiz: scam or not?",
     lang: "Change language (Khmer or English)",
+    guard: "Watch my private chats for scams",
     forget: "Delete my reports and shared messages",
     protect: "Quietly check this group's messages",
     unprotect: "Stop checking this group",
@@ -282,7 +295,7 @@ const ENGLISH_MENU: Menu = Menu {
     stats: "Numbers for the last 7 days",
 };
 
-/// Everyone sees /help, /scams, /quiz and /forget; group admins see /protect; reviewers also see
+/// Everyone sees /help, /scams, /quiz, /lang, /guard and /forget; group admins see /protect; reviewers also see
 /// their commands, in their own chat.
 async fn register_commands(bot: &Bot, admins: &admin::Admins) {
     let mut requests = Vec::new();
@@ -292,6 +305,7 @@ async fn register_commands(bot: &Bot, admins: &admin::Admins) {
             BotCommand::new("scams", menu.scams),
             BotCommand::new("quiz", menu.quiz),
             BotCommand::new("lang", menu.lang),
+            BotCommand::new("guard", menu.guard),
             BotCommand::new("forget", menu.forget),
         ];
         let group_admins = vec![

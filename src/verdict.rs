@@ -75,8 +75,8 @@ const fn text(km: &'static str, en: &'static str) -> Text {
 
 /// What CheckSen does; `help` adds what it keeps and which AI sees messages.
 const HELP_BODY: Text = text(
-    "សូមផ្ញើសារ តំណ (link) កូដ KHQR រូបថតអេក្រង់ ឬឯកសារ ដែលអ្នកសង្ស័យ មកទីនេះ។ ខ្ញុំនឹងប្រាប់ថា QR បង់ប្រាក់ទៅអ្នកណា តំណនាំទៅគេហទំព័រណា ឯកសារនោះជាអ្វីពិតប្រាកដ និងសារនោះមានសញ្ញាបោកប្រាស់ឬអត់។\n\nបើអ្នកដឹងថាវាជាការបោកប្រាស់ ចុច 🚩 នៅក្រោមចម្លើយរបស់ខ្ញុំ។ ពេលមានអ្នក ៣ នាក់រាយការណ៍ CheckSen នឹងព្រមានអ្នកដទៃ ហើយក្រុមការងាររបស់យើងនឹងពិនិត្យវា។ បើខ្ញុំឆ្លើយខុស សូមចុច 👎។\n\nក្នុងក្រុម admin អាចផ្ញើ /protect ហើយខ្ញុំនឹងព្រមានក្រុមដោយស្ងាត់ៗ ពេលឃើញសារបោកប្រាស់។\n\nក្នុងឆាតណាក៏បាន ឆ្លើយតបសារមួយ ហើយវាយ @CheckSen_bot ខ្ញុំនឹងពិនិត្យវានៅទីនោះ។\n\nផ្ញើ /scams ដើម្បីស្គាល់ល្បិចបោកប្រាស់ទូទៅ និងរបៀបសម្គាល់វា។",
-    "Send me a message, link, KHQR code, screenshot or file you're unsure about. I'll tell you who a QR really pays, where a link goes, what a file really is, and whether a message has scam signs.\n\nIf you know it's a scam, tap 🚩 under my reply. Once 3 people report it, CheckSen warns others, and our team reviews it. If I got something wrong, tap 👎.\n\nIn a group, an admin can send /protect and I'll quietly warn the group about scams.\n\nIn any chat, reply to a message with @CheckSen_bot and I'll check it there.\n\nSend /scams to learn the most common scams and how to spot them.",
+    "សូមផ្ញើសារ តំណ (link) កូដ KHQR រូបថតអេក្រង់ ឬឯកសារ ដែលអ្នកសង្ស័យ មកទីនេះ។ ខ្ញុំនឹងប្រាប់ថា QR បង់ប្រាក់ទៅអ្នកណា តំណនាំទៅគេហទំព័រណា ឯកសារនោះជាអ្វីពិតប្រាកដ និងសារនោះមានសញ្ញាបោកប្រាស់ឬអត់។\n\nបើអ្នកដឹងថាវាជាការបោកប្រាស់ ចុច 🚩 នៅក្រោមចម្លើយរបស់ខ្ញុំ។ ពេលមានអ្នក ៣ នាក់រាយការណ៍ CheckSen នឹងព្រមានអ្នកដទៃ ហើយក្រុមការងាររបស់យើងនឹងពិនិត្យវា។ បើខ្ញុំឆ្លើយខុស សូមចុច 👎។\n\nក្នុងក្រុម admin អាចផ្ញើ /protect ហើយខ្ញុំនឹងព្រមានក្រុមដោយស្ងាត់ៗ ពេលឃើញសារបោកប្រាស់។\n\nផ្ញើ /guard ដើម្បីឱ្យខ្ញុំជួយមើលឆាតឯកជនរបស់អ្នក ហើយប្រាប់តែអ្នក ពេលឃើញសញ្ញាបោកប្រាស់។\n\nក្នុងឆាតណាក៏បាន ឆ្លើយតបសារមួយ ហើយវាយ @CheckSen_bot ខ្ញុំនឹងពិនិត្យវានៅទីនោះ។\n\nផ្ញើ /scams ដើម្បីស្គាល់ល្បិចបោកប្រាស់ទូទៅ និងរបៀបសម្គាល់វា។",
+    "Send me a message, link, KHQR code, screenshot or file you're unsure about. I'll tell you who a QR really pays, where a link goes, what a file really is, and whether a message has scam signs.\n\nIf you know it's a scam, tap 🚩 under my reply. Once 3 people report it, CheckSen warns others, and our team reviews it. If I got something wrong, tap 👎.\n\nIn a group, an admin can send /protect and I'll quietly warn the group about scams.\n\nSend /guard and I'll watch your private chats and tell only you when something has scam signs.\n\nIn any chat, reply to a message with @CheckSen_bot and I'll check it there.\n\nSend /scams to learn the most common scams and how to spot them.",
 );
 pub const WELCOME: Text = text(
     "សួស្តី! ខ្ញុំជា CheckSen 👋\nមុនចុចតំណ ឬបង់ប្រាក់ ផ្ញើវាមកខ្ញុំពិនិត្យសិន៖\n• សារដែលអ្នកសង្ស័យ (forward មកក៏បាន)\n• តំណ (link)\n• រូប KHQR ឬរូបថតអេក្រង់\n• ឯកសារ ដូចជា .apk\n\nខ្ញុំនឹងប្រាប់កម្រិតហានិភ័យ និងហេតុផល ក្នុងរយៈពេលប៉ុន្មានវិនាទី។ ចុច /help ដើម្បីដឹងបន្ថែម។\n\nI reply in English too: just write to me in English.",
@@ -159,8 +159,8 @@ const HOW_TO_REPORT: Text = text(
 );
 /// The rest of the privacy answer, after what CheckSen keeps and which AI sees messages.
 const PRIVACY_REST: Text = text(
-    "តំណភ្ជាប់ត្រូវបានពិនិត្យជាមួយបញ្ជីគេហទំព័រគ្រោះថ្នាក់របស់ Google និង URLhaus។ ឯកសារត្រូវបានពិនិត្យក្នុងអង្គចងចាំ ហើយលុបចោលភ្លាម។ មានតែលេខសម្គាល់ឯកសារ (hash) ប៉ុណ្ណោះ ដែលត្រូវផ្ញើទៅ VirusTotal និង MalwareBazaar មិនមែនឯកសារខ្លួនឯងទេ។ បើអ្នករាយការណ៍ការបោកប្រាស់ CheckSen រក្សាទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ ជាមួយលេខ Telegram របស់អ្នកដែលបានបំប្លែងជាកូដ (hash)។ ចុច /forget ដើម្បីលុបការរាយការណ៍ សារដែលអ្នកបានចែករំលែក និងភាសាដែលខ្ញុំចងចាំ។",
-    "Links are checked against Google's and URLhaus's lists of dangerous sites. Files are checked in memory and deleted; only a file's fingerprint (hash) is sent to VirusTotal and MalwareBazaar, never the file itself. If you report a scam, CheckSen stores only that phone number, username, website or QR account, with your Telegram ID hashed. Tap /forget to delete your reports, anything you shared, and your saved language.",
+    "តំណភ្ជាប់ត្រូវបានពិនិត្យជាមួយបញ្ជីគេហទំព័រគ្រោះថ្នាក់របស់ Google និង URLhaus។ ឯកសារត្រូវបានពិនិត្យក្នុងអង្គចងចាំ ហើយលុបចោលភ្លាម។ មានតែលេខសម្គាល់ឯកសារ (hash) ប៉ុណ្ណោះ ដែលត្រូវផ្ញើទៅ VirusTotal និង MalwareBazaar មិនមែនឯកសារខ្លួនឯងទេ។ បើអ្នករាយការណ៍ការបោកប្រាស់ CheckSen រក្សាទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ ជាមួយលេខ Telegram របស់អ្នកដែលបានបំប្លែងជាកូដ (hash)។ បើអ្នកបើក /guard សារក្នុងឆាតឯកជនត្រូវបានពិនិត្យតែនៅលើម៉ាស៊ីនមេរបស់ CheckSen មិនទៅ AI ឬសេវាខាងក្រៅ ហើយមិនរក្សាទុកទេ។ ចុច /forget ដើម្បីលុបការរាយការណ៍ សារដែលអ្នកបានចែករំលែក និងភាសាដែលខ្ញុំចងចាំ។",
+    "Links are checked against Google's and URLhaus's lists of dangerous sites. Files are checked in memory and deleted; only a file's fingerprint (hash) is sent to VirusTotal and MalwareBazaar, never the file itself. If you report a scam, CheckSen stores only that phone number, username, website or QR account, with your Telegram ID hashed. If you turn on /guard, messages in your private chats are checked only on CheckSen's server: they never go to AI or outside services, and aren't saved. Tap /forget to delete your reports, anything you shared, and your saved language.",
 );
 const KEEPS: Text = text(
     "CheckSen មិនរក្សាទុកសារ រូបភាព ឬសារសំឡេងរបស់អ្នកទេ លុះត្រាតែអ្នកជ្រើសរើសចែករំលែកវា ក្រោយពេលចុច 👎។ ខ្ញុំចងចាំតែភាសាដែលអ្នកប្រើ រយៈពេល ៣០ ថ្ងៃ ជាមួយលេខ Telegram របស់អ្នកដែលបានបំប្លែងជាកូដ (hash)។",
@@ -252,9 +252,16 @@ pub fn start(payload: Option<&str>, ai: Ai, lang: Lang) -> &'static str {
         Some("codes") => ABOUT_CODES.get(lang),
         Some("privacy") => PRIVACY.get(ai, lang),
         Some("help") => help(ai, lang),
+        Some(payload) if opens_guard(payload) => GUARD_HOW.get(lang),
         _ => WELCOME.get(lang),
     }
 }
+
+/// Telegram opens the bot with `bizChat` and an id from the chats someone connected it to.
+pub fn opens_guard(payload: &str) -> bool {
+    payload == "guard" || payload.starts_with("bizChat")
+}
+
 const OTHER_QUESTION: Text = text(
     "ខ្ញុំអាចជួយពិនិត្យតែសារ តំណ កូដ QR រូបថតអេក្រង់ និងឯកសារ ដែលអ្នកសង្ស័យប៉ុណ្ណោះ។ សូម forward ឬចម្លងសារនោះមកខ្ញុំ ខ្ញុំនឹងប្រាប់ថាវាមានសញ្ញាបោកប្រាស់ឬអត់។",
     "I can only check messages, links, QR codes, screenshots and files you're unsure about. Forward or paste the message to me and I'll tell you whether it has scam signs.",
@@ -402,6 +409,43 @@ pub const PROTECT_FAILED: Text = text(
     "មិនអាចផ្លាស់ប្តូរបានទេពេលនេះ។ សូមសាកម្តងទៀត។",
     "Couldn't change that right now. Please try again.",
 );
+pub const GUARD_HOW: Text = text(
+    "🛡 ឱ្យ CheckSen ជួយមើលឆាតឯកជនរបស់អ្នក\n\n1. ក្នុង Telegram ចូល Settings → Chat Automation (លើ iPhone៖ Settings → Edit → Chat Automation)។\n2. វាយ @CheckSen_bot រួចចុច Add។\n3. ជ្រើសរើសឆាតដែលឱ្យខ្ញុំពិនិត្យ។ ខ្ញុំមិនត្រូវការសិទ្ធិអ្វីទេ អ្នកអាចបិទសិទ្ធិទាំងអស់បាន។\n\nពេលមានគេផ្ញើសារ link កូដ QR ឬឯកសារ ដែលមានសញ្ញាបោកប្រាស់ច្បាស់ៗមកអ្នក ខ្ញុំនឹងប្រាប់អ្នកនៅទីនេះ។ អ្នកផ្ញើមើលមិនឃើញអ្វីទេ ហើយខ្ញុំមិនដែលឆ្លើយជំនួសអ្នកឡើយ។\n\nសារទាំងនេះត្រូវបានពិនិត្យតែនៅលើម៉ាស៊ីនមេរបស់ CheckSen ប៉ុណ្ណោះ។ ខ្ញុំមិនផ្ញើវាទៅ AI ឬសេវាខាងក្រៅ ហើយមិនរក្សាទុកវាទេ។ បើចង់ឈប់ សូមដកខ្ញុំចេញនៅកន្លែងដដែល។",
+    "🛡 Let CheckSen watch your private chats\n\n1. In Telegram, open Settings → Chat Automation (on iPhone: Settings → Edit → Chat Automation).\n2. Type @CheckSen_bot and tap Add.\n3. Choose which chats I may check. I don't need any permissions, so you can turn them all off.\n\nWhen someone sends you a message, link, QR code or file with clear scam signs, I'll tell you here. The other person sees nothing, and I never reply for you.\n\nThese messages are checked only on CheckSen's own server. They never go to AI or any outside service, and I don't save them. To stop, remove me in the same place.",
+);
+pub const GUARD_ON: Text = text(
+    "🛡 រួចរាល់! ខ្ញុំកំពុងជួយមើលឆាតដែលអ្នកបានជ្រើសរើស។ បើឃើញសញ្ញាបោកប្រាស់ ខ្ញុំនឹងប្រាប់អ្នកនៅទីនេះ។ អ្នកផ្ញើមើលមិនឃើញទេ។ សារទាំងនោះមិនទៅ AI ឬសេវាខាងក្រៅ ហើយខ្ញុំមិនរក្សាទុកទេ។",
+    "🛡 It's on. I'm watching the chats you chose. If I see scam signs, I'll tell you here, and the sender won't know. Those messages never go to AI or outside services, and I don't save them.",
+);
+pub const GUARD_OFF: Text = text(
+    "ខ្ញុំឈប់មើលឆាតឯកជនរបស់អ្នកហើយ។ ចុច /guard បើចង់បើកម្តងទៀត។",
+    "I've stopped watching your private chats. Tap /guard to turn it on again.",
+);
+
+/// Tells someone about a scam in one of their private chats. `verdict` is a rendered reply.
+pub fn guard_warning(name: &str, verdict: &str, lang: Lang) -> String {
+    let blank = |c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '\u{200B}'..='\u{200D}' | '\u{2060}' | '\u{2800}' | '\u{3164}' | '\u{FEFF}'
+            )
+    };
+    let name = inert(name);
+    let name = match name.chars().all(blank) {
+        true => lang.pick("អ្នកម្នាក់", "someone"),
+        false => &escape(name.trim()),
+    };
+    match lang {
+        Lang::Km => format!(
+            "🛡 <b>ប្រយ័ត្នជាមួយ {name}</b>\nគេទើបផ្ញើសារដែលមានសញ្ញាបោកប្រាស់មកអ្នក។ បើជាមិត្តភក្តិ ឬសាច់ញាតិ សូមតេសួរគេសិន ព្រោះគណនីគេអាចត្រូវគេលួច។\n\n{verdict}"
+        ),
+        Lang::En => format!(
+            "🛡 <b>Careful with {name}</b>\nThey just sent you a message with scam signs. If it's a friend or relative, call them first: their account may be stolen.\n\n{verdict}"
+        ),
+    }
+}
+
 pub const REVIEW_DELETE_BUTTON: Text = text("🗑 លុប", "🗑 Delete");
 pub const REVIEW_SAVED: Text = text("បានរក្សាទុក។", "Saved.");
 pub const REVIEW_SCAM_BUTTON: Text = text("✅ ជាការបោកប្រាស់", "✅ Scam");
@@ -2240,6 +2284,12 @@ fn reason(signal: Signal, lang: Lang) -> String {
                 ),
             };
         }
+        Signal::ImpersonatedWriter(brand) => {
+            return match lang {
+                Lang::Km => format!("{brand} មិនដែលផ្ញើសារមកអ្នកពីគណនីផ្ទាល់ខ្លួនទេ។"),
+                Lang::En => format!("{brand} never messages people from personal accounts."),
+            };
+        }
         Signal::HiddenFileName => (
             "ឈ្មោះឯកសារនេះមានអក្សរលាក់ ដែលបង្វែរឈ្មោះ ដើម្បីលាក់ប្រភេទពិតរបស់វា។",
             "This file's name has a hidden character that flips the text to hide its real type.",
@@ -3043,7 +3093,7 @@ fn visible(value: &str) -> String {
     value
         .chars()
         .filter(|&c| {
-            !c.is_control() && !matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+            !c.is_control() && !matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
         })
         .collect()
 }
@@ -3054,9 +3104,18 @@ fn inert(value: &str) -> String {
     let mut previous: Option<char> = None;
     let mut chars = value.chars().peekable();
     while let Some(c) = chars.next() {
+        let after_word = previous.is_some_and(|before| before.is_alphanumeric() || before == '_');
         match c {
             '.' if chars.peek().is_some_and(|next| next.is_alphanumeric()) => out.push_str("[.]"),
-            '@' if previous.is_none_or(char::is_whitespace) => out.push('＠'),
+            ':' if chars.peek() == Some(&'/') => out.push_str("[:]"),
+            '@' if !after_word => out.push('＠'),
+            // A command someone could tap.
+            '/' if !after_word
+                && previous.is_none_or(|before| !matches!(before, ':' | '/' | '<'))
+                && chars.peek().is_some_and(char::is_ascii_alphanumeric) =>
+            {
+                out.push('／');
+            }
             _ => out.push(c),
         }
         previous = Some(c);
@@ -3402,6 +3461,11 @@ mod tests {
                 TOO_SHORT.get(lang),
                 UNCHECKABLE.get(lang),
                 OWN_ANSWER.get(lang),
+                GUARD_HOW.get(lang),
+                GUARD_ON.get(lang),
+                GUARD_OFF.get(lang),
+                &guard_warning("Sok", "", lang),
+                help(Ai::Shared, lang),
             ] {
                 assert!(!fixed.contains("សុវត្ថិភាព") && !fixed.to_lowercase().contains("safe"));
             }
@@ -3412,6 +3476,35 @@ mod tests {
             assert!(
                 help(Ai::Shared, lang).contains("🚩") && HOW_TO_REPORT.get(lang).contains("🚩")
             );
+        }
+    }
+
+    #[test]
+    fn a_guard_warnings_name_can_not_act_as_a_tag_or_a_link() {
+        let shown = |name: &str| {
+            let text = guard_warning(name, "", Lang::En);
+            let name = text.strip_prefix("🛡 <b>Careful with ").unwrap();
+            name.split_once("</b>\n").unwrap().0.to_owned()
+        };
+        assert_eq!(
+            shown("<b>t.me/x</b>\u{202E}"),
+            "&lt;b&gt;t[.]me/x&lt;/b&gt;"
+        );
+        assert_eq!(shown("Dara \u{061C}(@evil_help)"), "Dara (＠evil_help)");
+        assert_eq!(shown("tg://resolve?domain=x"), "tg[:]//resolve?domain=x");
+        assert_eq!(shown("Dara /forget"), "Dara ／forget");
+        assert_eq!(shown("សុខ A/B"), "សុខ A/B");
+        for blank in ["", " ", "\u{202E}", "\u{3164}", "\u{200B} \u{2800}"] {
+            assert_eq!(shown(blank), "someone", "{blank:?}");
+            assert!(guard_warning(blank, "", Lang::Km).contains("<b>ប្រយ័ត្នជាមួយ អ្នកម្នាក់</b>"));
+        }
+    }
+
+    #[test]
+    fn a_guard_warning_keeps_its_verdict_as_it_is() {
+        let verdict = render_km(&[check_with(vec![Signal::ChecksumInvalid], false)]);
+        for lang in [Lang::Km, Lang::En] {
+            assert!(guard_warning("Sok", &verdict, lang).ends_with(&format!("\n\n{verdict}")));
         }
     }
 
@@ -4031,6 +4124,11 @@ mod tests {
             assert_eq!(
                 start(Some("privacy"), Ai::Off, lang),
                 answer(Intent::AsksPrivacy, lang, Ai::Off).unwrap()
+            );
+            assert_eq!(start(Some("guard"), Ai::Off, lang), GUARD_HOW.get(lang));
+            assert_eq!(
+                start(Some("bizChat123"), Ai::Off, lang),
+                GUARD_HOW.get(lang)
             );
             assert_eq!(start(Some("nonsense"), Ai::Off, lang), WELCOME.get(lang));
             assert_eq!(start(None, Ai::Off, lang), WELCOME.get(lang));

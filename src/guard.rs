@@ -13,6 +13,8 @@ use crate::store::Store;
 const CHECKS_PER_WINDOW: u32 = 30;
 /// Messages nobody asked about in one protected group, so a busy group can't crowd out people.
 const GROUP_CHECKS_PER_WINDOW: u32 = 200;
+/// Messages in the private chats one person connected.
+const PRIVATE_CHECKS_PER_WINDOW: u32 = 200;
 /// Telegram sends a query as the person types, so a single check takes several.
 const INLINE_CHECKS_PER_WINDOW: u32 = 200;
 const BIG_FILES_PER_WINDOW: u32 = 10;
@@ -195,7 +197,8 @@ impl Guard {
         self.contexts.get(&self.key(("context", sender)))
     }
 
-    /// True the first time a group message is warned about, so editing it doesn't warn again.
+    /// True the first time a message is warned about, so editing it doesn't warn again. For a
+    /// private chat, `chat` is the owner's id, which no group has.
     pub fn first_warning(&self, chat: i64, message: i32) -> bool {
         self.warned.entry((chat, message)).or_insert(()).is_fresh()
     }
@@ -212,6 +215,14 @@ impl Guard {
             .checks
             .get_with(self.key(("group", chat)), || Arc::new(AtomicU32::new(0)));
         count.fetch_add(1, Ordering::Relaxed) < GROUP_CHECKS_PER_WINDOW
+    }
+
+    /// Quiet checks of the private chats `owner` connected; over the limit they go unchecked.
+    pub fn admit_private(&self, owner: u64) -> bool {
+        let count = self
+            .checks
+            .get_with(self.key(("private", owner)), || Arc::new(AtomicU32::new(0)));
+        count.fetch_add(1, Ordering::Relaxed) < PRIVATE_CHECKS_PER_WINDOW
     }
 
     /// Inline queries, which Telegram sends as the person types.
@@ -342,6 +353,17 @@ mod tests {
         assert!(!guard.admit_group(-100));
         assert!(guard.admit_group(-200));
         assert_eq!(guard.admit(-100i64 as u64), Admission::Allowed);
+    }
+
+    #[test]
+    fn private_chats_have_their_own_limit() {
+        let guard = Guard::new();
+        for _ in 0..PRIVATE_CHECKS_PER_WINDOW {
+            assert!(guard.admit_private(1));
+        }
+        assert!(!guard.admit_private(1));
+        assert!(guard.admit_private(2));
+        assert_eq!(guard.admit(1), Admission::Allowed);
     }
 
     #[test]

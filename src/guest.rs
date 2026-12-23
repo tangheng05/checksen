@@ -39,9 +39,12 @@ const MAX_RUNNING: usize = 16;
 const MAX_WAITING: usize = 200;
 
 /// Every kind of update the dispatcher handles, and the one it can't.
-const ALLOWED_UPDATES: [&str; 6] = [
+const ALLOWED_UPDATES: [&str; 9] = [
     "message",
     "edited_message",
+    "business_connection",
+    "business_message",
+    "edited_business_message",
     "inline_query",
     "my_chat_member",
     "callback_query",
@@ -484,6 +487,12 @@ pub mod tests {
             let calls = self.0.lock().unwrap();
             let named = calls.iter().filter(|(name, _)| name == method);
             named.map(|(_, body)| body.clone()).collect()
+        }
+
+        pub fn without(&self, method: &str) -> Self {
+            let mut calls = self.0.lock().unwrap().clone();
+            calls.retain(|(name, _)| name != method);
+            Self(Arc::new(Mutex::new(calls)))
         }
 
         pub fn methods(&self) -> Vec<String> {

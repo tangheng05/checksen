@@ -52,6 +52,11 @@ impl Stats {
         }
     }
 
+    #[cfg(test)]
+    pub fn counted(&self) -> i64 {
+        self.counts().values().sum()
+    }
+
     fn counts(&self) -> std::sync::MutexGuard<'_, HashMap<Counted, i64>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }

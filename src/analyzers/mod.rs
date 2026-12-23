@@ -116,7 +116,10 @@ pub enum Signal {
     BrandClaim(&'static str),
     PasswordPage,
     ImpersonatedAccount(&'static str),
+    /// Forwarded from an account named like a brand.
     ImpersonatedSender(&'static str),
+    /// Written by an account named like a brand.
+    ImpersonatedWriter(&'static str),
     DisguisedFile {
         shown: FileKind,
         real: FileKind,
@@ -223,6 +226,7 @@ impl Signal {
             | Self::DisguisedLink
             | Self::BrandClaim(_)
             | Self::ImpersonatedSender(_)
+            | Self::ImpersonatedWriter(_)
             | Self::Reported(_)
             | Self::ReportedScam(..)
             | Self::UpfrontFee
