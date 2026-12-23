@@ -82,6 +82,7 @@ const ALBUM_WAIT: Duration = Duration::from_millis(1500);
 
 pub struct Services {
     pub links: Arc<LinkChecker>,
+    pub offline_links: Arc<LinkChecker>,
     pub classifier: Option<Arc<dyn Classifier>>,
     pub transcriber: Option<Arc<dyn Transcriber>>,
     pub guard: Arc<Guard>,
@@ -612,14 +613,24 @@ struct Turn {
     page: bool,
 }
 
-/// Shows a slow check's steps in a message that becomes the reply; quiet checks skip it and the
-/// model, and silent ones only the message.
+/// Whose messages these are, which decides what may be sent to others to check them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Care {
+    /// Someone asked for this check.
+    Asked,
+    /// A protected group: no AI and no VirusTotal.
+    Group,
+    /// Someone's private chat, whose other person never agreed: nothing leaves this server.
+    Private,
+}
+
+/// Shows a slow check's steps in a message that becomes the reply; silent checks skip it.
 struct Progress<'a> {
     bot: &'a Bot,
     to: &'a Message,
     lang: Lang,
     asker: u64,
-    quiet: bool,
+    care: Care,
     silent: bool,
     shown: Mutex<Shown>,
 }
@@ -638,7 +649,7 @@ impl<'a> Progress<'a> {
             to,
             lang,
             asker: sender_id(to),
-            quiet: false,
+            care: Care::Asked,
             silent: false,
             shown: Mutex::default(),
         }
@@ -646,8 +657,20 @@ impl<'a> Progress<'a> {
 
     fn quiet(bot: &'a Bot, to: &'a Message, lang: Lang) -> Self {
         Self {
-            quiet: true,
+            care: Care::Group,
             ..Self::silent(bot, to, lang)
+        }
+    }
+
+    /// For a message in `owner`'s private chat.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the private chat guard comes next")
+    )]
+    fn private(bot: &'a Bot, to: &'a Message, lang: Lang, owner: u64) -> Self {
+        Self {
+            care: Care::Private,
+            ..Self::silent(bot, to, lang).asked_by(owner)
         }
     }
 
@@ -667,7 +690,7 @@ impl<'a> Progress<'a> {
     /// How long the classifier may take and for whom, or None when it must not be asked.
     fn model(&self, budget: Duration) -> Option<Turn> {
         let asker = self.asker;
-        (!self.quiet).then_some(Turn {
+        (self.care == Care::Asked).then_some(Turn {
             budget,
             asker,
             page: true,
@@ -675,11 +698,24 @@ impl<'a> Progress<'a> {
     }
 
     fn transcriber<'s>(&self, services: &'s Services) -> Option<&'s dyn Transcriber> {
-        services.transcriber.as_deref().filter(|_| !self.quiet)
+        services
+            .transcriber
+            .as_deref()
+            .filter(|_| self.care == Care::Asked)
     }
 
     fn listener<'s>(&self, services: &'s Services) -> Option<&'s dyn Transcriber> {
-        services.listener.as_deref().filter(|_| !self.quiet)
+        services
+            .listener
+            .as_deref()
+            .filter(|_| self.care == Care::Asked)
+    }
+
+    fn links<'s>(&self, services: &'s Services) -> &'s LinkChecker {
+        match self.care {
+            Care::Asked | Care::Group => &services.links,
+            Care::Private => &services.offline_links,
+        }
     }
 
     /// Sends the status message on the first step, and edits it on the next ones.
@@ -1162,7 +1198,7 @@ async fn check(
             )
             .find_map(|found| contacts::owner_of(&found.value)),
         heard: None,
-        asked: !progress.quiet,
+        asked: progress.care == Care::Asked,
     };
     outcome.finish(about, lang)
 }
@@ -1304,6 +1340,7 @@ async fn check_text(
         urls,
         !has_links,
         services,
+        progress,
         progress.model(CLASSIFIER_BUDGET),
     )
     .await;
@@ -1334,9 +1371,10 @@ async fn text_checks(
     urls: Vec<Url>,
     show_text: bool,
     services: &Services,
+    progress: &Progress<'_>,
     turn: Option<Turn>,
 ) -> (Vec<Check>, Reading, Vec<Indicator>) {
-    parted_text_checks(message, &[], urls, show_text, services, turn).await
+    parted_text_checks(message, &[], urls, show_text, services, progress, turn).await
 }
 
 /// `text_checks` for a message whose `parts` each keep the signals and contacts they have alone.
@@ -1346,6 +1384,7 @@ async fn parted_text_checks(
     urls: Vec<Url>,
     show_text: bool,
     services: &Services,
+    progress: &Progress<'_>,
     turn: Option<Turn>,
 ) -> (Vec<Check>, Reading, Vec<Indicator>) {
     let text_check = text::check_with_parts(message, parts);
@@ -1360,7 +1399,7 @@ async fn parted_text_checks(
         },
         join_all(urls.into_iter().map(|url| analyzers::check_link(
             url,
-            &services.links,
+            progress.links(services),
             reads_pages(services, turn)
         )))
     );
@@ -1435,12 +1474,13 @@ async fn read_page(
 async fn qr_checks(
     payloads: &[String],
     services: &Services,
+    progress: &Progress<'_>,
     turn: Option<Turn>,
 ) -> (Vec<Check>, bool) {
     let read = reads_pages(services, turn);
     let opened = payloads
         .iter()
-        .map(|payload| analyzers::check_qr_payload(payload, &services.links, read));
+        .map(|payload| analyzers::check_qr_payload(payload, progress.links(services), read));
     let (checks, pages): (Vec<_>, Vec<_>) = join_all(opened).await.into_iter().unzip();
     let mut checks = reports::with_reports(checks, services.store.as_deref()).await;
     let page_read = read_page(&mut checks, pages, services, turn).await;
@@ -1559,7 +1599,7 @@ async fn check_file(
     let mut checks = vec![file_check];
     let qr_checks = join_all(
         qrs.iter()
-            .map(|payload| analyzers::check_packed_qr(payload, &services.links)),
+            .map(|payload| analyzers::check_packed_qr(payload, progress.links(services))),
     )
     .await;
     // A ticket or Wi-Fi code in a document isn't worth a section; a payment or a bad link is.
@@ -1577,7 +1617,7 @@ async fn check_file(
         let link_checks = join_all(
             links
                 .into_iter()
-                .map(|url| services.links.check_without_visiting(url)),
+                .map(|url| progress.links(services).check_without_visiting(url)),
         )
         .await;
         // Only links that look wrong are worth a section; most files link to ordinary sites.
@@ -1594,6 +1634,7 @@ async fn check_file(
             urls_in(msg),
             false,
             services,
+            progress,
             progress.model(CLASSIFIER_BUDGET),
         )
         .await;
@@ -1627,7 +1668,10 @@ async fn scan(bytes: &[u8], services: &Services, progress: &Progress<'_>) -> (Sc
     let packed = tokio::task::block_in_place(|| file::packed_program(bytes))
         .map(|(name, program)| (name, scan::fingerprint(&program)));
     let clamav = async {
-        let clamav = services.clamav.as_ref()?;
+        let clamav = services
+            .clamav
+            .as_ref()
+            .filter(|clamav| progress.care != Care::Private || clamav.on_this_server())?;
         match tokio::time::timeout(clamav_budget(bytes.len()), clamav.is_clean(bytes)).await {
             Ok(Ok(clean)) => Some(Ok(clean)),
             Ok(Err(error)) => {
@@ -1671,7 +1715,10 @@ async fn lookups(
     progress: &Progress<'_>,
 ) -> (Option<Result<VirusTotal, ()>>, Option<Result<bool, ()>>) {
     let virustotal = async {
-        let virustotal = services.virustotal.as_ref().filter(|_| !progress.quiet)?;
+        let virustotal = services
+            .virustotal
+            .as_ref()
+            .filter(|_| progress.care == Care::Asked)?;
         if !services
             .guard
             .allow_model_call(ModelCall::FileLookup, progress.asker)
@@ -1692,7 +1739,10 @@ async fn lookups(
         }
     };
     let malwarebazaar = async {
-        let abusech = services.abusech.as_ref()?;
+        let abusech = services
+            .abusech
+            .as_ref()
+            .filter(|_| progress.care != Care::Private)?;
         match tokio::time::timeout(VIRUSTOTAL_BUDGET, abusech.known_file(sha256)).await {
             Ok(Ok(known)) => Some(Ok(known)),
             Ok(Err(error)) => {
@@ -1815,7 +1865,7 @@ async fn check_pictures(
         }
     }
     let turn = progress.model(CLASSIFIER_BUDGET);
-    let (mut checks, page_read) = qr_checks(&payloads, services, turn).await;
+    let (mut checks, page_read) = qr_checks(&payloads, services, progress, turn).await;
     let has_qr = !checks.is_empty();
     let (read_budget, read_text_budget) = if has_qr {
         (QR_TRANSCRIBE_BUDGET, CLASSIFIER_BUDGET)
@@ -1859,7 +1909,7 @@ async fn check_pictures(
             ..turn
         });
         let (mut found, reading, contacts) =
-            parted_text_checks(&message, &parts, urls, show_text, services, turn).await;
+            parted_text_checks(&message, &parts, urls, show_text, services, progress, turn).await;
         reportable = contacts;
         kind = reading.kind.filter(|_| !has_qr);
         if has_qr {
@@ -1969,7 +2019,7 @@ async fn check_voice(
     };
     let budget = progress.model(SCREENSHOT_CLASSIFIER_BUDGET);
     let (checks, reading, reportable) =
-        text_checks(&message, urls_in(msg), true, services, budget).await;
+        text_checks(&message, urls_in(msg), true, services, progress, budget).await;
     let outcome = Outcome {
         heard: Some(transcript),
         ..Outcome::of(checks).reporting(reportable)
@@ -2006,6 +2056,7 @@ async fn caption_or(
         urls,
         show_text,
         services,
+        progress,
         progress.model(CLASSIFIER_BUDGET),
     )
     .await;
@@ -2093,6 +2144,7 @@ pub mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use checksen::analyzers::llm::{Classification, Confidence};
+    use checksen::analyzers::reputation::SafeBrowsing;
     use futures::future::BoxFuture;
 
     use super::*;
@@ -2731,9 +2783,9 @@ pub mod tests {
                 page: true,
             })
         );
-        assert!(silent.silent && !silent.quiet);
+        assert!(silent.silent && silent.care == Care::Asked);
         let quiet = Progress::quiet(&bot, &msg, Lang::En);
-        assert!(quiet.silent && quiet.quiet);
+        assert!(quiet.silent && quiet.care == Care::Group);
     }
 
     #[test]
@@ -2887,6 +2939,7 @@ pub mod tests {
     pub fn services() -> Services {
         Services {
             links: Arc::new(LinkChecker::new().unwrap()),
+            offline_links: Arc::new(LinkChecker::offline().unwrap()),
             classifier: None,
             transcriber: None,
             guard: Arc::new(Guard::new()),
@@ -3475,6 +3528,262 @@ pub mod tests {
         assert!(reply.summary.unwrap().signals.is_empty());
         assert_eq!(site.opened(), 1);
         assert!(judges.asked.lock().unwrap().is_empty());
+    }
+
+    /// Finds no names but counts them, since looking one up already tells someone.
+    struct Counts(Arc<AtomicUsize>);
+
+    impl reqwest::dns::Resolve for Counts {
+        fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Box::pin(async { Err("not in tests".into()) })
+        }
+    }
+
+    /// Every outside service set up, and how many names they looked up or how often they were asked.
+    struct Outside {
+        names: Arc<AtomicUsize>,
+        reads: Arc<Reads>,
+        judges: Arc<Judges>,
+    }
+
+    impl Outside {
+        fn services() -> (Services, Self) {
+            let (mut services, reads) = reading(|| Ok(Some(PAY_TO_VERIFY.to_owned())));
+            let judges = judging(&mut services, true);
+            let names = Arc::new(AtomicUsize::new(0));
+            let client = || {
+                reqwest::Client::builder()
+                    .no_proxy()
+                    .dns_resolver(Arc::new(Counts(names.clone())))
+                    .build()
+                    .unwrap()
+            };
+            let abusech = Arc::new(AbuseCh::with_client_for_tests(client()));
+            let links = LinkChecker::with_resolver_for_tests(Counts(names.clone()))
+                .unwrap()
+                .with_safe_browsing(Some(SafeBrowsing::with_client_for_tests(client())))
+                .with_abusech(Some(abusech.clone()));
+            services.links = Arc::new(links);
+            services.listener = Some(reads.clone());
+            services.virustotal = Some(VirusTotalClient::with_client_for_tests(client()));
+            services.abusech = Some(abusech);
+            services.max_file_bytes = 1024 * 1024;
+            let outside = Self {
+                names,
+                reads,
+                judges,
+            };
+            (services, outside)
+        }
+
+        fn names(&self) -> usize {
+            self.names.load(Ordering::Relaxed)
+        }
+
+        fn asked_ai(&self) -> usize {
+            self.reads.asked.load(Ordering::Relaxed) + self.judges.asked.lock().unwrap().len()
+        }
+    }
+
+    #[tokio::test]
+    async fn private_checks_never_leave_the_server() {
+        let (services, outside) = Outside::services();
+        let bot = Bot::new("0:test");
+        let msg = message("private", "Send me the OTP code now", None);
+        let private = Progress::private(&bot, &msg, Lang::En, 8);
+        assert!(private.silent && private.asker == 8);
+        assert_eq!(private.model(CLASSIFIER_BUDGET), None);
+        assert!(private.transcriber(&services).is_none());
+        assert!(private.listener(&services).is_none());
+        assert!(std::ptr::eq(
+            private.links(&services),
+            &*services.offline_links
+        ));
+        let sha256 = scan::fingerprint(b"a file");
+        assert_eq!(lookups(&sha256, &services, &private).await, (None, None));
+        assert_eq!(outside.names(), 0);
+
+        let group = Progress::quiet(&bot, &msg, Lang::En);
+        assert!(std::ptr::eq(group.links(&services), &*services.links));
+        let failed = lookups(&sha256, &services, &group).await;
+        assert_eq!(failed, (None, Some(Err(()))));
+        assert_eq!(outside.names(), 1);
+        let asked = Progress::new(&bot, &msg, Lang::En);
+        assert!(std::ptr::eq(asked.links(&services), &*services.links));
+        let failed = lookups(&sha256, &services, &asked).await;
+        assert_eq!(failed, (Some(Err(())), Some(Err(()))));
+        assert_eq!(outside.names(), 3);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_in_a_private_chat_only_goes_to_a_clamd_on_this_server() {
+        let mut services = services();
+        let bot = Bot::new("0:test");
+        let msg = message("private", "", None);
+        let private = Progress::private(&bot, &msg, Lang::En, 7);
+        let group = Progress::quiet(&bot, &msg, Lang::En);
+        // Neither answers, so a scan that was tried is unfinished.
+        for (address, in_private) in [("127.0.0.1:1", true), ("clamd.invalid:3310", false)] {
+            services.clamav = Some(ClamAv::at(address.to_owned()));
+            let (scans, _) = scan(b"a file", &services, &private).await;
+            assert_eq!(scans.unfinished, in_private, "{address}");
+            let (scans, _) = scan(b"a file", &services, &group).await;
+            assert!(scans.unfinished, "{address}");
+        }
+    }
+
+    fn zipped(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, contents) in entries {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(contents).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    /// A Telegram that hands out these files by their id, as a Bot API server on this computer does.
+    async fn telegram_with(files: Vec<(&'static str, Vec<u8>)>) -> Bot {
+        let handed = AtomicUsize::new(0);
+        let answer = move |_: &str, body: &serde_json::Value| {
+            let id = body["file_id"].as_str().unwrap();
+            let (_, bytes) = files.iter().find(|(name, _)| *name == id).unwrap();
+            let copy = handed.fetch_add(1, Ordering::Relaxed);
+            let name = format!("checksen-{}-{copy}-{id}", std::process::id());
+            let path = std::env::temp_dir().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            crate::guest::tests::ok(serde_json::json!({
+                "file_id": id, "file_unique_id": id, "file_size": bytes.len(), "file_path": path,
+            }))
+        };
+        crate::guest::tests::telegram(answer).await.0
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn private_checks_of_every_kind_of_message_open_nothing_outside() {
+        const FAKE: &str = "https://ababank-verify.top/login?token=s3cret";
+        let qr = khqr_core::to_png(FAKE, 400).unwrap();
+        let pdf = format!("%PDF-1.7 << /URI ({FAKE}) >>").into_bytes();
+        let gray = image::load_from_memory(&qr).unwrap().into_luma8();
+        let mut poster = format!(
+            "%PDF-1.7\n4 0 obj<</Subtype/Image/Width {}/Height {}/BitsPerComponent 8/ColorSpace/DeviceGray>>stream\n",
+            gray.width(),
+            gray.height()
+        )
+        .into_bytes();
+        poster.extend(gray.as_raw());
+        poster.extend(b"\nendstream endobj\n");
+        let archive = zipped(&[("ABA.apk", b"PK\x03\x04 not really an app")]);
+        let bot = telegram_with(vec![
+            ("qr", qr),
+            ("screenshot", NO_QR.to_vec()),
+            ("bill.pdf", pdf),
+            ("poster.pdf", poster),
+            ("app.zip", archive),
+            ("f", b"OggS".to_vec()),
+        ])
+        .await;
+
+        let link = [FAKE.to_owned()];
+        let captioned = |field: &str, content: serde_json::Value| {
+            let mut json = serde_json::to_value(message("private", "", None)).unwrap();
+            json.as_object_mut().unwrap().remove("text");
+            json[field] = content;
+            json
+        };
+        let photo = |id: &str| {
+            let sizes = serde_json::json!([
+                {"file_id": id, "file_unique_id": id, "file_size": 900, "width": 400, "height": 400}
+            ]);
+            captioned("photo", sizes)
+        };
+        let document = |id: &str| {
+            let file = serde_json::json!({
+                "file_id": id, "file_unique_id": id, "file_size": 900, "file_name": id
+            });
+            captioned("document", file)
+        };
+        let voice = serde_json::to_value(voice_message("voice", 30)).unwrap()["voice"].clone();
+        // The model is never asked about a bare link, or about words that are High risk already.
+        let mut text = serde_json::to_value(links(&link)).unwrap();
+        text["text"] = format!("{FAKE} {PAY_TO_VERIFY}").into();
+        let video = serde_json::to_value(forwarded_video(None)).unwrap()["video"].clone();
+        let alone = |json| serde_json::from_value::<Message>(json).unwrap();
+        let album = [alone(photo("qr")), alone(photo("screenshot"))];
+        let messages: Vec<(&str, Message, &[Message])> = vec![
+            ("text", alone(text), &[]),
+            ("QR photo", alone(photo("qr")), &[]),
+            (
+                "screenshot",
+                with_links(photo("screenshot"), "caption", &link),
+                &[],
+            ),
+            ("album", album[0].clone(), &album),
+            ("QR sent as a file", alone(document("qr")), &[]),
+            ("PDF with a link", alone(document("bill.pdf")), &[]),
+            ("PDF with a QR", alone(document("poster.pdf")), &[]),
+            (
+                "archive",
+                with_links(document("app.zip"), "caption", &link),
+                &[],
+            ),
+            (
+                "voice",
+                with_links(captioned("voice", voice), "caption", &link),
+                &[],
+            ),
+            (
+                "video",
+                with_links(captioned("video", video), "caption", &link),
+                &[],
+            ),
+        ];
+
+        let (services, outside) = Outside::services();
+        for (kind, msg, album) in &messages {
+            let progress = Progress::private(&bot, msg, Lang::En, 7);
+            let (reply, _) = check(&bot, msg, album, Lang::En, &services, &progress).await;
+            assert_eq!((outside.names(), outside.asked_ai()), (0, 0), "{kind}");
+            let signals = reply.summary.unwrap().signals;
+            let lookalike = r#"Lookalike("ABA")"#.to_owned();
+            assert!(signals.contains(&lookalike), "{kind}: {signals:?}");
+        }
+        for (kind, msg, album) in &messages {
+            let before = outside.names();
+            let progress = Progress::quiet(&bot, msg, Lang::En);
+            check(&bot, msg, album, Lang::En, &services, &progress).await;
+            assert!(outside.names() > before, "{kind}");
+        }
+        assert_eq!(outside.asked_ai(), 0);
+    }
+
+    #[tokio::test]
+    async fn private_checks_still_use_our_own_reports() {
+        let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+            return;
+        };
+        let store = Store::connect(&url, "test-secret-that-is-at-least-32-bytes")
+            .await
+            .unwrap();
+        let micros = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_micros() as u64;
+        let link = format!("https://shop{micros}.example/");
+        let site = [Indicator::domain(&format!("shop{micros}.example")).unwrap()];
+        for reporter in 0..3 {
+            let user = micros * 1000 + 950 + reporter;
+            store.report_all(&site, user).await.unwrap();
+        }
+        let (mut services, outside) = Outside::services();
+        services.store = Some(Arc::new(store));
+        let (bot, msg) = (Bot::new("0:test"), links(&[link]));
+        let progress = Progress::private(&bot, &msg, Lang::En, 7);
+        let (reply, _) = check(&bot, &msg, &[], Lang::En, &services, &progress).await;
+        assert_eq!(reply.summary.unwrap().signals, ["ReportedScam(Domain, 3)"]);
+        assert_eq!(outside.names(), 0);
     }
 
     #[tokio::test]

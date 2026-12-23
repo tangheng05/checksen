@@ -56,6 +56,7 @@ async fn main() -> anyhow::Result<()> {
             .with_safe_browsing(safe_browsing)
             .with_abusech(abusech.clone()),
     );
+    let offline_links = Arc::new(LinkChecker::offline()?);
     // A deployment that must keep messages away from any AI service sets AI_MODE=off.
     let ai_off = switch("AI_MODE", "on", "off")?;
     let (classifier, classifier_is_gemini) = if ai_off { (None, false) } else { classifier()? };
@@ -139,6 +140,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let services = Arc::new(bot::Services {
         links,
+        offline_links,
         classifier,
         transcriber,
         guard: Arc::new(guard::Guard::new()),

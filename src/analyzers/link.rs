@@ -16,7 +16,7 @@ use url::Host;
 use super::abusech::AbuseCh;
 use super::file::{self, FileKind};
 use super::page::PageText;
-use super::reputation::SafeBrowsing;
+use super::reputation::{SafeBrowsing, Threat};
 use super::sites::{self, Kind, Site};
 use super::{Check, Signal, Subject};
 
@@ -239,15 +239,34 @@ static DOWNLOAD_NAME: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 pub struct LinkChecker {
+    /// None in an offline checker, so it has nothing to open a connection with.
+    outside: Option<Outside>,
+}
+
+struct Outside {
     http: Client,
     rdap_servers: OnceCell<HashMap<String, Url>>,
     safe_browsing: Option<SafeBrowsing>,
     abusech: Option<Arc<AbuseCh>>,
 }
 
+/// What a link's last page and the outside lookups gave away.
+#[derive(Default)]
+struct Found {
+    age_days: Option<i64>,
+    page: Option<(Page, Option<PageText>)>,
+    threat: Option<Threat>,
+    malware_link: Option<bool>,
+}
+
 impl LinkChecker {
     pub fn new() -> reqwest::Result<Self> {
         Self::build(PublicOnly)
+    }
+
+    /// Judges a link by its own text alone, and never connects to anything.
+    pub fn offline() -> reqwest::Result<Self> {
+        Ok(Self { outside: None })
     }
 
     /// Any resolver but `PublicOnly` could let a link reach a private address.
@@ -265,20 +284,26 @@ impl LinkChecker {
             .dns_resolver(Arc::new(resolver))
             .build()?;
         Ok(Self {
-            http,
-            rdap_servers: OnceCell::new(),
-            safe_browsing: None,
-            abusech: None,
+            outside: Some(Outside {
+                http,
+                rdap_servers: OnceCell::new(),
+                safe_browsing: None,
+                abusech: None,
+            }),
         })
     }
 
     pub fn with_abusech(mut self, abusech: Option<Arc<AbuseCh>>) -> Self {
-        self.abusech = abusech;
+        if let Some(outside) = &mut self.outside {
+            outside.abusech = abusech;
+        }
         self
     }
 
     pub fn with_safe_browsing(mut self, safe_browsing: Option<SafeBrowsing>) -> Self {
-        self.safe_browsing = safe_browsing;
+        if let Some(outside) = &mut self.outside {
+            outside.safe_browsing = safe_browsing;
+        }
         self
     }
 
@@ -304,13 +329,11 @@ impl LinkChecker {
             Some(end) => vec![url, end],
             None => vec![url],
         };
-        if visit && let Some(end) = chain.pop() {
-            chain.extend(self.follow_redirects(end, start + REDIRECT_BUDGET).await);
-        }
-        // Queries in private documents can hold tokens, and lookups work on the host and path.
-        let mut sent = chain.clone();
-        if !visit {
-            sent.iter_mut().for_each(strip_private);
+        if visit
+            && let Some(outside) = &self.outside
+            && let Some(end) = chain.pop()
+        {
+            chain.extend(outside.follow_redirects(end, start + REDIRECT_BUDGET).await);
         }
         let first = &chain[0];
         let last = &chain[chain.len() - 1];
@@ -328,6 +351,70 @@ impl LinkChecker {
 
         let final_host = last.host_str().unwrap_or_default();
         let site = sites::identify(final_host);
+        let Found {
+            age_days,
+            page,
+            threat,
+            malware_link,
+        } = match &self.outside {
+            Some(outside) => outside.look_up(&chain, site, how, start).await,
+            None => Found::default(),
+        };
+        if malware_link == Some(true) {
+            signals.push(Signal::KnownMalwareLink);
+        }
+        if let Some(threat) = threat {
+            signals.push(Signal::KnownBadSite(threat));
+        }
+        if is_new_domain(age_days) {
+            signals.push(Signal::NewDomain);
+        }
+        let (page, text) = page.unwrap_or_default();
+        let program = page.program.or_else(|| program_in_path(last));
+        if let Some(kind) = program.filter(|_| site.is_none_or(|site| site.kind.has_public_pages()))
+        {
+            signals.push(Signal::DownloadsProgram(kind));
+        }
+        if site.is_none_or(|site| site.kind.titles_by_anyone()) {
+            signals.extend(page_signals(&page, &signals));
+        }
+        let title = page
+            .og_title
+            .or(page.title)
+            .or(page.site_name)
+            .filter(|title| site.is_none_or(|site| !title.eq_ignore_ascii_case(site.name)));
+
+        let host = first.host_str().unwrap_or_default().to_owned();
+        let check = Check {
+            subject: Subject::Link(LinkInfo {
+                redirected_to: (final_host != host).then(|| final_host.to_owned()),
+                host,
+                age_days,
+                site,
+                title,
+                in_file: !visit,
+            }),
+            signals,
+        };
+        (check, text)
+    }
+}
+
+impl Outside {
+    async fn look_up(
+        &self,
+        chain: &[Url],
+        site: Option<&'static Site>,
+        how: Visit,
+        start: Instant,
+    ) -> Found {
+        let visit = how != Visit::No;
+        let last = &chain[chain.len() - 1];
+        // Queries in private documents can hold tokens, and lookups work on the host and path.
+        let mut sent = chain.to_vec();
+        if !visit {
+            sent.iter_mut().for_each(strip_private);
+        }
         let deadline = start + TOTAL_BUDGET;
         let (age_days, page, threat, malware_link) = tokio::join!(
             async {
@@ -382,43 +469,12 @@ impl LinkChecker {
                 }
             }
         );
-        if malware_link == Some(true) {
-            signals.push(Signal::KnownMalwareLink);
+        Found {
+            age_days,
+            page,
+            threat,
+            malware_link,
         }
-        if let Some(threat) = threat {
-            signals.push(Signal::KnownBadSite(threat));
-        }
-        if is_new_domain(age_days) {
-            signals.push(Signal::NewDomain);
-        }
-        let (page, text) = page.unwrap_or_default();
-        let program = page.program.or_else(|| program_in_path(last));
-        if let Some(kind) = program.filter(|_| site.is_none_or(|site| site.kind.has_public_pages()))
-        {
-            signals.push(Signal::DownloadsProgram(kind));
-        }
-        if site.is_none_or(|site| site.kind.titles_by_anyone()) {
-            signals.extend(page_signals(&page, &signals));
-        }
-        let title = page
-            .og_title
-            .or(page.title)
-            .or(page.site_name)
-            .filter(|title| site.is_none_or(|site| !title.eq_ignore_ascii_case(site.name)));
-
-        let host = first.host_str().unwrap_or_default().to_owned();
-        let check = Check {
-            subject: Subject::Link(LinkInfo {
-                redirected_to: (final_host != host).then(|| final_host.to_owned()),
-                host,
-                age_days,
-                site,
-                title,
-                in_file: !visit,
-            }),
-            signals,
-        };
-        (check, text)
     }
 
     async fn follow_redirects(&self, url: Url, deadline: Instant) -> Vec<Url> {
@@ -1009,6 +1065,8 @@ mod tests {
         assert_eq!(path("https://x.example/"), None);
     }
 
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
 
     fn found(url: &str) -> Vec<Signal> {
@@ -1412,10 +1470,84 @@ mod tests {
     async fn loopback_links_are_never_fetched() {
         let checker = LinkChecker::new().unwrap();
         let url = parse_http_url("http://127.0.0.1:9/").unwrap();
-        let chain = checker
+        let outside = checker.outside.as_ref().unwrap();
+        let chain = outside
             .follow_redirects(url.clone(), Instant::now() + REDIRECT_BUDGET)
             .await;
         assert_eq!(chain, [url]);
+    }
+
+    /// Finds no names but counts them, since looking one up already tells someone.
+    struct Counts(Arc<AtomicUsize>);
+
+    impl Resolve for Counts {
+        fn resolve(&self, _: Name) -> Resolving {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Box::pin(async { Err("not in tests".into()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn offline_checks_use_only_the_link_itself() {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let client = || {
+            Client::builder()
+                .no_proxy()
+                .dns_resolver(Arc::new(Counts(asked.clone())))
+                .build()
+                .unwrap()
+        };
+        let with_lookups = |checker: LinkChecker| {
+            checker
+                .with_safe_browsing(Some(SafeBrowsing::with_client_for_tests(client())))
+                .with_abusech(Some(Arc::new(AbuseCh::with_client_for_tests(client()))))
+        };
+        let offline = with_lookups(LinkChecker::offline().unwrap());
+        // An address needs no name looked up, so this is what stops links like the third one.
+        assert!(offline.outside.is_none());
+        let fake = "https://ababank-verify.top/login?token=s3cret";
+        for (url, signals, end) in [
+            (fake, vec![Signal::Lookalike("ABA")], None),
+            (
+                "https://l.facebook.com/l.php?u=https%3A%2F%2Fababank-verify.top%2F",
+                vec![Signal::Lookalike("ABA")],
+                Some("ababank-verify.top"),
+            ),
+            ("http://45.12.3.4/login", vec![Signal::BareAddress], None),
+            (
+                "https://evil.example/dl/ABA.apk",
+                vec![Signal::DownloadsProgram(FileKind::AndroidApp)],
+                None,
+            ),
+            ("https://www.ababank.com/en", vec![], None),
+        ] {
+            let url = Url::parse(url).unwrap();
+            let (read, text) = offline.check_and_read(url.clone()).await;
+            assert!(text.is_none());
+            for (check, in_file) in [
+                (read, false),
+                (offline.check(url.clone()).await, false),
+                (offline.check_without_visiting(url.clone()).await, true),
+            ] {
+                assert_eq!(check.signals, signals, "{url}");
+                let Subject::Link(link) = check.subject else {
+                    panic!("expected a link");
+                };
+                assert_eq!(link.redirected_to.as_deref(), end, "{url}");
+                assert_eq!((link.age_days, link.title), (None, None), "{url}");
+                assert_eq!(link.in_file, in_file, "{url}");
+                assert_eq!(
+                    link.site.is_some(),
+                    url.host_str() == Some("www.ababank.com")
+                );
+            }
+        }
+        assert_eq!(asked.load(Ordering::Relaxed), 0);
+
+        // The redirect, the page, its age, Safe Browsing and URLhaus.
+        let online = LinkChecker::with_resolver_for_tests(Counts(asked.clone())).unwrap();
+        with_lookups(online).check(Url::parse(fake).unwrap()).await;
+        assert_eq!(asked.load(Ordering::Relaxed), 5);
     }
 
     #[tokio::test]

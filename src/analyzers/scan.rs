@@ -1,3 +1,4 @@
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
@@ -19,7 +20,22 @@ pub struct ClamAv {
 
 impl ClamAv {
     pub fn from_env() -> Option<Self> {
-        env_var("CLAMD_ADDRESS").map(|address| Self { address })
+        env_var("CLAMD_ADDRESS").map(Self::at)
+    }
+
+    pub fn at(address: String) -> Self {
+        Self { address }
+    }
+
+    /// Whether files stay on this computer. A host name other than localhost may be anywhere.
+    pub fn on_this_server(&self) -> bool {
+        if self.address.starts_with('/') {
+            return true;
+        }
+        match self.address.parse::<SocketAddr>() {
+            Ok(address) => address.ip().is_loopback(),
+            Err(_) => self.address.starts_with("localhost:"),
+        }
     }
 
     pub async fn is_clean(&self, bytes: &[u8]) -> anyhow::Result<bool> {
@@ -89,6 +105,14 @@ impl VirusTotalClient {
         }))
     }
 
+    #[doc(hidden)]
+    pub fn with_client_for_tests(http: Client) -> Self {
+        Self {
+            http,
+            api_key: String::new(),
+        }
+    }
+
     pub async fn lookup(&self, sha256: &str) -> anyhow::Result<VirusTotal> {
         let response = self
             .http
@@ -130,6 +154,22 @@ mod tests {
         assert!(parse_clamd_reply("stream: OK").unwrap());
         assert!(!parse_clamd_reply("stream: Win.Test.EICAR_HDB-1 FOUND").unwrap());
         assert!(parse_clamd_reply("INSTREAM size limit exceeded. ERROR").is_err());
+    }
+
+    #[test]
+    fn only_a_clamd_on_this_computer_is_on_this_server() {
+        for (address, here) in [
+            ("/var/run/clamav/clamd.ctl", true),
+            ("127.0.0.1:3310", true),
+            ("[::1]:3310", true),
+            ("localhost:3310", true),
+            ("10.0.0.5:3310", false),
+            ("clamd.example:3310", false),
+            ("localhost.example:3310", false),
+        ] {
+            let clamav = ClamAv::at(address.to_owned());
+            assert_eq!(clamav.on_this_server(), here, "{address}");
+        }
     }
 
     #[test]
@@ -175,7 +215,7 @@ mod tests {
             };
             socket.write_all(reply).await.unwrap();
         });
-        let clamav = ClamAv { address };
+        let clamav = ClamAv::at(address);
         assert!(
             !clamav
                 .is_clean(b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR")

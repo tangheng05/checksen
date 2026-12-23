@@ -32,6 +32,14 @@ impl SafeBrowsing {
         }))
     }
 
+    #[doc(hidden)]
+    pub fn with_client_for_tests(http: Client) -> Self {
+        Self {
+            http,
+            api_key: String::new(),
+        }
+    }
+
     /// The worst threat listed for any of the URLs, such as every hop of a redirect chain.
     pub async fn lookup(&self, urls: &[Url]) -> anyhow::Result<Option<Threat>> {
         let response = self
