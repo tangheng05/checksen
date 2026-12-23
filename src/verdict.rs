@@ -809,10 +809,26 @@ impl Scam {
         self.card().title.get(lang)
     }
 
+    /// The card that tells the same story as the check's warning.
+    fn matching(check: &Check) -> Option<Self> {
+        let category = scam_category(check)?;
+        match leading_rule(check).map(|(signal, _)| signal) {
+            // Their category's card tells a different story.
+            Some(
+                Signal::PayToVerify
+                | Signal::RemoteAccess
+                | Signal::AccountRental
+                | Signal::FakeDocument
+                | Signal::WrongTransfer,
+            ) => None,
+            Some(Signal::ReturnTransfer) => Some(Self::Shopping),
+            _ => Self::of(category),
+        }
+    }
+
     /// The card to warn others with after a check, when the guide has one that fits.
     pub fn for_check(check: &Check) -> Option<Self> {
-        let by_category = scam_category(check).and_then(Self::of);
-        by_category.or_else(|| match check.subject {
+        Self::matching(check).or_else(|| match check.subject {
             Subject::File(_) => Some(Self::Apps),
             Subject::Link(_) if check.signals.iter().any(spreads_malware) => Some(Self::Apps),
             Subject::Link(_) => Some(Self::Links),
@@ -1077,18 +1093,23 @@ pub fn scam_category(check: &Check) -> Option<ScamCategory> {
     if !matches!(decide(check), Level::HighRisk | Level::Suspicious) {
         return None;
     }
-    let rule = check
-        .signals
-        .iter()
-        .filter_map(|signal| Some((signal.weight(), rule_category(*signal)?)))
-        .max_by(|a, b| a.0.total_cmp(&b.0));
     let model = check.signals.iter().find_map(|signal| match signal {
         Signal::Model { category, .. } => Some(*category),
         _ => None,
     });
-    rule.map(|(_, category)| category)
+    leading_rule(check)
+        .map(|(_, category)| category)
         .or(model)
         .filter(|category| *category != ScamCategory::None)
+}
+
+/// The heaviest signal that says what kind of scam it is.
+fn leading_rule(check: &Check) -> Option<(Signal, ScamCategory)> {
+    check
+        .signals
+        .iter()
+        .filter_map(|signal| Some((*signal, rule_category(*signal)?)))
+        .max_by(|a, b| a.0.weight().total_cmp(&b.0.weight()))
 }
 
 fn rule_category(signal: Signal) -> Option<ScamCategory> {
@@ -1305,7 +1326,7 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
     }
     if asked
         && !only_files
-        && let Some(scam) = scam_category(lead).and_then(Scam::of)
+        && let Some(scam) = Scam::matching(lead)
     {
         let prefix = match level {
             Level::HighRisk => HOW_IT_WORKS,
@@ -3730,12 +3751,15 @@ mod tests {
     #[test]
     fn a_flagged_reply_explains_the_scam_just_above_the_guide() {
         let high = text_check(vec![Signal::OtpRequest]);
-        let suspicious = text_check(vec![Signal::PayToVerify]);
+        let suspicious = text_check(vec![Signal::LoanBait]);
         for lang in [Lang::Km, Lang::En] {
-            for (check, level) in [(&high, Level::HighRisk), (&suspicious, Level::Suspicious)] {
+            for (check, level, scam) in [
+                (&high, Level::HighRisk, Scam::Codes),
+                (&suspicious, Level::Suspicious, Scam::Loans),
+            ] {
                 assert_eq!(decide(check), level);
                 let reply = render(std::slice::from_ref(check), asked(), lang);
-                let how = how_line(Scam::Codes, level, lang);
+                let how = how_line(scam, level, lang);
                 let pointer = SCAMS_POINTER.get(lang);
                 assert!(
                     reply.ends_with(&format!("{how}\n\n{pointer}</blockquote>")),
@@ -3748,20 +3772,64 @@ mod tests {
     }
 
     #[test]
+    fn the_story_told_matches_the_warning() {
+        let rows = [
+            (Signal::PayToVerify, ScamCategory::Account, None),
+            (Signal::RemoteAccess, ScamCategory::Account, None),
+            (Signal::AccountRental, ScamCategory::Mule, None),
+            (Signal::FakeDocument, ScamCategory::Authority, None),
+            (Signal::WrongTransfer, ScamCategory::Shop, None),
+            (
+                Signal::ReturnTransfer,
+                ScamCategory::Mule,
+                Some(Scam::Shopping),
+            ),
+        ];
+        let model = Signal::Model {
+            category: ScamCategory::Otp,
+            cited: true,
+        };
+        for (signal, category, card) in rows {
+            // The model's category is no second story under a rule's reason.
+            for signals in [vec![signal, Signal::Urgency], vec![signal, model]] {
+                let check = text_check(signals);
+                assert_eq!(scam_category(&check), Some(category), "{signal:?}");
+                assert_eq!(Scam::for_check(&check), card, "{signal:?}");
+                for lang in [Lang::Km, Lang::En] {
+                    let reply = render(std::slice::from_ref(&check), asked(), lang);
+                    match card {
+                        Some(card) => {
+                            let how = how_line(card, decide(&check), lang);
+                            assert!(reply.contains(&how), "{reply}");
+                        }
+                        None => assert!(!reply.contains("📖"), "{reply}"),
+                    }
+                }
+            }
+        }
+        let otp = text_check(vec![Signal::PayToVerify, Signal::OtpRequest]);
+        assert_eq!(Scam::for_check(&otp), Some(Scam::Codes));
+        let reply = render(&[otp], asked(), Lang::En);
+        let how = how_line(Scam::Codes, Level::HighRisk, Lang::En);
+        assert!(reply.contains(&how), "{reply}");
+        assert_eq!(Scam::for_check(&text_check(vec![model])), Some(Scam::Codes));
+    }
+
+    #[test]
     fn the_explanation_leaves_what_shows_before_the_fold_alone() {
         let fake_link = link_check(vec![Signal::Lookalike("ABA"), Signal::NewDomain]);
         let mut loan_link = link_check(vec![Signal::Lookalike("ABA")]);
         loan_link.signals.push(Signal::LoanBait);
         for check in [
             text_check(vec![Signal::OtpRequest]),
-            text_check(vec![Signal::PayToVerify]),
+            text_check(vec![Signal::LoanBait]),
             fake_link,
             loan_link,
         ] {
             for lang in [Lang::Km, Lang::En] {
                 let before = render(std::slice::from_ref(&check), About::default(), lang);
                 let after = render(std::slice::from_ref(&check), asked(), lang);
-                if scam_category(&check).and_then(Scam::of).is_none() {
+                if Scam::matching(&check).is_none() {
                     assert_eq!(after, before);
                     continue;
                 }
