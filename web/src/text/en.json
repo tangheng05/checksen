@@ -43,7 +43,7 @@
     ],
     [
       "Links",
-      "CheckSen opens sites it doesn't know to see where they lead, but never banks, email or login pages. Links are also checked with Google Safe Browsing and abuse.ch's URLhaus, which say whether they are known phishing or malware sites."
+      "CheckSen opens sites it doesn't know to see where they lead, but never banks, email or login pages. The text of a page it opens can go to AI. Links are also checked with Google Safe Browsing and abuse.ch's URLhaus, which say whether they are known phishing or malware sites."
     ],
     [
       "Files",
@@ -51,7 +51,7 @@
     ],
     [
       "AI checks",
-      "Text, photos (including ones with a QR code), voice messages and short audio files are sent to Google Gemini. Google may use them to improve its products and people may review them. That includes a message you tag @CheckSen_bot on in any chat. <strong>Hide account numbers and personal details before you send.</strong>"
+      "Text, photos (including ones with a QR code), voice messages, short audio files and the text of a page behind a link you send are sent to Google Gemini. Google may use them to improve its products and people may review them. That includes a message you tag @CheckSen_bot on in any chat. <strong>Hide account numbers and personal details before you send.</strong>"
     ],
     [
       "Reports",
@@ -288,7 +288,7 @@
         "VirusTotal, MalwareBazaar"
       ],
       [
-        "Text, photos and audio",
+        "Text, photos, audio and text on linked pages",
         "Google Gemini",
         "Google may use it and people may read it. Hide account numbers first."
       ]

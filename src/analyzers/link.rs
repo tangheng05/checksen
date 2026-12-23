@@ -15,6 +15,7 @@ use url::Host;
 
 use super::abusech::AbuseCh;
 use super::file::{self, FileKind};
+use super::page::PageText;
 use super::reputation::SafeBrowsing;
 use super::sites::{self, Kind, Site};
 use super::{Check, Signal, Subject};
@@ -226,6 +227,13 @@ const TUNNELS: &[&str] = &[
     "devtunnels.ms",
 ];
 
+#[derive(Clone, Copy, PartialEq)]
+enum Visit {
+    No,
+    Open,
+    Read,
+}
+
 static DOWNLOAD_NAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)filename\*?\s*=\s*(?:utf-8'[^']*')?"?([^";]+)"#).expect("valid regex")
 });
@@ -239,12 +247,17 @@ pub struct LinkChecker {
 
 impl LinkChecker {
     pub fn new() -> reqwest::Result<Self> {
+        Self::with_resolver(PublicOnly)
+    }
+
+    /// Only for tests: any resolver but `PublicOnly` could let a link reach a private address.
+    pub fn with_resolver(resolver: impl Resolve + 'static) -> reqwest::Result<Self> {
         let http = Client::builder()
             .redirect(redirect::Policy::none())
             .no_proxy()
             .timeout(Duration::from_secs(2))
             .user_agent(concat!("CheckSen/", env!("CARGO_PKG_VERSION")))
-            .dns_resolver(Arc::new(PublicOnly))
+            .dns_resolver(Arc::new(resolver))
             .build()?;
         Ok(Self {
             http,
@@ -265,16 +278,23 @@ impl LinkChecker {
     }
 
     pub async fn check(&self, url: Url) -> Check {
-        self.check_url(url, true).await
+        self.check_url(url, Visit::Open).await.0
+    }
+
+    /// `check`, plus the text of a page that could be anyone's. Only for a link someone asked
+    /// about, since the text is meant for the model.
+    pub async fn check_and_read(&self, url: Url) -> (Check, Option<PageText>) {
+        self.check_url(url, Visit::Read).await
     }
 
     /// For links found inside files: nothing is opened, so one-time links in private documents aren't used up.
     pub async fn check_without_visiting(&self, url: Url) -> Check {
-        self.check_url(url, false).await
+        self.check_url(url, Visit::No).await.0
     }
 
-    async fn check_url(&self, url: Url, visit: bool) -> Check {
+    async fn check_url(&self, url: Url, how: Visit) -> (Check, Option<PageText>) {
         let start = Instant::now();
+        let visit = how != Visit::No;
         let mut chain = match destination(&url) {
             Some(end) => vec![url, end],
             None => vec![url],
@@ -317,7 +337,9 @@ impl LinkChecker {
                 if !visit || site.is_some_and(|site| !site.kind.has_public_pages()) {
                     return None;
                 }
-                timeout_at(deadline, self.fetch_page(last))
+                let by_anyone = site.is_none_or(|site| site.kind.titles_by_anyone());
+                let read = how == Visit::Read && by_anyone;
+                timeout_at(deadline, self.fetch_page(last, read))
                     .await
                     .ok()
                     .flatten()
@@ -364,7 +386,7 @@ impl LinkChecker {
         if is_new_domain(age_days) {
             signals.push(Signal::NewDomain);
         }
-        let page = page.unwrap_or_default();
+        let (page, text) = page.unwrap_or_default();
         let program = page.program.or_else(|| program_in_path(last));
         if let Some(kind) = program.filter(|_| site.is_none_or(|site| site.kind.has_public_pages()))
         {
@@ -380,7 +402,7 @@ impl LinkChecker {
             .filter(|title| site.is_none_or(|site| !title.eq_ignore_ascii_case(site.name)));
 
         let host = first.host_str().unwrap_or_default().to_owned();
-        Check {
+        let check = Check {
             subject: Subject::Link(LinkInfo {
                 redirected_to: (final_host != host).then(|| final_host.to_owned()),
                 host,
@@ -390,7 +412,8 @@ impl LinkChecker {
                 in_file: !visit,
             }),
             signals,
-        }
+        };
+        (check, text)
     }
 
     async fn follow_redirects(&self, url: Url, deadline: Instant) -> Vec<Url> {
@@ -412,7 +435,7 @@ impl LinkChecker {
         chain
     }
 
-    async fn fetch_page(&self, url: &Url) -> Option<Page> {
+    async fn fetch_page(&self, url: &Url, read: bool) -> Option<(Page, Option<PageText>)> {
         if !is_fetchable(url) {
             return None;
         }
@@ -439,10 +462,11 @@ impl LinkChecker {
         }
         let program = downloaded(&content_type, &disposition);
         if program.is_some() {
-            return Some(Page {
+            let page = Page {
                 program,
                 ..Page::default()
-            });
+            };
+            return Some((page, None));
         }
         if !content_type.contains("html") {
             return None;
@@ -454,7 +478,9 @@ impl LinkChecker {
                 break;
             }
         }
-        Some(parse_page(&String::from_utf8_lossy(&body)))
+        let html = String::from_utf8_lossy(&body);
+        let text = read.then(|| PageText::read(&html)).flatten();
+        Some((parse_page(&html), text))
     }
 
     async fn domain_age_days(&self, host: &str) -> Option<i64> {

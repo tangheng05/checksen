@@ -8,6 +8,7 @@ pub mod khqr;
 pub mod link;
 pub mod llm;
 mod packed;
+pub mod page;
 pub mod pictures;
 pub(crate) mod rar;
 pub mod reputation;
@@ -17,6 +18,7 @@ pub mod sites;
 pub mod text;
 
 use khqr_core::DecodedKhqr;
+use url::Url;
 
 use file::{Detector, FileInfo, FileKind};
 use indicators::IndicatorKind;
@@ -25,6 +27,7 @@ use reputation::Threat;
 
 use link::{LinkChecker, LinkInfo};
 use llm::ScamCategory;
+use page::PageText;
 
 #[derive(Debug)]
 pub struct Check {
@@ -326,9 +329,22 @@ pub async fn check_packed_qr(payload: &str, links: &LinkChecker) -> Check {
     }
 }
 
-pub async fn check_qr_payload(payload: &str, links: &LinkChecker) -> Check {
+pub async fn check_qr_payload(
+    payload: &str,
+    links: &LinkChecker,
+    read: bool,
+) -> (Check, Option<PageText>) {
     match link::parse_http_url(payload) {
-        Some(url) => links.check(url).await,
-        None => khqr::check(payload),
+        Some(url) => check_link(url, links, read).await,
+        None => (khqr::check(payload), None),
+    }
+}
+
+/// Opens a link someone sent. `read` also takes what its page says, for the model to judge.
+pub async fn check_link(url: Url, links: &LinkChecker, read: bool) -> (Check, Option<PageText>) {
+    if read {
+        links.check_and_read(url).await
+    } else {
+        (links.check(url).await, None)
     }
 }

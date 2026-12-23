@@ -368,40 +368,49 @@ pub async fn classify(
     if verdict::decide(&check) == Level::HighRisk {
         return (check, Reading::default());
     }
-    let mut reading = Reading::default();
-    match tokio::time::timeout(timeout, classifier.classify(text, &check.signals)).await {
-        Ok(Ok(classification)) => {
-            reading = Reading {
-                intent: classification.intent,
-                kind: classification.kind,
-            };
-            let cited = classification
-                .cited
-                .iter()
-                .any(|signal| check.signals.contains(signal));
-            let counts = classification.category != ScamCategory::None
-                && match classification.confidence {
-                    Confidence::High => true,
-                    Confidence::Medium => cited,
-                    Confidence::Low => false,
-                };
-            if counts {
-                check.signals.push(Signal::Model {
-                    category: classification.category,
-                    cited,
-                });
-            }
+    match ask(text, &check.signals, classifier, timeout).await {
+        Ok((signal, reading)) => {
+            check.signals.extend(signal);
+            (check, reading)
         }
-        Ok(Err(error)) => {
-            tracing::warn!(%error, "classifier failed");
+        Err(Unavailable) => {
             check.signals.push(Signal::ModelUnavailable);
-        }
-        Err(_) => {
-            tracing::warn!("classifier timed out");
-            check.signals.push(Signal::ModelUnavailable);
+            (check, Reading::default())
         }
     }
-    (check, reading)
+}
+
+/// The model failed or took too long; the reason is already logged.
+pub struct Unavailable;
+
+/// What the model says about `text`, as a signal when it's sure enough that it's a scam.
+pub async fn ask(
+    text: &str,
+    found: &[Signal],
+    classifier: &dyn Classifier,
+    timeout: Duration,
+) -> Result<(Option<Signal>, Reading), Unavailable> {
+    let classification = tokio::time::timeout(timeout, classifier.classify(text, found))
+        .await
+        .map_err(|_| tracing::warn!("classifier timed out"))
+        .and_then(|answer| answer.map_err(|error| tracing::warn!(%error, "classifier failed")))
+        .map_err(|()| Unavailable)?;
+    let category = classification.category;
+    let cited = classification
+        .cited
+        .iter()
+        .any(|signal| found.contains(signal));
+    let counts = category != ScamCategory::None
+        && match classification.confidence {
+            Confidence::High => true,
+            Confidence::Medium => cited,
+            Confidence::Low => false,
+        };
+    let reading = Reading {
+        intent: classification.intent,
+        kind: classification.kind,
+    };
+    Ok((counts.then_some(Signal::Model { category, cited }), reading))
 }
 
 async fn send_with_retry<T>(

@@ -112,6 +112,7 @@ fn links_in(message: &str) -> Vec<Url> {
 mod tests {
     use super::*;
     use checksen::analyzers::Subject;
+    use checksen::analyzers::llm::ScamCategory;
 
     #[test]
     fn links_are_found_in_plain_words() {
@@ -122,6 +123,18 @@ mod tests {
         assert_eq!(urls, ["http://aba-verify.top/login", "https://bit.ly/x"]);
         assert!(links_in("Meet at 6.30 tonight").is_empty());
         assert!(links_in("Write to sok.dara@mail.example").is_empty());
+    }
+
+    #[tokio::test]
+    async fn links_are_never_opened_or_sent_to_the_model() {
+        let page = "<p>Congratulations, you are hired at Acme! Send us your papers today</p>\
+            <input type=file>";
+        let (mut services, site) = bot::tests::serving(page).await;
+        let judges = bot::tests::judging_as(ScamCategory::Job, &mut services);
+        let checks = checks(&site.url("acme.example"), &services).await;
+        assert!(checks[0].signals.is_empty());
+        assert_eq!(site.opened(), 0);
+        assert!(judges.asked.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

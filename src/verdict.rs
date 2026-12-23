@@ -12,6 +12,7 @@ use crate::analyzers::inside::Power;
 use crate::analyzers::intent::Intent;
 use crate::analyzers::link::{self, LinkInfo};
 use crate::analyzers::llm::{MessageKind, ScamCategory};
+use crate::analyzers::page::ASKS;
 use crate::analyzers::pictures::Pictures;
 use crate::analyzers::reputation::Threat;
 use crate::analyzers::sites::{Kind, Site};
@@ -166,12 +167,12 @@ const KEEPS: Text = text(
     "CheckSen doesn't keep your messages, images or voice messages, unless you choose to share one after tapping 👎. It remembers only the language you use, for 30 days, under a hashed Telegram ID.",
 );
 const AI_SHARED: Text = text(
-    "ដើម្បីពិនិត្យ អត្ថបទ រូបភាព (រួមទាំងរូបដែលមានកូដ QR) សារសំឡេង និងឯកសារសំឡេងខ្លីៗ អាចត្រូវបានផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ ដែលអាចយកទៅកែលម្អសេវារបស់គេ ហើយមនុស្សអាចមើលឃើញ។ សូមបិទលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
-    "To check them, text, images (including ones with a QR code), voice messages and short audio files may be sent to an outside company's AI service, which may use them to improve its service and let people see them. Please hide account numbers and personal details before sending.",
+    "ដើម្បីពិនិត្យ អត្ថបទ រូបភាព (រួមទាំងរូបដែលមានកូដ QR) សារសំឡេង ឯកសារសំឡេងខ្លីៗ និងអត្ថបទលើទំព័រនៃតំណដែលអ្នកផ្ញើ អាចត្រូវបានផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ ដែលអាចយកទៅកែលម្អសេវារបស់គេ ហើយមនុស្សអាចមើលឃើញ។ សូមបិទលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
+    "To check them, text, images (including ones with a QR code), voice messages, short audio files and the text of a page behind a link you send may be sent to an outside company's AI service, which may use them to improve its service and let people see them. Please hide account numbers and personal details before sending.",
 );
 const AI_PRIVATE: Text = text(
-    "ដើម្បីពិនិត្យ អត្ថបទ រូបភាព (រួមទាំងរូបដែលមានកូដ QR) សារសំឡេង និងឯកសារសំឡេងខ្លីៗ អាចត្រូវបានផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ ដែលមិនយកវាទៅបង្វឹក AI របស់គេទេ។ ទោះយ៉ាងណា សូមបិទលេខគណនីសិន មុនផ្ញើ។",
-    "To check them, text, images (including ones with a QR code), voice messages and short audio files may be sent to an outside company's AI service, which doesn't use them to train its AI. Please still hide account numbers before sending.",
+    "ដើម្បីពិនិត្យ អត្ថបទ រូបភាព (រួមទាំងរូបដែលមានកូដ QR) សារសំឡេង ឯកសារសំឡេងខ្លីៗ និងអត្ថបទលើទំព័រនៃតំណដែលអ្នកផ្ញើ អាចត្រូវបានផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ ដែលមិនយកវាទៅបង្វឹក AI របស់គេទេ។ ទោះយ៉ាងណា សូមបិទលេខគណនីសិន មុនផ្ញើ។",
+    "To check them, text, images (including ones with a QR code), voice messages, short audio files and the text of a page behind a link you send may be sent to an outside company's AI service, which doesn't use them to train its AI. Please still hide account numbers before sending.",
 );
 const AI_OFF: Text = text(
     "សារត្រូវបានពិនិត្យតែដោយច្បាប់ផ្ទាល់របស់ CheckSen នៅលើម៉ាស៊ីនមេរបស់ខ្លួនប៉ុណ្ណោះ គ្មានសេវា AI ណាមើលឃើញវាទេ។",
@@ -1337,7 +1338,7 @@ pub fn short(checks: &[Check], lang: Lang) -> Option<Short> {
     let lead = lead(checks)?;
     let level = decide(lead);
     let line = match (top_signal(lead, level), &lead.subject) {
-        (Some(signal), _) => reason(signal, lang),
+        (Some(signal), _) => reason_for(lead, signal, lang),
         (None, Subject::Khqr(_)) => QR_IN_CHAT.get(lang).to_owned(),
         (None, _) => summary(lead, level, None, lang).unwrap_or_default(),
     };
@@ -1569,7 +1570,7 @@ fn summary(check: &Check, level: Level, top: Option<Signal>, lang: Lang) -> Opti
         };
         return Some(match inside {
             Some(name) => inside_reason(signal, name, lang),
-            None => reason(signal, lang),
+            None => reason_for(check, signal, lang),
         });
     }
     Some(match &check.subject {
@@ -1843,7 +1844,7 @@ fn detail_section(
             .into_iter()
             .filter(|&signal| Some(signal) != skip)
             .filter(|signal| !on_card(signal))
-            .map(|signal| reason(signal, lang)),
+            .map(|signal| reason_for(check, signal, lang)),
     );
     match &check.subject {
         Subject::Khqr(payee) => lines.push(render_payee(payee, lang)),
@@ -1872,6 +1873,26 @@ fn detail_section(
         return String::new();
     }
     lines.join("\n")
+}
+
+/// What a page says counts on its link's check, so the reason must not blame the message.
+fn reason_for(check: &Check, signal: Signal, lang: Lang) -> String {
+    if !matches!(check.subject, Subject::Link(_)) {
+        return reason(signal, lang);
+    }
+    match signal {
+        Signal::Model { category, .. } => {
+            let category = category_name(category, lang);
+            match lang {
+                Lang::Km => format!("AI គិតថាទំព័រនេះមើលទៅដូចជា{category}។"),
+                Lang::En => format!("The AI thinks this page looks like {category}."),
+            }
+        }
+        _ if ASKS.contains(&signal) => reason(signal, lang)
+            .replace("សារនេះ", "ទំព័រនេះ")
+            .replace("This message", "This page"),
+        _ => reason(signal, lang),
+    }
 }
 
 fn reason(signal: Signal, lang: Lang) -> String {
@@ -3050,6 +3071,36 @@ mod tests {
     }
 
     #[test]
+    fn a_links_reasons_are_about_its_page() {
+        let model = Signal::Model {
+            category: ScamCategory::Job,
+            cited: false,
+        };
+        let km = render_km(&[link_check(vec![model])]);
+        assert!(km.contains("AI គិតថាទំព័រនេះមើលទៅដូចជាការងារក្លែងក្លាយ។"), "{km}");
+        for signal in ASKS {
+            for (lang, message, page) in [
+                (Lang::Km, "សារនេះ", "ទំព័រនេះ"),
+                (Lang::En, "this message", "this page"),
+            ] {
+                let text = render(&[link_check(vec![model, signal])], About::default(), lang)
+                    .to_lowercase();
+                assert!(!text.contains(message), "{text}");
+                assert!(text.contains(page), "{text}");
+                let own = render(
+                    &[Check {
+                        subject: Subject::Text,
+                        signals: vec![signal],
+                    }],
+                    About::default(),
+                    lang,
+                );
+                assert!(!own.to_lowercase().contains(page), "{own}");
+            }
+        }
+    }
+
+    #[test]
     fn every_reply_sends_user_to_bank_app_and_never_says_safe() {
         for lang in [Lang::Km, Lang::En] {
             let render_km = |checks: &[Check]| render(checks, About::default(), lang);
@@ -3584,7 +3635,11 @@ mod tests {
     fn help_and_privacy_say_which_ai_sees_messages() {
         let privacy = |ai| answer(Intent::AsksPrivacy, Lang::En, ai).unwrap();
         for lang in [Lang::Km, Lang::En] {
-            assert!(AI_SHARED.get(lang).contains("QR") && AI_PRIVATE.get(lang).contains("QR"));
+            for notice in [&AI_SHARED, &AI_PRIVATE] {
+                assert!(notice.get(lang).contains("QR"));
+                let page = lang.pick("អត្ថបទលើទំព័រនៃតំណ", "the text of a page behind a link");
+                assert!(notice.get(lang).contains(page));
+            }
         }
         assert!(help(Ai::Shared, Lang::En).contains("may use them to improve its service"));
         assert!(privacy(Ai::Shared).contains("may use them to improve its service"));

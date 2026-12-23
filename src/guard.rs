@@ -21,6 +21,7 @@ const REPLY_TTL: Duration = Duration::from_secs(60 * 60);
 const MODEL_CALLS_PER_DAY: u32 = 5_000;
 const SCREENSHOT_CALLS_PER_DAY: u32 = 1_000;
 const VOICE_CALLS_PER_DAY: u32 = 500;
+const PAGE_CALLS_PER_DAY: u32 = 1_000;
 // VirusTotal's free key allows 500 lookups a day.
 const FILE_LOOKUPS_PER_DAY: u32 = 450;
 /// One person gets at most a tenth of a day's budget.
@@ -62,6 +63,8 @@ pub enum ModelCall {
     Text,
     Screenshot,
     Voice,
+    /// The text of a page behind a link.
+    Page,
     FileLookup,
 }
 
@@ -71,6 +74,7 @@ impl ModelCall {
             Self::Text => MODEL_CALLS_PER_DAY,
             Self::Screenshot => SCREENSHOT_CALLS_PER_DAY,
             Self::Voice => VOICE_CALLS_PER_DAY,
+            Self::Page => PAGE_CALLS_PER_DAY,
             Self::FileLookup => FILE_LOOKUPS_PER_DAY,
         }
     }
@@ -379,6 +383,7 @@ mod tests {
             ModelCall::Text,
             ModelCall::Screenshot,
             ModelCall::Voice,
+            ModelCall::Page,
             ModelCall::FileLookup,
         ] {
             let allowed = (0..call.daily_limit())
