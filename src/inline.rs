@@ -47,7 +47,7 @@ pub async fn handle(bot: Bot, query: InlineQuery, services: Arc<Services>) -> Re
     Ok(())
 }
 
-fn article(title: &str, description: &str, text: InputMessageContentText) -> InlineQueryResult {
+pub fn article(title: &str, description: &str, text: InputMessageContentText) -> InlineQueryResult {
     let mut article =
         InlineQueryResultArticle::new("verdict", title, InputMessageContent::Text(text));
     if !description.is_empty() {

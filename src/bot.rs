@@ -378,19 +378,7 @@ async fn respond(
     }
 
     let progress = Progress::new(bot, target, lang).asked_by(sender);
-    let reply = match guard.cached(key) {
-        Some(reply) => reply,
-        None => {
-            let typing = StopOnDrop(tokio::spawn(keep_typing(bot.clone(), target.chat.id)));
-            let (reply, cacheable) = check(bot, target, album, lang, services, &progress).await;
-            drop(typing);
-            let reply = Arc::new(reply);
-            if cacheable {
-                guard.store(key, reply.clone());
-            }
-            reply
-        }
-    };
+    let reply = cached_or_checked(target, album, key, services, &progress).await;
 
     if let Some(summary) = &reply.summary {
         services.stats.count(summary);
@@ -400,6 +388,60 @@ async fn respond(
     }
     let keyboard = buttons(services, &reply, target.chat.is_private(), lang);
     progress.finish(&reply, keyboard).await
+}
+
+async fn cached_or_checked(
+    target: &Message,
+    album: &[Message],
+    key: u64,
+    services: &Services,
+    progress: &Progress<'_>,
+) -> Arc<Reply> {
+    if let Some(reply) = services.guard.cached(key) {
+        return reply;
+    }
+    let (bot, chat) = (progress.bot, target.chat.id);
+    let _typing =
+        (!progress.silent).then(|| StopOnDrop(tokio::spawn(keep_typing(bot.clone(), chat))));
+    let (reply, cacheable) = check(bot, target, album, progress.lang, services, progress).await;
+    let reply = Arc::new(reply);
+    if cacheable {
+        services.guard.store(key, reply.clone());
+    }
+    reply
+}
+
+/// The one reply for someone who tagged the bot in a chat it isn't in, or None when they were
+/// already told they're over the limit. Nothing may depend on that chat's id or type.
+pub async fn guest_reply(
+    bot: &Bot,
+    target: &Message,
+    asker: u64,
+    lang: Lang,
+    services: &Services,
+) -> Option<Arc<Reply>> {
+    let fixed = |text: &str| {
+        let about = verdict::About::default();
+        Some(Arc::new(Outcome::text(text, false).finish(about, lang).0))
+    };
+    let guard = &services.guard;
+    if let Some(text) = fixed_reply(target) {
+        return fixed(text.get(lang));
+    }
+    let Some(key) = cache_key(guard, target, lang) else {
+        return fixed(unchecked(target, services.ai, lang));
+    };
+    match guard.admit(asker) {
+        Admission::Allowed => {}
+        Admission::LimitReached => return fixed(verdict::RATE_LIMITED.get(lang)),
+        Admission::Silent => return None,
+    }
+    let progress = Progress::silent(bot, target, lang).asked_by(asker);
+    let reply = cached_or_checked(target, &[], key, services, &progress).await;
+    if let Some(summary) = &reply.summary {
+        services.stats.count(summary);
+    }
+    Some(reply)
 }
 
 /// The buttons under a reply someone asked for; only their own chat offers to warn family.
@@ -458,17 +500,7 @@ async fn watch(bot: Bot, msg: Message, services: Arc<Services>) {
     // Quiet checks skip the model, so their replies mustn't mix with ordinary ones.
     let key = guard.key(("quiet", key));
     let progress = Progress::quiet(&bot, &msg, lang);
-    let reply = match guard.cached(key) {
-        Some(reply) => reply,
-        None => {
-            let (reply, cacheable) = check(&bot, &msg, &[], lang, &services, &progress).await;
-            let reply = Arc::new(reply);
-            if cacheable {
-                guard.store(key, reply.clone());
-            }
-            reply
-        }
-    };
+    let reply = cached_or_checked(&msg, &[], key, &services, &progress).await;
     let Some(summary) = reply.summary.as_ref().filter(|_| worth_warning(&reply)) else {
         return;
     };
@@ -579,13 +611,15 @@ struct Turn {
     asker: u64,
 }
 
-/// Shows a slow check's steps in a message that becomes the reply; quiet checks skip it and the model.
+/// Shows a slow check's steps in a message that becomes the reply; quiet checks skip it and the
+/// model, and silent ones only the message.
 struct Progress<'a> {
     bot: &'a Bot,
     to: &'a Message,
     lang: Lang,
     asker: u64,
     quiet: bool,
+    silent: bool,
     shown: Mutex<Shown>,
 }
 
@@ -604,6 +638,7 @@ impl<'a> Progress<'a> {
             lang,
             asker: sender_id(to),
             quiet: false,
+            silent: false,
             shown: Mutex::default(),
         }
     }
@@ -611,6 +646,14 @@ impl<'a> Progress<'a> {
     fn quiet(bot: &'a Bot, to: &'a Message, lang: Lang) -> Self {
         Self {
             quiet: true,
+            ..Self::silent(bot, to, lang)
+        }
+    }
+
+    /// For a chat the bot can't send messages to.
+    fn silent(bot: &'a Bot, to: &'a Message, lang: Lang) -> Self {
+        Self {
+            silent: true,
             ..Self::new(bot, to, lang)
         }
     }
@@ -636,7 +679,7 @@ impl<'a> Progress<'a> {
 
     /// Sends the status message on the first step, and edits it on the next ones.
     async fn step(&self, step: Step) {
-        if self.quiet {
+        if self.silent {
             return;
         }
         let mut shown = self.shown.lock().await;
@@ -923,7 +966,7 @@ fn follow_up(msg: &Message, guard: &Guard, sender: u64, lang: Lang) -> Option<St
 }
 
 /// Posts sent as a channel or by an anonymous admin carry a shared bot in `from`.
-fn sent_by_bot(msg: &Message) -> bool {
+pub fn sent_by_bot(msg: &Message) -> bool {
     msg.sender_chat.is_none() && msg.from.as_ref().is_some_and(|user| user.is_bot)
 }
 
@@ -1999,7 +2042,7 @@ pub mod tests {
         assert!(!too_short("សួស្តីបង ខ្ញុំមកពីធនាគារ ABA គណនីបងនឹងត្រូវបិទ"));
     }
 
-    fn me() -> Me {
+    pub fn me() -> Me {
         serde_json::from_value(serde_json::json!({
             "id": 99, "is_bot": true, "first_name": "CheckSen", "username": "CheckSen_bot",
             "can_join_groups": true, "can_read_all_group_messages": false,
@@ -2557,6 +2600,23 @@ pub mod tests {
                 asker: 7
             })
         );
+    }
+
+    #[test]
+    fn silent_checks_still_ask_the_model() {
+        let bot = Bot::new("0:test");
+        let msg = message("private", "Send me the OTP code now", None);
+        let silent = Progress::silent(&bot, &msg, Lang::En).asked_by(8);
+        assert_eq!(
+            silent.model(CLASSIFIER_BUDGET),
+            Some(Turn {
+                budget: CLASSIFIER_BUDGET,
+                asker: 8
+            })
+        );
+        assert!(silent.silent && !silent.quiet);
+        let quiet = Progress::quiet(&bot, &msg, Lang::En);
+        assert!(quiet.silent && quiet.quiet);
     }
 
     #[test]

@@ -3,6 +3,7 @@ mod bot;
 mod devices;
 mod feedback;
 mod guard;
+mod guest;
 mod guide;
 mod inline;
 mod language;
@@ -27,6 +28,8 @@ use checksen::analyzers::reputation::SafeBrowsing;
 use checksen::analyzers::scan::{ClamAv, VirusTotalClient};
 use checksen::env_var;
 use checksen::verdict;
+use teloxide::RequestError;
+use teloxide::dispatching::UpdateHandler;
 use teloxide::prelude::*;
 use teloxide::types::{BotCommand, BotCommandScope, Recipient};
 
@@ -124,6 +127,13 @@ async fn main() -> anyhow::Result<()> {
     if !inline {
         tracing::warn!("inline mode is off; no \"Warn my family\" button (see /setinline)");
     }
+    match guest::is_on(&bot).await {
+        Ok(true) => {}
+        Ok(false) => tracing::warn!(
+            "Guest Mode is off; turn it on for this bot in @BotFather to let people tag it in any chat"
+        ),
+        Err(error) => tracing::warn!(%error, "could not see whether Guest Mode is on"),
+    }
     register_commands(&bot, &admins).await;
     let clamav = ClamAv::from_env();
     if clamav.is_none() {
@@ -156,60 +166,70 @@ async fn main() -> anyhow::Result<()> {
     });
     tokio::spawn(stats::send_weekly_drafts(bot.clone(), services.clone()));
 
-    Dispatcher::builder(
-        bot,
-        dptree::entry()
-            .branch(Update::filter_message().endpoint(bot::handle))
-            .branch(Update::filter_edited_message().endpoint(bot::watch_protected))
-            .branch(Update::filter_inline_query().endpoint(inline::handle))
-            .branch(Update::filter_my_chat_member().endpoint(protect::on_membership))
-            .branch(
-                Update::filter_callback_query()
-                    .filter(admin::is_review)
-                    .endpoint(admin::handle_callback),
-            )
-            .branch(
-                Update::filter_callback_query()
-                    .filter(stats::is_post)
-                    .endpoint(stats::handle_callback),
-            )
-            .branch(
-                Update::filter_callback_query()
-                    .filter(devices::is_device)
-                    .endpoint(devices::handle_callback),
-            )
-            .branch(
-                Update::filter_callback_query()
-                    .filter(language::is_language)
-                    .endpoint(language::handle_callback),
-            )
-            .branch(
-                Update::filter_callback_query()
-                    .filter(guide::is_guide)
-                    .endpoint(guide::handle_callback),
-            )
-            .branch(
-                Update::filter_callback_query()
-                    .filter(quiz::is_quiz)
-                    .endpoint(quiz::handle_callback),
-            )
-            .branch(
-                Update::filter_callback_query()
-                    .filter(feedback::is_feedback)
-                    .endpoint(feedback::handle_callback),
-            )
-            .branch(Update::filter_callback_query().endpoint(reports::handle_callback)),
-    )
-    .dependencies(dptree::deps![services, store.clone()])
-    .enable_ctrlc_handler()
-    .build()
-    .dispatch()
-    .await;
+    let (guests, queue) = tokio::sync::mpsc::unbounded_channel();
+    let answering = tokio::spawn(guest::answer_all(bot.clone(), me, services.clone(), queue));
+    let listener = guest::listen(&bot, guests).await;
+
+    Dispatcher::builder(bot, handlers())
+        .dependencies(dptree::deps![services, store.clone()])
+        .enable_ctrlc_handler()
+        .build()
+        .dispatch_with_listener(listener, Arc::new(guest::log_poll_error))
+        .await;
+    // The listener is gone, so this ends once the tags it already took are answered.
+    if let Err(error) = answering.await {
+        tracing::warn!(%error, "could not finish answering tags");
+    }
     // Counts not yet saved would be lost on a restart.
     if let Some(store) = &store {
         stats.flush(store).await;
     }
     Ok(())
+}
+
+/// Every kind of update handled here must also be in `guest::ALLOWED_UPDATES`.
+fn handlers() -> UpdateHandler<RequestError> {
+    dptree::entry()
+        .branch(Update::filter_message().endpoint(bot::handle))
+        .branch(Update::filter_edited_message().endpoint(bot::watch_protected))
+        .branch(Update::filter_inline_query().endpoint(inline::handle))
+        .branch(Update::filter_my_chat_member().endpoint(protect::on_membership))
+        .branch(
+            Update::filter_callback_query()
+                .filter(admin::is_review)
+                .endpoint(admin::handle_callback),
+        )
+        .branch(
+            Update::filter_callback_query()
+                .filter(stats::is_post)
+                .endpoint(stats::handle_callback),
+        )
+        .branch(
+            Update::filter_callback_query()
+                .filter(devices::is_device)
+                .endpoint(devices::handle_callback),
+        )
+        .branch(
+            Update::filter_callback_query()
+                .filter(language::is_language)
+                .endpoint(language::handle_callback),
+        )
+        .branch(
+            Update::filter_callback_query()
+                .filter(guide::is_guide)
+                .endpoint(guide::handle_callback),
+        )
+        .branch(
+            Update::filter_callback_query()
+                .filter(quiz::is_quiz)
+                .endpoint(quiz::handle_callback),
+        )
+        .branch(
+            Update::filter_callback_query()
+                .filter(feedback::is_feedback)
+                .endpoint(feedback::handle_callback),
+        )
+        .branch(Update::filter_callback_query().endpoint(reports::handle_callback))
 }
 
 /// The command menu's descriptions in one language.

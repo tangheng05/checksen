@@ -436,7 +436,7 @@ const LINK_ADVICE: Text = text(
     "មិនត្រូវបញ្ចូលលេខសម្ងាត់ ឬលេខកូដ OTP តាមតំណភ្ជាប់ (Link) ណាមួយឡើយ។ បើចង់ពិនិត្យមើលគណនី សូមបើកចូលកម្មវិធីធនាគាររបស់អ្នកដោយផ្ទាល់។",
     "Never enter a password or OTP code through a link. To check your account, open your bank app yourself.",
 );
-const OPENED_FILE: Text = text(
+pub const OPENED_FILE: Text = text(
     "🆘 បើអ្នកបានបើកវារួចហើយ៖\n1. ក្នុង Telegram ចូល Settings → Devices ហើយបិទឧបករណ៍ដែលអ្នកមិនស្គាល់។\n2. ប្តូរលេខសម្ងាត់ Two-Step Verification។\n3. ស្កេនកុំព្យូទ័រ ឬទូរស័ព្ទរកមេរោគ ហើយចាកចេញពីកម្មវិធីធនាគារ។\n4. បើគណនីរបស់អ្នកត្រូវគេយកទៅបោកអ្នកដទៃ សូមតេទៅប៉ូលិសជាតិ លេខ 117។",
     "🆘 If you already opened it:\n1. In Telegram, go to Settings → Devices and end any session you don't recognise.\n2. Change your Two-Step Verification password.\n3. Scan your computer or phone for viruses, and log out of your bank app.\n4. If your account was used to scam others, call the National Police on 117.",
 );
@@ -1310,8 +1310,10 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
     if !fold.is_empty() {
         lines.push(String::new());
         lines.push(format!(
-            "<blockquote expandable>{}</blockquote>",
-            escape(&fold.join("\n\n"))
+            "{}{}{}",
+            FOLD.0,
+            escape(&fold.join("\n\n")),
+            FOLD.1
         ));
     }
     lines.join("\n")
@@ -1420,6 +1422,51 @@ pub fn reviewed(indicator: &Indicator, scam: bool, lang: Lang) -> String {
         (false, Lang::En) => "❎ Marked as not a scam:",
     };
     format!("{decision} <code>{value}</code>")
+}
+
+const FOLD: (&str, &str) = ("<blockquote expandable>", "</blockquote>");
+/// Telegram's limit for one message, after its tags and entities are read.
+const MAX_MESSAGE_UTF16: usize = 4_096;
+
+/// Drops the longest details of a rendered reply, never its verdict or reminder, until it fits
+/// one message. None when even that is too long.
+pub fn fit(html: &str) -> Option<String> {
+    let mut fitted = html.to_owned();
+    if let Some((verdict, fold)) = html.split_once(FOLD.0) {
+        let mut details: Vec<&str> = fold.trim_end_matches(FOLD.1).split("\n\n").collect();
+        while shown_utf16(&fitted) > MAX_MESSAGE_UTF16
+            && let Some(longest) = (0..details.len())
+                .filter(|&at| !is_reminder(details[at]))
+                .max_by_key(|&at| details[at].len())
+        {
+            details.remove(longest);
+            fitted = format!("{verdict}{}{}{}", FOLD.0, details.join("\n\n"), FOLD.1);
+        }
+    }
+    (shown_utf16(&fitted) <= MAX_MESSAGE_UTF16).then_some(fitted)
+}
+
+fn is_reminder(html: &str) -> bool {
+    [ACTED_ADVICE, BANK_APP_ADVICE].iter().any(|advice| {
+        [advice.km, advice.en]
+            .map(escape)
+            .contains(&html.to_owned())
+    })
+}
+
+/// Text is escaped, so every `<` starts a tag.
+fn shown_utf16(html: &str) -> usize {
+    let mut tag = false;
+    let text: String = html
+        .chars()
+        .filter(|c| {
+            let shown = !tag && *c != '<';
+            tag = !shown && *c != '>';
+            shown
+        })
+        .collect();
+    let text = text.replace("&lt;", "<").replace("&gt;", ">");
+    text.replace("&amp;", "&").encode_utf16().count()
 }
 
 pub fn escape(text: &str) -> String {
@@ -3115,6 +3162,36 @@ mod tests {
     fn valid_reply_shows_payee() {
         let reply = render_km(&[khqr::check(INDIVIDUAL_KHR_500)]);
         assert!(reply.contains("jonhsmith@nbcq") && reply.contains("500 KHR"));
+    }
+
+    #[test]
+    fn a_long_reply_loses_details_but_not_its_verdict_or_reminder() {
+        let links: Vec<Check> = (0..40)
+            .map(|n| {
+                let mut check = link_check(vec![Signal::Lookalike("ABA"), Signal::NewDomain]);
+                if let Subject::Link(link) = &mut check.subject {
+                    link.host = format!("aba-verify-{n}.top");
+                }
+                check
+            })
+            .collect();
+        for lang in [Lang::Km, Lang::En] {
+            let short = render(&links[..1], About::default(), lang);
+            assert_eq!(fit(&short).as_deref(), Some(short.as_str()));
+            let long = render(&links, About::default(), lang);
+            assert!(shown_utf16(&long) > MAX_MESSAGE_UTF16);
+            let fitted = fit(&long).unwrap();
+            assert!(shown_utf16(&fitted) <= MAX_MESSAGE_UTF16);
+            let verdict = long.split_once("<blockquote").unwrap().0;
+            assert!(fitted.starts_with(verdict) && fitted.ends_with("</blockquote>"));
+            assert!(fitted.contains(&escape(ACTED_ADVICE.get(lang))), "{fitted}");
+            for text in [help(Ai::Shared, lang), PRIVACY.get(Ai::Shared, lang)] {
+                assert!(text.encode_utf16().count() <= MAX_MESSAGE_UTF16);
+            }
+        }
+        assert_eq!(fit(&"a".repeat(MAX_MESSAGE_UTF16 + 1)), None);
+        let escaped = "&lt;".repeat(MAX_MESSAGE_UTF16);
+        assert_eq!(fit(&escaped).as_deref(), Some(escaped.as_str()));
     }
 
     #[test]

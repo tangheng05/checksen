@@ -93,6 +93,7 @@ pub struct Guard {
     report_buttons: Cache<u64, Arc<Vec<Indicator>>>,
     feedback_buttons: Cache<u64, Arc<Summary>>,
     warned: Cache<(i64, i32), ()>,
+    guest_queries: Cache<u64, ()>,
     contexts: Cache<u64, Arc<Context>>,
 }
 
@@ -131,6 +132,10 @@ impl Guard {
             warned: Cache::builder()
                 .max_capacity(100_000)
                 .time_to_live(REPORT_BUTTON_TTL)
+                .build(),
+            guest_queries: Cache::builder()
+                .max_capacity(100_000)
+                .time_to_live(WINDOW)
                 .build(),
             contexts: Cache::builder()
                 .max_capacity(100_000)
@@ -189,6 +194,12 @@ impl Guard {
     /// True the first time a group message is warned about, so editing it doesn't warn again.
     pub fn first_warning(&self, chat: i64, message: i32) -> bool {
         self.warned.entry((chat, message)).or_insert(()).is_fresh()
+    }
+
+    /// True the first time Telegram delivers a guest query, so a repeat isn't answered or counted.
+    pub fn first_guest_query(&self, id: &str) -> bool {
+        let key = self.key(("guest query", id));
+        self.guest_queries.entry(key).or_insert(()).is_fresh()
     }
 
     /// Quiet checks in a protected group; over the limit, messages just go unchecked.
