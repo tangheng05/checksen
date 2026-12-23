@@ -2,8 +2,10 @@
 //! teloxide 0.17 doesn't know these updates, and its dispatcher logs whole updates it can't read,
 //! so they are taken out of the stream first and answered with raw API calls.
 
+use std::collections::{HashMap, VecDeque};
 use std::future::ready;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Context;
 use futures::StreamExt;
@@ -19,13 +21,20 @@ use teloxide::types::{
 };
 use teloxide::update_listeners::{AsUpdateStream, Polling, UpdateListener, polling_default};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
-use tokio::task::JoinSet;
+use tokio::task::{Id, JoinHandle, JoinSet};
 
 use checksen::verdict::{self, Lang};
 
 use crate::bot::{self, Services};
-use crate::guard::Reply;
+use crate::guard::{Admission, Guard, Reply};
 use crate::inline;
+
+/// Together under 15 seconds, the most this may hold up the bot's start.
+const ALLOW_TRIES: u32 = 3;
+const ALLOW_TIMEOUT: Duration = Duration::from_secs(4);
+const ALLOW_PAUSE: Duration = Duration::from_secs(1);
+const MAX_RUNNING: usize = 16;
+const MAX_WAITING: usize = 200;
 
 /// Every kind of update the dispatcher handles, and the one it can't.
 const ALLOWED_UPDATES: [&str; 6] = [
@@ -84,15 +93,45 @@ async fn call(bot: &Bot, method: &str, body: &Value) -> anyhow::Result<Value> {
 }
 
 /// Telegram keeps this list for later calls that leave it out. No offset, so nothing is confirmed.
-pub async fn allow_guest_updates(bot: &Bot) -> anyhow::Result<()> {
+async fn allow_guest_updates(bot: &Bot) -> anyhow::Result<()> {
     let body = json!({"timeout": 0, "limit": 1, "allowed_updates": ALLOWED_UPDATES});
     call(bot, "getUpdates", &body).await.map(drop)
 }
 
-/// Whether Guest Mode is on in BotFather, which teloxide's `Me` doesn't say.
-pub async fn is_on(bot: &Bot) -> anyhow::Result<bool> {
+async fn allow_with_retries(bot: &Bot, each: Duration, pause: Duration) -> anyhow::Result<()> {
+    let mut tried = 1;
+    loop {
+        let allowed = match tokio::time::timeout(each, allow_guest_updates(bot)).await {
+            Ok(allowed) => allowed,
+            Err(_) => Err(anyhow::anyhow!("no answer in time")),
+        };
+        if allowed.is_ok() || tried == ALLOW_TRIES {
+            return allowed;
+        }
+        tried += 1;
+        tokio::time::sleep(pause).await;
+    }
+}
+
+/// Says in the log why tags in other chats would never arrive.
+pub async fn log_mode(bot: Bot) {
+    match is_on(&bot).await {
+        Ok(Some(true)) => {}
+        Ok(Some(false)) => tracing::warn!(
+            "Guest Mode is off; turn it on for this bot in @BotFather to let people tag it in any chat"
+        ),
+        Ok(None) => tracing::warn!(
+            "the Bot API server doesn't know Guest Mode and may be too old, so tags in other chats go unanswered"
+        ),
+        Err(error) => tracing::warn!(%error, "could not see whether Guest Mode is on"),
+    }
+}
+
+/// Whether Guest Mode is on in BotFather, which teloxide's `Me` doesn't say. None when the server
+/// doesn't say either.
+async fn is_on(bot: &Bot) -> anyhow::Result<Option<bool>> {
     let me = call(bot, "getMe", &json!({})).await?;
-    Ok(me["supports_guest_queries"] == true)
+    Ok(me["supports_guest_queries"].as_bool())
 }
 
 /// Passes on what the dispatcher can read, and sends tags to `answer_all`.
@@ -107,7 +146,7 @@ pub struct Listener<L> {
 pub async fn listen(bot: &Bot, guests: UnboundedSender<Guest>) -> Listener<Polling<Bot>> {
     // First, because it removes a webhook, and getUpdates fails while there is one.
     let inner = polling_default(bot.clone()).await;
-    let allowed = allow_guest_updates(bot).await;
+    let allowed = allow_with_retries(bot, ALLOW_TIMEOUT, ALLOW_PAUSE).await;
     if let Err(error) = &allowed {
         tracing::warn!(%error, "could not ask for guest updates; tags in other chats go unanswered");
     }
@@ -188,7 +227,35 @@ pub async fn log_poll_error(error: RequestError) {
     tracing::error!(error, "could not get updates");
 }
 
-/// Answers each tag in its own task, and returns when the listener is gone and all are answered.
+/// A tag that counted against its asker's limit.
+struct Tag {
+    guest: Guest,
+    asker: u64,
+    over_limit: bool,
+}
+
+/// None for a bot's tag, a repeat, or someone already told they're over the limit, so none of
+/// them takes a place in the queue.
+fn admit(guest: Guest, guard: &Guard) -> Option<Tag> {
+    // The bot's own help names it, so answering bots could go around in circles.
+    if bot::sent_by_bot(&guest.message) || !guard.first_guest_query(&guest.query_id) {
+        return None;
+    }
+    let asker = asker(&guest.message, guard);
+    let over_limit = match guard.admit(asker) {
+        Admission::Allowed => false,
+        Admission::LimitReached => true,
+        Admission::Silent => return None,
+    };
+    Some(Tag {
+        guest,
+        asker,
+        over_limit,
+    })
+}
+
+/// Answers tags as they come, one at a time for each asker, and returns when the listener is gone
+/// and all are answered.
 pub async fn answer_all(
     bot: Bot,
     me: Me,
@@ -196,28 +263,64 @@ pub async fn answer_all(
     mut guests: UnboundedReceiver<Guest>,
 ) {
     let mut answering = JoinSet::new();
-    while let Some(guest) = guests.recv().await {
-        answering.spawn(handle(bot.clone(), guest, me.clone(), services.clone()));
-        while answering.try_join_next().is_some() {}
+    let mut askers: HashMap<Id, u64> = HashMap::new();
+    let mut waiting: VecDeque<Tag> = VecDeque::new();
+    let mut dropped = 0;
+    let mut open = true;
+    while open || !answering.is_empty() {
+        tokio::select! {
+            guest = guests.recv(), if open => match guest {
+                Some(guest) => waiting.extend(admit(guest, &services.guard)),
+                None => open = false,
+            },
+            Some(done) = answering.join_next_with_id() => {
+                let id = done.map_or_else(|error| error.id(), |(id, ())| id);
+                askers.remove(&id);
+            }
+        }
+        while askers.len() < MAX_RUNNING
+            && let Some(next) = waiting
+                .iter()
+                .position(|tag| !askers.values().any(|asker| *asker == tag.asker))
+            && let Some(tag) = waiting.remove(next)
+        {
+            let asker = tag.asker;
+            let task = answering.spawn(answer(bot.clone(), tag, me.clone(), services.clone()));
+            askers.insert(task.id(), asker);
+        }
+        if waiting.len() > MAX_WAITING {
+            waiting.pop_back();
+            dropped += 1;
+        } else if dropped > 0 && waiting.len() < MAX_WAITING {
+            tracing::warn!(dropped, "too many tags at once");
+            dropped = 0;
+        }
     }
-    while answering.join_next().await.is_some() {}
 }
 
-pub async fn handle(bot: Bot, guest: Guest, me: Me, services: Arc<Services>) {
-    let Guest { query_id, message } = guest;
-    // The bot's own help names it, so answering bots could go around in circles.
-    if bot::sent_by_bot(&message) || !services.guard.first_guest_query(&query_id) {
-        return;
+/// Lets the tags already taken be answered, but not for longer than `limit`.
+pub async fn finish(mut answering: JoinHandle<()>, limit: Duration) {
+    match tokio::time::timeout(limit, &mut answering).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::warn!(%error, "could not finish answering tags"),
+        Err(_) => {
+            answering.abort();
+            tracing::warn!("stopped before every tag was answered");
+        }
     }
-    let (asker, lang) = asker(&message, &services).await;
+}
+
+async fn answer(bot: Bot, tag: Tag, me: Me, services: Arc<Services>) {
+    let Guest { query_id, message } = tag.guest;
+    let lang = language(&message, &services).await;
     let target = target(message, &me);
-    let content = if target.text() == Some("") {
+    let content = if tag.over_limit {
+        InputMessageContentText::new(verdict::RATE_LIMITED.get(lang))
+    } else if target.text() == Some("") {
         InputMessageContentText::new(verdict::GREETING.get(lang))
     } else {
-        match bot::guest_reply(&bot, &target, asker, lang, &services).await {
-            Some(reply) => content(&reply, lang),
-            None => return,
-        }
+        let reply = bot::guest_reply(&bot, &target, &me, tag.asker, lang, &services).await;
+        content(&reply, lang)
     };
     let result = inline::article("CheckSen", "", content);
     let body = json!({"guest_query_id": query_id, "result": result});
@@ -226,20 +329,26 @@ pub async fn handle(bot: Bot, guest: Guest, me: Me, services: Arc<Services>) {
     }
 }
 
-/// Whose limit a tag counts against, and their saved language; nothing is learned from the tag.
-async fn asker(message: &Message, services: &Services) -> (u64, Lang) {
-    let guard = &services.guard;
+/// Whose limit a tag counts against. A chat gets its own key, since the bot may know a chat with
+/// the same id.
+fn asker(message: &Message, guard: &Guard) -> u64 {
+    match (&message.sender_chat, &message.from) {
+        (None, Some(user)) => user.id.0,
+        (chat, _) => {
+            let chat = chat.as_ref().unwrap_or(&message.chat);
+            guard.key(("guest chat", chat.id))
+        }
+    }
+}
+
+/// The asker's saved language; nothing is learned from the tag.
+async fn language(message: &Message, services: &Services) -> Lang {
     match (&message.sender_chat, &message.from) {
         (None, Some(user)) => {
             let store = services.store.as_deref();
-            let lang = guard.saved_language(user.id.0, None, store).await;
-            (user.id.0, lang)
+            services.guard.saved_language(user.id.0, None, store).await
         }
-        // Their own key, since the bot may know a chat with the same id.
-        (chat, _) => {
-            let chat = chat.as_ref().unwrap_or(&message.chat);
-            (guard.key(("guest chat", chat.id)), Lang::Km)
-        }
+        _ => Lang::Km,
     }
 }
 
@@ -323,7 +432,7 @@ fn content(reply: &Reply, lang: Lang) -> InputMessageContentText {
 mod tests {
     use std::collections::BTreeSet;
     use std::sync::Mutex;
-    use std::time::Duration;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use checksen::analyzers::llm::{Media, Transcriber};
     use checksen::analyzers::text;
@@ -334,7 +443,25 @@ mod tests {
     use tokio::sync::mpsc::unbounded_channel;
 
     use super::*;
-    use crate::guard::Admission;
+
+    /// Answers one tag the way `main` does.
+    async fn handle(bot: Bot, guest: Guest, me: Me, services: Arc<Services>) {
+        answer_each([guest], &bot, me, &services).await;
+    }
+
+    async fn answer_each(
+        tags: impl IntoIterator<Item = Guest>,
+        bot: &Bot,
+        me: Me,
+        services: &Arc<Services>,
+    ) {
+        let (guests, queue) = unbounded_channel();
+        for tag in tags {
+            assert!(guests.send(tag).is_ok());
+        }
+        drop(guests);
+        answer_all(bot.clone(), me, services.clone(), queue).await;
+    }
 
     const TOKEN: &str = "123456:NOT-A-REAL-TOKEN";
     const SCAM: &str = "Send me the OTP code now";
@@ -668,9 +795,6 @@ mod tests {
             calls.of("getUpdates"),
             [json!({"timeout": 0, "limit": 1, "allowed_updates": ALLOWED_UPDATES})]
         );
-        assert!(is_on(&bot).await.unwrap());
-        let (off, _) = telegram(|_, _| ok(serde_json::to_value(bot::tests::me()).unwrap())).await;
-        assert!(!is_on(&off).await.unwrap());
     }
 
     #[tokio::test]
@@ -771,12 +895,8 @@ mod tests {
             services.guard.admit(7);
         }
         let (bot, calls) = telegram(accepts).await;
-        let me = bot::tests::me();
         let tagged = || guest("q1", tag_on(json!({"text": SCAM})));
-        tokio::join!(
-            handle(bot.clone(), tagged(), me.clone(), services.clone()),
-            handle(bot.clone(), tagged(), me.clone(), services.clone()),
-        );
+        answer_each([tagged(), tagged()], &bot, bot::tests::me(), &services).await;
         assert_eq!(calls.methods(), ["answerGuestQuery"]);
         let answer = &calls.of("answerGuestQuery")[0];
         assert_eq!(answer["guest_query_id"], "q1");
@@ -1046,7 +1166,283 @@ mod tests {
         })
         .await;
         run_until(&bot, &calls, both_answered).await;
-        let asked = calls.of("getUpdates")[1]["allowed_updates"].clone();
+        let asked = calls.of("getUpdates")[3]["allowed_updates"].clone();
         assert_eq!(asked.as_array().unwrap().len(), ALLOWED_UPDATES.len() - 1);
+    }
+
+    fn shown(answer: &Value) -> &str {
+        let content = &answer["result"]["input_message_content"];
+        content["message_text"].as_str().unwrap()
+    }
+
+    /// The ways a message can be this bot's own.
+    fn own_answers() -> [Value; 2] {
+        let me =
+            json!({"id": 99, "is_bot": true, "first_name": "CheckSen", "username": "CheckSen_bot"});
+        [
+            json!({"text": "🔴 High risk", "from": me}),
+            json!({"text": "🔴 High risk", "via_bot": me}),
+        ]
+    }
+
+    #[tokio::test]
+    async fn tagging_the_bots_own_answer_gets_a_fixed_text() {
+        for own in own_answers() {
+            let services = Arc::new(bot::tests::services());
+            english(&services);
+            let content = answer_to(tag_on(own), &services).await;
+            assert_eq!(content["message_text"], verdict::OWN_ANSWER.get(Lang::En));
+            assert!(content.get("parse_mode").is_none());
+        }
+        let services = Arc::new(bot::tests::services());
+        english(&services);
+        let mut page = own_answers()[0].clone();
+        page["text"] = verdict::Scam::Codes.warning(Lang::En).into();
+        let content = answer_to(tag_on(page), &services).await;
+        assert_eq!(content["message_text"], verdict::OWN_PAGE.get(Lang::En));
+    }
+
+    /// Someone's message in a chat the bot is in, replying to `replied`.
+    fn asked(chat: &Value, text: &str, replied: &Value) -> Message {
+        let mut replied = replied.clone();
+        replied["message_id"] = 1.into();
+        replied["date"] = 0.into();
+        replied["chat"] = chat.clone();
+        let mut message = match text.contains('@') {
+            true => tag(text),
+            false => json!({"text": text}),
+        };
+        message["message_id"] = 2.into();
+        message["date"] = 0.into();
+        message["chat"] = chat.clone();
+        message["from"] = json!({"id": 7, "is_bot": false, "first_name": "Sok"});
+        message["reply_to_message"] = replied;
+        serde_json::from_value(message).unwrap()
+    }
+
+    #[tokio::test]
+    async fn check_and_tags_in_the_bots_own_chats_skip_its_answers_too() {
+        let private = json!({"id": 7, "type": "private", "first_name": "Sok"});
+        let group = json!({"id": -5, "type": "group", "title": "Family"});
+        for chat in [&private, &group] {
+            for text in ["/check", "@CheckSen_bot"] {
+                for own in own_answers() {
+                    let (bot, calls) = telegram(accepts).await;
+                    let services = Arc::new(bot::tests::services());
+                    english(&services);
+                    let message = asked(chat, text, &own);
+                    let _ = bot::handle(bot, message, bot::tests::me(), services).await;
+                    assert_eq!(calls.methods(), ["sendMessage"], "{chat} {text}");
+                    let sent = calls.of("sendMessage").remove(0);
+                    assert_eq!(sent["text"], verdict::OWN_ANSWER.get(Lang::En));
+                    assert!(sent.get("reply_markup").is_none());
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_question_in_reply_to_the_bots_answer_is_still_answered() {
+        let (bot, calls) = telegram(accepts).await;
+        let services = Arc::new(bot::tests::services());
+        english(&services);
+        let context = Arc::new(verdict::context(&[text::check(SCAM)], None).unwrap());
+        services.guard.remember(7, context.clone());
+        let private = json!({"id": 7, "type": "private", "first_name": "Sok"});
+        let message = asked(&private, "is it real?", &own_answers()[0]);
+        let _ = bot::handle(bot, message, bot::tests::me(), services).await;
+        assert_eq!(calls.of("sendMessage")[0]["text"], context.recap(Lang::En));
+    }
+
+    #[tokio::test]
+    async fn fixed_answers_count_against_the_limit() {
+        let services = Arc::new(bot::tests::services());
+        english(&services);
+        for _ in 0..29 {
+            services.guard.admit(7);
+        }
+        let (bot, calls) = telegram(accepts).await;
+        let empty = |id| guest(id, tag("@CheckSen_bot"));
+        let tags = [empty("a"), empty("b"), empty("c")];
+        answer_each(tags, &bot, bot::tests::me(), &services).await;
+        let answers = calls.of("answerGuestQuery");
+        let texts: Vec<&str> = answers.iter().map(shown).collect();
+        let says = [&verdict::GREETING, &verdict::RATE_LIMITED];
+        assert_eq!(texts, says.map(|text| text.get(Lang::En)));
+    }
+
+    /// Listens for a while, and counts how many do so at once.
+    #[derive(Default)]
+    struct Slow {
+        now: AtomicUsize,
+        most: AtomicUsize,
+    }
+
+    impl Transcriber for Slow {
+        fn transcribe<'a>(
+            &'a self,
+            _media: &'a [u8],
+            _kind: Media,
+        ) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+            Box::pin(async {
+                let now = self.now.fetch_add(1, Ordering::SeqCst) + 1;
+                self.most.fetch_max(now, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                self.now.fetch_sub(1, Ordering::SeqCst);
+                Ok(Some(SCAM.to_owned()))
+            })
+        }
+    }
+
+    /// Answers a voice message from each asker in turn; gives the answered query ids, the most
+    /// that were heard at once, and the log.
+    async fn hear(askers: impl IntoIterator<Item = u64>) -> (Vec<String>, usize, String) {
+        let slow = Arc::new(Slow::default());
+        let mut services = bot::tests::services();
+        services.listener = Some(slow.clone());
+        let (bot, calls) = telegram(|method, body| match method {
+            "getFile" => ok(json!({
+                "file_id": "f", "file_unique_id": "u", "file_size": 8, "file_path": "voice/1",
+            })),
+            _ => accepts(method, body),
+        })
+        .await;
+        let tags = askers.into_iter().enumerate().map(|(n, asker)| {
+            let mut tag = tag_on(json!({"voice": {
+                "file_id": "f", "file_unique_id": n.to_string(), "duration": 3,
+                "file_size": 8, "mime_type": "audio/ogg",
+            }}));
+            tag["from"] = json!({"id": asker, "is_bot": false, "first_name": "Sok"});
+            guest(&format!("q{n}"), tag)
+        });
+        let log = Log::default();
+        let logging = log.start();
+        answer_each(tags, &bot, bot::tests::me(), &Arc::new(services)).await;
+        drop(logging);
+        let answers = calls.of("answerGuestQuery");
+        let ids = answers
+            .iter()
+            .map(|answer| answer["guest_query_id"].as_str().unwrap());
+        let most = slow.most.load(Ordering::SeqCst);
+        let log = log.text();
+        let own = log.lines().filter(|line| line.contains("checksen::guest"));
+        (ids.map(str::to_owned).collect(), most, own.collect())
+    }
+
+    #[tokio::test]
+    async fn one_persons_tags_are_checked_one_at_a_time_and_hold_up_nobody_else() {
+        let (answered, most, _) = hear([1, 1, 1, 1]).await;
+        assert_eq!(most, 1);
+        assert_eq!(answered, ["q0", "q1", "q2", "q3"]);
+        let (answered, most, _) = hear([1, 1, 1, 1, 2]).await;
+        assert_eq!(most, 2);
+        let place = |id| answered.iter().position(|answered| answered == id).unwrap();
+        assert!(place("q4") < place("q1"), "{answered:?}");
+    }
+
+    #[tokio::test]
+    async fn tags_past_the_running_and_waiting_limits_are_dropped_and_only_counted() {
+        let (answered, most, log) = hear(1000..1300).await;
+        assert_eq!(most, MAX_RUNNING);
+        assert_eq!(answered.len(), MAX_RUNNING + MAX_WAITING);
+        assert!(log.contains("dropped=84"), "{log}");
+        assert_eq!(log.matches("WARN").count(), 1, "{log}");
+        assert!(!log.contains("q290") && !log.contains("OTP"), "{log}");
+    }
+
+    #[tokio::test]
+    async fn one_person_cannot_fill_the_queue() {
+        let (answered, most, log) = hear(std::iter::repeat_n(1, 300)).await;
+        assert_eq!((answered.len(), most), (31, 1));
+        assert!(!log.contains("dropped"), "{log}");
+    }
+
+    #[tokio::test]
+    async fn stopping_waits_for_answers_but_not_for_long() {
+        let limit = Duration::from_millis(100);
+        let stuck = tokio::spawn(std::future::pending());
+        let stopping = tokio::time::timeout(Duration::from_secs(5), finish(stuck, limit));
+        assert!(stopping.await.is_ok());
+
+        let (done, answered) = tokio::sync::oneshot::channel();
+        let quick = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            done.send(()).unwrap();
+        });
+        finish(quick, Duration::from_secs(5)).await;
+        assert!(answered.await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn asking_for_guest_updates_is_tried_again() {
+        let tries = Arc::new(AtomicUsize::new(0));
+        let count = tries.clone();
+        let (bot, calls) =
+            telegram(
+                move |method, body| match count.fetch_add(1, Ordering::SeqCst) {
+                    0 | 1 => json!({"ok": false, "error_code": 502}),
+                    _ => accepts(method, body),
+                },
+            )
+            .await;
+        let pause = Duration::from_millis(1);
+        let each = Duration::from_secs(5);
+        assert!(allow_with_retries(&bot, each, pause).await.is_ok());
+        assert_eq!(calls.of("getUpdates").len(), 3);
+
+        let (refuses, calls) = telegram(|_, _| json!({"ok": false, "error_code": 502})).await;
+        assert!(allow_with_retries(&refuses, each, pause).await.is_err());
+        assert_eq!(calls.of("getUpdates").len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_telegram_that_never_answers_holds_up_the_start_only_briefly() {
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let bot = bot_at(silent.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut open = Vec::new();
+            while let Ok((socket, _)) = silent.accept().await {
+                open.push(socket);
+            }
+        });
+        let short = Duration::from_millis(50);
+        let trying = allow_with_retries(&bot, short, short);
+        let tried = tokio::time::timeout(Duration::from_secs(5), trying).await;
+        let error = tried.expect("gave up").unwrap_err();
+        assert!(!format!("{error:?}").contains("NOT-A-REAL"));
+        let longest = ALLOW_TIMEOUT * ALLOW_TRIES + ALLOW_PAUSE * (ALLOW_TRIES - 1);
+        assert!(longest <= Duration::from_secs(15));
+    }
+
+    #[tokio::test]
+    async fn the_log_tells_guest_mode_off_from_a_server_that_does_not_know_it() {
+        let logged = |supports: Option<bool>| async move {
+            let (bot, _) = telegram(move |_, _| {
+                let mut me = serde_json::to_value(bot::tests::me()).unwrap();
+                if let Some(supports) = supports {
+                    me["supports_guest_queries"] = supports.into();
+                }
+                ok(me)
+            })
+            .await;
+            let log = Log::default();
+            let _logging = log.start();
+            log_mode(bot).await;
+            log.text()
+                .lines()
+                .filter(|line| line.contains("Guest Mode"))
+                .collect::<String>()
+        };
+        assert_eq!(logged(Some(true)).await, "");
+        let off = logged(Some(false)).await;
+        assert!(
+            off.contains("turn it on") && !off.contains("too old"),
+            "{off}"
+        );
+        let old = logged(None).await;
+        assert!(
+            old.contains("too old") && !old.contains("turn it on"),
+            "{old}"
+        );
     }
 }

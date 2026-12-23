@@ -868,6 +868,11 @@ pub const OWN_PAGE: Text = text(
     "📣 This is CheckSen's own message, made to share with family and friends. If you're not sure about a message, link or file, send it to me to check.",
 );
 
+pub const OWN_ANSWER: Text = text(
+    "នេះជាចម្លើយរបស់ខ្ញុំ។ ចង់ឱ្យខ្ញុំពិនិត្យម្តងទៀត សូមឆ្លើយតបទៅសារដើម ហើយវាយ @CheckSen_bot។",
+    "That's my own answer. To have a message checked, reply to that message with @CheckSen_bot.",
+);
+
 /// What the bot writes that people pass on; a new shared text belongs here too.
 fn own_pages() -> impl Iterator<Item = String> {
     [Lang::Km, Lang::En].into_iter().flat_map(|lang| {
@@ -3212,6 +3217,7 @@ mod tests {
                 REPLY_FAILED.get(lang),
                 TOO_SHORT.get(lang),
                 UNCHECKABLE.get(lang),
+                OWN_ANSWER.get(lang),
             ] {
                 assert!(!fixed.contains("សុវត្ថិភាព") && !fixed.to_lowercase().contains("safe"));
             }

@@ -127,13 +127,7 @@ async fn main() -> anyhow::Result<()> {
     if !inline {
         tracing::warn!("inline mode is off; no \"Warn my family\" button (see /setinline)");
     }
-    match guest::is_on(&bot).await {
-        Ok(true) => {}
-        Ok(false) => tracing::warn!(
-            "Guest Mode is off; turn it on for this bot in @BotFather to let people tag it in any chat"
-        ),
-        Err(error) => tracing::warn!(%error, "could not see whether Guest Mode is on"),
-    }
+    tokio::spawn(guest::log_mode(bot.clone()));
     register_commands(&bot, &admins).await;
     let clamav = ClamAv::from_env();
     if clamav.is_none() {
@@ -176,10 +170,7 @@ async fn main() -> anyhow::Result<()> {
         .build()
         .dispatch_with_listener(listener, Arc::new(guest::log_poll_error))
         .await;
-    // The listener is gone, so this ends once the tags it already took are answered.
-    if let Err(error) = answering.await {
-        tracing::warn!(%error, "could not finish answering tags");
-    }
+    guest::finish(answering, Duration::from_secs(20)).await;
     // Counts not yet saved would be lost on a restart.
     if let Some(store) = &store {
         stats.flush(store).await;

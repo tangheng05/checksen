@@ -294,7 +294,9 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         }
         Some("start") => Some(verdict::start(command_args(&msg), services.ai, lang)),
         Some("help") => Some(verdict::help(services.ai, lang)),
-        _ => fixed_reply(target).map(|text| text.get(lang)),
+        _ => own_answer(target, &me)
+            .or_else(|| fixed_reply(target))
+            .map(|text| text.get(lang)),
     };
     if let Some(text) = fixed {
         answer(&bot, target, text).await?;
@@ -411,37 +413,33 @@ async fn cached_or_checked(
     reply
 }
 
-/// The one reply for someone who tagged the bot in a chat it isn't in, or None when they were
-/// already told they're over the limit. Nothing may depend on that chat's id or type.
+/// The one reply for someone who tagged the bot in a chat it isn't in. Nothing may depend on that
+/// chat's id or type.
 pub async fn guest_reply(
     bot: &Bot,
     target: &Message,
+    me: &Me,
     asker: u64,
     lang: Lang,
     services: &Services,
-) -> Option<Arc<Reply>> {
+) -> Arc<Reply> {
     let fixed = |text: &str| {
         let about = verdict::About::default();
-        Some(Arc::new(Outcome::text(text, false).finish(about, lang).0))
+        Arc::new(Outcome::text(text, false).finish(about, lang).0)
     };
     let guard = &services.guard;
-    if let Some(text) = fixed_reply(target) {
+    if let Some(text) = own_answer(target, me).or_else(|| fixed_reply(target)) {
         return fixed(text.get(lang));
     }
     let Some(key) = cache_key(guard, target, lang) else {
         return fixed(unchecked(target, services.ai, lang));
     };
-    match guard.admit(asker) {
-        Admission::Allowed => {}
-        Admission::LimitReached => return fixed(verdict::RATE_LIMITED.get(lang)),
-        Admission::Silent => return None,
-    }
     let progress = Progress::silent(bot, target, lang).asked_by(asker);
     let reply = cached_or_checked(target, &[], key, services, &progress).await;
     if let Some(summary) = &reply.summary {
         services.stats.count(summary);
     }
-    Some(reply)
+    reply
 }
 
 /// The buttons under a reply someone asked for; only their own chat offers to warn family.
@@ -931,6 +929,15 @@ fn links_to_this_bot(url: &str) -> bool {
                 .query()
                 .is_none_or(|query| query.starts_with("start=") && !query.contains('&'))
     })
+}
+
+/// Checking the bot's own words would find no scam signs in its warning about a scam.
+fn own_answer(msg: &Message, me: &Me) -> Option<&'static Text> {
+    let own = [&msg.from, &msg.via_bot]
+        .into_iter()
+        .flatten()
+        .any(|user| user.id == me.id);
+    (own && !own_page(msg)).then_some(&verdict::OWN_ANSWER)
 }
 
 fn fixed_reply(msg: &Message) -> Option<&'static Text> {
