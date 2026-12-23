@@ -643,8 +643,9 @@ mod tests {
             .as_array()
             .unwrap();
         let wrong = rows.last().unwrap()[1]["callback_data"].clone();
+        // Telegram's date 0 means the message can't be read any more.
         let shown = json!({
-            "message_id": 1, "date": 0, "text": warning["text"],
+            "message_id": 1, "date": 1, "text": warning["text"],
             "chat": {"id": OWNERS_CHAT, "type": "private", "first_name": "Sok"},
             "reply_markup": warning["reply_markup"],
         });
