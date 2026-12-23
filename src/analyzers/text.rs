@@ -360,23 +360,26 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                     r"|\b(?:accidentally|mistakenly|wrongly)\b.{0,10}\b(?:sent|transferred|paid)\b",
                     r"|\b(?:sent|transferred|paid)\b.{0,30}\bto the wrong (?:account|number)\b",
                 ),
-                concat!(
-                    r"(?:ផ្ទេរ|ផ្ញើ|វេរ)(?:លុយ|ប្រាក់)?(?:ត្រឡប់|មក).{0,30}វិញ",
-                    r"|\b(?:send|transfer)(?: (?:it|that|the money|me))? back\b",
-                    r"|\b(?:please|pls|plz|kindly|can you|could you)(?: help| kindly| please)? ",
-                    r"(?:(?:send|transfer|pay|wire)\b.{0,20}\bback\b",
-                    r"|(?:return|refund) (?:it\b|that\b|me\b|(?:the|my) money\b|(?:the )?\$))",
+                // Only the writer asking the reader: not a promise, a third person or a question.
+                &format!(
+                    concat!(
+                        r"(?:សូម|មេត្តា)(?:មេត្តា)?(?:ជួយ)?\s?(?:បង|អ្នក|លោក|អូន)?\s?(?:ជួយ)?\s?{back}",
+                        r"|(?:^|[\s,.!?;:។៖])(?:(?:បង|អ្នក|អូន)\s?)?(?:ជួយ\s?)?{back}",
+                        r"|{back}\s?(?:ផង|បន្តិច)",
+                        r"|\b(?:please|pls|plz|kindly|can you|could you)(?: help| kindly| please)? ",
+                        r"(?:(?:send|transfer|pay|wire)\b.{{0,20}}\bback\b|{give_back})",
+                        r"|(?:^|[.,!?;:\n]|\band\b)\s*(?:(?:send|transfer)(?: (?:it|that|the money|me))? back\b|{give_back})",
+                    ),
+                    back = r"(?:ផ្ទេរ|ផ្ញើ|វេរ)(?:លុយ|ប្រាក់)?(?:ត្រឡប់|មក).{0,30}វិញ",
+                    give_back = r"(?:return|refund) (?:it\b|that\b|me\b|(?:the|my) money\b|(?:the |my )?\$)",
                 ),
             ],
-            // Warnings, and people asking for help or saying how it went.
+            // Warnings that quote the request.
             Some(&format!(
                 concat!(
-                    r"{news}|ព្រមាន៖|ជនបោកប្រាស់(?:ផ្ទេរ|ផ្ញើ|វេរ|ប្រើ|អាច|តែង)|កុំ(?:ផ្ទេរ|ផ្ញើ|វេរ)",
-                    r"|បើ(?:លោក)?អ្នក(?:ផ្ទេរ|ផ្ញើ|វេរ)|ធ្វើម៉េច|ម៉េចទើប|ធ្វើ(?:យ៉ាង|ដូច)ម្តេច|(?:មិន|អត់)ព្រម|វិញហើយ",
+                    r"{news}|ព្រមាន៖|ជនបោកប្រាស់(?:ផ្ទេរ|ផ្ញើ|វេរ|ប្រើ|អាច|តែង)",
                     r"|\bscammers? (?:may|might|will|can|often|usually|are|send|say|ask)\b",
                     r"|\bif (?:someone|somebody|anyone) (?:says|claims|asks|tells)\b",
-                    r"|\b(?:do not|don['’]t|never|won['’]t|refus(?:es|ed) to) (?:send|return|transfer)\b",
-                    r"|\bhow (?:do|can|should) i\b",
                 ),
                 news = NEWS_OR_WARNING
             )),
@@ -1230,6 +1233,12 @@ mod tests {
     #[test]
     fn a_mistaken_transfer_to_send_back_is_suspicious() {
         let missed: Vec<_> = [
+            "ខ្ញុំផ្ទេរលុយច្រឡំទៅបង ធ្វើម៉េចបង ជួយផ្ទេរមកវិញផង",
+            "ខ្ញុំផ្ទេរលុយច្រឡំទៅបង សូមបងផ្ទេរមកវិញហើយប្រាប់ខ្ញុំផង",
+            "ខ្ញុំផ្ទេរលុយច្រឡំទៅបង កុំផ្ទេរទៅគណនីផ្សេង សូមបងផ្ទេរមកវិញផង",
+            "I sent you $300 by mistake, please send it back. Don't send it to the old account.",
+            "I sent you $300 by mistake, how can I get it? Please send it back.",
+            "I sent you $300 by mistake, please return my $300",
             "ខ្ញុំផ្ទេរលុយច្រឡំទៅគណនីបង សូមបងផ្ទេរមកវិញផង",
             "បង ខ្ញុំវេរលុយខុសចូលគណនីបង $200 ជួយផ្ញើត្រឡប់មកលេខគណនីនេះវិញបន្តិច",
             "Hi, I sent $300 to your account by mistake. Please send it back to this account.",
@@ -1253,6 +1262,20 @@ mod tests {
         })
         .collect();
         let flagged: Vec<_> = [
+            "ខ្ញុំផ្ទេរលុយខុសចំនួន ចាំខ្ញុំផ្ទេរមកវិញ",
+            "អូនផ្ញើលុយច្រឡំ ចាំបងផ្ញើមកអូនវិញ",
+            "ខ្ញុំផ្ទេរលុយច្រឡំ ចាំល្ងាចនេះខ្ញុំផ្ទេរមកវិញ",
+            "You sent me $20 by mistake, I'll send it back tonight.",
+            "Oh I accidentally sent you the money twice, no need to send it back, it's for next month.",
+            "I accidentally sent the rent money to mom, she will transfer it back tomorrow.",
+            "I sent the money by mistake to savings, I need to transfer it back.",
+            "You paid $15 by mistake twice. We will transfer it back to you today.",
+            "Sorry, we charged and you paid $5 in error. We'll send it back within 3 days.",
+            "If you paid by mistake, we can send the money back.",
+            "ហាងសូមជម្រាប៖ បងផ្ទេរលុយខុសចំនួន ហាងនឹងផ្ទេរមកវិញក្នុងថ្ងៃនេះ",
+            "អតិថិជនផ្ទេរប្រាក់ខុស ហាងនឹងផ្ទេរត្រឡប់ទៅវិញ",
+            "ខ្ញុំផ្ទេរលុយច្រឡំ តើធនាគារអាចផ្ទេរមកវិញបានទេ",
+            "I sent money to the wrong account. Can the bank transfer it back?",
             "ខ្ញុំផ្ទេរលុយច្រឡំទៅគណនីគេ ត្រូវធ្វើម៉េចទើបយកលុយមកវិញបាន?",
             "បើអ្នកផ្ទេរប្រាក់ខុស សូមទាក់ទងធនាគាររបស់អ្នកភ្លាមៗ",
             "Sorry, I sent the wrong file by mistake. I'll send it back tomorrow.",
