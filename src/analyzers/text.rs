@@ -17,12 +17,13 @@ const REMOTE_WARNING: &str = r"កុំ(?:ដំឡើង|ទាញយក|ស�
 
 // The writer telling the reader to pay: a clause that opens with the verb, or "you must".
 const ASK_TO_PAY: &str = concat!(
+    r"\b(?:payment|fee|deposit)\b[^.!?]{0,30}\b(?:is |must be )(?:required|needed|paid)\b|",
     r"(?:(?:(?:^|[.!?:;,)\n•-]|\band\b|\bthen\b)\s*(?:please |kindly |now |just |simply )?|\b(?:please|kindly) ",
     r"|\b(?:you|applicants?|candidates?|new (?:staff|employees?))(?:['’]ll| will)? (?:must|need to|have to|should|(?:are|is) (?:required|requested|asked) to) |\bwe (?:need|require) you to )",
     r"(?:(?:first |now )?(?:pay|transfer|deposit)\b|make (?:a |the )?(?:small )?(?:payment|transfer|deposit)\b",
     r"|send (?:us )?(?:\$|\d|money)|scan (?:the |this |our |your |below )?(?:k?hqr|qr)\b)",
     r"|(?:សូម(?:មេត្តា|អញ្ជើញ|ជួយ)?(?:បេក្ខជន|លោកអ្នក|លោក|អ្នក|បង|ប្អូន|អូន)?(?:ស្រី|ប្រុស)?(?:មេត្តា|ជួយ)?",
-    r"|(?:បេក្ខជន|អ្នក|បង|ប្អូន|អូន)(?:ស្រី|ប្រុស)?(?:ចាំបាច់)?(?:ត្រូវ|តម្រូវឱ្យ|ជួយ)",
+    r"|(?:បេក្ខជន|អ្នក|បង|ប្អូន|អូន)(?:ស្រី|ប្រុស)?(?:ចាំបាច់)?(?:ត្រូវ|តម្រូវឱ្យ|ជួយ|មេត្តា)",
     r"|(?:^|[.!?;:,។៖\n•-]|រួច|ហើយ)\s*(?:ត្រូវ|តម្រូវឱ្យ)?)",
     r"\s?(?:ធ្វើការ)?(?:បង់|ផ្ទេរ|វេរ|ទូទាត់|ដាក់ប្រាក់|ស្កេនបង់|(?:បាញ់|បញ្ចូល|ផ្ញើ)(?:លុយ|ប្រាក់)|ស្កេន.{0,15}(?:qr|ខ្យូអរ)))",
 );
@@ -31,6 +32,8 @@ const PAY_PURPOSE: &str = concat!(
     r"(?:\b(?:to|so (?:that )?we can) (?:(?:verify|confirm|activate|validate|link) (?:your|the) (?:own )?(?:(?:new|bank|salary|payroll|aba|acleda|wing|bakong|employee|staff) ){0,3}(?:account\b|salary\b|bank details|payroll\b)",
     r"|verify your (?:job )?application|(?:confirm|activate) your job application|complete (?:your |the )?(?:(?:bank|salary|account) )?verification",
     r"|(?:receive|get|release|unlock) your (?:first )?salary\b)",
+    r"|\b(?:to|and) (?:verify|confirm) (?:the|your) (?:(?:bank|salary) )?account (?:name|holder|owner)",
+    r"|ដើម្បី(?:ផ្ទៀងផ្ទាត់|បញ្ជាក់)ឈ្មោះ(?:ម្ចាស់)?គណនី",
     r"|\bverification of your (?:(?:bank|salary) )?account|\byour (?:(?:bank|salary) )?account is not (?:yet )?(?:verified|activated)",
     r"|\bto (?:verify|confirm) (?:that )?(?:the|this|your) (?:(?:bank|salary) )?account (?:is yours|belongs to you)",
     r"|\b(?:account|salary|bank|payroll)(?: account)? (?:verification|activation)\b",
@@ -45,6 +48,37 @@ const PAY_TO_VERIFY_UNLESS: &str = concat!(
     r"កុំ(?:បង់|ផ្ទេរ|ផ្ញើ|ស្កេន|វេរ)|(?:ហើយ|រួច)ផ្ទៀងផ្ទាត់|មិនដែល(?:ឱ្យ|តម្រូវ|ទាមទារ)|មិនតម្រូវ|ប្រាក់(?:តម្កល់|បញ្ញើ)ដំបូង",
     r"|\b(?:never|do not|don['’]?t) (?:pay|transfer|send|scan)\b|\b(?:initial|minimum) (?:deposit|balance)\b",
 );
+// A fee named as the price of verifying pay or a bank account.
+const VERIFY_FEE: &str = concat!(
+    r"\b(?:verification|activation) fee\b|\bfee (?:for|to) (?:the )?(?:verification|activation|verify|activate)",
+    r"|ថ្លៃ(?:ផ្ទៀងផ្ទាត់|បើកដំណើរការ|ធ្វើឱ្យសកម្ម)",
+);
+const PAY_ACCOUNT: &str = r"\b(?:salary|payroll)\b|\bbank account verification|\bverification of (?:your )?bank account|ប្រាក់ខែ|ផ្ទៀងផ្ទាត់គណនីធនាគារ";
+const AMOUNT: &str = r"\d[\d,.]*\s?(?:riels?\b|khr|usd|dollars?|៛|\$|រៀល|ដុល្លារ)|\$\s?\d|ម៉ឺនរៀល";
+const NO_FEE: &str = r"\bno (?:\w+ )?fee|\bfree\b|ឥតគិតថ្លៃ|មិនគិតថ្លៃ|កាត់ពីប្រាក់ខែ|\bdeduct";
+
+// The QR is said to carry the reader's own name, so the money seems to stay theirs.
+const OWN_NAME_QR: &str = concat!(
+    r"\bqr\b[^.!?]{0,40}\byour own name\b|\byour own name\b[^.!?]{0,20}\bqr\b",
+    r"|qr.{0,30}ឈ្មោះ(?:របស់)?(?:អ្នក|បង|ប្អូន|អូន)ផ្ទាល់|ឈ្មោះ(?:របស់)?(?:អ្នក|បង|ប្អូន|អូន)ផ្ទាល់.{0,20}qr",
+);
+
+// Fees a fake employer asks for before the first day.
+const JOB_FEE: &str = concat!(
+    r"\b(?:(?:staff|employee|id) card|uniform|training|file|registration|document|processing|admin)\b[^.!?]{0,15}\b(?:fee|deposit|cost|payment)\b",
+    r"|ថ្លៃ(?:ធ្វើ)?(?:កាត|អាវ|ឯកសណ្ឋាន|វគ្គ|បណ្តុះបណ្តាល|ឯកសារ|សំណុំ|ចុះឈ្មោះ|ចុះបញ្ជី)",
+);
+const PAPERS: &str =
+    r"អត្តសញ្ញាណប័ណ្ណ|សំបុត្រកំណើត|សៀវភៅគ្រួសារ|ឯកសារ|\b(?:id card|family book|birth certificate|documents?)\b";
+const SCHOOL: &str =
+    r"អាហារូបករណ៍|វគ្គសិក្សា|សាលា|\b(?:scholarship|course|school|university|class(?:es)?)\b";
+
+const EASY_MONEY: &str = concat!(
+    r"\b(?:per|a|each) (?:day|task|hour)\b|/ ?(?:day|task|hour)\b|\bdaily (?:pay|income)|\bhigh (?:pay|salary|income)",
+    r"|\blik(?:e and|ing)\b|\blikes\b|\bfollow|\btyping\b|\bwatch(?:ing)? videos|\bfrom home\b",
+    r"|ក្នុងមួយថ្ងៃ|ប្រាក់ខែខ្ពស់|ចំណូលខ្ពស់|ចុចឡាយ|ចុចតែ|វាយអក្សរ|មើលវីដេអូ|ធ្វើនៅផ្ទះ|ពីផ្ទះ|ងាយស្រួលរកលុយ",
+);
+
 const WORK: &str = r"ការងារ|ប្រាក់ខែ|បុគ្គលិក|ធ្វើការ|សម្ភាស|\b(?:job|salary|payroll|employ\w*|hir(?:e|ed|ing)|applicant|interview|position)\b";
 
 // Said to the reader, about the reader getting the job.
@@ -52,13 +86,18 @@ const HIRED: &str = concat!(
     r"\byou(?:['’]re| are|['’]ve been| have been) (?:now )?(?:officially |successfully )?(?:hired|selected|accepted|approved)\b",
     r"|\byou(?:['’]ve| have)? (?:successfully )?passed (?:the |your |our )?(?:job )?interview|\byou got the job\b|\bwelcome to (?:the|our) team\b",
     r"|\byour (?:job )?application (?:for [^.!?]{0,30})?(?:has been |is |was )?(?:approved|accepted|successful)",
-    r"|\b(?:employment|job|hiring) (?:confirmation|offer letter)\b",
+    r"|\b(?:employment|job|hiring) (?:confirmation|offer letter)\b|\b(?:approved|selected|accepted|hired) you\b",
     r"|(?:បេក្ខជន|អ្នក|បង|ប្អូន|អូន)(?:ស្រី|ប្រុស)?.{0,10}(?:ជាប់|ទទួលបានការងារ|(?:ត្រូវ)?បាន(?:ទទួល|ជ្រើសរើស|អនុម័ត))",
     r"|ពាក្យ(?:សុំ|ស្នើសុំ)[^។]{0,30}(?:អនុម័ត|ទទួលយក)|(?:ការ|លិខិត)(?:បញ្ជាក់|ទទួល).{0,5}(?:ការងារ|ចូលធ្វើការ)",
 );
 
-static HIRED_FOR_WORK: LazyLock<Rule> =
-    LazyLock::new(|| Rule::new(Signal::FakeHiring, &[HIRED, WORK], Some(NEWS_OR_WARNING)));
+static HIRED_FOR_WORK: LazyLock<Rule> = LazyLock::new(|| {
+    Rule::new(
+        Signal::FakeHiring,
+        &[HIRED, &format!("{WORK}|{PAPERS}")],
+        Some(&format!("{SCHOOL}|{NEWS_OR_WARNING}")),
+    )
+});
 
 static HOST: LazyLock<Regex> = LazyLock::new(|| compile(r"(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]+"));
 
@@ -303,11 +342,17 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         Rule::new(
             Signal::JobBait,
             &[concat!(
-                r"ចុចឡាយ|ចុចតែ|ការងារងាយស្រួល|ធ្វើការនៅផ្ទះ|ធ្វើពីផ្ទះ|វាយអក្សរ.{0,60}(?:ប្រាក់ខែ|រកបាន|\$|ដុល្លារ)|មិនត្រូវការបទពិសោធន៍|ភារកិច្ច.{0,20}(?:រកលុយ|កម្រៃ)",
+                r"ចុចឡាយ|ចុចតែ|ការងារងាយស្រួល|ធ្វើការនៅផ្ទះ|ធ្វើពីផ្ទះ|វាយអក្សរ.{0,60}(?:ប្រាក់ខែ|រកបាន|\$|ដុល្លារ)|ភារកិច្ច.{0,20}(?:រកលុយ|កម្រៃ)",
                 r"|រកបាន.{0,20}ក្នុងមួយថ្ងៃ|(?:រកលុយ|រកប្រាក់|ទទួលបាន(?:ទឹក)?(?:ប្រាក់|លុយ)).{0,15}(?:គ្រាន់តែ|ត្រឹមតែ)(?:មើលវីដេអូ|ចុច|វាយអក្សរ)",
-                r"|\b(?:like and follow|follow and like|typing job|data entry|work from home|no experience needed|per task)\b",
+                r"|\b(?:like and follow|follow and like|typing job|data entry|work from home|per task)\b",
                 r"|\bearn \$?\d+ (?:per|a) (?:task|day|hour)|\b(?:earn|get paid|make money)\b.{0,30}\bwatch(?:ing)? videos|មើលវីដេអូ.{0,20}(?:រកលុយ|ទទួលបានលុយ)",
             )],
+            Some(NEWS_OR_WARNING),
+        ),
+        // Ordinary shops hire students with no experience too.
+        Rule::new(
+            Signal::JobBait,
+            &[r"មិនត្រូវការបទពិសោធន៍|\bno experience needed\b", EASY_MONEY],
             Some(NEWS_OR_WARNING),
         ),
         Rule::new(
@@ -447,6 +492,42 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             &[&pay_to_verify()],
             Some(&format!("{WORK}|{PAY_TO_VERIFY_UNLESS}|{NEWS_OR_WARNING}")),
         ),
+        Rule::new(
+            Signal::UpfrontFee,
+            &[
+                HIRED,
+                WORK,
+                JOB_FEE,
+                &format!(
+                    r"{ASK_TO_PAY}|\bbefore you (?:start|begin)\b|\brequired\b|ជាមុន|មុន(?:ពេល)?ចូលធ្វើការ"
+                ),
+            ],
+            Some(&format!("{NO_FEE}|{SCHOOL}|{NEWS_OR_WARNING}")),
+        ),
+        Rule::new(
+            Signal::PayToVerifyForWork,
+            &[VERIFY_FEE, PAY_ACCOUNT, AMOUNT, WORK],
+            Some(&format!(
+                "{NO_FEE}|{PAY_TO_VERIFY_UNLESS}|{NEWS_OR_WARNING}"
+            )),
+        ),
+        Rule::new(
+            Signal::PayToVerify,
+            &[VERIFY_FEE, PAY_ACCOUNT, AMOUNT],
+            Some(&format!(
+                "{WORK}|{NO_FEE}|{PAY_TO_VERIFY_UNLESS}|{NEWS_OR_WARNING}"
+            )),
+        ),
+        Rule::new(
+            Signal::PayToVerifyForWork,
+            &[OWN_NAME_QR, &format!(r"{ASK_TO_PAY}|\bpay\b|បង់"), WORK],
+            Some(&format!(r"\bscam\b|ការបោក|{NEWS_OR_WARNING}")),
+        ),
+        Rule::new(
+            Signal::PayToVerify,
+            &[OWN_NAME_QR, &format!(r"{ASK_TO_PAY}|\bpay\b|បង់")],
+            Some(&format!(r"{WORK}|\bscam\b|ការបោក|{NEWS_OR_WARNING}")),
+        ),
         // A job interview held by a bot; real ones are with a person.
         Rule::new(
             Signal::FakeHiring,
@@ -455,14 +536,14 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                     r"(?:\binterview|សម្ភាស)[^.!?។]{{0,60}}(?:\b(?:by|with|through|via|at|on|in|link)\b|:|៖|ចូល|ចុច(?:លើ)?|ជាមួយ|តាម(?:រយៈ)?|ទៅកាន់|ទៅ|នៅ|ក្នុង)",
                     r"\s*(?:(?:តំណ|លីង)(?:ខាងក្រោម)?)?\s*[:៖]?\s*(?:https://)?(?:(?:our|the|a|an|official|company|hr|hiring|recruitment)\s+)*(?:telegram\s*)?(?:{bot}|(?:bot|បូត|ប៊ត)(?:$|[^a-z]))",
                     r"|\binterview, (?:please )?(?:message|contact|open|start|go to) {bot}",
-                    r"|{bot}[^.!?,។]{{0,40}}(?:\b(?:to|for|and) (?:(?:start|begin|do|take|attend|complete|have) )?(?:your |the |an? )?(?:online )?(?:job )?interview",
-                    r"|(?:ដើម្បី|សម្រាប់)(?:ចាប់ផ្តើម|ចូល|ធ្វើ)?(?:ការ)?សម្ភាស|ធ្វើ(?:ការ)?សម្ភាស)",
+                    r"|(?:{bot}|\b(?:start|open) (?:the |our )?bot\b|ចុច ?start ?ក្នុង ?(?:telegram )?bot)[^.!?,។]{{0,60}}(?:\b(?:to|for|and) (?:(?:start|begin|do|take|attend|complete|have|finish) )?(?:your |the |an? )?(?:online )?(?:job )?interview",
+                    r"|(?:ដើម្បី|សម្រាប់)(?:ចាប់ផ្តើម|ចូល|ធ្វើ|បញ្ចប់)?(?:ការ)?សម្ភាស|ធ្វើ(?:ការ)?សម្ភាស|\banswer\b[^.!?]{{0,30}}\binterview)",
                     r"|\b(?:hr|hiring|recruitment) ?bot\b[^.!?]{{0,30}}\binterview",
                 ),
                 bot = r"(?:@|t\.me/)\w*bot\b",
             )],
             Some(&format!(
-                r"\b(?:developer|programmer|develop|build|maintain)\b|អ្នកសរសេរ|បង្កើត ?bot|{NEWS_OR_WARNING}"
+                r"\b(?:developer|programmer|develop|build|maintain|practi[cs]e|mock|prepar\w+|tips)\b|ហាត់|អនុវត្ត|ត្រៀម|អ្នកសរសេរ|បង្កើត ?bot|{NEWS_OR_WARNING}"
             )),
         ),
         // A fake seller says the payment went astray and the shop's account is blocked.
@@ -1684,6 +1765,126 @@ mod tests {
         .map(|text| (signals(text), text))
         .collect();
         assert!(flagged.is_empty(), "{flagged:#?}");
+    }
+
+    #[test]
+    fn hired_then_papers_fee_bot_or_verification_is_caught() {
+        use Signal::{FakeHiring, PayToVerify, PayToVerifyForWork, UpfrontFee};
+        let cases = [
+            (
+                FakeHiring,
+                "ពាក្យសុំរបស់អ្នកត្រូវបានអនុម័ត សូមបញ្ចូលរូបអត្តសញ្ញាណប័ណ្ណនៅ acme-form.netlify.app",
+            ),
+            (
+                FakeHiring,
+                "អ្នកប្រឡងជាប់ហើយ សូមផ្ញើសៀវភៅគ្រួសារតាម acme-office.vercel.app",
+            ),
+            (
+                FakeHiring,
+                "Your application was approved. Submit your documents at acme-team.pages.dev",
+            ),
+            (
+                FakeHiring,
+                "We have approved you as our new waiter. Upload your ID card: acme-team.web.app",
+            ),
+            (
+                FakeHiring,
+                "You got the job! Complete the form at acme-start.netlify.app",
+            ),
+            (
+                UpfrontFee,
+                "អ្នកបានជាប់ការងារហើយ សូមបង់ថ្លៃកាតបុគ្គលិក ៥ដុល្លារ មុនចូលធ្វើការ",
+            ),
+            (UpfrontFee, "បងជាប់សម្ភាសន៍ហើយ មុនចូលធ្វើការ សូមផ្ទេរថ្លៃអាវ ១០ដុល្លារ"),
+            (UpfrontFee, "អ្នកត្រូវបានជ្រើសរើសជាបុគ្គលិក ថ្លៃចុះឈ្មោះ ២ម៉ឺនរៀល ត្រូវបង់ជាមុន"),
+            (
+                UpfrontFee,
+                "You're hired! Pay the $5 staff card fee before you start.",
+            ),
+            (
+                UpfrontFee,
+                "You have passed the interview. A $15 training fee is required first.",
+            ),
+            (
+                UpfrontFee,
+                "Welcome to the team. Please send $3 for your employee file fee.",
+            ),
+            (PayToVerifyForWork, "ថ្លៃផ្ទៀងផ្ទាត់ ១០,០០០ រៀល សម្រាប់គណនីបើកប្រាក់ខែ"),
+            (PayToVerifyForWork, "១០,០០០៛ ជាថ្លៃបើកដំណើរការប្រព័ន្ធប្រាក់ខែរបស់អ្នក"),
+            (
+                PayToVerifyForWork,
+                "Payroll activation fee: 10,000 riel. Send the receipt to HR.",
+            ),
+            (
+                PayToVerifyForWork,
+                "There is a 10,000 KHR fee for verification of staff salary details.",
+            ),
+            (PayToVerify, "Bank account verification fee is $2.50."),
+            (PayToVerify, "សូមបង់ ១០០០០ រៀល ដើម្បីផ្ទៀងផ្ទាត់ឈ្មោះគណនី"),
+            (PayToVerify, "Pay 10,000 riel to verify the account name."),
+            (PayToVerify, "ស្កេន QR បង់លុយបានហើយ QR នោះចេញឈ្មោះរបស់អ្នកផ្ទាល់ កុំបារម្ភ"),
+            (
+                PayToVerify,
+                "Please pay with this QR, it shows your own name so the money stays yours.",
+            ),
+            (PayToVerifyForWork, "ប្អូនមេត្តាវេរ ១ម៉ឺនរៀល ដើម្បីបើកប្រាក់ខែ"),
+            (
+                PayToVerifyForWork,
+                "A payment of 10,000 riel is required to verify your salary account.",
+            ),
+            (FakeHiring, "សូមចុច Start ក្នុង bot រួចឆ្លើយសំណួរ ដើម្បីបញ្ចប់ការសម្ភាសន៍"),
+            (
+                FakeHiring,
+                "Start the bot and answer every question to finish your interview.",
+            ),
+            (
+                FakeHiring,
+                "Open @acme_work_bot and answer the interview questions.",
+            ),
+        ];
+        let missed: Vec<_> = cases
+            .into_iter()
+            .filter(|(signal, text)| !signals(text).contains(signal))
+            .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
+    }
+
+    #[test]
+    fn honest_messages_near_the_fake_application_are_not_flagged() {
+        let flagged: Vec<_> = [
+            "អ្នកបានជាប់វគ្គសិក្សា សូមបង់ថ្លៃចុះឈ្មោះ ៥ដុល្លារ មុនថ្ងៃចូលរៀន",
+            "Your registration for the fun run is approved. Please pay the $5 registration fee first.",
+            "ហាងលក់អាវ សូមកក់ប្រាក់ ៥ដុល្លារ មុនពេលយើងកាត់ដេរ",
+            "Scan the QR to pay for your noodles, then show us the receipt.",
+            "Practise for your interview: open @acme_study_bot and answer the interview questions.",
+            "ហាត់សម្ភាសន៍ការងារ ចុច Start ក្នុង bot ដើម្បីអនុវត្តសំណួរសម្ភាសន៍",
+            "I got the job! Here is my portfolio: sreyneang.github.io",
+            "នេះជាស្នាដៃរបស់ខ្ញុំ sok-portfolio.vercel.app ខ្ញុំចង់ដាក់ពាក្យធ្វើការ",
+            "You're hired! Start Monday at 8am at our Toul Kork shop. The uniform is free.",
+            "អ្នកបានជាប់ការងារ ចូលធ្វើការថ្ងៃចន្ទ ម៉ោង ៨ នៅការិយាល័យ កុំភ្លេចយកអត្តសញ្ញាណប័ណ្ណ",
+            "Your salary account has no activation fee, even if the balance is $0.",
+            "គណនីប្រាក់ខែ មិនគិតថ្លៃបើកដំណើរការទេ ទោះ ០ រៀល",
+            "ហាងកាហ្វេត្រូវការបុគ្គលិក មិនត្រូវការបទពិសោធន៍ ប្រាក់ខែ ២០០ដុល្លារ",
+            "Waiter wanted, no experience needed. Come to our shop on Street 63.",
+            "និស្សិតក៏បាន មិនត្រូវការបទពិសោធន៍ ធ្វើការនៅហាងបាយ",
+        ]
+        .into_iter()
+        .filter(|text| !signals(text).is_empty())
+        .map(|text| (signals(text), text))
+        .collect();
+        assert!(flagged.is_empty(), "{flagged:#?}");
+    }
+
+    #[test]
+    fn no_experience_needed_counts_only_with_easy_money() {
+        for text in [
+            "No experience needed, earn $30 a day.",
+            "មិនត្រូវការបទពិសោធន៍ រកលុយបានក្នុងមួយថ្ងៃ ៣០ដុល្លារ",
+            "No experience needed, just like and follow.",
+            "មិនត្រូវការបទពិសោធន៍ គ្រាន់តែមើលវីដេអូ",
+        ] {
+            assert!(signals(text).contains(&Signal::JobBait), "{text}");
+        }
     }
 
     #[test]
