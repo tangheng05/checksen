@@ -41,7 +41,7 @@ const PAY_PURPOSE: &str = concat!(
     r"|\b(?:this|it) (?:will )?(?:verif(?:y|ies)|activates?) your (?:(?:bank|salary) )?account",
     r"|\bso (?:that )?your salary can be (?:paid|released|sent|transferred)",
     r"|(?:ផ្ទៀងផ្ទាត់|បើកដំណើរការ)(?:ព័ត៌មាន)?(?:លើ|របស់)?(?:គណនី|ប្រាក់ខែ|aba|acleda|wing|ពាក្យ(?:សុំ|ស្នើសុំ)?(?:ធ្វើ)?ការងារ)",
-    r"|(?:ដើម្បី|សម្រាប់)(?:ធ្វើការ)?(?:(?:បញ្ជាក់(?:ថា)?|ភ្ជាប់)(?:ព័ត៌មាន)?(?:គណនី|ប្រាក់ខែ)|ដំណើរការ(?:គណនី)?ប្រាក់ខែ|(?:ធ្វើ)?ឱ្យគណនី|(?:អាច)?(?:ទទួល(?:បាន)?|បើក|ដក)ប្រាក់ខែ)",
+    r"|(?:ដើម្បី|សម្រាប់)(?:ធ្វើការ)?(?:(?:បញ្ជាក់(?:ថា)?|ភ្ជាប់)(?:ព័ត៌មាន)?(?:គណនី|ប្រាក់ខែ)|(?:អាច)?(?:ទទួល(?:បាន)?|បើក|ដក)(?:ប្រាក់)?បៀវត្ស|ដំណើរការ(?:គណនី)?ប្រាក់ខែ|(?:ធ្វើ)?ឱ្យគណនី|(?:អាច)?(?:ទទួល(?:បាន)?|បើក|ដក)ប្រាក់ខែ)",
     r"|(?:គណនី|ប្រាក់ខែ).{0,25}(?:ត្រូវ(?:តែ)?|ចាំបាច់)(?:បាន)?(?:ផ្ទៀងផ្ទាត់|បញ្ជាក់))",
 );
 const PAY_TO_VERIFY_UNLESS: &str = concat!(
@@ -50,10 +50,10 @@ const PAY_TO_VERIFY_UNLESS: &str = concat!(
 );
 // A fee named as the price of verifying pay or a bank account.
 const VERIFY_FEE: &str = concat!(
-    r"\b(?:verification|activation) fee\b|\bfee (?:for|to) (?:the )?(?:verification|activation|verify|activate)",
+    r"\b(?:verification|activation) fee\b|\bactivation costs?\b|ប្រាក់ធានា(?:ការ)?(?:ផ្ទៀងផ្ទាត់|គណនី)|\bfee (?:for|to) (?:the )?(?:verification|activation|verify|activate)",
     r"|ថ្លៃ(?:ផ្ទៀងផ្ទាត់|បើកដំណើរការ|ធ្វើឱ្យសកម្ម)",
 );
-const PAY_ACCOUNT: &str = r"\b(?:salary|payroll)\b|\bbank account verification|\bverification of (?:your )?bank account|ប្រាក់ខែ|ផ្ទៀងផ្ទាត់គណនីធនាគារ";
+const PAY_ACCOUNT: &str = r"\b(?:salary|payroll)\b|\bbank account verification|\bverification of (?:your )?bank account|ប្រាក់ខែ|បៀវត្ស|ផ្ទៀងផ្ទាត់គណនីធនាគារ";
 const AMOUNT: &str = r"\d[\d,.]*\s?(?:riels?\b|khr|usd|dollars?|៛|\$|រៀល|ដុល្លារ)|\$\s?\d|ម៉ឺនរៀល";
 const NO_FEE: &str = r"\bno (?:\w+ )?fee|\bfree\b|ឥតគិតថ្លៃ|មិនគិតថ្លៃ|កាត់ពីប្រាក់ខែ|\bdeduct";
 
@@ -79,13 +79,13 @@ const EASY_MONEY: &str = concat!(
     r"|ក្នុងមួយថ្ងៃ|ប្រាក់ខែខ្ពស់|ចំណូលខ្ពស់|ចុចឡាយ|ចុចតែ|វាយអក្សរ|មើលវីដេអូ|ធ្វើនៅផ្ទះ|ពីផ្ទះ|ងាយស្រួលរកលុយ",
 );
 
-const WORK: &str = r"ការងារ|ប្រាក់ខែ|បុគ្គលិក|ធ្វើការ|សម្ភាស|\b(?:job|salary|payroll|employ\w*|hir(?:e|ed|ing)|applicant|interview|position)\b";
+const WORK: &str = r"ការងារ|ប្រាក់ខែ|បៀវត្ស|បុគ្គលិក|ធ្វើការ|សម្ភាស|\b(?:job|salary|payroll|employ\w*|hir(?:e|ed|ing)|applicant|interview|position)\b";
 
 // Said to the reader, about the reader getting the job.
 const HIRED: &str = concat!(
     r"\byou(?:['’]re| are|['’]ve been| have been) (?:now )?(?:officially |successfully )?(?:hired|selected|accepted|approved)\b",
     r"|\byou(?:['’]ve| have)? (?:successfully )?passed (?:the |your |our )?(?:job )?interview|\byou got the job\b|\bwelcome to (?:the|our) team\b",
-    r"|\byour (?:job )?application (?:for [^.!?]{0,30})?(?:has been |is |was )?(?:approved|accepted|successful)",
+    r"|\byour (?:job )?application (?:for [^.!?]{0,30})?(?:has been |is |was )?(?:approved|accepted|successful|went through)",
     r"|\b(?:employment|job|hiring) (?:confirmation|offer letter)\b|\b(?:approved|selected|accepted|hired) you\b",
     r"|(?:បេក្ខជន|អ្នក|បង|ប្អូន|អូន)(?:ស្រី|ប្រុស)?.{0,10}(?:ជាប់|ទទួលបានការងារ|(?:ត្រូវ)?បាន(?:ទទួល|ជ្រើសរើស|អនុម័ត))",
     r"|ពាក្យ(?:សុំ|ស្នើសុំ)[^។]{0,30}(?:អនុម័ត|ទទួលយក)|(?:ការ|លិខិត)(?:បញ្ជាក់|ទទួល).{0,5}(?:ការងារ|ចូលធ្វើការ)",
@@ -536,7 +536,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                     r"(?:\binterview|សម្ភាស)[^.!?។]{{0,60}}(?:\b(?:by|with|through|via|at|on|in|link)\b|:|៖|ចូល|ចុច(?:លើ)?|ជាមួយ|តាម(?:រយៈ)?|ទៅកាន់|ទៅ|នៅ|ក្នុង)",
                     r"\s*(?:(?:តំណ|លីង)(?:ខាងក្រោម)?)?\s*[:៖]?\s*(?:https://)?(?:(?:our|the|a|an|official|company|hr|hiring|recruitment)\s+)*(?:telegram\s*)?(?:{bot}|(?:bot|បូត|ប៊ត)(?:$|[^a-z]))",
                     r"|\binterview, (?:please )?(?:message|contact|open|start|go to) {bot}",
-                    r"|(?:{bot}|\b(?:start|open) (?:the |our )?bot\b|ចុច ?start ?ក្នុង ?(?:telegram )?bot)[^.!?,។]{{0,60}}(?:\b(?:to|for|and) (?:(?:start|begin|do|take|attend|complete|have|finish) )?(?:your |the |an? )?(?:online )?(?:job )?interview",
+                    r"|(?:{bot}|\b(?:start|open) (?:the |our )?bot\b|ចុច ?start ?ក្នុង ?(?:telegram )?bot|ចុចលើ ?(?:telegram )?bot)[^.!?,។]{{0,60}}(?:\b(?:to|for|and) (?:(?:start|begin|do|take|attend|complete|have|finish) )?(?:your |the |an? )?(?:online )?(?:job )?interview",
                     r"|(?:ដើម្បី|សម្រាប់)(?:ចាប់ផ្តើម|ចូល|ធ្វើ|បញ្ចប់)?(?:ការ)?សម្ភាស|ធ្វើ(?:ការ)?សម្ភាស|\banswer\b[^.!?]{{0,30}}\binterview)",
                     r"|\b(?:hr|hiring|recruitment) ?bot\b[^.!?]{{0,30}}\binterview",
                 ),
@@ -1884,6 +1884,42 @@ mod tests {
             "មិនត្រូវការបទពិសោធន៍ គ្រាន់តែមើលវីដេអូ",
         ] {
             assert!(signals(text).contains(&Signal::JobBait), "{text}");
+        }
+    }
+
+    #[test]
+    fn plain_word_gaps_in_the_fake_application_are_covered() {
+        use Signal::{FakeHiring, PayToVerifyForWork};
+        let cases = [
+            (
+                PayToVerifyForWork,
+                "លោកអ្នកត្រូវដាក់ ១០០០០ រៀល ជាប្រាក់ធានាគណនីបៀវត្ស",
+            ),
+            (PayToVerifyForWork, "សូមបង់ ១០០០០ រៀល ដើម្បីទទួលប្រាក់បៀវត្ស"),
+            (
+                PayToVerifyForWork,
+                "HR notice: salary account activation costs 10,000 riel.",
+            ),
+            (
+                FakeHiring,
+                "Your job application went through! Send your family book via acme-desk.vercel.app",
+            ),
+            (FakeHiring, "សូមចុចលើ bot ដើម្បីចាប់ផ្តើមការសម្ភាសន៍"),
+            (FakeHiring, "ចុចលើ bot ហើយធ្វើសម្ភាសន៍"),
+        ];
+        let missed: Vec<_> = cases
+            .into_iter()
+            .filter(|(signal, text)| !signals(text).contains(signal))
+            .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
+        for text in [
+            "ប្រាក់បៀវត្សខែនេះ ២៥០ដុល្លារ បានវេរចូលគណនីហើយ",
+            "សូមបង់ប្រាក់ធានា ៥០ដុល្លារ សម្រាប់ជួលបន្ទប់",
+            "The SIM activation costs $1 at any shop.",
+            "Your application went through. We will call you about the interview.",
+            "សូមចុចលើ bot ដើម្បីកុម្ម៉ង់អាហារ",
+        ] {
+            assert!(signals(text).is_empty(), "{:?}: {text}", signals(text));
         }
     }
 

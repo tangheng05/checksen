@@ -256,7 +256,7 @@ Choose the one category that fits best:
 - other_scam: clearly a scam but none of the above
 - none: not a scam
 
-These are usually legitimate, so answer none unless there is a clear scam cue: a bank or app code message that says not to share the code; a bank or shop promotion or lucky draw that does not ask for a fee, login or personal details to claim; transaction alerts and receipts; scheduled maintenance notices; loan messages, ordinary hiring posts and interview invitations from a named institution that ask for no upfront payment; news articles and warnings about scams; ordinary chat between family and friends. A job interview held by a bot, a \"you're hired\" message that sends the reader to a free-hosting site to hand in ID papers, and a request to pay or scan a QR to verify a salary or bank account are scam cues even when a well-known company is named. A Telegram contact, a request for a CV, or asking for a bank account number to pay a salary is not a cue.
+These are usually legitimate, so answer none unless there is a clear scam cue: a bank or app code message that says not to share the code; a bank or shop promotion or lucky draw that does not ask for a fee, login or personal details to claim; transaction alerts and receipts; scheduled maintenance notices; loan messages, ordinary hiring posts and interview invitations from a named institution that ask for no upfront payment; news articles and warnings about scams; ordinary chat between family and friends. A job interview held by a bot, a \"you're hired\" message that sends the reader to a free-hosting site to hand in ID papers, and a request to pay or scan a QR to verify a salary or bank account are scam cues even when a well-known company is named. A Telegram contact, a request for a CV, or asking for a bank account number to pay a salary is not a cue. Neither is being told to bring ID papers to the workplace in person, filling in a form on a well-known form service or the company's own site when no money or ID photo is asked for, or a bot for practising, studying or booking that does not run the reader's own job interview.
 
 Official notices from a named bank, wallet, telco, ministry or company are legitimate even when they mention fees, account closure or suspension, ID or SIM verification, app updates, prizes or lucky-draw terms, unless they ask the reader to pay a fee to claim something, send money to a personal account, or share a code or password. Text that describes, reports or warns about a scam in the third person, such as 'scammers send messages saying ...', is news or a warning: answer none.
 
@@ -711,6 +711,13 @@ mod tests {
         }
         assert!(legit.contains("even when a well-known company is named"));
         assert!(legit.contains("ordinary hiring posts and interview invitations"));
+        for honest in [
+            "bring ID papers to the workplace in person",
+            "a well-known form service or the company's own site when no money or ID photo is asked for",
+            "practising, studying or booking",
+        ] {
+            assert!(legit.contains(honest), "{honest}");
+        }
     }
 
     #[test]
