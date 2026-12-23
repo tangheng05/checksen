@@ -10,6 +10,9 @@ use super::{link, sites, text};
 /// Enough for any real message; a message stuffed with numbers isn't a reason to hit the database harder.
 const MAX_INDICATORS: usize = 5;
 
+/// The bot's shared warnings name it, and nobody should report it for that.
+const OWN_USERNAME: &str = "checksen_bot";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IndicatorKind {
     KhqrAccount,
@@ -91,7 +94,7 @@ pub fn phone(number: &str) -> Option<Indicator> {
     })
 }
 
-/// Phone numbers and Telegram usernames in a message, without Telegram's own accounts.
+/// Phone numbers and Telegram usernames in a message, without Telegram's own accounts or the bot.
 pub fn in_text(message: &str) -> Vec<Indicator> {
     let digits: String = message
         .chars()
@@ -115,7 +118,7 @@ pub fn in_text(message: &str) -> Vec<Indicator> {
         });
     let usernames = text::telegram_usernames(message)
         .into_iter()
-        .filter(|name| !link::is_official_telegram(name))
+        .filter(|name| name != OWN_USERNAME && !link::is_official_telegram(name))
         .map(|name| Indicator {
             kind: IndicatorKind::TelegramUsername,
             value: name,
@@ -158,6 +161,18 @@ mod tests {
         assert_eq!(
             values("Contact @ABA_Support_KH or t.me/fast_loan_kh, not @telegram"),
             ["aba_support_kh", "fast_loan_kh"]
+        );
+    }
+
+    #[test]
+    fn the_bots_own_username_is_never_offered_for_reporting() {
+        assert_eq!(
+            values("Ask @CheckSen_bot or t.me/checksen_bot first, https://t.me/CHECKSEN_BOT"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            values("Not @CheckSen_bot, message @fast_loan_kh or call 012 345 678"),
+            ["85512345678", "fast_loan_kh"]
         );
     }
 

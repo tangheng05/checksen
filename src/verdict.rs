@@ -856,6 +856,26 @@ fn spreads_malware(signal: &Signal) -> bool {
     )
 }
 
+pub const OWN_WARNING: Text = text(
+    "📣 នេះជាសារព្រមានរបស់ CheckSen សម្រាប់ចែកឱ្យគ្រួសារ និងមិត្តភក្តិ។ បើមានសារ link ឬឯកសារណាដែលអ្នកសង្ស័យ ផ្ញើមកខ្ញុំពិនិត្យបាន។",
+    "📣 This is CheckSen's own warning, made to share with family and friends. If you're not sure about a message, link or file, send it to me to check.",
+);
+
+/// What the bot writes for people to pass on; a new shared text belongs here too.
+fn own_pages() -> impl Iterator<Item = String> {
+    [Lang::Km, Lang::En].into_iter().flat_map(|lang| {
+        Scam::ALL
+            .into_iter()
+            .flat_map(move |scam| [scam.warning(lang), scam.steps(lang)])
+    })
+}
+
+/// Only an unchanged page counts, so nobody can hide a scam by adding to one.
+pub fn is_own_warning(text: &str) -> bool {
+    let text = text.trim();
+    own_pages().any(|page| page == text)
+}
+
 /// The /scams list, as plain text; its buttons open each card.
 pub fn scams_guide(lang: Lang) -> String {
     format!("{}\n\n{}", SCAMS_INTRO.get(lang), SCAMS_REPORT.get(lang))
@@ -3227,6 +3247,28 @@ mod tests {
                 .any(|word| matches!(word, "I" | "me" | "Me" | "my" | "My"));
             assert!(!speaks, "{en}");
         }
+    }
+
+    #[test]
+    fn own_pages_are_recognised_only_when_unchanged() {
+        for lang in [Lang::Km, Lang::En] {
+            for scam in Scam::ALL {
+                for page in [scam.warning(lang), scam.steps(lang)] {
+                    assert!(is_own_warning(&page), "{page}");
+                    assert!(is_own_warning(&format!("\n {page} \n")), "{page}");
+                    for changed in [
+                        format!("{page} now"),
+                        format!("now {page}"),
+                        format!("{page}\nhttps://aba-verify.top/login"),
+                    ] {
+                        assert!(!is_own_warning(&changed), "{changed}");
+                    }
+                }
+            }
+            let answer = OWN_WARNING.get(lang);
+            assert!(!answer.contains("សុវត្ថិភាព") && !answer.to_lowercase().contains("safe"));
+        }
+        assert!(!is_own_warning(""));
     }
 
     #[test]

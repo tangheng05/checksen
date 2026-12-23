@@ -192,7 +192,11 @@ impl Outcome {
                     _ => None,
                 };
                 let lead = verdict::lead(&checks);
-                let scam = lead.and_then(verdict::Scam::for_check);
+                let scam = lead
+                    .into_iter()
+                    .chain(&checks)
+                    .filter(|check| verdict::decide(check) == Level::HighRisk)
+                    .find_map(verdict::Scam::for_check);
                 let summary = lead.map(|lead| Summary {
                     level: verdict::decide(lead).name(),
                     subject: lead.subject.name(),
@@ -437,7 +441,8 @@ async fn watch(bot: Bot, msg: Message, services: Arc<Services>) {
         || msg.photo().is_some()
         || msg.contact().is_some()
         || attachment(&msg).is_some_and(file_ok);
-    if !checkable || sent_by_bot(&msg) || !services.guard.admit_group(msg.chat.id.0) {
+    let skipped = !checkable || sent_by_bot(&msg) || own_warning(&msg);
+    if skipped || !services.guard.admit_group(msg.chat.id.0) {
         return;
     }
     let guard = &services.guard;
@@ -843,8 +848,23 @@ impl Attachment<'_> {
     }
 }
 
+/// The bot's own page passed on as it was, with no link or button hidden in it.
+fn own_warning(msg: &Message) -> bool {
+    let hides = |kind: &MessageEntityKind| {
+        matches!(
+            kind,
+            MessageEntityKind::TextLink { .. } | MessageEntityKind::TextMention { .. }
+        )
+    };
+    msg.text().is_some_and(verdict::is_own_warning)
+        && msg.reply_markup().is_none()
+        && !entities(msg).iter().any(|entity| hides(entity.kind()))
+}
+
 fn fixed_reply(msg: &Message) -> Option<&'static Text> {
-    if msg.caption().is_some() || attachment(msg).is_some() {
+    if own_warning(msg) {
+        Some(&verdict::OWN_WARNING)
+    } else if msg.caption().is_some() || attachment(msg).is_some() {
         None
     } else if msg.audio().is_some_and(|audio| listenable(audio).is_none())
         || msg.video().is_some()
@@ -2216,6 +2236,124 @@ pub mod tests {
         // No database here, so the warning is the only button.
         let keyboard = buttons(&services, &reply, true, Lang::En).unwrap();
         assert_eq!(keyboard.inline_keyboard.concat().len(), 1);
+    }
+
+    fn own_pages() -> Vec<String> {
+        [Lang::Km, Lang::En]
+            .into_iter()
+            .flat_map(|lang| {
+                verdict::Scam::ALL
+                    .into_iter()
+                    .flat_map(move |scam| [scam.warning(lang), scam.steps(lang)])
+            })
+            .collect()
+    }
+
+    fn answer_to(msg: &Message) -> Option<&'static str> {
+        fixed_reply(msg).map(|text| text.get(Lang::En))
+    }
+
+    #[test]
+    fn asking_about_a_shared_warning_gets_the_fixed_answer() {
+        let guard = Guard::new();
+        let me: Me = serde_json::from_value(serde_json::json!({
+            "id": 99, "is_bot": true, "first_name": "CheckSen", "username": "CheckSen_bot",
+            "can_join_groups": true, "can_read_all_group_messages": true,
+            "supports_inline_queries": true, "can_connect_to_business": false,
+            "has_main_web_app": false,
+        }))
+        .unwrap();
+        for page in own_pages() {
+            for chat in ["private", "group"] {
+                let shared = message(chat, &page, None);
+                assert_eq!(
+                    answer_to(&shared),
+                    Some(verdict::OWN_WARNING.get(Lang::En)),
+                    "{page}"
+                );
+            }
+            let replied = serde_json::json!({
+                "message_id": 1, "date": 0,
+                "chat": {"id": -5, "type": "group", "title": "Family"},
+                "from": {"id": 8, "is_bot": false, "first_name": "Dara"},
+                "text": page,
+            });
+            let tagged = message("group", "@CheckSen_bot", Some(replied));
+            let asked = target(&tagged, &me, None).unwrap();
+            assert_eq!(
+                answer_to(asked),
+                Some(verdict::OWN_WARNING.get(Lang::En)),
+                "{page}"
+            );
+
+            for changed in [format!("{page} now"), format!("{page}\naba-verify.top")] {
+                let changed = message("private", &changed, None);
+                assert!(fixed_reply(&changed).is_none());
+                assert!(cache_key(&guard, &changed, Lang::En).is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn a_warning_hiding_a_link_or_a_button_is_checked() {
+        let page = verdict::Scam::Codes.warning(Lang::En);
+        let shared = |extra: serde_json::Value| -> Message {
+            let mut json = serde_json::json!({
+                "message_id": 1, "date": 0,
+                "chat": {"id": 7, "type": "private", "first_name": "Sok"},
+                "from": {"id": 7, "is_bot": false, "first_name": "Sok"},
+                "text": page,
+            });
+            for (field, value) in extra.as_object().unwrap() {
+                json[field] = value.clone();
+            }
+            serde_json::from_value(json).unwrap()
+        };
+        let link = serde_json::json!({"entities": [
+            {"type": "text_link", "offset": 0, "length": 5, "url": "https://aba-verify.top"},
+        ]});
+        let button = serde_json::json!({"reply_markup": {"inline_keyboard": [
+            [{"text": "Open", "url": "https://aba-verify.top"}],
+        ]}});
+        for hidden in [link, button] {
+            assert!(fixed_reply(&shared(hidden)).is_none());
+        }
+        assert!(fixed_reply(&shared(serde_json::json!({}))).is_some());
+    }
+
+    #[tokio::test]
+    async fn quiet_checks_skip_a_shared_warning_without_counting_it() {
+        let services = Arc::new(services());
+        // One check left in this group's limit.
+        for _ in 0..199 {
+            assert!(services.guard.admit_group(-5));
+        }
+        let page = verdict::Scam::Links.steps(Lang::Km);
+        let shared = message("group", &page, None);
+        watch(Bot::new("0:test"), shared, services.clone()).await;
+        assert!(services.guard.admit_group(-5));
+    }
+
+    #[test]
+    fn the_first_high_risk_check_with_a_card_gets_the_button() {
+        let edited = Check {
+            subject: Subject::Text,
+            signals: vec![Signal::ChecksumInvalid],
+        };
+        let lookalike = Check {
+            subject: Subject::Link(link::LinkInfo {
+                host: "aba-verify.top".to_owned(),
+                redirected_to: None,
+                age_days: Some(3),
+                site: None,
+                title: None,
+                in_file: false,
+            }),
+            signals: vec![Signal::Lookalike("ABA"), Signal::NewDomain],
+        };
+        let (reply, _) =
+            Outcome::of(vec![edited, lookalike]).finish(verdict::About::default(), Lang::En);
+        assert_eq!(reply.scam, Some(verdict::Scam::Links));
     }
 
     #[test]
