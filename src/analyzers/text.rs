@@ -33,11 +33,11 @@ const ASK_TO_PAY: &str = concat!(
 const PAY_PURPOSE: &str = concat!(
     r"(?:\b(?:to|so (?:that )?we can) (?:(?:verify|confirm|validate) (?:your|the) (?:(?:new|own|bank|salary|payroll|aba|acleda|wing|bakong|employee|staff) ){0,3}(?:account\b|salary\b|bank details|payroll\b)",
     r"|(?:activate|link) (?:your|the) (?:(?:new|own) )?(?:bank|salary|payroll|aba|acleda|wing|bakong)\b",
-    r"|verify your (?:job )?application|(?:confirm|activate) your job application|complete (?:your |the )?(?:(?:bank|salary|account) )?verification",
+    r"|verify your (?:job )?application|(?:confirm|activate) your job application|complete (?:your |the )?(?:bank|salary|account) verification",
     r"|(?:receive|get|release|unlock) your (?:first )?salary\b)",
     r"|\bverification of your (?:(?:bank|salary) )?account|\byour (?:(?:bank|salary) )?account is not (?:yet )?(?:verified|activated)",
     r"|\bto (?:verify|confirm) (?:that )?(?:the|this|your) (?:(?:bank|salary) )?account (?:is yours|belongs to you)",
-    r"|\bfor (?:the )?(?:(?:salary|bank|payroll) )?(?:account )?verification\b",
+    r"|\bfor (?:the )?(?:(?:salary|bank|payroll) (?:account )?|account )verification\b",
     r"|\byour (?:bank|salary|aba|acleda|wing) (?:account )?(?:must|needs? to|has to|should) be (?:verified|activated|confirmed)",
     r"|\b(?:this|it) (?:will )?(?:verif(?:y|ies)|activates?) your (?:bank|salary) account",
     r"|\bso (?:that )?your salary can be (?:paid|released|sent|transferred)",
@@ -60,6 +60,7 @@ const VERIFY_FEE: &str = concat!(
 );
 const PAY_ACCOUNT: &str = r"\b(?:salary|payroll)\b|\bbank account verification|\bverification of (?:your )?bank account|ប្រាក់ខែ|បៀវត្ស|ផ្ទៀងផ្ទាត់គណនីធនាគារ";
 const AMOUNT: &str = r"\$\s?\d|\d[\d,.]*\s?(?:riels?\b|khr|usd|dollars?|៛|\$|រៀល|ដុល្លារ)|ម៉ឺនរៀល";
+const UNIFORM_GIVEN: &str = r"(?:អាវ|ឯកសណ្ឋាន)\s?(?:ក្រុមហ៊ុន|ហាង|យើង)(?:ខ្ញុំ)?(?:នឹង)?(?:ផ្តល់)?ជូន|(?:ក្រុមហ៊ុន|ហាង|យើង)(?:ខ្ញុំ)?(?:នឹង)?ជូន(?:អាវ|ឯកសណ្ឋាន)";
 const NO_FEE: &str = concat!(
     r"\bno (?:\w+ )?fee|\bno need to pay|\bcovered by|\bfree\b|\bdeduct",
     r"|ឥតគិតថ្លៃ|មិនគិតថ្លៃ|មិនចាំបាច់បង់|ក្រុមហ៊ុនចេញ|កាត់ពីប្រាក់ខែ",
@@ -77,10 +78,19 @@ const JOB_FEE: &str = concat!(
     r"|ថ្លៃ(?:ធ្វើ)?(?:កាត|អាវ|ឯកសណ្ឋាន|វគ្គ|បណ្តុះបណ្តាល|ឯកសារ|សំណុំ|ចុះឈ្មោះ|ចុះបញ្ជី)",
 );
 
+const SCHOOL: &str =
+    r"អាហារូបករណ៍|វគ្គសិក្សា|សាលា|ចូលរៀន|\b(?:scholarship|course|school|university|class(?:es)?)\b";
+
 const EASY_MONEY: &str = concat!(
     r"\b(?:per|a|each) (?:day|task|hour)\b|/ ?(?:day|task|hour)\b|\bdaily (?:pay|income)|\bhigh (?:pay|salary|income)",
     r"|\blik(?:e and|ing)\b|\blikes\b|\bfollow|\btyping\b|\bwatch(?:ing)? videos|\bfrom home\b",
     r"|ក្នុងមួយថ្ងៃ|ប្រាក់ខែខ្ពស់|ចំណូលខ្ពស់|ចុចឡាយ|ចុចតែ|វាយអក្សរ|មើលវីដេអូ|ធ្វើនៅផ្ទះ|ពីផ្ទះ|ងាយស្រួលរកលុយ",
+);
+
+// Booking or applying through a bot is ordinary, unlike an interview held by one.
+const BOOKING_BY_BOT: &str = concat!(
+    r"(?:\b(?:book(?:ing)?|(?:re)?schedul(?:e|ing)|register|apply|sign up)\b|ចុះឈ្មោះ|កក់|ណាត់|ដាក់ពាក្យ)[^.!?។]{0,60}(?:bot\b|បូត|ប៊ត)",
+    r"|(?:bot\b|បូត|ប៊ត)[^.!?។]{0,40}(?:\b(?:book|(?:re)?schedule|register|apply|sign up)\b|ចុះឈ្មោះ|កក់|ណាត់|ដាក់ពាក្យ)",
 );
 
 const WORK: &str = r"ការងារ|ប្រាក់ខែ|បៀវត្ស|បុគ្គលិក|ធ្វើការ|សម្ភាស|\b(?:job|salary|payroll|employ\w*|hir(?:e|ed|ing)|applicant|interview|position)\b";
@@ -91,7 +101,8 @@ const HIRED: &str = concat!(
     r"|\byou(?:['’]ve| have)? (?:successfully )?passed (?:the |your |our )?(?:job )?interview|\byou got the job\b|\bwelcome to (?:the|our) team\b",
     r"|\byour job application (?:for [^.!?]{0,30})?(?:has been |is |was )?(?:approved|accepted|successful|went through)",
     r"|\b(?:employment|job|hiring) (?:confirmation|offer letter)\b|\b(?:approved|selected|accepted|hired) you (?:as|for)\b",
-    r"|បានជាប់(?:ការងារ|សម្ភាស|ជាបុគ្គលិក)|ជាប់សម្ភាសន៍ហើយ|ទទួលបានការងារ|ទទួល(?:ឱ្យ)?ចូលធ្វើការ",
+    r"|បានជាប់(?:ការងារ|សម្ភាស|ជាបុគ្គលិក)|ជាប់សម្ភាសន៍ហើយ|ទទួលបានការងារ",
+    r"|(?:អ្នក|បង|ប្អូន|អូន)(?:ស្រី|ប្រុស)?(?:ត្រូវ)?បានទទួល(?:ឱ្យ)?ចូលធ្វើការ",
     r"|ត្រូវបានជ្រើសរើស(?:ឱ្យ)?(?:ជា|ធ្វើ)|ពាក្យ(?:សុំ|ស្នើសុំ)(?:ធ្វើ)?ការងារ[^។]{0,30}(?:អនុម័ត|ទទួលយក)|(?:ការ|លិខិត)បញ្ជាក់ការងារ",
 );
 // What a fake employer wants once the reader is "hired".
@@ -180,7 +191,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                     r"|\btransfer the fee|\b(?:pay|send|make|transfer)\b.{0,20}\bdeposit\b|\bdeposit (?:of|fee)\b",
                 ),
             ],
-            Some(NEWS_OR_WARNING),
+            Some(&format!("{UNIFORM_GIVEN}|{NEWS_OR_WARNING}")),
         ),
         Rule::new(
             Signal::MoveMoneyOut,
@@ -495,10 +506,13 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Signal::UpfrontFee,
             &[
                 HIRED,
+                WORK,
                 JOB_FEE,
                 &format!(r"{ASK_TO_PAY}|\bbefore you (?:start|begin)\b|ជាមុន|មុន(?:ពេល)?ចូលធ្វើការ"),
             ],
-            Some(&format!("{NO_FEE}|{NEWS_OR_WARNING}")),
+            Some(&format!(
+                "{NO_FEE}|{UNIFORM_GIVEN}|{SCHOOL}|{NEWS_OR_WARNING}"
+            )),
         ),
         // A job interview held by a bot; real ones are with a person.
         Rule::new(
@@ -516,7 +530,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 bot = r"(?:@|t\.me/)\w*bot\b",
             )],
             Some(&format!(
-                r"\b(?:developer|programmer|develop|build|maintain|practi[cs]e|mock|prepar\w+|tips)\b|ហាត់|អនុវត្ត|ត្រៀម|អ្នកសរសេរ|បង្កើត ?bot|{NEWS_OR_WARNING}"
+                r"\b(?:developer|programmer|develop|build|maintain|practi[cs]e|mock|prepar\w+|tips)\b|ហាត់|អនុវត្ត|ត្រៀម|អ្នកសរសេរ|បង្កើត ?bot|{BOOKING_BY_BOT}|{NEWS_OR_WARNING}"
             )),
         ),
         // A fake seller says the payment went astray and the shop's account is blocked.
@@ -1753,6 +1767,10 @@ mod tests {
         let cases = [
             (
                 FakeHiring,
+                "អ្នកត្រូវបានទទួលឱ្យចូលធ្វើការ សូមផ្ញើអត្តសញ្ញាណប័ណ្ណតាម acme-team.web.app",
+            ),
+            (
+                FakeHiring,
                 "We have approved you as our new waiter. Upload your ID card: acme-team.web.app",
             ),
             (
@@ -1848,6 +1866,16 @@ mod tests {
             "ស្នើសុំ QR ដាក់ឈ្មោះអ្នកផ្ទាល់ ដើម្បីឱ្យអតិថិជនបង់ប្រាក់ងាយស្រួល",
             "Welcome to the team! Our staff handbook and documents are at acme.notion.site",
             "You're hired! No need to pay for anything, the uniform fee is covered by us. An ID card is required.",
+            "Please pay at the counter and bring your ID card for verification.",
+            "Please pay the $3 fee at the bank for the verification of your documents.",
+            "You have passed the interview for the scholarship program. Please pay the $10 registration fee before you start classes.",
+            "Welcome to the team! Please pay the $12 uniform fee to coach Dara before you start training.",
+            "អ្នកបានជាប់សម្ភាសន៍ចូលរៀនហើយ សូមបង់ថ្លៃចុះឈ្មោះ ២០ដុល្លារ មុនថ្ងៃទី ៥",
+            "អ្នកបានជាប់ការងារហើយ ថ្លៃឯកសណ្ឋានក្រុមហ៊ុនជូន សូមមកយកមុនចូលធ្វើការ",
+            "Please book your interview via @acme_jobs_bot, then come to our office.",
+            "Schedule your interview through @acme_jobs_bot. The interview is at our shop.",
+            "ចុះឈ្មោះសម្ភាសន៍ តាម @acme_jobs_bot រួចមកសម្ភាសន៍នៅហាង",
+            "ក្រុមហ៊ុនទទួលចូលធ្វើការភ្លាម សូមផ្ញើ CV និងអត្តសញ្ញាណប័ណ្ណ មើលព័ត៌មាននៅ acme.wixsite.com/jobs",
         ]
         .into_iter()
         .filter(|text| !signals(text).is_empty())
