@@ -66,6 +66,8 @@ With `/protect`, it quietly checks every message and only speaks up when somethi
 
 ### In any chat
 
+Reply to a message with `@CheckSen_bot` and the bot answers once, right there, even if it isn't in that chat. The message is checked like one sent to the bot, so it may go to the AI, and everyone in the chat sees the answer. Turn on Guest Mode for the bot in [@BotFather](https://t.me/BotFather) first. It doesn't work in secret chats or chats that block copying.
+
 Type `@CheckSen_bot` and a message or link to get a short verdict you can send there. It uses only the rules and reports, and never opens links. Turn inline mode on first with `/setinline` in [@BotFather](https://t.me/BotFather).
 
 With inline mode on, a High risk reply in your own chat can have a "📣 Warn my family" button, which sends a ready-made warning about that kind of scam, with nothing from your message.
@@ -106,7 +108,7 @@ Data, labels and how they were collected are in [`evals/`](evals/README.md). A p
 
 | Data | What happens |
 |---|---|
-| Messages, images, audio, contact cards | Checked in memory, never saved. Replies are cached for an hour under a hash of the content |
+| Messages, images, audio, contact cards | Checked in memory, never saved. Replies are cached for an hour under a hash of the content. A message someone tags `@CheckSen_bot` on in any chat is treated the same, and nothing about that person or chat is saved |
 | AI | When on, text, screenshots, voice messages and short audio files go to Gemini's free tier, which Google may use to improve its products, so `/help` asks you to hide account numbers first. `GEMINI_PAID=true`, Claude, or `AI_MODE=off` avoid that; `/help` always describes the mode actually running |
 | Links | Sent to Safe Browsing and URLhaus when configured; links found in files go without their query string. Unknown sites are opened to see where they lead and read the title; banks, email and logins never are |
 | Files | Downloaded into memory and discarded. ClamAV runs on the same server; VirusTotal and MalwareBazaar get only the SHA-256 |
