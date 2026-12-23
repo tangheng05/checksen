@@ -67,6 +67,8 @@ With `/protect`, it quietly checks every message and only speaks up when somethi
 
 Type `@CheckSen_bot` and a message or link to get a short verdict you can send there. It uses only the rules and reports, and never opens links. Turn inline mode on first with `/setinline` in [@BotFather](https://t.me/BotFather).
 
+With inline mode on, a High risk reply in your own chat can have a "📣 Warn my family" button, which sends a ready-made warning about that kind of scam, with nothing from your message.
+
 ## How it works
 
 ```mermaid

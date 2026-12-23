@@ -32,6 +32,7 @@ use crate::admin::{self, Admins};
 use crate::guard::{Admission, Guard, ModelCall, Reply, Summary};
 use crate::protect::{self, Protected};
 use crate::reports;
+use crate::share;
 use crate::stats::{self, Stats};
 use crate::store::Store;
 use crate::{devices, guide, language};
@@ -93,6 +94,8 @@ pub struct Services {
     pub ai: verdict::Ai,
     /// The transcriber for voice, with a longer timeout than screenshots need.
     pub listener: Option<Arc<dyn Transcriber>>,
+    /// Inline mode is on, so a button can put a message into another chat.
+    pub inline: bool,
 }
 
 enum Body {
@@ -381,12 +384,26 @@ async fn respond(
     if private && let Some(context) = &reply.context {
         guard.remember(sender, context.clone());
     }
-    let keyboard = if reply.devices {
-        Some(devices::keyboard())
-    } else {
-        reports::keyboard(services.store.as_deref(), &services.guard, &reply, lang)
-    };
+    let keyboard = buttons(services, &reply, target.chat.is_private(), lang);
     progress.finish(&reply, keyboard).await
+}
+
+/// The buttons under a reply someone asked for; only their own chat offers to warn family.
+fn buttons(
+    services: &Services,
+    reply: &Reply,
+    private: bool,
+    lang: Lang,
+) -> Option<InlineKeyboardMarkup> {
+    if reply.devices {
+        return Some(devices::keyboard());
+    }
+    let keyboard = reports::keyboard(services.store.as_deref(), &services.guard, reply, lang);
+    if private && services.inline {
+        share::add_button(keyboard, reply, lang)
+    } else {
+        keyboard
+    }
 }
 
 /// Checks a message nobody asked about, or an edited one, in a protected group, off the
@@ -681,20 +698,9 @@ fn answer(bot: &Bot, to: &Message, text: impl Into<String>) -> <Bot as Requester
 
 /// Removes the row of buttons the tapped one is in, and keeps the rest (🚩 and 👍/👎).
 pub async fn remove_row(bot: &Bot, message: &Message, tapped: &str) {
-    let rows: Vec<Vec<InlineKeyboardButton>> = message
+    let rows = message
         .reply_markup()
-        .map(|markup| {
-            markup
-                .inline_keyboard
-                .iter()
-                .filter(|row| {
-                    !row.iter().any(|button| {
-                        matches!(&button.kind, InlineKeyboardButtonKind::CallbackData(data) if data == tapped)
-                    })
-                })
-                .cloned()
-                .collect()
-        })
+        .map(|markup| rows_without(markup, tapped))
         .unwrap_or_default();
     let mut edit = bot.edit_message_reply_markup(message.chat.id, message.id);
     if !rows.is_empty() {
@@ -703,6 +709,19 @@ pub async fn remove_row(bot: &Bot, message: &Message, tapped: &str) {
     if let Err(error) = edit.await {
         tracing::warn!(%error, "could not remove the tapped buttons");
     }
+}
+
+fn rows_without(markup: &InlineKeyboardMarkup, tapped: &str) -> Vec<Vec<InlineKeyboardButton>> {
+    markup
+        .inline_keyboard
+        .iter()
+        .filter(|row| {
+            !row.iter().any(|button| {
+                matches!(&button.kind, InlineKeyboardButtonKind::CallbackData(data) if data == tapped)
+            })
+        })
+        .cloned()
+        .collect()
 }
 
 /// Stops the typing indicator however the check ends, even if it panics.
@@ -2167,6 +2186,41 @@ pub mod tests {
     }
 
     #[test]
+    fn only_a_private_chat_with_inline_mode_on_offers_to_warn_family() {
+        let reply = Reply {
+            text: String::new(),
+            account: None,
+            reportable: Vec::new(),
+            html: true,
+            devices: false,
+            context: None,
+            summary: Some(Summary {
+                level: Level::HighRisk.name(),
+                subject: "text",
+                category: ScamCategory::Otp.name(),
+                signals: Vec::new(),
+            }),
+        };
+        let mut services = services();
+        assert_eq!(buttons(&services, &reply, true, Lang::En), None);
+        services.inline = true;
+        assert_eq!(buttons(&services, &reply, false, Lang::En), None);
+        // No database here, so the warning is the only button.
+        let keyboard = buttons(&services, &reply, true, Lang::En).unwrap();
+        assert_eq!(keyboard.inline_keyboard.concat().len(), 1);
+    }
+
+    #[test]
+    fn tapping_a_button_keeps_the_warn_button() {
+        let warn = InlineKeyboardButton::switch_inline_query("📣 Warn my family", "warn:Codes");
+        let markup = InlineKeyboardMarkup::new([
+            vec![InlineKeyboardButton::callback("👍", "f:1")],
+            vec![warn.clone()],
+        ]);
+        assert_eq!(rows_without(&markup, "f:1"), [[warn]]);
+    }
+
+    #[test]
     fn people_who_opened_something_are_asked_for_their_device() {
         let reply = |intent| {
             Outcome::answer(intent, Lang::Km, verdict::Ai::Off, true)
@@ -2402,6 +2456,7 @@ pub mod tests {
             protected: Protected::default(),
             ai: verdict::Ai::Off,
             listener: None,
+            inline: false,
         }
     }
 

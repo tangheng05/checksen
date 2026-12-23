@@ -17,6 +17,7 @@ use checksen::verdict;
 
 use crate::bot::{self, Services};
 use crate::reports;
+use crate::share;
 
 /// Seconds Telegram may reuse an answer; reports can change it.
 const CACHE_SECONDS: u32 = 30;
@@ -25,7 +26,9 @@ pub async fn handle(bot: Bot, query: InlineQuery, services: Arc<Services>) -> Re
     let user = query.from.id.0;
     let store = services.store.as_deref();
     let lang = services.guard.saved_language(user, None, store).await;
-    let results = if !services.guard.admit_inline(user) {
+    let results = if let Some(warning) = share::result(query.query.trim(), lang) {
+        vec![warning]
+    } else if !services.guard.admit_inline(user) {
         let limited = verdict::RATE_LIMITED.get(lang);
         vec![article(limited, "", InputMessageContentText::new(limited))]
     } else {

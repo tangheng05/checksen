@@ -530,6 +530,11 @@ const SCAMS_POINTER: Text = text(
     "📚 Common scams and how to spot them: /scams",
 );
 pub const SCAMS_BACK_BUTTON: Text = text("◀️ ល្បិចទាំងអស់", "◀️ All scams");
+pub const WARN_BUTTON: Text = text("📣 ប្រាប់គ្រួសារឱ្យប្រយ័ត្ន", "📣 Warn my family");
+const WARNING_CHECK: Text = text(
+    "🔎 សង្ស័យសារណា ផ្ញើទៅឆែកសិន៖ t.me/CheckSen_bot",
+    "🔎 Not sure about a message? Check it first: t.me/CheckSen_bot",
+);
 
 const CODES_CARD: Card = Card {
     title: text("🔑 លេខកូដ OTP", "🔑 Codes and OTPs"),
@@ -727,8 +732,39 @@ impl Scam {
         self.card().title.get(lang)
     }
 
+    /// The guide's card for a kind of scam, when it has one.
+    pub fn of(category: ScamCategory) -> Option<Self> {
+        Some(match category {
+            ScamCategory::Otp | ScamCategory::Account => Self::Codes,
+            ScamCategory::Mule => Self::MoveMoney,
+            ScamCategory::Authority => Self::Officials,
+            ScamCategory::Prize => Self::Prize,
+            ScamCategory::Job | ScamCategory::Recruitment => Self::Jobs,
+            ScamCategory::Shop => Self::Shopping,
+            ScamCategory::Malware => Self::Apps,
+            ScamCategory::Family => Self::Family,
+            ScamCategory::Telegram => Self::Telegram,
+            ScamCategory::Extortion => Self::Sextortion,
+            ScamCategory::Loan
+            | ScamCategory::Investment
+            | ScamCategory::Charity
+            | ScamCategory::Gambling
+            | ScamCategory::OtherScam
+            | ScamCategory::None => return None,
+        })
+    }
+
     /// The card as plain text, ending with where to report.
     pub fn steps(self, lang: Lang) -> String {
+        self.page(&SCAMS_REPORT, lang)
+    }
+
+    /// The card as plain text to send to someone else, ending with where to check a message.
+    pub fn warning(self, lang: Lang) -> String {
+        self.page(&WARNING_CHECK, lang)
+    }
+
+    fn page(self, last: &Text, lang: Lang) -> String {
         let card = self.card();
         let (how, spot, act) = match lang {
             Lang::Km => ("🎭 របៀបដែលគេបោក", "🔎 សញ្ញាសម្គាល់", "👉 អ្វីដែលត្រូវធ្វើ"),
@@ -740,7 +776,7 @@ impl Scam {
             card.how.get(lang),
             card.spot.get(lang),
             card.act.get(lang),
-            SCAMS_REPORT.get(lang)
+            last.get(lang)
         )
     }
 }
@@ -3019,6 +3055,55 @@ mod tests {
             let all: String = Scam::ALL.iter().map(|scam| scam.steps(lang)).collect();
             assert!(!all.chars().any(|c| c.is_ascii_digit()), "{all}");
             assert!(SCAMS_REPORT.get(lang).contains("Kapea Scams"));
+        }
+    }
+
+    #[test]
+    fn every_category_maps_to_its_card_or_to_none() {
+        use ScamCategory as C;
+        for (category, scam) in [
+            (C::Loan, None),
+            (C::Job, Some(Scam::Jobs)),
+            (C::Otp, Some(Scam::Codes)),
+            (C::Prize, Some(Scam::Prize)),
+            (C::Account, Some(Scam::Codes)),
+            (C::Authority, Some(Scam::Officials)),
+            (C::Investment, None),
+            (C::Mule, Some(Scam::MoveMoney)),
+            (C::Family, Some(Scam::Family)),
+            (C::Telegram, Some(Scam::Telegram)),
+            (C::Malware, Some(Scam::Apps)),
+            (C::Charity, None),
+            (C::Shop, Some(Scam::Shopping)),
+            (C::Gambling, None),
+            (C::Extortion, Some(Scam::Sextortion)),
+            (C::Recruitment, Some(Scam::Jobs)),
+            (C::OtherScam, None),
+            (C::None, None),
+        ] {
+            assert_eq!(Scam::of(category), scam, "{category:?}");
+        }
+    }
+
+    #[test]
+    fn warnings_carry_the_card_and_where_to_check() {
+        for lang in [Lang::Km, Lang::En] {
+            let check = match lang {
+                Lang::Km => "🔎 សង្ស័យសារណា ផ្ញើទៅឆែកសិន៖ t.me/CheckSen_bot",
+                Lang::En => "🔎 Not sure about a message? Check it first: t.me/CheckSen_bot",
+            };
+            for scam in Scam::ALL {
+                let warning = scam.warning(lang);
+                let card = scam.card();
+                for part in [&card.title, &card.how, &card.spot, &card.act] {
+                    assert!(warning.contains(part.get(lang)), "{warning}");
+                }
+                assert!(warning.starts_with(scam.button(lang)), "{warning}");
+                assert!(warning.ends_with(check), "{warning}");
+                assert!(!warning.contains(SCAMS_REPORT.get(lang)), "{warning}");
+                assert!(!warning.contains("សុវត្ថិភាព") && !warning.to_lowercase().contains("safe"));
+                assert!(warning.encode_utf16().count() <= 4_096, "{warning}");
+            }
         }
     }
 

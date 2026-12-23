@@ -8,6 +8,7 @@ mod inline;
 mod language;
 mod protect;
 mod reports;
+mod share;
 mod stats;
 mod store;
 
@@ -117,6 +118,11 @@ async fn main() -> anyhow::Result<()> {
         // The most a bot may download through Telegram's own servers.
         None => (Bot::new(token), 20),
     };
+    let me = bot.get_me().await.context("could not reach Telegram")?;
+    let inline = me.supports_inline_queries;
+    if !inline {
+        tracing::warn!("inline mode is off; no \"Warn my family\" button (see /setinline)");
+    }
     register_commands(&bot, &admins).await;
     let clamav = ClamAv::from_env();
     if clamav.is_none() {
@@ -145,6 +151,7 @@ async fn main() -> anyhow::Result<()> {
         protected: protect::Protected::load(store.as_deref()).await?,
         ai,
         listener,
+        inline,
     });
     tokio::spawn(stats::send_weekly_drafts(bot.clone(), services.clone()));
 
