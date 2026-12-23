@@ -3306,7 +3306,7 @@ mod tests {
                 ScamCategory::Job,
             ),
             (
-                "Scan this QR to activate your account.",
+                "Scan this QR to verify your account.",
                 ScamCategory::Account,
             ),
         ] {
