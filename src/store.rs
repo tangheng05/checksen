@@ -1296,7 +1296,7 @@ mod tests {
         let user = unique_user();
         let phone = Indicator {
             kind: checksen::analyzers::indicators::IndicatorKind::Phone,
-            value: format!("85512{}", user % 1_000_000),
+            value: format!("85512{user}"),
         };
         let site = Indicator::domain(&format!("scam{user}.example")).unwrap();
         let same_value_other_kind = Indicator::khqr_account(&phone.value);
