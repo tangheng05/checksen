@@ -60,7 +60,6 @@ const VERIFY_FEE: &str = concat!(
 );
 const PAY_ACCOUNT: &str = r"\b(?:salary|payroll)\b|\bbank account verification|\bverification of (?:your )?bank account|ប្រាក់ខែ|បៀវត្ស|ផ្ទៀងផ្ទាត់គណនីធនាគារ";
 const AMOUNT: &str = r"\$\s?\d|\d[\d,.]*\s?(?:riels?\b|khr|usd|dollars?|៛|\$|រៀល|ដុល្លារ)|ម៉ឺនរៀល";
-const UNIFORM_GIVEN: &str = r"(?:អាវ|ឯកសណ្ឋាន)\s?(?:ក្រុមហ៊ុន|ហាង|យើង)(?:ខ្ញុំ)?(?:នឹង)?(?:ផ្តល់)?ជូន|(?:ក្រុមហ៊ុន|ហាង|យើង)(?:ខ្ញុំ)?(?:នឹង)?ជូន(?:អាវ|ឯកសណ្ឋាន)";
 const NO_FEE: &str = concat!(
     r"\bno (?:\w+ )?fee|\bno need to pay|\bcovered by|\bfree\b|\bdeduct",
     r"|ឥតគិតថ្លៃ|មិនគិតថ្លៃ|មិនចាំបាច់បង់|ក្រុមហ៊ុនចេញ|កាត់ពីប្រាក់ខែ",
@@ -185,7 +184,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                     r"|\btransfer the fee|\b(?:pay|send|make|transfer)\b.{0,20}\bdeposit\b|\bdeposit (?:of|fee)\b",
                 ),
             ],
-            Some(&format!("{UNIFORM_GIVEN}|{NEWS_OR_WARNING}")),
+            Some(NEWS_OR_WARNING),
         ),
         Rule::new(
             Signal::MoveMoneyOut,
@@ -504,29 +503,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 JOB_FEE,
                 &format!(r"{ASK_TO_PAY}|\bbefore you (?:start|begin)\b|ជាមុន|មុន(?:ពេល)?ចូលធ្វើការ"),
             ],
-            Some(&format!(
-                "{NO_FEE}|{UNIFORM_GIVEN}|{SCHOOL}|{NEWS_OR_WARNING}"
-            )),
-        ),
-        // A job interview held by a bot; real ones are with a person.
-        Rule::new(
-            Signal::FakeHiring,
-            &[&format!(
-                concat!(
-                    r"(?:\binterview(?:s|ed)?(?: for [^.!?,]{{0,30}})?(?: (?:will|is|be|being|held|done|conducted|take|takes|place))*(?: (?:by|with|through|via|on)\b| here ?:| link ?:| ?:)",
-                    r"|សម្ភាសន៍(?:\s|ការងារ|អនឡាញ|អ្នក|បង|របស់(?:អ្នក|បង|អូន)|នឹង|ធ្វើ(?:ឡើង)?|ដោយស្វ័យប្រវត្តិ|សូម)*(?:ជាមួយ|តាម(?:រយៈ)?|ក្នុង|ចូល|៖|:)(?:\s?(?:តំណ|លីង)(?:ខាងក្រោម)?)?)",
-                    r"\s*(?:https://)?(?:(?:our|the|a|an|official|company|hr|hiring|recruitment)\s+)*(?:telegram\s*)?(?:{bot}|(?:bot|បូត|ប៊ត)(?:$|[^a-z]))",
-                    r"|(?:{bot}|\b(?:start|open) (?:the |our )?bot\b|ចុច ?start ?ក្នុង ?(?:telegram )?bot|ចុចលើ ?(?:telegram )?bot)[^.!?,។]{{0,60}}",
-                    r"(?:\bto (?:start|begin|do|take|complete|finish) (?:your |the )?(?:online )?(?:job )?interview|\banswer\b[^.!?]{{0,30}}\binterview",
-                    r"|(?:ដើម្បី|ហើយ|រួច)(?:ចាប់ផ្តើម|ធ្វើ|បញ្ចប់)(?:ការ)?សម្ភាស)",
-                    r"|\bbot will interview you\b",
-                ),
-                bot = r"(?:@|t\.me/)\w*bot\b",
-            )],
-            Some(&format!(
-                r"\b(?:developer|programmer|develop|build|maintain|practi[cs]e|mock|prepar\w+|tips)\b|ហាត់|អនុវត្ត|ត្រៀម|អ្នកសរសេរ|បង្កើត ?bot|{booking}|{NEWS_OR_WARNING}",
-                booking = booking_by_bot(),
-            )),
+            Some(&format!("{NO_FEE}|{SCHOOL}|{NEWS_OR_WARNING}")),
         ),
         // A fake seller says the payment went astray and the shop's account is blocked.
         Rule::new(
@@ -729,19 +706,62 @@ static PAY_TO_VERIFY: LazyLock<Vec<Rule>> = LazyLock::new(|| {
     .collect()
 });
 
-// Booking or applying through a bot is ordinary, unlike an interview held by one.
-fn booking_by_bot() -> String {
-    format!(
-        concat!(
-            r"(?:\b(?:book(?:ing)?|(?:re)?schedul(?:e|ing)|register|apply|sign up)\b|{not_done}{book})[^.!?។]{{0,60}}{bot}",
-            // "You applied" (បាន) counts only until the next request (សូម).
-            r"|{book}(?:[^.!?។ស]|ស[^ូ]){{0,60}}{bot}",
-            r"|{bot}[^.!?។]{{0,40}}(?:\b(?:book|(?:re)?schedule|register|apply|sign up)\b|{not_done}{book})",
-        ),
-        not_done = r"(?:^|[^ន]|[^ា]ន|[^ប]ាន)",
-        book = r"(?:ចុះឈ្មោះ|កក់|ណាត់|ដាក់ពាក្យ)",
-        bot = r"(?:bot\b|បូត|ប៊ត)",
+// A job interview held by a bot; real ones are with a person.
+static BOT_INTERVIEW: LazyLock<Rule> = LazyLock::new(|| {
+    Rule::new(
+        Signal::FakeHiring,
+        &[&format!(
+            concat!(
+                r"(?:\binterview(?:s|ed)?(?: for [^.!?,]{{0,30}})?(?: (?:will|is|be|being|held|done|conducted|take|takes|place))*(?: (?:by|with|through|via|on)\b| here ?:| link ?:| ?:)",
+                r"|សម្ភាសន៍(?:\s|ការងារ|អនឡាញ|អ្នក|បង|របស់(?:អ្នក|បង|អូន)|នឹង|ធ្វើ(?:ឡើង)?|ដោយស្វ័យប្រវត្តិ|សូម)*(?:ជាមួយ|តាម(?:រយៈ)?|ក្នុង|ចូល|៖|:)(?:\s?(?:តំណ|លីង)(?:ខាងក្រោម)?)?)",
+                r"\s*(?:https://)?(?:(?:our|the|a|an|official|company|hr|hiring|recruitment)\s+)*(?:telegram\s*)?(?:{bot}|(?:bot|បូត|ប៊ត)(?:$|[^a-z]))",
+                r"|(?:{bot}|\b(?:start|open) (?:the |our )?bot\b|ចុច ?start ?ក្នុង ?(?:telegram )?bot|ចុចលើ ?(?:telegram )?bot)[^.!?,។]{{0,60}}",
+                r"(?:\bto (?:start|begin|do|take|complete|finish) (?:your |the )?(?:online )?(?:job )?interview|\banswer\b[^.!?]{{0,30}}\binterview",
+                r"|(?:ដើម្បី|ហើយ|រួច)(?:ចាប់ផ្តើម|ធ្វើ|បញ្ចប់)(?:ការ)?សម្ភាស)",
+                r"|\bbot will interview you\b",
+            ),
+            bot = r"(?:@|t\.me/)\w*bot\b",
+        )],
+        Some(&format!(
+            r"\b(?:developer|programmer|develop|build|maintain|practi[cs]e|mock|prepar\w+|tips)\b|ហាត់|អនុវត្ត|ត្រៀម|អ្នកសរសេរ|បង្កើត ?bot|{NEWS_OR_WARNING}"
+        )),
     )
+});
+
+const BOOK_KM: &str = r"(?:ចុះឈ្មោះ|កក់|ដាក់ពាក្យ|ណាត់(?:ម៉ោង|ពេល))";
+const ANY_BOT: &str =
+    r"(?:(?:https://)?(?:@|t\.me/)[a-z0-9_]*bot|\b(?:(?:our|the) )?(?:telegram )?bot|បូត|ប៊ត)";
+
+static BOOKS_INTERVIEW: LazyLock<Regex> = LazyLock::new(|| {
+    compile(&format!(
+        concat!(
+            r"\b(?:book(?:ing)?|(?:re)?schedul(?:e|ing)|register|apply|sign up) (?:(?:an?|the|your|our|job|online|time|slot|for) )*interview",
+            r"|{BOOK_KM}(?:ម៉ោង|ពេល|កន្លែង|ចូល(?:រួម)?|ធ្វើ|សុំ|ការ|ដើម្បី|សម្រាប់|និង|\s)*សម្ភាស",
+            r"|(?:\b(?:open|start|message|use|via|through) |: ?){ANY_BOT} (?:to|and) (?:book|schedule|register|apply|sign up)\b",
+            r"|(?:ចូល|បើក|ចុច|តាម(?:រយៈ)?|៖)(?:លើ|ទៅ|ក្នុង|\s)*{ANY_BOT}\s*(?:ដើម្បី|រួច|ហើយ)?\s*{BOOK_KM}",
+        ),
+        BOOK_KM = BOOK_KM,
+        ANY_BOT = ANY_BOT,
+    ))
+});
+static BOOKS_THEN_BOT: LazyLock<Regex> = LazyLock::new(|| {
+    compile(&format!(
+        r"(?P<done>បាន\s*)?(?:\b(?:book|schedule|register|apply|sign up)\b|{BOOK_KM})(?P<between>[^.!?។]{{0,60}}?){ANY_BOT}"
+    ))
+});
+
+/// Booking an interview or applying through a bot is ordinary, unlike an interview the bot holds.
+fn books_through_bot(text: &Normalized) -> bool {
+    text.matches(&BOOKS_INTERVIEW)
+        || [&text.spaced, &text.compact].into_iter().any(|text| {
+            BOOKS_THEN_BOT.captures_iter(text).any(|found| {
+                let between = &found["between"];
+                let interview = between.contains("interview") || between.contains("សម្ភាស");
+                // "You applied, please open the bot": the applying is over.
+                let already_done = found.name("done").is_some() && between.contains("សូម");
+                !interview && !already_done
+            })
+        })
 }
 
 fn pay_to_verify() -> String {
@@ -758,6 +778,13 @@ fn pay_to_verify() -> String {
         purpose = PAY_PURPOSE,
     )
 }
+
+static UNIFORM_GIVEN: LazyLock<Regex> = LazyLock::new(|| {
+    compile(
+        r"(?:អាវ|ឯកសណ្ឋាន)\s?(?:ក្រុមហ៊ុន|ហាង|យើង)(?:ខ្ញុំ)?(?:នឹង)?(?:ផ្តល់)?ជូន|(?:ក្រុមហ៊ុន|ហាង|យើង)(?:ខ្ញុំ)?(?:នឹង)?ជូន(?:អាវ|ឯកសណ្ឋាន)",
+    )
+});
+static UNIFORM_FEE: LazyLock<Regex> = LazyLock::new(|| compile(r"ថ្លៃ(?:ធ្វើ)?(?:អាវ|ឯកសណ្ឋាន)"));
 
 static TELEGRAM_USERNAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -776,7 +803,11 @@ pub fn telegram_usernames(text: &str) -> Vec<String> {
 }
 
 pub fn check(text: &str) -> Check {
-    let normalized = Normalized::new(text);
+    let mut normalized = Normalized::new(text);
+    // "The uniform fee is on us" asks for nothing, but another fee beside it still counts.
+    if normalized.matches(&UNIFORM_GIVEN) {
+        normalized = Normalized::new(&UNIFORM_FEE.replace_all(&normalized.spaced, ""));
+    }
     let mut signals = Vec::new();
     let rules = RULES.iter().chain(PAY_TO_VERIFY.iter());
     for rule in rules.filter(|rule| rule.fires(&normalized)) {
@@ -784,10 +815,10 @@ pub fn check(text: &str) -> Check {
             signals.push(rule.signal);
         }
     }
-    if !signals.contains(&Signal::FakeHiring)
-        && HIRED_THEN_HAND_OVER.fires(&normalized)
-        && links_free_hosting(&normalized.spaced)
-    {
+    let fake_hiring = (HIRED_THEN_HAND_OVER.fires(&normalized)
+        && links_free_hosting(&normalized.spaced))
+        || (BOT_INTERVIEW.fires(&normalized) && !books_through_bot(&normalized));
+    if fake_hiring && !signals.contains(&Signal::FakeHiring) {
         signals.push(Signal::FakeHiring);
     }
     let impersonated = TELEGRAM_USERNAME
@@ -1838,6 +1869,14 @@ mod tests {
                 FakeHiring,
                 "Thanks for applying, please do your interview with @acme_hr_bot",
             ),
+            (FakeHiring, "អរគុណដែលបាន ដាក់ពាក្យ សូមសម្ភាសន៍ជាមួយ @acme_hr_bot"),
+            (FakeHiring, "ក្រុមហ៊ុនណាត់អ្នកសម្ភាសន៍ជាមួយ @acme_hr_bot"),
+            (
+                FakeHiring,
+                "To register, do your interview with @acme_hr_bot",
+            ),
+            (FakeHiring, "សូមសម្ភាសន៍ជាមួយ @acme_hr_bot ដើម្បីដាក់ពាក្យ"),
+            (UpfrontFee, "ការងារនៅហាង យើងជូនអាវ សូមបង់ថ្លៃចុះឈ្មោះ ១០ដុល្លារ ជាមុន"),
         ];
         let missed: Vec<_> = cases
             .into_iter()
@@ -1888,9 +1927,12 @@ mod tests {
             "អ្នកបានជាប់សម្ភាសន៍ចូលរៀនហើយ សូមបង់ថ្លៃចុះឈ្មោះ ២០ដុល្លារ មុនថ្ងៃទី ៥",
             "អ្នកបានជាប់ការងារហើយ ថ្លៃឯកសណ្ឋានក្រុមហ៊ុនជូន សូមមកយកមុនចូលធ្វើការ",
             "Please book your interview via @acme_jobs_bot, then come to our office.",
+            "Please book your interview via t.me/acme_jobs_bot, then come to our office.",
             "Schedule your interview through @acme_jobs_bot. The interview is at our shop.",
             "ចុះឈ្មោះសម្ភាសន៍ តាម @acme_jobs_bot រួចមកសម្ភាសន៍នៅហាង",
             "ដើម្បីកក់ម៉ោងសម្ភាសន៍ សូមចូល @acme_jobs_bot",
+            "ណាត់ម៉ោងសម្ភាសន៍ តាម @acme_jobs_bot រួចមកហាង",
+            "ដាក់ពាក្យធ្វើជាអ្នករត់តុតាម @acme_jobs_bot រួចធ្វើសម្ភាសន៍នៅហាង",
             "អ្នកបានកក់ម៉ោងសម្ភាសន៍តាម @acme_jobs_bot ហើយ សូមមកហាងថ្ងៃច័ន្ទ",
             "ក្រុមហ៊ុនទទួលចូលធ្វើការភ្លាម សូមផ្ញើ CV និងអត្តសញ្ញាណប័ណ្ណ មើលព័ត៌មាននៅ acme.wixsite.com/jobs",
         ]
