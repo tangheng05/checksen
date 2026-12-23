@@ -355,18 +355,30 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 r"លុយ|ប្រាក់|ដុល្លារ|រៀល|\$|\b(?:money|usd|riel|dollars?|cash|funds)\b",
                 concat!(
                     r"(?:ផ្ទេរ|ផ្ញើ|វេរ).{0,20}(?:ច្រឡំ|ច្រលំ|ខុស)|(?:ច្រឡំ|ច្រលំ).{0,10}(?:ផ្ទេរ|ផ្ញើ|វេរ)",
+                    r"|(?:ច្រឡំ|ច្រលំ).{0,30}ចូលគណនី",
                     r"|\b(?:sent|transferred|paid)\b.{0,60}\b(?:by mistake|by accident|accidentally|in error)\b",
-                    r"|\b(?:accidentally|mistakenly)\b.{0,10}\b(?:sent|transferred|paid)\b",
+                    r"|\b(?:accidentally|mistakenly|wrongly)\b.{0,10}\b(?:sent|transferred|paid)\b",
+                    r"|\b(?:sent|transferred|paid)\b.{0,30}\bto the wrong (?:account|number)\b",
                 ),
                 concat!(
-                    r"(?:សូម|ជួយ).{0,20}(?:ផ្ទេរ|ផ្ញើ|វេរ)(?:លុយ|ប្រាក់)?(?:ត្រឡប់|.{0,10}មក.{0,30}វិញ)",
-                    r"|(?:ផ្ទេរ|ផ្ញើ|វេរ)(?:លុយ|ប្រាក់)?(?:ត្រឡប់)?មក.{0,30}វិញ(?:ផង|បន្តិច)",
+                    r"(?:ផ្ទេរ|ផ្ញើ|វេរ)(?:លុយ|ប្រាក់)?(?:ត្រឡប់|មក).{0,30}វិញ",
+                    r"|\b(?:send|transfer)(?: (?:it|that|the money|me))? back\b",
                     r"|\b(?:please|pls|plz|kindly|can you|could you)(?: help| kindly| please)? ",
-                    r"(?:(?:send|transfer|pay|wire)\b.{0,20}\bback\b|(?:return|refund)\b)",
+                    r"(?:(?:send|transfer|pay|wire)\b.{0,20}\bback\b",
+                    r"|(?:return|refund) (?:it\b|that\b|me\b|(?:the|my) money\b|(?:the )?\$))",
                 ),
             ],
+            // Warnings, and people asking for help or saying how it went.
             Some(&format!(
-                r"{NEWS_OR_WARNING}|ជនបោកប្រាស់|អ្នកបោកប្រាស់|\bscammers?\b"
+                concat!(
+                    r"{news}|ព្រមាន៖|ជនបោកប្រាស់(?:ផ្ទេរ|ផ្ញើ|វេរ|ប្រើ|អាច|តែង)|កុំ(?:ផ្ទេរ|ផ្ញើ|វេរ)",
+                    r"|បើ(?:លោក)?អ្នក(?:ផ្ទេរ|ផ្ញើ|វេរ)|ធ្វើម៉េច|ម៉េចទើប|ធ្វើ(?:យ៉ាង|ដូច)ម្តេច|(?:មិន|អត់)ព្រម|វិញហើយ",
+                    r"|\bscammers? (?:may|might|will|can|often|usually|are|send|say|ask)\b",
+                    r"|\bif (?:someone|somebody|anyone) (?:says|claims|asks|tells)\b",
+                    r"|\b(?:do not|don['’]t|never|won['’]t|refus(?:es|ed) to) (?:send|return|transfer)\b",
+                    r"|\bhow (?:do|can|should) i\b",
+                ),
+                news = NEWS_OR_WARNING
             )),
         ),
         // A fake seller says the payment went astray and the shop's account is blocked.
@@ -1217,32 +1229,53 @@ mod tests {
 
     #[test]
     fn a_mistaken_transfer_to_send_back_is_suspicious() {
-        for text in [
+        let missed: Vec<_> = [
             "ខ្ញុំផ្ទេរលុយច្រឡំទៅគណនីបង សូមបងផ្ទេរមកវិញផង",
             "បង ខ្ញុំវេរលុយខុសចូលគណនីបង $200 ជួយផ្ញើត្រឡប់មកលេខគណនីនេះវិញបន្តិច",
             "Hi, I sent $300 to your account by mistake. Please send it back to this account.",
             "I accidentally transferred money to you, can you return it to my other account quickly?",
-        ] {
+            "ខ្ញុំផ្ទេរលុយច្រឡំទៅបង ផ្ទេរមកវិញ",
+            "ខ្ញុំផ្ទេរលុយច្រឡំទៅបង បងផ្ទេរមកវិញបានទេ?",
+            "ខ្ញុំផ្ទេរលុយច្រឡំទៅបង ផ្ទេរមកខ្ញុំវិញណា",
+            "I sent you $50 by mistake, send it back.",
+            "I sent you $50 by mistake. Send me back please",
+            "I wrongly sent you $300, please return it",
+            "I sent $300 to the wrong account, yours. Please send it back.",
+            "ច្រឡំលេខ លុយ $100 ចូលគណនីបងហើយ ជួយផ្ទេរមកវិញផង",
+            "I'm not a scammer, I sent you $300 by mistake, please send it back",
+            "ខ្ញុំមិនមែនជនបោកប្រាស់ទេ ខ្ញុំផ្ទេរលុយច្រឡំទៅបង សូមបងផ្ទេរមកវិញផង",
+        ]
+        .into_iter()
+        .filter(|text| {
             let found = check(text);
-            assert!(
-                found.signals.contains(&Signal::ReturnTransfer),
-                "{:?}: {text}",
-                found.signals
-            );
-            assert_eq!(
-                crate::verdict::decide(&found),
-                crate::verdict::Level::Suspicious,
-                "{text}"
-            );
-        }
-        for text in [
+            !found.signals.contains(&Signal::ReturnTransfer)
+                || crate::verdict::decide(&found) != crate::verdict::Level::Suspicious
+        })
+        .collect();
+        let flagged: Vec<_> = [
             "ខ្ញុំផ្ទេរលុយច្រឡំទៅគណនីគេ ត្រូវធ្វើម៉េចទើបយកលុយមកវិញបាន?",
             "បើអ្នកផ្ទេរប្រាក់ខុស សូមទាក់ទងធនាគាររបស់អ្នកភ្លាមៗ",
             "Sorry, I sent the wrong file by mistake. I'll send it back tomorrow.",
             "ប៉ូលិសព្រមាន៖ ជនបោកប្រាស់ផ្ទេរលុយចូលគណនីអ្នក រួចថាច្រឡំ ហើយសុំឱ្យផ្ទេរត្រឡប់មកវិញ",
-        ] {
-            assert!(!signals(text).contains(&Signal::ReturnTransfer), "{text}");
-        }
+            "ខ្ញុំផ្ទេរលុយច្រឡំទៅគេ គេមិនព្រមផ្ទេរមកវិញទេ",
+            "ខ្ញុំផ្ទេរលុយច្រឡំទៅគេ គេអត់ព្រមផ្ទេរមកវិញទេ",
+            "ខ្ញុំផ្ទេរលុយច្រឡំទៅគាត់ គាត់បានផ្ទេរមកវិញហើយ អរគុណច្រើន",
+            "បើគេផ្ទេរលុយចូល ហើយថាច្រឡំ សុំឱ្យអ្នកផ្ទេរត្រឡប់វិញ កុំផ្ទេរ",
+            "ខ្ញុំផ្ទេរលុយច្រឡំទៅគេ សូមជួយខ្ញុំផង ធ្វើម៉េចឱ្យគេផ្ទេរមកវិញ?",
+            "ធនាគារ៖ បើអ្នកផ្ទេរប្រាក់ខុស សូមទាក់ទងយើង យើងនឹងជួយផ្ទេរមកវិញ",
+            "If someone says they sent you money by mistake and says please send it back, don't.",
+            "I accidentally sent money to a stranger. Can you please return my call?",
+            "I sent money to the wrong account and they won't send it back. How can I get it?",
+            "ប៉ូលិសព្រមាន៖ ជនបោកប្រាស់ផ្ទេរលុយចូលគណនីអ្នក រួចថាច្រឡំ ហើយសុំថា សូមផ្ទេរត្រឡប់មកវិញផង",
+            "Scammers may say they sent you money by mistake: please send it back.",
+        ]
+        .into_iter()
+        .filter(|text| signals(text).contains(&Signal::ReturnTransfer))
+        .collect();
+        assert!(
+            missed.is_empty() && flagged.is_empty(),
+            "missed: {missed:#?}\nflagged: {flagged:#?}"
+        );
     }
 
     #[test]
