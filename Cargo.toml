@@ -36,3 +36,4 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 [dev-dependencies]
 khqr-core = { version = "0.4", features = ["image"] }
 sevenz-rust2 = { version = "0.29", default-features = false, features = ["compress"] }
+tokio = { version = "1.53.1", features = ["test-util"] }

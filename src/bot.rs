@@ -70,6 +70,8 @@ const COMMANDS: [&str; 12] = [
 const CLASSIFIER_BUDGET: Duration = Duration::from_secs(5);
 const SCREENSHOT_CLASSIFIER_BUDGET: Duration = Duration::from_secs(10);
 const TRANSCRIBE_BUDGET: Duration = Duration::from_secs(20);
+/// Someone sending a QR code is often about to pay, so they wait less.
+const QR_TRANSCRIBE_BUDGET: Duration = Duration::from_secs(7);
 const LISTEN_BUDGET: Duration = Duration::from_secs(45);
 const TYPING_EVERY: Duration = Duration::from_secs(4);
 /// Telegram sends an album's parts within a moment of each other, with no sign of which is last.
@@ -1328,7 +1330,19 @@ async fn text_checks(
     services: &Services,
     turn: Option<Turn>,
 ) -> (Vec<Check>, Reading, Vec<Indicator>) {
-    let text_check = text::check(message);
+    parted_text_checks(message, &[], urls, show_text, services, turn).await
+}
+
+/// `text_checks` for a message whose `parts` each keep the signals and contacts they have alone.
+async fn parted_text_checks(
+    message: &str,
+    parts: &[&str],
+    urls: Vec<Url>,
+    show_text: bool,
+    services: &Services,
+    turn: Option<Turn>,
+) -> (Vec<Check>, Reading, Vec<Indicator>) {
+    let text_check = text::check_with_parts(message, parts);
     // A bare link is covered by the link check; the model only sees real text.
     let classify = prose_chars(message) >= MIN_TEXT_CHARS || !text_check.signals.is_empty();
     let ((text_check, reading), link_checks) = tokio::join!(
@@ -1341,10 +1355,14 @@ async fn text_checks(
         join_all(urls.into_iter().map(|url| services.links.check(url)))
     );
     let (mut text_check, mut link_checks) = (text_check, link_checks);
-    let mut reportable = indicators::in_text(message);
-    for domain in link_checks.iter().filter_map(reports::link_domain) {
-        if !reportable.contains(&domain) {
-            reportable.push(domain);
+    let mut reportable = Vec::new();
+    let contacts = parts
+        .iter()
+        .chain([&message])
+        .flat_map(|text| indicators::in_text(text));
+    for contact in contacts.chain(link_checks.iter().filter_map(reports::link_domain)) {
+        if !reportable.contains(&contact) {
+            reportable.push(contact);
         }
     }
     reports::flag_reported(
@@ -1743,22 +1761,26 @@ async fn check_pictures(
     .await;
     let mut checks = reports::with_reports(checks, services.store.as_deref()).await;
     let has_qr = !checks.is_empty();
+    let (read_budget, read_text_budget) = if has_qr {
+        (QR_TRANSCRIBE_BUDGET, CLASSIFIER_BUDGET)
+    } else {
+        (TRANSCRIBE_BUDGET, SCREENSHOT_CLASSIFIER_BUDGET)
+    };
 
     let transcriber = progress.transcriber(services);
     let mut texts: Vec<String> = msg.caption().map(str::to_owned).into_iter().collect();
     let mut beside_qr = Vec::new();
     let mut budget = CLASSIFIER_BUDGET;
     if let Some(transcriber) = transcriber {
-        let read = join_all(
-            to_read
-                .iter()
-                .map(|(image, _)| read_picture(image, transcriber, services, progress)),
-        )
-        .await;
+        let read =
+            join_all(to_read.iter().map(|(image, _)| {
+                read_picture(image, transcriber, read_budget, services, progress)
+            }))
+            .await;
         for (text, (_, with_qr)) in read.into_iter().zip(&to_read) {
             match text {
                 Ok(Some(text)) => {
-                    budget = SCREENSHOT_CLASSIFIER_BUDGET;
+                    budget = read_text_budget;
                     if *with_qr { &mut beside_qr } else { &mut texts }.push(text);
                 }
                 Ok(None) => {}
@@ -1775,22 +1797,15 @@ async fn check_pictures(
     if !message.is_empty() {
         let urls = urls_in(msg);
         let show_text = has_qr || urls.is_empty();
+        let parts = [msg.caption().unwrap_or_default(), &own_text];
+        let turn = progress.model(budget);
         let (mut found, reading, contacts) =
-            text_checks(&message, urls, show_text, services, progress.model(budget)).await;
+            parted_text_checks(&message, &parts, urls, show_text, services, turn).await;
         reportable = contacts;
         kind = reading.kind.filter(|_| !has_qr);
-        // Next to a QR code, a picture's text without any signs adds nothing to the reply, not
-        // even a button to report the phone number on a shop's poster.
-        let no_sign = |signal: &Signal| signal.weight() <= 0.0 || *signal == Signal::Urgency;
-        if has_qr && found[0].signals.iter().all(no_sign) {
-            let text_check = found.remove(0);
-            complete &= !text_check.signals.contains(&Signal::ModelUnavailable);
-            reportable.retain(|contact| contact.kind == IndicatorKind::Domain);
-            reportable.splice(0..0, indicators::in_text(&own_text));
-            let own_check = text::check(&own_text);
-            if own_check.signals == [Signal::Urgency] {
-                found.insert(0, own_check);
-            }
+        if has_qr {
+            complete &= !found[0].signals.contains(&Signal::ModelUnavailable);
+            trim_beside_qr(&mut found, &mut reportable, &own_text);
         }
         checks.extend(found);
     }
@@ -1813,10 +1828,27 @@ async fn check_pictures(
     )
 }
 
+/// Next to a QR code, a picture's text without any signs adds nothing to the reply, and the
+/// contacts on it can be reported only on more than the model's guess. `own_text` is the rest
+/// of the post, and `found` starts with the text check.
+fn trim_beside_qr(found: &mut Vec<Check>, reportable: &mut Vec<Indicator>, own_text: &str) {
+    let sign = |signal: &Signal| signal.weight() > 0.0 && *signal != Signal::Urgency;
+    let guess = |signal: &Signal| matches!(signal, Signal::Model { .. });
+    let signals = &found[0].signals;
+    if !signals.iter().any(|signal| sign(signal) && !guess(signal)) {
+        let own = indicators::in_text(own_text);
+        reportable.retain(|contact| contact.kind == IndicatorKind::Domain || own.contains(contact));
+    }
+    if !signals.iter().any(sign) && text::check(own_text).signals.is_empty() {
+        found.remove(0);
+    }
+}
+
 /// The text in a picture, if it has any; an error when it couldn't be read this time.
 async fn read_picture(
     image: &[u8],
     transcriber: &dyn Transcriber,
+    budget: Duration,
     services: &Services,
     progress: &Progress<'_>,
 ) -> Result<Option<String>, ()> {
@@ -1828,7 +1860,7 @@ async fn read_picture(
         return Err(());
     }
     progress.step(Step::ReadText).await;
-    llm::transcribe(image, Media::Image, transcriber, TRANSCRIBE_BUDGET)
+    llm::transcribe(image, Media::Image, transcriber, budget)
         .await
         .map_err(|error| tracing::warn!(%error, "screenshot transcription failed"))
 }
@@ -2795,6 +2827,7 @@ pub mod tests {
 
     struct Reads {
         says: fn() -> anyhow::Result<Option<String>>,
+        after: Duration,
         asked: AtomicUsize,
     }
 
@@ -2805,13 +2838,24 @@ pub mod tests {
             _kind: Media,
         ) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
             self.asked.fetch_add(1, Ordering::Relaxed);
-            Box::pin(async { (self.says)() })
+            Box::pin(async {
+                tokio::time::sleep(self.after).await;
+                (self.says)()
+            })
         }
     }
 
     fn reading(says: fn() -> anyhow::Result<Option<String>>) -> (Services, Arc<Reads>) {
+        reading_after(Duration::ZERO, says)
+    }
+
+    fn reading_after(
+        after: Duration,
+        says: fn() -> anyhow::Result<Option<String>>,
+    ) -> (Services, Arc<Reads>) {
         let reads = Arc::new(Reads {
             says,
+            after,
             asked: AtomicUsize::new(0),
         });
         let mut services = services();
@@ -2819,9 +2863,10 @@ pub mod tests {
         (services, reads)
     }
 
-    /// Notes what it is asked about, and calls it a job scam or fails.
+    /// Notes what it is asked about, and calls it a job scam, citing what the rules found, or fails.
     struct Judges {
         works: bool,
+        after: Duration,
         asked: std::sync::Mutex<Vec<String>>,
     }
 
@@ -2829,15 +2874,16 @@ pub mod tests {
         fn classify<'a>(
             &'a self,
             text: &'a str,
-            _found: &'a [Signal],
+            found: &'a [Signal],
         ) -> BoxFuture<'a, anyhow::Result<Classification>> {
             self.asked.lock().unwrap().push(text.to_owned());
             Box::pin(async {
+                tokio::time::sleep(self.after).await;
                 anyhow::ensure!(self.works, "busy");
                 Ok(Classification {
                     category: ScamCategory::Job,
                     confidence: Confidence::High,
-                    cited: Vec::new(),
+                    cited: found.to_vec(),
                     intent: None,
                     kind: Some(MessageKind::JobAd),
                 })
@@ -2846,8 +2892,13 @@ pub mod tests {
     }
 
     fn judging(services: &mut Services, works: bool) -> Arc<Judges> {
+        judging_after(Duration::ZERO, services, works)
+    }
+
+    fn judging_after(after: Duration, services: &mut Services, works: bool) -> Arc<Judges> {
         let judges = Arc::new(Judges {
             works,
+            after,
             asked: Default::default(),
         });
         services.classifier = Some(judges.clone());
@@ -2869,9 +2920,17 @@ pub mod tests {
 
     /// The reply to a picture of one QR code, and whether it may be cached.
     async fn qr_reply(payload: &str, caption: Option<&str>, services: &Services) -> (Reply, bool) {
+        let png = khqr_core::to_png(payload, 400).unwrap();
+        picture_reply(png, caption, services).await
+    }
+
+    async fn picture_reply(
+        png: Vec<u8>,
+        caption: Option<&str>,
+        services: &Services,
+    ) -> (Reply, bool) {
         let (bot, msg) = (Bot::new("0:test"), picture(caption));
         let progress = Progress::silent(&bot, &msg, Lang::En).asked_by(7);
-        let png = khqr_core::to_png(payload, 400).unwrap();
         let (outcome, kind) = check_image(png, &msg, Lang::En, services, &progress).await;
         let about = verdict::About {
             kind,
@@ -2911,6 +2970,131 @@ pub mod tests {
             [format!("{caption}\n\n{PAY_TO_VERIFY}")]
         );
         assert!(reply.text.contains("Jonh Smith"), "{}", reply.text);
+    }
+
+    /// Not a picture at all, so no QR code is found in it.
+    const NO_QR: &[u8] = b"screenshot";
+
+    const EXCUSES: [fn() -> anyhow::Result<Option<String>>; 3] = [
+        || Ok(Some("ABA will never ask for your OTP".to_owned())),
+        || Ok(Some("សូមប្រយ័ត្ន ស្កេនដើម្បីបង់ប្រាក់".to_owned())),
+        || Ok(Some("Dara News Cafe. Scan to pay".to_owned())),
+    ];
+
+    #[tokio::test]
+    async fn words_on_a_picture_never_clear_its_caption() {
+        let qr = khqr_core::to_png(KHQR, 400).unwrap();
+        let crowded = "@fast_loan_kh sent this";
+        for says in EXCUSES {
+            for png in [qr.clone(), NO_QR.to_vec()] {
+                let (mut services, _) = reading(says);
+                let (reply, _) = picture_reply(png.clone(), Some(PAY_TO_VERIFY), &services).await;
+                let summary = reply.summary.unwrap();
+                assert_eq!(summary.level, Level::Suspicious.name());
+                assert_eq!(summary.signals, ["PayToVerify"]);
+
+                // The model can cite the caption's sign too.
+                judging(&mut services, true);
+                let (reply, _) = picture_reply(png, Some(PAY_TO_VERIFY), &services).await;
+                let signals = reply.summary.unwrap().signals;
+                assert!(
+                    signals.iter().any(|signal| signal.contains("cited: true")),
+                    "{signals:?}"
+                );
+            }
+        }
+        let (services, _) = reading(|| {
+            Ok(Some(
+                "012 345 671, 012 345 672, 012 345 673, 012 345 674, 012 345 675".to_owned(),
+            ))
+        });
+        let (reply, _) = picture_reply(NO_QR.to_vec(), Some(crowded), &services).await;
+        assert!(reply.reportable.contains(&indicators::in_text(crowded)[0]));
+    }
+
+    #[tokio::test]
+    async fn a_qr_pictures_words_never_clear_the_albums_screenshots() {
+        // The screenshot is read first, then the QR picture.
+        static TURN: AtomicUsize = AtomicUsize::new(0);
+        let (services, _) = reading(|| {
+            let first = TURN.fetch_add(1, Ordering::Relaxed) == 0;
+            Ok(Some(
+                if first {
+                    PAY_TO_VERIFY
+                } else {
+                    "Dara News Cafe"
+                }
+                .to_owned(),
+            ))
+        });
+        let (bot, msg) = (Bot::new("0:test"), picture(None));
+        let progress = Progress::silent(&bot, &msg, Lang::En);
+        let photos = vec![NO_QR.to_vec(), khqr_core::to_png(KHQR, 400).unwrap()];
+        let (outcome, _) = check_pictures(photos, true, &msg, Lang::En, &services, &progress).await;
+        let (reply, _) = outcome.finish(verdict::About::default(), Lang::En);
+        assert_eq!(reply.summary.unwrap().signals, ["PayToVerify"]);
+    }
+
+    #[tokio::test]
+    async fn a_caption_warning_about_a_screenshot_still_counts_for_it() {
+        let (services, _) = reading(|| Ok(Some(PAY_TO_VERIFY.to_owned())));
+        for (caption, level) in [
+            ("សូមប្រយ័ត្ន សារបោកប្រាស់", Level::NoKnownSignals),
+            ("this is a scam", Level::Suspicious),
+        ] {
+            let (reply, _) = picture_reply(NO_QR.to_vec(), Some(caption), &services).await;
+            assert_eq!(reply.summary.unwrap().level, level.name(), "{caption}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_qr_reply_waits_only_a_few_seconds_for_its_picture() {
+        let never = Duration::from_secs(3_600);
+        let took = async |png: Vec<u8>, caption, services: &Services| {
+            let started = tokio::time::Instant::now();
+            let reply = picture_reply(png, caption, services).await;
+            (reply, started.elapsed().as_secs())
+        };
+        let qr = khqr_core::to_png(KHQR, 400).unwrap();
+        for caption in [None, Some("Send me the OTP code now")] {
+            let (services, _) = reading_after(never, || Ok(None));
+            let ((reply, cacheable), secs) = took(qr.clone(), caption, &services).await;
+            assert_eq!((reply.text, cacheable), (qr_only(caption), false));
+            assert_eq!(secs, 7);
+        }
+        let (mut services, _) = reading_after(Duration::from_secs(6), || {
+            Ok(Some(
+                "Dara Coffee. Scan to pay with any bank app".to_owned(),
+            ))
+        });
+        judging_after(never, &mut services, true);
+        let ((reply, cacheable), secs) = took(qr, None, &services).await;
+        assert_eq!((reply.text, cacheable), (qr_only(None), false));
+        assert_eq!(secs, 6 + 5);
+
+        let (_, secs) = took(NO_QR.to_vec(), None, &services).await;
+        assert_eq!(secs, 6 + 10);
+        let (services, _) = reading_after(never, || Ok(None));
+        let (_, secs) = took(NO_QR.to_vec(), None, &services).await;
+        assert_eq!(secs, 20);
+    }
+
+    #[tokio::test]
+    async fn a_guess_alone_never_offers_to_report_a_poster() {
+        let (mut services, _) = reading(|| {
+            Ok(Some(
+                "Dara Coffee. Scan to pay. Call 012 345 678".to_owned(),
+            ))
+        });
+        judging(&mut services, true);
+        let caption = "Order from @dara_coffee_kh";
+        let (reply, _) = qr_reply(KHQR, Some(caption), &services).await;
+        assert_eq!(reply.summary.unwrap().level, Level::Suspicious.name());
+        assert_eq!(reply.reportable, indicators::in_text(caption));
+
+        let (services, _) = reading(|| Ok(Some(format!("{PAY_TO_VERIFY}. Call 012 345 678"))));
+        let (reply, _) = qr_reply(KHQR, None, &services).await;
+        assert_eq!(reply.reportable, indicators::in_text("012 345 678"));
     }
 
     #[tokio::test]

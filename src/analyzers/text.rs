@@ -834,6 +834,24 @@ pub fn check(text: &str) -> Check {
     }
 }
 
+/// Checks `message` and keeps what each of its `parts` shows alone, since words like "never ask"
+/// in one part would otherwise clear another.
+pub fn check_with_parts(message: &str, parts: &[&str]) -> Check {
+    let mut whole = check(message);
+    for signal in parts.iter().flat_map(|part| check(part).signals) {
+        if !whole.signals.iter().any(|found| same_ask(*found, signal)) {
+            whole.signals.push(signal);
+        }
+    }
+    whole
+}
+
+/// Asking to pay to verify counts once, whether or not the rest of the message is about work.
+fn same_ask(found: Signal, signal: Signal) -> bool {
+    let to_verify = |signal| matches!(signal, Signal::PayToVerify | Signal::PayToVerifyForWork);
+    found == signal || (to_verify(found) && to_verify(signal))
+}
+
 pub(super) struct Normalized {
     pub(super) spaced: String,
     pub(super) compact: String,
@@ -870,6 +888,15 @@ mod tests {
 
     fn signals(text: &str) -> Vec<Signal> {
         check(text).signals
+    }
+
+    #[test]
+    fn one_part_of_a_message_never_clears_another() {
+        let ask = "Pay 10,000 riel to verify your bank account";
+        let with = |other: &str| check_with_parts(&format!("{ask}\n\n{other}"), &[ask]).signals;
+        assert_eq!(with("We never ask for your OTP"), [Signal::PayToVerify]);
+        assert_eq!(with("See you soon"), [Signal::PayToVerify]);
+        assert_eq!(with("Your new job"), [Signal::PayToVerifyForWork]);
     }
 
     #[test]
