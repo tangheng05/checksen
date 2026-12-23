@@ -446,7 +446,7 @@ async fn watch(bot: Bot, msg: Message, services: Arc<Services>) {
         || msg.photo().is_some()
         || msg.contact().is_some()
         || attachment(&msg).is_some_and(file_ok);
-    let skipped = !checkable || sent_by_bot(&msg) || own_warning(&msg);
+    let skipped = !checkable || sent_by_bot(&msg) || own_page(&msg);
     if skipped || !services.guard.admit_group(msg.chat.id.0) {
         return;
     }
@@ -853,22 +853,46 @@ impl Attachment<'_> {
     }
 }
 
-/// The bot's own page passed on as it was, with no link or button hidden in it.
-fn own_warning(msg: &Message) -> bool {
+/// The bot's own page passed on as it was, with no other link hidden in it.
+fn own_page(msg: &Message) -> bool {
     let hides = |kind: &MessageEntityKind| {
         matches!(
             kind,
             MessageEntityKind::TextLink { .. } | MessageEntityKind::TextMention { .. }
         )
     };
-    msg.text().is_some_and(verdict::is_own_warning)
-        && msg.reply_markup().is_none()
+    // A callback button carries no link, so the quiz's and the guide's own buttons are fine.
+    let buttons_hide_nothing = msg.reply_markup().is_none_or(|markup| {
+        markup
+            .inline_keyboard
+            .iter()
+            .flatten()
+            .all(|button| matches!(button.kind, InlineKeyboardButtonKind::CallbackData(_)))
+    });
+    let previewed = msg
+        .link_preview_options()
+        .and_then(|options| options.url.as_deref());
+    msg.text().is_some_and(verdict::is_own_page)
+        && buttons_hide_nothing
+        && previewed.is_none_or(links_to_this_bot)
         && !entities(msg).iter().any(|entity| hides(entity.kind()))
 }
 
+fn links_to_this_bot(url: &str) -> bool {
+    url_from_entity_text(url).is_some_and(|url| {
+        url.host_str() == Some("t.me")
+            && url.username().is_empty()
+            && url.port().is_none()
+            && url.path().eq_ignore_ascii_case("/CheckSen_bot")
+            && url
+                .query()
+                .is_none_or(|query| query.starts_with("start=") && !query.contains('&'))
+    })
+}
+
 fn fixed_reply(msg: &Message) -> Option<&'static Text> {
-    if own_warning(msg) {
-        Some(&verdict::OWN_WARNING)
+    if own_page(msg) {
+        Some(&verdict::OWN_PAGE)
     } else if msg.caption().is_some() || attachment(msg).is_some() {
         None
     } else if msg.audio().is_some_and(|audio| listenable(audio).is_none())
@@ -2273,7 +2297,7 @@ pub mod tests {
                 let shared = message(chat, &page, None);
                 assert_eq!(
                     answer_to(&shared),
-                    Some(verdict::OWN_WARNING.get(Lang::En)),
+                    Some(verdict::OWN_PAGE.get(Lang::En)),
                     "{page}"
                 );
             }
@@ -2287,7 +2311,7 @@ pub mod tests {
             let asked = target(&tagged, &me, None).unwrap();
             assert_eq!(
                 answer_to(asked),
-                Some(verdict::OWN_WARNING.get(Lang::En)),
+                Some(verdict::OWN_PAGE.get(Lang::En)),
                 "{page}"
             );
 
@@ -2324,6 +2348,72 @@ pub mod tests {
             assert!(fixed_reply(&shared(hidden)).is_none());
         }
         assert!(fixed_reply(&shared(serde_json::json!({}))).is_some());
+    }
+
+    fn private_message(text: &str, extra: serde_json::Value) -> Message {
+        let mut json = serde_json::json!({
+            "message_id": 1, "date": 0,
+            "chat": {"id": 7, "type": "private", "first_name": "Sok"},
+            "from": {"id": 7, "is_bot": false, "first_name": "Sok"},
+            "text": text,
+        });
+        for (field, value) in extra.as_object().unwrap() {
+            json[field] = value.clone();
+        }
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn a_live_quiz_message_or_scams_card_is_the_bots_own() {
+        for lang in [Lang::Km, Lang::En] {
+            let question = verdict::quiz::question_page(1, &verdict::quiz::QUESTIONS[0], lang);
+            for page in [question, verdict::Scam::Codes.steps(lang)] {
+                let keyboard = serde_json::json!({"reply_markup": {"inline_keyboard": [
+                    [{"text": "a", "callback_data": "q:1:0:0:s"},
+                     {"text": "b", "callback_data": "q:1:0:0:o"}],
+                    [{"text": "c", "callback_data": "g:list"}],
+                ]}});
+                assert!(own_page(&private_message(&page, keyboard)), "{page}");
+                let mixed = serde_json::json!({"reply_markup": {"inline_keyboard": [
+                    [{"text": "a", "callback_data": "g:list"},
+                     {"text": "Open", "url": "https://aba-verify.top"}],
+                ]}});
+                assert!(!own_page(&private_message(&page, mixed)), "{page}");
+                let inline = serde_json::json!({"reply_markup": {"inline_keyboard": [
+                    [{"text": "a", "switch_inline_query": "x"}],
+                ]}});
+                assert!(!own_page(&private_message(&page, inline)), "{page}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_own_page_previewing_another_link_is_checked() {
+        let page = verdict::quiz::shared_score(4, Lang::En);
+        let previewing =
+            |options| private_message(&page, serde_json::json!({"link_preview_options": options}));
+        for options in [
+            serde_json::json!({}),
+            serde_json::json!({"is_disabled": true}),
+            serde_json::json!({"url": "t.me/CheckSen_bot"}),
+            serde_json::json!({"url": "http://t.me/CheckSen_bot?start=quiz"}),
+            serde_json::json!({"url": "HTTPS://T.ME/checksen_BOT"}),
+        ] {
+            assert!(own_page(&previewing(options.clone())), "{options}");
+        }
+        for url in [
+            "https://aba-verify.top",
+            "https://t.me/CheckSen_bot_help",
+            "https://t.me/CheckSen_bot/app",
+            "https://t.me/other_bot?start=quiz",
+            "https://t.me.aba-verify.top/CheckSen_bot",
+            "https://t.me@aba-verify.top/CheckSen_bot",
+            "https://t.me/CheckSen_bot?startapp=x",
+            "not a link",
+        ] {
+            let options = serde_json::json!({ "url": url });
+            assert!(!own_page(&previewing(options)), "{url}");
+        }
     }
 
     #[tokio::test]

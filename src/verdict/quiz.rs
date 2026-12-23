@@ -37,32 +37,32 @@ pub const QUESTIONS: [Question; 12] = [
     ),
     ordinary(
         text(
-            "លេខកូដរបស់អ្នកគឺ 482913។ កុំប្រាប់លេខនេះទៅអ្នកណាឡើយ។",
-            "Your code is 482913. Don't tell this number to anyone.",
+            "អ្នកកំពុងចូលគណនីរបស់អ្នក ហើយទទួលបានសារ៖ លេខកូដរបស់អ្នកគឺ 482913។ កុំប្រាប់លេខនេះទៅអ្នកណាឡើយ។",
+            "You're signing in to your own account and get this: Your code is 482913. Don't share it with anyone.",
         ),
         text(
-            "នេះជាសារលេខកូដធម្មតា ពេលអ្នកកំពុងចូលគណនីខ្លួនឯង។ វាក្លាយជាល្បិចបោក ពេលមានគេសុំលេខនេះពីអ្នក។",
-            "This is a normal code message when you're signing in yourself. It becomes a scam when someone asks you for the number.",
+            "លេខកូដនេះធម្មតា ព្រោះអ្នកកំពុងចូលគណនីខ្លួនឯង។ បើអ្នកមិនបានសុំលេខកូដទេ អាចមានគេកំពុងព្យាយាមចូលគណនីអ្នក។",
+            "The code is ordinary because you're signing in yourself. If you didn't ask for one, someone may be trying to get into your account.",
         ),
     ),
     scam(
         text(
             "បង ខ្ញុំត្រូវការលុយបន្ទាន់ ខ្ចី $200 សិនបានទេ? ស្អែកសងវិញ។ ផ្ញើតាម QR នេះណា កុំទាន់តេមក ខ្ញុំកំពុងប្រជុំ។",
-            "Hey, I need money urgently. Can you lend me $200? I'll pay you back tomorrow. Send it to this QR, and don't call yet, I'm in a meeting.",
+            "Hey, I need money urgently. Can you lend me $200? I'll pay you back tomorrow. Use this QR code, and don't call yet, I'm in a meeting.",
         ),
         text(
             "គណនីមិត្តភក្តិអាចត្រូវគេលួច។ គេមិនឱ្យតេ ព្រោះខ្លាចអ្នកដឹង។ តេសួរមិត្តសិន ហើយមើលឈ្មោះលើ QR។",
-            "A friend's account can be stolen. They don't want you to call because you'd find out. Call your friend first, and check the name on the QR.",
+            "A friend's account can be stolen. The scammer doesn't want you to call, because you'd find out. Call your friend first, and check the name on the QR.",
         ),
     ),
     ordinary(
         text(
             "ឥវ៉ាន់បងនឹងដល់រសៀលនេះ។ អ្នកដឹកនឹងតេមកបងមុនពេលទៅដល់ ហើយបងបង់លុយពេលទទួលឥវ៉ាន់។",
-            "Your parcel will arrive this afternoon. The driver will call you before getting there, and you pay when you receive it.",
+            "Your parcel will arrive this afternoon. The driver will call you before arriving, and you pay when you receive it.",
         ),
         text(
-            "សារនេះមិនសុំលុយមុន មិនសុំលេខកូដ ហើយគ្មាន link ឱ្យចុចទេ។",
-            "It doesn't ask for money up front or for a code, and there's no link to tap.",
+            "សារនេះមិនសុំលុយមុន មិនសុំលេខកូដ ហើយគ្មាន link ឱ្យចុចទេ។ ប៉ុន្តែបង់លុយតែពេលវាជារបស់ដែលអ្នកបានកុម្ម៉ង់។",
+            "It doesn't ask for money up front or for a code, and there's no link to tap. But pay only if it's something you ordered.",
         ),
     ),
     scam(
@@ -72,13 +72,13 @@ pub const QUESTIONS: [Question; 12] = [
         ),
         text(
             "រង្វាន់ពិតមិនសុំលុយមុនទេ។ បង់ហើយ គេនឹងបាត់ ឬសុំថែមទៀត។",
-            "A real prize never asks you to pay first. Once you pay, they disappear or ask for more.",
+            "A real prize never asks you to pay first. Once you pay, the scammer disappears or asks for more.",
         ),
     ),
     scam(
         text(
             "ធ្វើការនៅផ្ទះ ចុច like វីដេអូ បាន $50 ក្នុងមួយថ្ងៃ។ ដាក់លុយកក់ $20 ដើម្បីចាប់ផ្តើម។",
-            "Work from home: like videos and earn $50 a day. Pay a $20 deposit to start.",
+            "Work from home: tap Like on videos and earn $50 a day. Pay a $20 deposit to start.",
         ),
         text(
             "ការងារពិតបង់លុយឱ្យអ្នក មិនមែនអ្នកបង់លុយឱ្យគេទេ។",
@@ -138,11 +138,11 @@ pub const QUESTIONS: [Question; 12] = [
     scam(
         text(
             "នេះជានគរបាល។ គណនីរបស់អ្នកពាក់ព័ន្ធនឹងការលាងលុយ។ ផ្ទេរលុយមកគណនីពិនិត្យនេះ បើមិនចង់ឱ្យចាប់ខ្លួន។",
-            "This is the police. Your account is linked to money laundering. Move your money to this checking account if you don't want to be arrested.",
+            "This is the police. Your account is linked to money laundering. Transfer your money to this account for inspection, or you'll be arrested.",
         ),
         text(
             "នគរបាលមិនឱ្យផ្ទេរលុយតាមទូរស័ព្ទ ឬ Telegram ទេ។ ឈប់និយាយ ហើយតេទៅលេខ 117។",
-            "Police don't ask you to transfer money by phone or Telegram. Stop talking to them and call 117.",
+            "Police never ask you over the phone or Telegram to transfer money. Stop talking to them and call 117.",
         ),
     ),
 ];
@@ -228,6 +228,18 @@ pub fn shared_score(score: usize, lang: Lang) -> String {
             "I got {score}/5 in \"Scam or not?\". Can you beat me? t.me/CheckSen_bot?start=quiz"
         ),
     }
+}
+
+/// Every message the quiz shows or shares.
+pub(super) fn pages(lang: Lang) -> impl Iterator<Item = String> {
+    let questions = QUESTIONS.iter().flat_map(move |question| {
+        let asked = (1..=5).map(move |n| question_page(n, question, lang));
+        let answered = [true, false].map(|right| answer_page(question, right, lang));
+        asked.chain(answered)
+    });
+    let scores =
+        (0..=5).flat_map(move |score| [score_page(score, lang), shared_score(score, lang)]);
+    questions.chain(scores)
 }
 
 #[cfg(test)]

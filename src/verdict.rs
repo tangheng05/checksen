@@ -1,5 +1,6 @@
 pub mod quiz;
 
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use khqr_core::{Currency, DecodedKhqr};
@@ -862,25 +863,27 @@ fn spreads_malware(signal: &Signal) -> bool {
     )
 }
 
-pub const OWN_WARNING: Text = text(
-    "📣 នេះជាសារព្រមានរបស់ CheckSen សម្រាប់ចែកឱ្យគ្រួសារ និងមិត្តភក្តិ។ បើមានសារ link ឬឯកសារណាដែលអ្នកសង្ស័យ ផ្ញើមកខ្ញុំពិនិត្យបាន។",
-    "📣 This is CheckSen's own warning, made to share with family and friends. If you're not sure about a message, link or file, send it to me to check.",
+pub const OWN_PAGE: Text = text(
+    "📣 នេះជាសាររបស់ CheckSen ផ្ទាល់ សម្រាប់ចែកឱ្យគ្រួសារ និងមិត្តភក្តិ។ បើមានសារ link ឬឯកសារណាដែលអ្នកសង្ស័យ ផ្ញើមកខ្ញុំពិនិត្យបាន។",
+    "📣 This is CheckSen's own message, made to share with family and friends. If you're not sure about a message, link or file, send it to me to check.",
 );
 
-/// What the bot writes for people to pass on; a new shared text belongs here too.
+/// What the bot writes that people pass on; a new shared text belongs here too.
 fn own_pages() -> impl Iterator<Item = String> {
     [Lang::Km, Lang::En].into_iter().flat_map(|lang| {
         Scam::ALL
             .into_iter()
             .flat_map(move |scam| [scam.warning(lang), scam.steps(lang)])
-            .chain((0..=5).map(move |score| quiz::shared_score(score, lang)))
+            .chain(quiz::pages(lang))
     })
 }
 
+/// Built once, since every group message is looked up.
+static OWN_PAGES: LazyLock<HashSet<String>> = LazyLock::new(|| own_pages().collect());
+
 /// Only an unchanged page counts, so nobody can hide a scam by adding to one.
-pub fn is_own_warning(text: &str) -> bool {
-    let text = text.trim();
-    own_pages().any(|page| page == text)
+pub fn is_own_page(text: &str) -> bool {
+    OWN_PAGES.contains(text.trim())
 }
 
 /// The /scams list, as plain text; its buttons open each card.
@@ -3267,21 +3270,66 @@ mod tests {
         for lang in [Lang::Km, Lang::En] {
             for scam in Scam::ALL {
                 for page in [scam.warning(lang), scam.steps(lang)] {
-                    assert!(is_own_warning(&page), "{page}");
-                    assert!(is_own_warning(&format!("\n {page} \n")), "{page}");
+                    assert!(is_own_page(&page), "{page}");
+                    assert!(is_own_page(&format!("\n {page} \n")), "{page}");
                     for changed in [
                         format!("{page} now"),
                         format!("now {page}"),
                         format!("{page}\nhttps://aba-verify.top/login"),
                     ] {
-                        assert!(!is_own_warning(&changed), "{changed}");
+                        assert!(!is_own_page(&changed), "{changed}");
                     }
                 }
             }
-            let answer = OWN_WARNING.get(lang);
+            let answer = OWN_PAGE.get(lang);
             assert!(!answer.contains("សុវត្ថិភាព") && !answer.to_lowercase().contains("safe"));
         }
-        assert!(!is_own_warning(""));
+        assert!(!is_own_page(""));
+    }
+
+    #[test]
+    fn every_quiz_page_is_the_bots_own_only_when_unchanged() {
+        let mut pages = Vec::new();
+        for lang in [Lang::Km, Lang::En] {
+            for (i, question) in quiz::QUESTIONS.iter().enumerate() {
+                let q = i + 1;
+                for n in 1..=5 {
+                    let page = quiz::question_page(n, question, lang);
+                    pages.push((format!("{lang:?} Q{q} question ({n}/5)"), page));
+                }
+                for right in [true, false] {
+                    let page = quiz::answer_page(question, right, lang);
+                    pages.push((format!("{lang:?} Q{q} answer, right={right}"), page));
+                }
+            }
+            for score in 0..=5 {
+                let page = quiz::score_page(score, lang);
+                pages.push((format!("{lang:?} score page {score}"), page));
+            }
+        }
+        let unrecognised: Vec<String> = pages
+            .iter()
+            .filter(|(_, page)| !is_own_page(page))
+            .map(|(name, page)| {
+                format!("{name}: {:?}", decide(&crate::analyzers::text::check(page)))
+            })
+            .collect();
+        assert!(
+            unrecognised.is_empty(),
+            "{} of {} not recognised:\n{}",
+            unrecognised.len(),
+            pages.len(),
+            unrecognised.join("\n")
+        );
+        for (_, page) in &pages {
+            for changed in [
+                format!("{page} now"),
+                format!("now {page}"),
+                format!("{page}\nhttps://aba-verify.top/login"),
+            ] {
+                assert!(!is_own_page(&changed), "{changed}");
+            }
+        }
     }
 
     #[test]
@@ -3289,8 +3337,8 @@ mod tests {
         for lang in [Lang::Km, Lang::En] {
             for score in 0..=5 {
                 let shared = quiz::shared_score(score, lang);
-                assert!(is_own_warning(&shared), "{shared}");
-                assert!(!is_own_warning(&format!("{shared} https://aba-verify.top")));
+                assert!(is_own_page(&shared), "{shared}");
+                assert!(!is_own_page(&format!("{shared} https://aba-verify.top")));
             }
         }
     }
