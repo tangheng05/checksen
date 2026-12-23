@@ -104,6 +104,9 @@ pub enum Signal {
     RecoveryScam,
     IdPhotoRequest,
     VoteLure,
+    PayToVerify,
+    PayToVerifyForWork,
+    FakeHiring,
     PasteCommand,
     RemoteAccess,
     Urgency,
@@ -224,6 +227,9 @@ impl Signal {
             | Self::AccountRental
             | Self::TelegramTakeover
             | Self::Extortion
+            | Self::PayToVerify
+            | Self::PayToVerifyForWork
+            | Self::FakeHiring
             | Self::PayBeforeMeeting
             | Self::WrongTransfer
             | Self::RecoveryScam
@@ -256,7 +262,7 @@ impl Signal {
     }
 }
 
-const TEXT_RULE_SIGNALS: [(Signal, &str); 30] = [
+const TEXT_RULE_SIGNALS: [(Signal, &str); 33] = [
     (Signal::OtpRequest, "otp_request"),
     (Signal::UpfrontFee, "upfront_fee"),
     (Signal::MoveMoneyOut, "move_money_out"),
@@ -286,6 +292,9 @@ const TEXT_RULE_SIGNALS: [(Signal, &str); 30] = [
     (Signal::VoteLure, "vote_lure"),
     (Signal::PasteCommand, "paste_command"),
     (Signal::RemoteAccess, "remote_access"),
+    (Signal::PayToVerify, "pay_to_verify"),
+    (Signal::PayToVerifyForWork, "pay_to_verify_for_work"),
+    (Signal::FakeHiring, "fake_hiring"),
     (Signal::Urgency, "urgency"),
 ];
 

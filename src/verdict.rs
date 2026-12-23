@@ -612,8 +612,8 @@ const JOBS_CARD: Card = Card {
         "💼 Easy jobs and jobs abroad",
     ),
     how: text(
-        "គេផ្តល់លុយងាយៗ សម្រាប់ចុច like វីដេអូ ដាក់ពិន្ទុសណ្ឋាគារ ឬ «ជួយបង្កើនការកម្ម៉ង់»។ ការងារដំបូងៗបានលុយបន្តិច បន្ទាប់មកអ្នកត្រូវដាក់លុយបន្ថែម ដើម្បីបើកការងារធំជាងនេះ ហើយដកលុយមិនចេញ។ ខ្លះទៀតផ្តល់ការងារប្រាក់ខែខ្ពស់នៅបរទេស ធ្វើដំណើរឥតគិតថ្លៃ ហើយមនុស្សត្រូវជាប់ក្នុងទីតាំងបោកប្រាស់ (compound) ដោយត្រូវបង្ខំឱ្យធ្វើការ។",
-        "You're offered easy money for liking videos, rating hotels or \"boosting orders\". The first tasks pay a little, then you must deposit more to unlock bigger ones, and you can't withdraw. Others offer well-paid jobs abroad with free travel, and people end up trapped in scam compounds, forced to work.",
+        "គេផ្តល់លុយងាយៗ សម្រាប់ចុច like វីដេអូ ដាក់ពិន្ទុសណ្ឋាគារ ឬ «ជួយបង្កើនការកម្ម៉ង់»។ ការងារដំបូងៗបានលុយបន្តិច បន្ទាប់មកអ្នកត្រូវដាក់លុយបន្ថែម ដើម្បីបើកការងារធំជាងនេះ ហើយដកលុយមិនចេញ។ ខ្លះទៀតផ្តល់ការងារប្រាក់ខែខ្ពស់នៅបរទេស ធ្វើដំណើរឥតគិតថ្លៃ ហើយមនុស្សត្រូវជាប់ក្នុងទីតាំងបោកប្រាស់ (compound) ដោយត្រូវបង្ខំឱ្យធ្វើការ។ ថ្មីៗនេះ អ្នកក្លែងធ្វើជាក្រុមហ៊ុនល្បីៗ ឱ្យសម្ភាសន៍ជាមួយ bot ក្នុង Telegram រួចសុំអត្តសញ្ញាណប័ណ្ណ និងឱ្យស្កេន QR បង់លុយ «ផ្ទៀងផ្ទាត់គណនី»។",
+        "You're offered easy money for liking videos, rating hotels or \"boosting orders\". The first tasks pay a little, then you must deposit more to unlock bigger ones, and you can't withdraw. Others offer well-paid jobs abroad with free travel, and people end up trapped in scam compounds, forced to work. Lately, scammers pose as well-known companies, hold the interview through a Telegram bot, then ask for your ID and a QR payment to \"verify your account\".",
     ),
     spot: text(
         "ត្រូវបង់លុយដើម្បីធ្វើការ កម្រៃជើងសាដែលត្រូវដាក់ប្រាក់សិន អ្នកជ្រើសរើសដែលទាក់ទងតែតាម Telegram និងការងារបរទេសដែលគ្មានកិច្ចសន្យាត្រឹមត្រូវ តែចង់បានលិខិតឆ្លងដែនរបស់អ្នក។",
@@ -1077,7 +1077,7 @@ fn rule_category(signal: Signal) -> Option<ScamCategory> {
     Some(match signal {
         Signal::OtpRequest => ScamCategory::Otp,
         Signal::LoanBait => ScamCategory::Loan,
-        Signal::JobBait => ScamCategory::Job,
+        Signal::JobBait | Signal::PayToVerifyForWork | Signal::FakeHiring => ScamCategory::Job,
         Signal::PrizeBait => ScamCategory::Prize,
         Signal::AccountThreat => ScamCategory::Account,
         Signal::AuthorityThreat => ScamCategory::Authority,
@@ -1088,7 +1088,7 @@ fn rule_category(signal: Signal) -> Option<ScamCategory> {
             ScamCategory::Telegram
         }
         Signal::IdPhotoRequest => ScamCategory::Loan,
-        Signal::RemoteAccess => ScamCategory::Account,
+        Signal::RemoteAccess | Signal::PayToVerify => ScamCategory::Account,
         Signal::MalwareFile | Signal::PasteCommand => ScamCategory::Malware,
         Signal::DonationRequest => ScamCategory::Charity,
         Signal::GamblingBait => ScamCategory::Gambling,
@@ -1675,8 +1675,8 @@ fn action(check: &Check, level: Level, kind: Option<MessageKind>, lang: Lang) ->
             "Check through an official number or app before you do what it asks.",
         ),
         (Subject::Khqr(_), Level::NoKnownSignals) => lang.pick(
-            "តើឈ្មោះនេះត្រូវនឹងហាង ឬអ្នកដែលអ្នកចង់បង់ឱ្យទេ? បើមិនត្រូវ កុំបង់។",
-            "Does this name match the shop or person you mean to pay? If not, don't pay.",
+            "ឈ្មោះលើ QR អាចក្លែងបាន។ ពេលស្កេន សូមមើលឈ្មោះម្ចាស់គណនីក្នុងកម្មវិធីធនាគារ។ បើ QR ដាក់ឈ្មោះអ្នកផ្ទាល់ តែគេឱ្យអ្នកបង់ នោះជាការបោក។",
+            "The name in a QR can be faked. When you scan it, check the account owner's name in your bank app. If the QR has your own name but someone tells you to pay, it's a scam.",
         ),
         (Subject::Link(link), Level::NoKnownSignals) => {
             return link
@@ -2062,6 +2062,14 @@ fn reason(signal: Signal, lang: Lang) -> String {
         Signal::ReturnTransfer => (
             "សារនេះប្រាប់ថាគេផ្ទេរលុយច្រឡំមកអ្នក ហើយសុំឱ្យអ្នកផ្ទេរត្រឡប់ទៅវិញ។ លុយនោះអាចជាលុយដែលគេបោកពីអ្នកដទៃ។ កុំផ្ទេរទៅវិញដោយខ្លួនឯង។ សូមតេទៅធនាគាររបស់អ្នក ហើយឱ្យធនាគារជាអ្នកដោះស្រាយ។",
             "This message says money was sent to you by mistake and asks you to send it back. It may be money stolen from someone else. Don't send it back yourself. Call your bank and let them return it.",
+        ),
+        Signal::PayToVerify | Signal::PayToVerifyForWork => (
+            "សារនេះឱ្យអ្នកបង់លុយ ដើម្បីផ្ទៀងផ្ទាត់គណនី ឬទទួលប្រាក់ខែ។ ធនាគារ និងក្រុមហ៊ុនពិតមិនឱ្យបង់លុយដើម្បីផ្ទៀងផ្ទាត់ទេ។ ឈ្មោះលើ QR អាចជាឈ្មោះអ្នក តែលុយចូលគណនីអ្នកផ្សេង។",
+            "This asks you to pay to verify an account or get your salary. Real banks and employers don't charge you to verify. The QR may show your own name, but the money goes to someone else.",
+        ),
+        Signal::FakeHiring => (
+            "សារនេះនិយាយពីការងារ តែឱ្យអ្នកសម្ភាសន៍ជាមួយ bot ឬបំពេញឯកសារលើគេហទំព័រឥតគិតថ្លៃ។ គេអាចយកអត្តសញ្ញាណប័ណ្ណ និងលុយរបស់អ្នក។ សូមទូរស័ព្ទសួរក្រុមហ៊ុនតាមលេខដែលអ្នករកឃើញដោយខ្លួនឯង។",
+            "This is about a job, but it sends you to a bot for the interview or to a free website for your documents. Your ID and money could be taken. Call the company on a number you find yourself.",
         ),
         Signal::FakeDocument => (
             "សារនេះទទួលធ្វើបណ្ណបើកបរ លិខិតឆ្លងដែន ឬឯកសាររដ្ឋផ្សេងទៀត ដោយមិនបាច់ប្រឡង ឬមិនបាច់ទៅស្ថាប័នផ្ទាល់។ ឯកសារបែបនេះជាឯកសារក្លែងក្លាយ ឬគេយកលុយហើយបាត់ខ្លួន។ សូមធ្វើតែនៅស្ថាប័នរដ្ឋ ឬតាមកម្មវិធីផ្លូវការប៉ុណ្ណោះ។",
@@ -3253,6 +3261,60 @@ mod tests {
     }
 
     #[test]
+    fn a_qr_with_no_signs_warns_that_its_name_can_be_faked() {
+        let found = khqr::check(INDIVIDUAL_KHR_500);
+        assert!(found.signals.is_empty());
+        for (lang, advice) in [
+            (
+                Lang::Km,
+                "ឈ្មោះលើ QR អាចក្លែងបាន។ ពេលស្កេន សូមមើលឈ្មោះម្ចាស់គណនីក្នុងកម្មវិធីធនាគារ។ បើ QR ដាក់ឈ្មោះអ្នកផ្ទាល់ តែគេឱ្យអ្នកបង់ នោះជាការបោក។",
+            ),
+            (
+                Lang::En,
+                "The name in a QR can be faked. When you scan it, check the account owner's name in your bank app. If the QR has your own name but someone tells you to pay, it's a scam.",
+            ),
+        ] {
+            let reply = render(std::slice::from_ref(&found), About::default(), lang);
+            assert!(reply.contains(&escape(advice)), "{reply}");
+        }
+    }
+
+    #[test]
+    fn the_job_guide_covers_fake_applications() {
+        for (lang, parts) in [
+            (Lang::Km, ["bot ក្នុង Telegram", "«ផ្ទៀងផ្ទាត់គណនី»"]),
+            (
+                Lang::En,
+                ["through a Telegram bot", "\"verify your account\""],
+            ),
+        ] {
+            for text in [Scam::Jobs.steps(lang), Scam::Jobs.warning(lang)] {
+                for part in parts {
+                    assert!(text.contains(part), "{part}: {text}");
+                }
+                assert!(text.encode_utf16().count() <= MAX_MESSAGE_UTF16, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn paying_to_verify_is_named_a_job_scam_only_when_it_is_about_work() {
+        use crate::analyzers::text::check;
+        for (text, category) in [
+            (
+                "Pay 10,000 riel to verify your account for your salary.",
+                ScamCategory::Job,
+            ),
+            (
+                "Scan this QR to activate your account.",
+                ScamCategory::Account,
+            ),
+        ] {
+            assert_eq!(scam_category(&check(text)), Some(category), "{text}");
+        }
+    }
+
+    #[test]
     fn every_category_maps_to_its_card_or_to_none() {
         use ScamCategory as C;
         for (category, scam) in [
@@ -3771,7 +3833,7 @@ mod tests {
         let mut lines = reply.lines();
         assert_eq!(lines.next(), Some("<b>⚪ មិនទាន់រកឃើញសញ្ញាបោកប្រាស់ទេ</b>"));
         assert!(lines.next().unwrap().contains("500 KHR"));
-        assert!(lines.next().unwrap().starts_with("👉 តើឈ្មោះនេះត្រូវនឹងហាង"));
+        assert!(lines.next().unwrap().starts_with("👉 ឈ្មោះលើ QR អាចក្លែងបាន។"));
         assert!(reply.contains("<blockquote expandable>ℹ️ ព័ត៌មានលម្អិត"));
         assert!(reply.ends_with("</blockquote>"));
         let edited = render_km(&[check_with(vec![Signal::ChecksumInvalid], false)]);
