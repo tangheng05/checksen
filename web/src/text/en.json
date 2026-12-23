@@ -34,6 +34,10 @@
     [
       "Can I use CheckSen in a chat it isn't in?",
       "Yes. Reply to the message with @CheckSen_bot. It answers once, right there, and everyone in the chat sees the answer. The message is checked like one you send to the bot, so it can go to AI, and it isn't saved. This doesn't work in secret chats or chats that block copying."
+    ],
+    [
+      "Can CheckSen watch my private chats for scams?",
+      "Yes. Send /guard to @CheckSen_bot for the steps: you add it under Settings → Chat Automation in Telegram and choose which chats it may check. When someone sends you a message, link, QR code or file with clear scam signs, it tells only you, in your own chat with it. The other person sees nothing, and it never replies for you. These messages are checked only on CheckSen's own server. They never go to AI or any outside service, and aren't saved."
     ]
   ],
   "details": [
@@ -52,6 +56,10 @@
     [
       "AI checks",
       "Text, photos (including ones with a QR code), voice messages, short audio files and the text of a page behind a link you send are sent to Google Gemini. Google may use them to improve its products and people may review them. That includes a message you tag @CheckSen_bot on in any chat. <strong>Hide account numbers and personal details before you send.</strong>"
+    ],
+    [
+      "Private chats you connect",
+      "If you turn on <code>/guard</code>, messages in your private chats are checked only on CheckSen's server: they never go to AI or outside services, and aren't saved."
     ],
     [
       "Reports",

@@ -29,6 +29,7 @@ A free Telegram bot that checks messages, links, KHQR codes, screenshots, voice 
 | **File** | Its real type, disguised names, programs hidden in archives and documents, Android app permissions, macros, scripts and fake login pages, plus antivirus lookups when set up |
 | **Contact** | Whether the number was reported, or is a listed bank or telco hotline |
 | **Sender** | Accounts named like a bank or Telegram, and official channels |
+| **Private chats you connect** | What others send you there, using only CheckSen's own server (see below) |
 | **Question, or "I already paid"** | A fixed, reviewed answer: what to do and how to report |
 
 Numbers, usernames and sites that 3 people report are flagged for everyone, then reviewed. When a message names a listed bank or telco, the reply adds its official contact.
@@ -40,12 +41,13 @@ Numbers, usernames and sites that 3 people report are flagged for everyone, then
 | `/check <text or link>` | Checks the text after it; in a group, `/check` in reply to a message checks that message |
 | `/scams` | A guide to thirteen common scams and what to do |
 | `/quiz` | "Scam or not?": five messages to judge, and a score to challenge a friend with |
+| `/guard` | How to let the bot watch your private chats (see below) |
 | `/lang` | Switches replies between Khmer and English (`/lang km`, `/lang en`) |
 | `/forget` | Deletes your reports, ratings, shared messages and saved language |
 | `/help` | How to use the bot and what it keeps |
 | `/protect`, `/unprotect` | Group admins: quiet checks for the group (see below) |
 
-Deep links open an answer directly: `t.me/CheckSen_bot?start=` followed by `report`, `codes`, `privacy`, `scams`, `quiz` or `help`.
+Deep links open an answer directly: `t.me/CheckSen_bot?start=` followed by `report`, `codes`, `privacy`, `scams`, `quiz`, `guard` or `help`.
 
 ### Risk levels
 
@@ -63,6 +65,14 @@ The bot never says anything is "safe". Replies about payments remind you to chec
 The bot replies when someone mentions it, replies to it, or sends `/check` in reply to a message.
 
 With `/protect`, it quietly checks every message and only speaks up when something is High risk, or Suspicious with a contact or account to pay. Nothing goes to the AI or VirusTotal, and it checks up to 200 messages an hour. `/protect delete` also deletes High risk messages, if the bot has the "Delete messages" right; `/protect warn` goes back to warnings only.
+
+### In your private chats
+
+Send `/guard` for the steps: in Telegram, open Settings → Chat Automation, add the bot and choose which chats it may check. It needs no permissions. When someone sends you something High risk there, or Suspicious with a contact or account to pay, the bot tells only you, in your own chat with it. It never writes, edits, deletes or marks anything as read in the other chat.
+
+The other person never agreed to be checked, so these checks use nothing outside the server: no AI, VirusTotal, MalwareBazaar, Safe Browsing or URLhaus, and no link is opened. That means less is caught than when you forward a message yourself, and text in pictures and voice messages aren't read. It checks up to 200 messages an hour for each person.
+
+Turn on Secretary Mode for the bot in [@BotFather](https://t.me/BotFather) first.
 
 ### In any chat
 
@@ -110,6 +120,7 @@ Data, labels and how they were collected are in [`evals/`](evals/README.md). A p
 |---|---|
 | Messages, images, audio, contact cards | Checked in memory, never saved. Replies are cached for an hour under a hash of the content. A message someone tags `@CheckSen_bot` on in any chat is treated the same, and nothing about that person or chat is saved |
 | AI | When on, text, pictures (screenshots and photos with a QR code), voice messages, short audio files and the text of a page behind a link you send go to Gemini's free tier, which Google may use to improve its products, so `/help` asks you to hide account numbers first. `GEMINI_PAID=true`, Claude, or `AI_MODE=off` avoid that; `/help` always describes the mode actually running. A picture where the bot finds a Telegram login QR is never sent |
+| Private chats you connect | With `/guard`, messages from others are checked only on the server: they never go to AI or outside services, and aren't saved. ClamAV is used only if it runs on the same server. What the buttons under a warning would report or rate stays in memory for up to a day, and is saved only if you tap them. Who connected the bot stays in memory for an hour |
 | Links | Sent to Safe Browsing and URLhaus when configured; links found in files go without their query string. Unknown sites are opened to see where they lead and read the title; banks, email and logins never are. The page's text can go to the AI, without its address, for one link per check. That never happens in quiet group checks, inline mode or for links found in files |
 | Files | Downloaded into memory and discarded. ClamAV runs on the same server; VirusTotal and MalwareBazaar get only the SHA-256 |
 | Reports | When you tap "No" on a KHQR check or "🚩 Report as a scam", stored against the account, number, username or site, linked to a keyed hash of your Telegram ID. Shown only after 3 people report it |
