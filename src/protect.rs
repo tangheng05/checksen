@@ -44,7 +44,7 @@ impl Protected {
     }
 
     /// Turning protection on keeps the group's choice about deleting.
-    fn set(&self, chat: ChatId, on: bool, delete: Option<bool>) {
+    pub fn set(&self, chat: ChatId, on: bool, delete: Option<bool>) {
         let mut chats = self.0.write().unwrap_or_else(PoisonError::into_inner);
         if on {
             let deletes = chats.entry(chat).or_insert(false);

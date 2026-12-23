@@ -240,7 +240,7 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
     }
     let command = command(&msg, &me);
     let Some(target) = target(&msg, &me, command) else {
-        return watch_protected(bot, msg, services).await;
+        return watch_protected(bot, msg, me, services).await;
     };
     if let Some(group) = target.media_group_id()
         && target.id == msg.id
@@ -467,16 +467,17 @@ fn buttons(
 pub async fn watch_protected(
     bot: Bot,
     msg: Message,
+    me: Me,
     services: Arc<Services>,
 ) -> ResponseResult<()> {
     if services.protected.contains(msg.chat.id) {
-        tokio::spawn(watch(bot, msg, services));
+        tokio::spawn(watch(bot, msg, me, services));
     }
     Ok(())
 }
 
 /// Nothing goes to the model and nothing is shown while it checks.
-async fn watch(bot: Bot, msg: Message, services: Arc<Services>) {
+async fn watch(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
     let file_ok = |found: Attachment| {
         let media = found
             .mime
@@ -488,7 +489,7 @@ async fn watch(bot: Bot, msg: Message, services: Arc<Services>) {
         || msg.photo().is_some()
         || msg.contact().is_some()
         || attachment(&msg).is_some_and(file_ok);
-    let skipped = !checkable || sent_by_bot(&msg) || own_page(&msg);
+    let skipped = !checkable || sent_by_bot(&msg) || own_page(&msg) || forwards_from(&msg, me.id);
     if skipped || !services.guard.admit_group(msg.chat.id.0) {
         return;
     }
@@ -974,12 +975,21 @@ fn links_to_this_bot(url: &str) -> bool {
     })
 }
 
-/// Checking the bot's own words would find no scam signs in its warning about a scam.
+/// Telegram sets the origin and forwarded text can't be edited, so it can be trusted.
+fn forwards_from(msg: &Message, bot: UserId) -> bool {
+    matches!(
+        msg.forward_origin(),
+        Some(MessageOrigin::User { sender_user, .. }) if sender_user.id == bot
+    )
+}
+
+/// Checking the bot's own words would find scam signs in its warning about a scam.
 fn own_answer(msg: &Message, me: &Me) -> Option<&'static Text> {
     let own = [&msg.from, &msg.via_bot]
         .into_iter()
         .flatten()
-        .any(|user| user.id == me.id);
+        .any(|user| user.id == me.id)
+        || forwards_from(msg, me.id);
     (own && !own_page(msg)).then_some(&verdict::OWN_ANSWER)
 }
 
@@ -2608,11 +2618,11 @@ pub mod tests {
             let key = cache_key(&services.guard, &private, lang).unwrap();
             let ask = || respond(&bot, &private, &[], key, 7, lang, &services);
             if quiet_first {
-                watch(bot.clone(), group.clone(), services.clone()).await;
+                watch(bot.clone(), group.clone(), me(), services.clone()).await;
                 ask().await.unwrap();
             } else {
                 ask().await.unwrap();
-                watch(bot.clone(), group.clone(), services.clone()).await;
+                watch(bot.clone(), group.clone(), me(), services.clone()).await;
             }
             let mut answered = answered.lock().unwrap().clone();
             if quiet_first {
@@ -2626,6 +2636,122 @@ pub mod tests {
         }
     }
 
+    /// A reply as Telegram hands it on when someone forwards it.
+    fn forwarded(chat: &str, html: &str, origin: &serde_json::Value) -> Message {
+        let mut tag = false;
+        let shown: String = html
+            .chars()
+            .filter(|&c| {
+                let keep = !tag && c != '<';
+                tag = !keep && c != '>';
+                keep
+            })
+            .collect();
+        let text = shown
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&");
+        let mut json = serde_json::to_value(message(chat, &text, None)).unwrap();
+        json["forward_origin"] = origin.clone();
+        serde_json::from_value(json).unwrap()
+    }
+
+    fn explained_replies() -> Vec<String> {
+        let messages = [
+            "Easy loan, no guarantor, no collateral. Message us on Telegram to borrow today.",
+            "Congratulations! You won a prize in the ABA lucky draw. Click the link to claim it.",
+            "Your ABA account will be locked today. Verify now at the link below.",
+        ];
+        let about = || verdict::About {
+            asked: true,
+            ..Default::default()
+        };
+        messages
+            .iter()
+            .flat_map(|message| {
+                [Lang::Km, Lang::En]
+                    .map(|lang| verdict::render(&[text::check(message)], about(), lang))
+            })
+            .collect()
+    }
+
+    fn origin_of(id: u64, is_bot: bool) -> serde_json::Value {
+        serde_json::json!({"type": "user", "date": 0, "sender_user": {
+            "id": id, "is_bot": is_bot, "first_name": "CheckSen", "username": "CheckSen_bot",
+        }})
+    }
+
+    /// What the bot did about a message in a group with `/protect delete`.
+    async fn watched(msg: Message) -> Vec<String> {
+        use crate::guest::tests::{ok, telegram};
+        let services = Arc::new(services());
+        services.protected.set(msg.chat.id, true, Some(true));
+        let done = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (seen, sent) = (done.clone(), serde_json::to_value(&msg).unwrap());
+        let (bot, _calls) = telegram(move |method, _| {
+            seen.lock().unwrap().push(method.to_owned());
+            match method {
+                "sendMessage" => ok(sent.clone()),
+                _ => ok(true.into()),
+            }
+        })
+        .await;
+        watch(bot, msg, me(), services).await;
+        done.lock().unwrap().clone()
+    }
+
+    #[tokio::test]
+    async fn the_bots_own_forwarded_answers_are_not_checked_in_groups() {
+        let others = [
+            origin_of(98, true),
+            origin_of(8, false),
+            serde_json::json!({"type": "hidden_user", "date": 0, "sender_user_name": "CheckSen"}),
+        ];
+        for reply in explained_replies() {
+            assert!(reply.contains("📖"), "{reply}");
+            let own = forwarded("group", &reply, &origin_of(99, true));
+            assert_eq!(watched(own).await, Vec::<String>::new(), "{reply}");
+            for origin in &others {
+                let other = forwarded("group", &reply, origin);
+                assert_eq!(
+                    watched(other).await,
+                    ["deleteMessage", "sendMessage"],
+                    "{origin}: {reply}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_forwarded_answer_sent_to_the_bot_gets_the_own_answer() {
+        use crate::guest::tests::{ok, telegram};
+        for reply in explained_replies() {
+            let msg = forwarded("private", &reply, &origin_of(99, true));
+            let answered = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let (seen, sent) = (answered.clone(), serde_json::to_value(&msg).unwrap());
+            let (bot, _calls) = telegram(move |method, body| {
+                if method == "sendMessage" {
+                    seen.lock()
+                        .unwrap()
+                        .push(body["text"].as_str().unwrap().to_owned());
+                }
+                ok(sent.clone())
+            })
+            .await;
+            handle(bot, msg, me(), Arc::new(services())).await.unwrap();
+            let answered = answered.lock().unwrap().clone();
+            let [answer] = answered.as_slice() else {
+                panic!("{answered:?}");
+            };
+            assert!(
+                [Lang::Km, Lang::En]
+                    .iter()
+                    .any(|&lang| answer == verdict::OWN_ANSWER.get(lang)),
+                "{answer}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn quiet_checks_skip_a_shared_warning_without_counting_it() {
         let services = Arc::new(services());
@@ -2635,7 +2761,7 @@ pub mod tests {
         }
         let page = verdict::Scam::Links.steps(Lang::Km);
         let shared = message("group", &page, None);
-        watch(Bot::new("0:test"), shared, services.clone()).await;
+        watch(Bot::new("0:test"), shared, me(), services.clone()).await;
         assert!(services.guard.admit_group(-5));
     }
 
