@@ -433,6 +433,15 @@ const ACTED_ADVICE: Text = text(
     "🆘 បើអ្នកបានបង់ប្រាក់ ឬប្រាប់លេខកូដរួចហើយ សូមតេទៅធនាគាររបស់អ្នកភ្លាមៗ តាមលេខដែលមានក្នុងកម្មវិធីធនាគារ។",
     "🆘 Already paid or shared a code? Call your bank right away, on the number in its app.",
 );
+const NO_PASSWORD_ADVICE: Text = text(
+    "កុំបញ្ចូលលេខសម្ងាត់ ឬលេខកូដ OTP លើគេហទំព័រនេះ។",
+    "Don't enter a password or OTP code on this site.",
+);
+/// For a page the AI suspects.
+const PAGE_ADVICE: Text = text(
+    "កុំផ្ញើអត្តសញ្ញាណប័ណ្ណ លេខកូដ ឬលុយ តាមទំព័រនេះ។",
+    "Don't send ID papers, codes or money through this page.",
+);
 const LINK_ADVICE: Text = text(
     "មិនត្រូវបញ្ចូលលេខសម្ងាត់ ឬលេខកូដ OTP តាមតំណភ្ជាប់ (Link) ណាមួយឡើយ។ បើចង់ពិនិត្យមើលគណនី សូមបើកចូលកម្មវិធីធនាគាររបស់អ្នកដោយផ្ទាល់។",
     "Never enter a password or OTP code through a link. To check your account, open your bank app yourself.",
@@ -1667,10 +1676,20 @@ fn action(check: &Check, level: Level, kind: Option<MessageKind>, lang: Lang) ->
             "សូមសួរអ្នកលក់ឱ្យប្រាកដពីគណនីរបស់គេ មុនពេលបង់ប្រាក់។",
             "Ask the seller to confirm their account before you pay.",
         ),
-        (Subject::Link(_), Level::Suspicious) => lang.pick(
-            "កុំបញ្ចូលលេខសម្ងាត់ ឬលេខកូដ OTP លើគេហទំព័រនេះ។",
-            "Don't enter a password or OTP code on this site.",
-        ),
+        (Subject::Link(_), Level::Suspicious) => {
+            let suspected = |signal: &Signal| matches!(signal, Signal::Model { .. });
+            if !check.signals.iter().any(suspected) {
+                NO_PASSWORD_ADVICE.get(lang)
+            } else if check.signals.contains(&Signal::PasswordPage) {
+                return Some(format!(
+                    "{} {}",
+                    PAGE_ADVICE.get(lang),
+                    NO_PASSWORD_ADVICE.get(lang)
+                ));
+            } else {
+                PAGE_ADVICE.get(lang)
+            }
+        }
         (_, Level::Suspicious) => lang.pick(
             "សូមផ្ទៀងផ្ទាត់តាមលេខ ឬកម្មវិធីផ្លូវការសិន មុនពេលធ្វើតាមសារនេះ។",
             "Check through an official number or app before you do what it asks.",
@@ -3097,6 +3116,37 @@ mod tests {
                 );
                 assert!(!own.to_lowercase().contains(page), "{own}");
             }
+        }
+    }
+
+    #[test]
+    fn a_page_the_ai_suspects_gets_advice_about_what_it_wants() {
+        let model = Signal::Model {
+            category: ScamCategory::Job,
+            cited: false,
+        };
+        for (lang, page, password) in [
+            (
+                Lang::Km,
+                "👉 កុំផ្ញើអត្តសញ្ញាណប័ណ្ណ លេខកូដ ឬលុយ តាមទំព័រនេះ។",
+                "កុំបញ្ចូលលេខសម្ងាត់ ឬលេខកូដ OTP លើគេហទំព័រនេះ។",
+            ),
+            (
+                Lang::En,
+                "👉 Don't send ID papers, codes or money through this page.",
+                "Don't enter a password or OTP code on this site.",
+            ),
+        ] {
+            let reply = |signals| render(&[link_check(signals)], About::default(), lang);
+            let suspected = reply(vec![model]);
+            assert!(
+                suspected.contains(page) && !suspected.contains(password),
+                "{suspected}"
+            );
+            let both = reply(vec![Signal::PasswordPage, model]);
+            assert!(both.contains(&format!("{page} {password}")), "{both}");
+            let rules_only = reply(vec![Signal::NewDomain]);
+            assert!(rules_only.contains(password) && !rules_only.contains(page));
         }
     }
 

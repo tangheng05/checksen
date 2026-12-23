@@ -26,23 +26,19 @@ const MIN_LETTERS: usize = 40;
 /// A page that got cut off can end inside any of these.
 static UNSEEN: LazyLock<Regex> = LazyLock::new(|| {
     compile(concat!(
-        r"<!--.*?(?:-->|\z)|<script\b.*?(?:</script\s*>|\z)|<style\b.*?(?:</style\s*>|\z)",
-        r"|<noscript\b.*?(?:</noscript\s*>|\z)",
+        r"<!--(?:-?>|.*?(?:--!?>|\z))|<script[\s/>].*?(?:</script(?:[\s/][^>]*)?>|\z)",
+        r"|<style[\s/>].*?(?:</style(?:[\s/][^>]*)?>|\z)",
+        r"|<noscript[\s/>].*?(?:</noscript(?:[\s/][^>]*)?>|\z)",
     ))
 });
-static TITLE: LazyLock<Regex> = LazyLock::new(|| compile(r"<title\b[^>]*>(.*?)(?:</title\s*>|\z)"));
+static TITLE: LazyLock<Regex> =
+    LazyLock::new(|| compile(r"<title(?:[\s/][^>]*)?>(.*?)(?:</title(?:[\s/][^>]*)?>|\z)"));
 static TAG: LazyLock<Regex> =
     LazyLock::new(|| compile(r#"<[a-z/!?](?:"[^"]*"|'[^']*'|[^'">])*>|<[a-z/!?][^>]*(?:>|\z)"#));
 static ATTRIBUTE: LazyLock<Regex> =
     LazyLock::new(|| compile(r#"([a-z:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#));
 static ENTITY: LazyLock<Regex> =
     LazyLock::new(|| compile(r"&(?:#(?P<dec>\d{1,7})|#x(?P<hex>[0-9a-f]{1,6})|(?P<name>[a-z]+));"));
-static PHONE: LazyLock<Regex> = LazyLock::new(|| {
-    compile(concat!(
-        r"(?:^|[^a-z])(?:tele)?phone(?:$|[^a-z]|num|no)|(?:^|[^a-z])tel(?:$|[^a-z])",
-        r"|(?:^|[^a-z])mobile.?(?:num|no)|ទូរស័ព្ទ|ទូរសព្ទ",
-    ))
-});
 
 fn compile(pattern: &str) -> Regex {
     Regex::new(&format!("(?is){pattern}")).expect("valid regex")
@@ -52,7 +48,8 @@ fn compile(pattern: &str) -> Regex {
 /// `Debug` so it can't be logged.
 pub struct PageText {
     text: String,
-    found: Vec<Signal>,
+    /// The asks its words show, the only signals the model can cite for a page.
+    asks: Vec<Signal>,
 }
 
 impl PageText {
@@ -63,26 +60,28 @@ impl PageText {
         if text.chars().filter(|c| c.is_alphabetic()).count() < MIN_LETTERS {
             return None;
         }
-        let found = text::check(&text).signals;
-        let asks = found.iter().any(|signal| ASKS.contains(signal)) || has_asking_field(&html);
-        asks.then_some(Self { text, found })
+        let mut asks = text::check(&text).signals;
+        asks.retain(|signal| ASKS.contains(signal));
+        (!asks.is_empty() || has_asking_field(&html)).then_some(Self { text, asks })
     }
 }
 
-/// Adds what the page shows to its link's check, only when the model calls it a scam.
+/// Adds the model's answer to the link's check when it calls the page a scam, and what the page
+/// asks for only when the model cited it.
 pub async fn judge(
     check: &mut Check,
     page: PageText,
     classifier: &dyn Classifier,
     timeout: Duration,
 ) {
-    let PageText { text, found } = page;
-    let Ok((Some(model), _)) = llm::ask(&text, &found, classifier, timeout).await else {
+    let PageText { text, asks } = page;
+    let Ok((Some(model), _)) = llm::ask(&text, &asks, classifier, timeout).await else {
         return;
     };
     check.signals.push(model);
-    let asked = found.into_iter().filter(|signal| ASKS.contains(signal));
-    check.signals.extend(asked);
+    if matches!(model, Signal::Model { cited: true, .. }) {
+        check.signals.extend(asks);
+    }
 }
 
 /// The titles and descriptions, then the visible words. Pages built with JavaScript often have
@@ -111,8 +110,11 @@ fn tags<'a>(html: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
     TAG.find_iter(html)
         .map(|tag| tag.as_str())
         .filter(move |tag| {
-            tag.get(1..=name.len())
-                .is_some_and(|start| start.eq_ignore_ascii_case(name))
+            let start = tag.get(1..=name.len());
+            let ends =
+                |rest: &str| rest.starts_with(['/', '>']) || rest.starts_with(char::is_whitespace);
+            start.is_some_and(|start| start.eq_ignore_ascii_case(name))
+                && tag.get(name.len() + 1..).is_some_and(ends)
         })
 }
 
@@ -135,20 +137,14 @@ fn meta(html: &str, name: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// A field for a password, a file or a phone number.
+/// A field for a password or a file. Honest order and booking forms want a phone number too.
 fn has_asking_field(html: &str) -> bool {
     tags(html, "input").any(|tag| {
-        let kind = attribute(tag, "type")
-            .unwrap_or("text")
-            .to_ascii_lowercase();
-        match kind.as_str() {
-            "password" | "file" | "tel" => true,
-            "text" | "number" => ["name", "id", "placeholder", "aria-label", "autocomplete"]
+        attribute(tag, "type").is_some_and(|kind| {
+            ["password", "file"]
                 .iter()
-                .filter_map(|key| attribute(tag, key))
-                .any(|label| PHONE.is_match(label)),
-            _ => false,
-        }
+                .any(|asking| kind.eq_ignore_ascii_case(asking))
+        })
     })
 }
 
@@ -190,7 +186,12 @@ fn named(entity: &str) -> Option<char> {
 
 #[cfg(test)]
 mod tests {
+    use futures::future::BoxFuture;
+
     use super::*;
+    use crate::analyzers::Subject;
+    use crate::analyzers::llm::{Classification, Confidence, ScamCategory};
+    use crate::verdict::{self, Level};
 
     const UPLOAD: &str = r#"<input type="file" name="papers">"#;
     const HIRED: &str = "Congratulations, you are hired at Acme! Send us your papers today";
@@ -244,24 +245,126 @@ mod tests {
         for field in [
             UPLOAD,
             "<input type=password>",
-            "<INPUT class='a > b' TYPE='tel'>",
-            r#"<input name="customer_phone">"#,
-            r#"<input type="text" placeholder="លេខទូរស័ព្ទ">"#,
-            r#"<input placeholder="Phone number *">"#,
+            "<INPUT class='a > b' TYPE='File'>",
+            "<input/type=file>",
         ] {
             assert!(with(field), "{field}");
         }
         for field in [
             "",
-            r#"<input type="hidden" name="phone">"#,
-            r#"<input type="search" placeholder="Search by phone">"#,
-            r#"<input placeholder="Find headphones">"#,
-            r#"<input name="hotel">"#,
+            r#"<input type="tel" name="phone">"#,
+            r#"<input name="customer_phone" placeholder="លេខទូរស័ព្ទ">"#,
+            r#"<input name="file">"#,
+            r#"<input-hint type="file">"#,
             r#"<input type="email" name="email">"#,
             r#"<script>form = '<input type="file">'</script>"#,
             r#"<!-- <input type="file"> -->"#,
         ] {
             assert!(!with(field), "{field}");
+        }
+    }
+
+    #[test]
+    fn markup_that_browsers_look_past_hides_nothing() {
+        let page = format!("<p>{HIRED}</p>{UPLOAD}");
+        for trick in [
+            "<!-->",
+            "<!--->",
+            "<!-- a --!>",
+            "<script-x></script-x>",
+            "<style-x></style-x>",
+            "<title-x></title-x>",
+            "<script>1</script foo>",
+            "<script>1</script/>",
+            "<style>a{}</style foo='1'>",
+            "<noscript>no</noscript foo>",
+        ] {
+            assert_eq!(
+                text(&format!("{trick}{page}")).as_deref(),
+                Some(HIRED),
+                "{trick}"
+            );
+        }
+        for hidden in ["<!-- > ", "<script/>", "<SCRIPT\nsrc=x>", "<style>"] {
+            assert_eq!(text(&format!("{hidden}{page}")), None, "{hidden}");
+        }
+    }
+
+    struct Cites(Vec<Signal>, Confidence);
+
+    impl Classifier for Cites {
+        fn classify<'a>(
+            &'a self,
+            _text: &'a str,
+            _found: &'a [Signal],
+        ) -> BoxFuture<'a, anyhow::Result<Classification>> {
+            let answer = Classification {
+                category: ScamCategory::Job,
+                confidence: self.1,
+                cited: self.0.clone(),
+                intent: None,
+                kind: None,
+            };
+            Box::pin(async move { Ok(answer) })
+        }
+    }
+
+    /// What a link that already showed `before` has after its page is judged.
+    async fn judged(html: &str, before: &[Signal], model: Cites) -> (Vec<Signal>, Level) {
+        let mut check = Check {
+            subject: Subject::Text,
+            signals: before.to_vec(),
+        };
+        let page = PageText::read(html).unwrap();
+        judge(&mut check, page, &model, Duration::from_secs(1)).await;
+        let level = verdict::decide(&check);
+        (check.signals, level)
+    }
+
+    const NEWS: &str = "<title>Police warn of fake bank calls</title><p>Callers say an account is \
+        locked, then ask you to send the OTP code, police said on Monday</p>";
+    const GUESS: Signal = Signal::Model {
+        category: ScamCategory::Job,
+        cited: false,
+    };
+
+    #[tokio::test]
+    async fn a_guess_about_a_page_is_never_high_risk() {
+        assert!(text::check(NEWS).signals.contains(&Signal::OtpRequest));
+        for before in [vec![], vec![Signal::NewDomain], vec![Signal::TemporarySite]] {
+            let (signals, level) = judged(NEWS, &before, Cites(vec![], Confidence::High)).await;
+            assert_eq!(signals, [before, vec![GUESS]].concat());
+            assert_eq!(level, Level::Suspicious);
+        }
+    }
+
+    #[tokio::test]
+    async fn citing_what_is_no_ask_counts_as_a_guess() {
+        let page = format!(
+            "<p>Like and follow channels, earn $5 per task at Acme, join us today</p>{UPLOAD}"
+        );
+        assert_eq!(text::check(&page).signals, [Signal::JobBait]);
+        for before in [Signal::NewDomain, Signal::TemporarySite] {
+            let cites = Cites(vec![Signal::JobBait], Confidence::High);
+            let (signals, level) = judged(&page, &[before], cites).await;
+            assert_eq!(signals, [before, GUESS]);
+            assert_eq!(level, Level::Suspicious);
+            let unsure = Cites(vec![Signal::JobBait], Confidence::Medium);
+            assert_eq!(judged(&page, &[before], unsure).await.0, [before]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cited_ask_counts_as_it_does_in_a_message() {
+        for confidence in [Confidence::High, Confidence::Medium] {
+            let cites = Cites(vec![Signal::OtpRequest], confidence);
+            let (signals, level) = judged(NEWS, &[], cites).await;
+            let model = Signal::Model {
+                category: ScamCategory::Job,
+                cited: true,
+            };
+            assert_eq!(signals, [model, Signal::OtpRequest]);
+            assert_eq!(level, Level::HighRisk);
         }
     }
 

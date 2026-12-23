@@ -247,11 +247,16 @@ pub struct LinkChecker {
 
 impl LinkChecker {
     pub fn new() -> reqwest::Result<Self> {
-        Self::with_resolver(PublicOnly)
+        Self::build(PublicOnly)
     }
 
-    /// Only for tests: any resolver but `PublicOnly` could let a link reach a private address.
-    pub fn with_resolver(resolver: impl Resolve + 'static) -> reqwest::Result<Self> {
+    /// Any resolver but `PublicOnly` could let a link reach a private address.
+    #[doc(hidden)]
+    pub fn with_resolver_for_tests(resolver: impl Resolve + 'static) -> reqwest::Result<Self> {
+        Self::build(resolver)
+    }
+
+    fn build(resolver: impl Resolve + 'static) -> reqwest::Result<Self> {
         let http = Client::builder()
             .redirect(redirect::Policy::none())
             .no_proxy()
