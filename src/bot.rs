@@ -35,7 +35,7 @@ use crate::reports;
 use crate::share;
 use crate::stats::{self, Stats};
 use crate::store::Store;
-use crate::{devices, guide, language};
+use crate::{devices, guide, language, quiz};
 
 const MAX_PHOTO_BYTES: u32 = file::BIG_PICTURE_BYTES as u32;
 /// Long enough for any scam call script; longer ones are music or lectures.
@@ -53,12 +53,13 @@ pub const MAX_LINKS_PER_MESSAGE: usize = 3;
 const MIN_TEXT_CHARS: usize = 20;
 const MAX_FRAGMENT_WORDS: usize = 4;
 const MAX_FRAGMENT_CHARS: usize = 40;
-const COMMANDS: [&str; 11] = [
+const COMMANDS: [&str; 12] = [
     "start",
     "lang",
     "help",
     "check",
     "scams",
+    "quiz",
     "forget",
     "protect",
     "unprotect",
@@ -286,6 +287,10 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         Some("scams") => return send_guide(&bot, target, lang).await,
         Some("start") if command_args(&msg) == Some("scams") => {
             return send_guide(&bot, target, lang).await;
+        }
+        Some("quiz") => return quiz::send(&bot, target, lang).await,
+        Some("start") if command_args(&msg) == Some("quiz") => {
+            return quiz::send(&bot, target, lang).await;
         }
         Some("start") => Some(verdict::start(command_args(&msg), services.ai, lang)),
         Some("help") => Some(verdict::help(services.ai, lang)),
@@ -701,7 +706,7 @@ impl<'a> Progress<'a> {
     }
 }
 
-fn answer(bot: &Bot, to: &Message, text: impl Into<String>) -> <Bot as Requester>::SendMessage {
+pub fn answer(bot: &Bot, to: &Message, text: impl Into<String>) -> <Bot as Requester>::SendMessage {
     bot.send_message(to.chat.id, text)
         .reply_parameters(ReplyParameters::new(to.id).allow_sending_without_reply())
 }
@@ -2485,6 +2490,7 @@ pub mod tests {
         assert_eq!(command_of("/check@CheckSen_bot").as_deref(), Some("check"));
         assert_eq!(command_of("/start@OtherBot"), None);
         assert_eq!(command_of("/scams").as_deref(), Some("scams"));
+        assert_eq!(command_of("/quiz").as_deref(), Some("quiz"));
         assert_eq!(command_of("hello"), None);
         assert_eq!(command_of("/roll"), None);
         assert_eq!(target_id(&message("group", "/roll", None)), None);

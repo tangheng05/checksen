@@ -1,16 +1,23 @@
-//! "Warn my family": a ready-made warning about a kind of scam, sent through inline mode. It
-//! is built from the guide's card alone, so nothing from the checked message goes along.
+//! What people pass on through inline mode: "Warn my family", built from the guide's card
+//! alone so nothing from the checked message goes along, and a quiz score.
 
 use teloxide::types::{
     InlineKeyboardButton, InlineKeyboardMarkup, InlineQueryResult, InlineQueryResultArticle,
     InputMessageContent, InputMessageContentText,
 };
 
+use checksen::verdict::quiz::{CHALLENGE_BUTTON, shared_score};
 use checksen::verdict::{self, Lang, Level, Scam};
 
 use crate::guard::Reply;
 
 const WARN: &str = "warn:";
+const QUIZ: &str = "quiz:";
+
+/// The inline query behind "Challenge a friend".
+pub fn quiz_query(score: usize) -> String {
+    format!("{QUIZ}{score}")
+}
 
 /// Adds the button under a High risk reply about a scam the guide covers.
 pub fn add_button(
@@ -32,8 +39,17 @@ pub fn add_button(
     Some(keyboard.unwrap_or_default().append_row([button]))
 }
 
-/// The warning an inline query from that button asks for.
+/// The warning or quiz score an inline query from one of those buttons asks for.
 pub fn result(query: &str, lang: Lang) -> Option<InlineQueryResult> {
+    if let Some(score) = (0..=5).find(|&score| query == quiz_query(score)) {
+        let text = InputMessageContentText::new(shared_score(score, lang));
+        let article = InlineQueryResultArticle::new(
+            "quiz",
+            CHALLENGE_BUTTON.get(lang),
+            InputMessageContent::Text(text),
+        );
+        return Some(InlineQueryResult::Article(article));
+    }
     let name = query.strip_prefix(WARN)?;
     let scam = Scam::ALL
         .into_iter()
@@ -102,6 +118,30 @@ mod tests {
             },
         ] {
             assert_eq!(add_button(None, &reply, Lang::En), None);
+        }
+    }
+
+    #[test]
+    fn a_quiz_score_is_shared_and_nothing_else_is() {
+        for lang in [Lang::Km, Lang::En] {
+            for score in 0..=5 {
+                let Some(InlineQueryResult::Article(article)) =
+                    result(&format!("quiz:{score}"), lang)
+                else {
+                    panic!("no article for {score}");
+                };
+                assert_eq!(article.title, CHALLENGE_BUTTON.get(lang));
+                let InputMessageContent::Text(content) = article.input_message_content else {
+                    panic!("not a text message");
+                };
+                assert_eq!(content.message_text, shared_score(score, lang));
+                assert_eq!(content.parse_mode, None);
+            }
+            for query in [
+                "quiz:6", "quiz:x", "quiz:", "quiz:04", "quiz:+4", "quiz:4 x",
+            ] {
+                assert!(result(query, lang).is_none(), "{query}");
+            }
         }
     }
 

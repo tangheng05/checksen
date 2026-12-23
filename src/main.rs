@@ -7,6 +7,7 @@ mod guide;
 mod inline;
 mod language;
 mod protect;
+mod quiz;
 mod reports;
 mod share;
 mod stats;
@@ -189,6 +190,11 @@ async fn main() -> anyhow::Result<()> {
             )
             .branch(
                 Update::filter_callback_query()
+                    .filter(quiz::is_quiz)
+                    .endpoint(quiz::handle_callback),
+            )
+            .branch(
+                Update::filter_callback_query()
                     .filter(feedback::is_feedback)
                     .endpoint(feedback::handle_callback),
             )
@@ -210,6 +216,7 @@ async fn main() -> anyhow::Result<()> {
 struct Menu {
     help: &'static str,
     scams: &'static str,
+    quiz: &'static str,
     lang: &'static str,
     forget: &'static str,
     protect: &'static str,
@@ -222,6 +229,7 @@ struct Menu {
 const KHMER_MENU: Menu = Menu {
     help: "របៀបប្រើ CheckSen",
     scams: "ល្បិចបោកប្រាស់ទូទៅ និងរបៀបសម្គាល់",
+    quiz: "ល្បែង៖ បោក ឬអត់?",
     lang: "ប្តូរភាសា (ខ្មែរ ឬ English)",
     forget: "លុបការរាយការណ៍ និងសារដែលខ្ញុំបានចែករំលែក",
     protect: "ពិនិត្យសារក្នុងក្រុមនេះដោយស្ងាត់ៗ",
@@ -234,6 +242,7 @@ const KHMER_MENU: Menu = Menu {
 const ENGLISH_MENU: Menu = Menu {
     help: "How to use CheckSen",
     scams: "Common scams and how to spot them",
+    quiz: "Quiz: scam or not?",
     lang: "Change language (Khmer or English)",
     forget: "Delete my reports and shared messages",
     protect: "Quietly check this group's messages",
@@ -243,7 +252,7 @@ const ENGLISH_MENU: Menu = Menu {
     stats: "Numbers for the last 7 days",
 };
 
-/// Everyone sees /help, /scams and /forget; group admins see /protect; reviewers also see
+/// Everyone sees /help, /scams, /quiz and /forget; group admins see /protect; reviewers also see
 /// their commands, in their own chat.
 async fn register_commands(bot: &Bot, admins: &admin::Admins) {
     let mut requests = Vec::new();
@@ -251,12 +260,14 @@ async fn register_commands(bot: &Bot, admins: &admin::Admins) {
         let everyone = vec![
             BotCommand::new("help", menu.help),
             BotCommand::new("scams", menu.scams),
+            BotCommand::new("quiz", menu.quiz),
             BotCommand::new("lang", menu.lang),
             BotCommand::new("forget", menu.forget),
         ];
         let group_admins = vec![
             BotCommand::new("help", menu.help),
             BotCommand::new("scams", menu.scams),
+            BotCommand::new("quiz", menu.quiz),
             BotCommand::new("protect", menu.protect),
             BotCommand::new("unprotect", menu.unprotect),
         ];

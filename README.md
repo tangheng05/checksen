@@ -39,12 +39,13 @@ Numbers, usernames and sites that 3 people report are flagged for everyone, then
 |---|---|
 | `/check <text or link>` | Checks the text after it; in a group, `/check` in reply to a message checks that message |
 | `/scams` | A guide to thirteen common scams and what to do |
+| `/quiz` | "Scam or not?": five messages to judge, and a score to challenge a friend with |
 | `/lang` | Switches replies between Khmer and English (`/lang km`, `/lang en`) |
 | `/forget` | Deletes your reports, ratings, shared messages and saved language |
 | `/help` | How to use the bot and what it keeps |
 | `/protect`, `/unprotect` | Group admins: quiet checks for the group (see below) |
 
-Deep links open an answer directly: `t.me/CheckSen_bot?start=` followed by `report`, `codes`, `privacy`, `scams` or `help`.
+Deep links open an answer directly: `t.me/CheckSen_bot?start=` followed by `report`, `codes`, `privacy`, `scams`, `quiz` or `help`.
 
 ### Risk levels
 

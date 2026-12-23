@@ -1,3 +1,5 @@
+pub mod quiz;
+
 use std::sync::LazyLock;
 
 use khqr_core::{Currency, DecodedKhqr};
@@ -528,6 +530,10 @@ const SCAMS_REPORT: Text = text(
     "🚩 ដើម្បីរាយការណ៍៖ តេទៅធនាគាររបស់អ្នក តាមលេខផ្លូវការក្នុងកម្មវិធី ឬនៅលើកាត ហើយរាយការណ៍ទៅនគរបាលជាតិ តាមកម្មវិធី Kapea Scams។",
     "🚩 To report a scam: call your bank on the official number in its app or on your card, and report it to the National Police in the Kapea Scams app.",
 );
+const SCAMS_QUIZ: Text = text(
+    "🎮 ចង់សាកល្បងខ្លួនឯង? ផ្ញើ /quiz",
+    "🎮 Want to test yourself? Send /quiz",
+);
 const SCAMS_POINTER: Text = text(
     "📚 ស្វែងយល់ពីល្បិចបោកប្រាស់ទូទៅ៖ /scams",
     "📚 Common scams and how to spot them: /scams",
@@ -867,6 +873,7 @@ fn own_pages() -> impl Iterator<Item = String> {
         Scam::ALL
             .into_iter()
             .flat_map(move |scam| [scam.warning(lang), scam.steps(lang)])
+            .chain((0..=5).map(move |score| quiz::shared_score(score, lang)))
     })
 }
 
@@ -878,7 +885,12 @@ pub fn is_own_warning(text: &str) -> bool {
 
 /// The /scams list, as plain text; its buttons open each card.
 pub fn scams_guide(lang: Lang) -> String {
-    format!("{}\n\n{}", SCAMS_INTRO.get(lang), SCAMS_REPORT.get(lang))
+    format!(
+        "{}\n\n{}\n\n{}",
+        SCAMS_INTRO.get(lang),
+        SCAMS_QUIZ.get(lang),
+        SCAMS_REPORT.get(lang)
+    )
 }
 
 pub fn forgotten(removed: u64, lang: Lang) -> String {
@@ -3138,6 +3150,7 @@ mod tests {
         for lang in [Lang::Km, Lang::En] {
             let guide = scams_guide(lang);
             assert!(guide.ends_with(SCAMS_REPORT.get(lang)));
+            assert!(guide.contains("/quiz"), "{guide}");
             for scam in Scam::ALL {
                 let card = scam.steps(lang);
                 assert_eq!(Lang::of(&card), Some(lang), "{card}");
@@ -3269,6 +3282,17 @@ mod tests {
             assert!(!answer.contains("សុវត្ថិភាព") && !answer.to_lowercase().contains("safe"));
         }
         assert!(!is_own_warning(""));
+    }
+
+    #[test]
+    fn a_shared_quiz_score_is_the_bots_own_text() {
+        for lang in [Lang::Km, Lang::En] {
+            for score in 0..=5 {
+                let shared = quiz::shared_score(score, lang);
+                assert!(is_own_warning(&shared), "{shared}");
+                assert!(!is_own_warning(&format!("{shared} https://aba-verify.top")));
+            }
+        }
     }
 
     #[test]
