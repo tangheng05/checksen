@@ -549,6 +549,12 @@ const SCAMS_POINTER: Text = text(
     "📚 ស្វែងយល់ពីល្បិចបោកប្រាស់ទូទៅ៖ /scams",
     "📚 Common scams and how to spot them: /scams",
 );
+const HOW_IT_WORKS: Text = text("📖 របៀបដែលគេបោក៖", "📖 How this scam works:");
+// A suspicious message may be honest.
+const HOW_IT_USUALLY_GOES: Text = text(
+    "📖 បើជាការបោកប្រាស់ គេច្រើនធ្វើបែបនេះ៖",
+    "📖 If it's a scam, this is how it usually goes:",
+);
 pub const SCAMS_BACK_BUTTON: Text = text("◀️ ល្បិចទាំងអស់", "◀️ All scams");
 pub const WARN_BUTTON: Text = text("📣 ប្រាប់គ្រួសារឱ្យប្រយ័ត្ន", "📣 Warn my family");
 const WARNING_CHECK: Text = text(
@@ -1061,6 +1067,8 @@ pub struct About<'a> {
     pub number_of: Option<&'static Official>,
     /// What a voice message said, so a mishearing can be spotted.
     pub heard: Option<&'a str>,
+    /// Someone asked for this check, so its details may explain the scam.
+    pub asked: bool,
 }
 
 /// The kind of scam a flagged check looks like, for the weekly numbers. Rules win over the
@@ -1195,6 +1203,7 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
     });
     let contact = contact_line(about, level, lang);
     let heard = about.heard;
+    let asked = about.asked;
     let about = about_line(about, lang);
 
     let mut lines = vec![format!(
@@ -1294,6 +1303,20 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
             details.push(reminder.to_owned());
         }
     }
+    if asked
+        && !only_files
+        && let Some(scam) = scam_category(lead).and_then(Scam::of)
+    {
+        let prefix = match level {
+            Level::HighRisk => HOW_IT_WORKS,
+            _ => HOW_IT_USUALLY_GOES,
+        };
+        details.push(format!(
+            "{} {}",
+            prefix.get(lang),
+            scam.card().how.get(lang)
+        ));
+    }
     // Only in a fold that is there anyway, so the reply's first lines stay as they are.
     if !details.is_empty() && !only_files && matches!(level, Level::HighRisk | Level::Suspicious) {
         details.push(SCAMS_POINTER.get(lang).to_owned());
@@ -1332,6 +1355,26 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
         ));
     }
     lines.join("\n")
+}
+
+/// `render` under the fixed advice, if any. A chat reply isn't cut to fit, so the explanation
+/// is left out of one it would push over the limit.
+pub fn reply(preface: Option<&str>, checks: &[Check], about: About, lang: Lang) -> String {
+    let whole = |about| {
+        let verdict = render(checks, about, lang);
+        match preface {
+            Some(preface) => format!("{}\n\n{verdict}", escape(preface)),
+            None => verdict,
+        }
+    };
+    let reply = whole(about);
+    if about.asked && shown_utf16(&reply) > MAX_MESSAGE_UTF16 {
+        return whole(About {
+            asked: false,
+            ..about
+        });
+    }
+    reply
 }
 
 /// A verdict for inline mode: the level, one line on why, one action and the reminder.
@@ -3658,6 +3701,192 @@ mod tests {
             Lang::Km,
         );
         assert!(!otp.contains("blockquote"), "{otp}");
+    }
+
+    fn how_line(scam: Scam, level: Level, lang: Lang) -> String {
+        let prefix = match (level, lang) {
+            (Level::HighRisk, Lang::Km) => "📖 របៀបដែលគេបោក៖",
+            (Level::HighRisk, Lang::En) => "📖 How this scam works:",
+            (_, Lang::Km) => "📖 បើជាការបោកប្រាស់ គេច្រើនធ្វើបែបនេះ៖",
+            (_, Lang::En) => "📖 If it's a scam, this is how it usually goes:",
+        };
+        escape(&format!("{prefix} {}", scam.card().how.get(lang)))
+    }
+
+    fn asked() -> About<'static> {
+        About {
+            asked: true,
+            ..About::default()
+        }
+    }
+
+    fn text_check(signals: Vec<Signal>) -> Check {
+        Check {
+            subject: Subject::Text,
+            signals,
+        }
+    }
+
+    #[test]
+    fn a_flagged_reply_explains_the_scam_just_above_the_guide() {
+        let high = text_check(vec![Signal::OtpRequest]);
+        let suspicious = text_check(vec![Signal::PayToVerify]);
+        for lang in [Lang::Km, Lang::En] {
+            for (check, level) in [(&high, Level::HighRisk), (&suspicious, Level::Suspicious)] {
+                assert_eq!(decide(check), level);
+                let reply = render(std::slice::from_ref(check), asked(), lang);
+                let how = how_line(Scam::Codes, level, lang);
+                let pointer = SCAMS_POINTER.get(lang);
+                assert!(
+                    reply.ends_with(&format!("{how}\n\n{pointer}</blockquote>")),
+                    "{reply}"
+                );
+                assert_eq!(reply.matches("📖").count(), 1, "{reply}");
+                assert!(!reply.contains("សុវត្ថិភាព") && !reply.to_lowercase().contains("safe"));
+            }
+        }
+    }
+
+    #[test]
+    fn the_explanation_leaves_what_shows_before_the_fold_alone() {
+        let fake_link = link_check(vec![Signal::Lookalike("ABA"), Signal::NewDomain]);
+        let mut loan_link = link_check(vec![Signal::Lookalike("ABA")]);
+        loan_link.signals.push(Signal::LoanBait);
+        for check in [
+            text_check(vec![Signal::OtpRequest]),
+            text_check(vec![Signal::PayToVerify]),
+            fake_link,
+            loan_link,
+        ] {
+            for lang in [Lang::Km, Lang::En] {
+                let before = render(std::slice::from_ref(&check), About::default(), lang);
+                let after = render(std::slice::from_ref(&check), asked(), lang);
+                if scam_category(&check).and_then(Scam::of).is_none() {
+                    assert_eq!(after, before);
+                    continue;
+                }
+                assert!(after.contains("📖"), "{after}");
+                match before.split_once(FOLD.0) {
+                    Some((shown, _)) => {
+                        assert_eq!(after.split_once(FOLD.0).unwrap().0, shown)
+                    }
+                    None => assert!(after.starts_with(&format!("{before}\n\n{}", FOLD.0))),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_is_explained_without_a_kind_of_scam() {
+        use crate::analyzers::file::{Content, Scans, inspect};
+        let file = || inspect("setup.exe", None, Content::Bytes(b"MZ"), Scans::default());
+        for checks in [
+            vec![link_check(vec![Signal::NewDomain])],
+            vec![link_check(vec![
+                Signal::Lookalike("ABA"),
+                Signal::NewDomain,
+            ])],
+            vec![file()],
+            vec![text_check(vec![])],
+            vec![check_with(vec![Signal::NotKhqr], false)],
+        ] {
+            for lang in [Lang::Km, Lang::En] {
+                let reply = render(&checks, asked(), lang);
+                assert!(!reply.contains("📖"), "{reply}");
+            }
+        }
+        // Files have their own steps, even when the kind of scam is known.
+        let mut malware = file();
+        malware.signals.push(Signal::MalwareFile);
+        assert!(scam_category(&malware).is_some());
+        assert!(!render(&[malware], asked(), Lang::En).contains("📖"));
+    }
+
+    #[test]
+    fn only_the_leading_check_is_explained() {
+        let loan = text_check(vec![Signal::LoanBait]);
+        let otp = text_check(vec![Signal::OtpRequest]);
+        assert_eq!(decide(&loan), Level::Suspicious);
+        let reply = render(&[loan, otp], asked(), Lang::En);
+        assert!(
+            reply.contains(&how_line(Scam::Codes, Level::HighRisk, Lang::En)),
+            "{reply}"
+        );
+        assert_eq!(reply.matches("📖").count(), 1, "{reply}");
+    }
+
+    #[test]
+    fn a_guest_reply_drops_the_explanation_before_the_reminder() {
+        let job = text_check(vec![Signal::JobBait, Signal::PayToVerifyForWork]);
+        let level = decide(&job);
+        for lang in [Lang::Km, Lang::En] {
+            let reply = render(std::slice::from_ref(&job), asked(), lang);
+            let how = how_line(Scam::Jobs, level, lang);
+            assert!(reply.contains(&how), "{reply}");
+            let (shown, fold) = reply.split_once(FOLD.0).unwrap();
+            let padding = "a".repeat(MAX_MESSAGE_UTF16 - shown_utf16(&reply) + 1);
+            let long = format!("{padding}{shown}{}{fold}", FOLD.0);
+            let fitted = fit(&long).unwrap();
+            assert!(!fitted.contains(&how), "{fitted}");
+            assert!(fitted.starts_with(&format!("{padding}{shown}")));
+            let reminded = [ACTED_ADVICE, BANK_APP_ADVICE]
+                .iter()
+                .any(|advice| fitted.contains(&escape(advice.get(lang))));
+            assert!(reminded, "{fitted}");
+        }
+    }
+
+    #[test]
+    fn the_explanation_never_pushes_a_chat_reply_over_the_limit() {
+        let link = |n: usize, length: usize| {
+            let mut check = link_check(vec![
+                Signal::Lookalike("ABA"),
+                Signal::NewDomain,
+                Signal::DisguisedLink,
+            ]);
+            if let Subject::Link(link) = &mut check.subject {
+                link.host = format!("{n}{}.top", "a".repeat(length));
+                link.redirected_to = Some(format!("{n}{}.xyz", "b".repeat(length)));
+            }
+            check
+        };
+        let checks = |length| {
+            let job = text_check(vec![
+                Signal::JobBait,
+                Signal::PayToVerifyForWork,
+                Signal::FakeHiring,
+            ]);
+            [job, link(1, length), link(2, length), link(3, length)]
+        };
+        let heard = "ក".repeat(HEARD_CHARS + 1);
+        for lang in [Lang::Km, Lang::En] {
+            let about = |asked| About {
+                heard: Some(&heard),
+                asked,
+                ..About::default()
+            };
+            let preface = answer(Intent::AlreadyScammed, lang, Ai::Off);
+            let how = how_line(Scam::Jobs, Level::HighRisk, lang);
+
+            let long = reply(preface, &checks(20), about(true), lang);
+            assert!(long.contains(&how), "{long}");
+            assert!(shown_utf16(&long) <= MAX_MESSAGE_UTF16);
+
+            // Very long addresses leave no room for it.
+            let without = reply(preface, &checks(240), about(false), lang);
+            let explained = render(&checks(240), about(true), lang);
+            assert!(shown_utf16(&without) <= MAX_MESSAGE_UTF16);
+            assert!(shown_utf16(&explained) > MAX_MESSAGE_UTF16 - 500);
+            assert_eq!(reply(preface, &checks(240), about(true), lang), without);
+        }
+    }
+
+    #[test]
+    fn inline_results_explain_nothing() {
+        for lang in [Lang::Km, Lang::En] {
+            let short = short(&[text_check(vec![Signal::OtpRequest])], lang).unwrap();
+            assert!(!short.text.contains("📖"), "{}", short.text);
+        }
     }
 
     #[test]

@@ -214,11 +214,7 @@ impl Outcome {
                         .collect(),
                 });
                 let context = verdict::context(&checks, about.kind).map(Arc::new);
-                let verdict = verdict::render(&checks, about, lang);
-                let text = match self.preface {
-                    Some(preface) => format!("{}\n\n{verdict}", verdict::escape(preface)),
-                    None => verdict,
-                };
+                let text = verdict::reply(self.preface, &checks, about, lang);
                 Reply {
                     text,
                     account,
@@ -1166,6 +1162,7 @@ async fn check(
             )
             .find_map(|found| contacts::owner_of(&found.value)),
         heard: None,
+        asked: !progress.quiet,
     };
     outcome.finish(about, lang)
 }
@@ -2524,6 +2521,56 @@ pub mod tests {
         ] {
             let options = serde_json::json!({ "url": url });
             assert!(!own_page(&previewing(options)), "{url}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_check_someone_asked_for_explains_the_scam() {
+        use crate::guest::tests::{ok, telegram};
+        let text = "Send me the OTP code you just received";
+        let group = message("group", text, None);
+        let private = message("private", text, None);
+        let sent = serde_json::to_value(&private).unwrap();
+        for quiet_first in [true, false] {
+            let services = Arc::new(services());
+            let (answered, sent) = (Arc::new(std::sync::Mutex::new(Vec::new())), sent.clone());
+            let seen = answered.clone();
+            let (bot, _calls) = telegram(move |method, body| {
+                if method == "sendMessage" {
+                    let text = body["text"].as_str().unwrap().to_owned();
+                    seen.lock().unwrap().push(text);
+                }
+                match method {
+                    "sendChatAction" => ok(true.into()),
+                    _ => ok(sent.clone()),
+                }
+            })
+            .await;
+            let key = cache_key(&services.guard, &private, Lang::En).unwrap();
+            let lang = language(&services.guard, 7, &group);
+            assert_eq!(
+                cache_key(&services.guard, &group, Lang::En),
+                Some(key),
+                "the same message"
+            );
+            let key = cache_key(&services.guard, &private, lang).unwrap();
+            let ask = || respond(&bot, &private, &[], key, 7, lang, &services);
+            if quiet_first {
+                watch(bot.clone(), group.clone(), services.clone()).await;
+                ask().await.unwrap();
+            } else {
+                ask().await.unwrap();
+                watch(bot.clone(), group.clone(), services.clone()).await;
+            }
+            let mut answered = answered.lock().unwrap().clone();
+            if quiet_first {
+                answered.reverse();
+            }
+            let [asked, warning] = answered.as_slice() else {
+                panic!("{answered:?}");
+            };
+            assert!(asked.contains("📖"), "{asked}");
+            assert!(!warning.contains("📖"), "{warning}");
         }
     }
 

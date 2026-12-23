@@ -429,7 +429,7 @@ fn content(reply: &Reply, lang: Lang) -> InputMessageContentText {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::collections::BTreeSet;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -468,7 +468,7 @@ mod tests {
 
     /// What the bot asked a stand-in for Telegram, by method.
     #[derive(Clone, Default)]
-    struct Calls(Arc<Mutex<Vec<(String, Value)>>>);
+    pub struct Calls(Arc<Mutex<Vec<(String, Value)>>>);
 
     impl Calls {
         fn of(&self, method: &str) -> Vec<Value> {
@@ -490,7 +490,7 @@ mod tests {
     }
 
     /// A Bot API server on this machine; `answer` gets the method and its body.
-    async fn telegram(
+    pub async fn telegram(
         answer: impl Fn(&str, &Value) -> Value + Send + Sync + 'static,
     ) -> (Bot, Calls) {
         let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -544,7 +544,7 @@ mod tests {
         (bot, calls)
     }
 
-    fn ok(result: Value) -> Value {
+    pub fn ok(result: Value) -> Value {
         json!({"ok": true, "result": result})
     }
 
