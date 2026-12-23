@@ -87,12 +87,6 @@ const EASY_MONEY: &str = concat!(
     r"|ក្នុងមួយថ្ងៃ|ប្រាក់ខែខ្ពស់|ចំណូលខ្ពស់|ចុចឡាយ|ចុចតែ|វាយអក្សរ|មើលវីដេអូ|ធ្វើនៅផ្ទះ|ពីផ្ទះ|ងាយស្រួលរកលុយ",
 );
 
-// Booking or applying through a bot is ordinary, unlike an interview held by one.
-const BOOKING_BY_BOT: &str = concat!(
-    r"(?:\b(?:book(?:ing)?|(?:re)?schedul(?:e|ing)|register|apply|sign up)\b|ចុះឈ្មោះ|កក់|ណាត់|ដាក់ពាក្យ)[^.!?។]{0,60}(?:bot\b|បូត|ប៊ត)",
-    r"|(?:bot\b|បូត|ប៊ត)[^.!?។]{0,40}(?:\b(?:book|(?:re)?schedule|register|apply|sign up)\b|ចុះឈ្មោះ|កក់|ណាត់|ដាក់ពាក្យ)",
-);
-
 const WORK: &str = r"ការងារ|ប្រាក់ខែ|បៀវត្ស|បុគ្គលិក|ធ្វើការ|សម្ភាស|\b(?:job|salary|payroll|employ\w*|hir(?:e|ed|ing)|applicant|interview|position)\b";
 
 // The reader got the job. "ជាប់" or "received" alone also mean busy, or got a file.
@@ -530,7 +524,8 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 bot = r"(?:@|t\.me/)\w*bot\b",
             )],
             Some(&format!(
-                r"\b(?:developer|programmer|develop|build|maintain|practi[cs]e|mock|prepar\w+|tips)\b|ហាត់|អនុវត្ត|ត្រៀម|អ្នកសរសេរ|បង្កើត ?bot|{BOOKING_BY_BOT}|{NEWS_OR_WARNING}"
+                r"\b(?:developer|programmer|develop|build|maintain|practi[cs]e|mock|prepar\w+|tips)\b|ហាត់|អនុវត្ត|ត្រៀម|អ្នកសរសេរ|បង្កើត ?bot|{booking}|{NEWS_OR_WARNING}",
+                booking = booking_by_bot(),
             )),
         ),
         // A fake seller says the payment went astray and the shop's account is blocked.
@@ -733,6 +728,21 @@ static PAY_TO_VERIFY: LazyLock<Vec<Rule>> = LazyLock::new(|| {
     })
     .collect()
 });
+
+// Booking or applying through a bot is ordinary, unlike an interview held by one.
+fn booking_by_bot() -> String {
+    format!(
+        concat!(
+            r"(?:\b(?:book(?:ing)?|(?:re)?schedul(?:e|ing)|register|apply|sign up)\b|{not_done}{book})[^.!?។]{{0,60}}{bot}",
+            // "You applied" (បាន) counts only until the next request (សូម).
+            r"|{book}(?:[^.!?។ស]|ស[^ូ]){{0,60}}{bot}",
+            r"|{bot}[^.!?។]{{0,40}}(?:\b(?:book|(?:re)?schedule|register|apply|sign up)\b|{not_done}{book})",
+        ),
+        not_done = r"(?:^|[^ន]|[^ា]ន|[^ប]ាន)",
+        book = r"(?:ចុះឈ្មោះ|កក់|ណាត់|ដាក់ពាក្យ)",
+        bot = r"(?:bot\b|បូត|ប៊ត)",
+    )
+}
 
 fn pay_to_verify() -> String {
     // The request and its reason are often two sentences.
@@ -1823,6 +1833,11 @@ mod tests {
                 FakeHiring,
                 "Open @acme_work_bot and answer the interview questions.",
             ),
+            (FakeHiring, "អរគុណដែលបានដាក់ពាក្យ សូមសម្ភាសន៍ជាមួយ @acme_hr_bot"),
+            (
+                FakeHiring,
+                "Thanks for applying, please do your interview with @acme_hr_bot",
+            ),
         ];
         let missed: Vec<_> = cases
             .into_iter()
@@ -1875,6 +1890,8 @@ mod tests {
             "Please book your interview via @acme_jobs_bot, then come to our office.",
             "Schedule your interview through @acme_jobs_bot. The interview is at our shop.",
             "ចុះឈ្មោះសម្ភាសន៍ តាម @acme_jobs_bot រួចមកសម្ភាសន៍នៅហាង",
+            "ដើម្បីកក់ម៉ោងសម្ភាសន៍ សូមចូល @acme_jobs_bot",
+            "អ្នកបានកក់ម៉ោងសម្ភាសន៍តាម @acme_jobs_bot ហើយ សូមមកហាងថ្ងៃច័ន្ទ",
             "ក្រុមហ៊ុនទទួលចូលធ្វើការភ្លាម សូមផ្ញើ CV និងអត្តសញ្ញាណប័ណ្ណ មើលព័ត៌មាននៅ acme.wixsite.com/jobs",
         ]
         .into_iter()
