@@ -4,7 +4,7 @@ use regex::Regex;
 
 use super::{Check, Signal, Subject};
 
-pub const RULES_VERSION: u32 = 25;
+pub const RULES_VERSION: u32 = 26;
 
 // Bare otp/pin only as whole Latin words, so "pink" or "shipping" don't count.
 const SECRET_CODE_KM: &str = r"(?:លេខកូដ(?:otp|pin|ផ្ទៀងផ្ទាត់|សម្ងាត់|\d+ខ្ទង់|ដែល(?:ទើបតែ)?(?:ទទួល|ផ្ញើ))|លេខសម្ងាត់|(?:^|[^a-z0-9])(?:otp|pin)(?:$|[^a-z0-9]))";
@@ -347,6 +347,27 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 ),
             ],
             Some(NEWS_OR_WARNING),
+        ),
+        // Mules are recruited by asking them to return money "sent by mistake".
+        Rule::new(
+            Signal::ReturnTransfer,
+            &[
+                r"លុយ|ប្រាក់|ដុល្លារ|រៀល|\$|\b(?:money|usd|riel|dollars?|cash|funds)\b",
+                concat!(
+                    r"(?:ផ្ទេរ|ផ្ញើ|វេរ).{0,20}(?:ច្រឡំ|ច្រលំ|ខុស)|(?:ច្រឡំ|ច្រលំ).{0,10}(?:ផ្ទេរ|ផ្ញើ|វេរ)",
+                    r"|\b(?:sent|transferred|paid)\b.{0,60}\b(?:by mistake|by accident|accidentally|in error)\b",
+                    r"|\b(?:accidentally|mistakenly)\b.{0,10}\b(?:sent|transferred|paid)\b",
+                ),
+                concat!(
+                    r"(?:សូម|ជួយ).{0,20}(?:ផ្ទេរ|ផ្ញើ|វេរ)(?:លុយ|ប្រាក់)?(?:ត្រឡប់|.{0,10}មក.{0,30}វិញ)",
+                    r"|(?:ផ្ទេរ|ផ្ញើ|វេរ)(?:លុយ|ប្រាក់)?(?:ត្រឡប់)?មក.{0,30}វិញ(?:ផង|បន្តិច)",
+                    r"|\b(?:please|pls|plz|kindly|can you|could you)(?: help| kindly| please)? ",
+                    r"(?:(?:send|transfer|pay|wire)\b.{0,20}\bback\b|(?:return|refund)\b)",
+                ),
+            ],
+            Some(&format!(
+                r"{NEWS_OR_WARNING}|ជនបោកប្រាស់|អ្នកបោកប្រាស់|\bscammers?\b"
+            )),
         ),
         // A fake seller says the payment went astray and the shop's account is blocked.
         Rule::new(
@@ -1191,6 +1212,36 @@ mod tests {
             "ព័ត៌មាន៖ ជនសង្ស័យប្រាប់ជនរងគ្រោះថាផ្ទេរលុយខុស ហើយឱ្យបង់ម្តងទៀត",
         ] {
             assert!(!signals(text).contains(&Signal::WrongTransfer), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_mistaken_transfer_to_send_back_is_suspicious() {
+        for text in [
+            "ខ្ញុំផ្ទេរលុយច្រឡំទៅគណនីបង សូមបងផ្ទេរមកវិញផង",
+            "បង ខ្ញុំវេរលុយខុសចូលគណនីបង $200 ជួយផ្ញើត្រឡប់មកលេខគណនីនេះវិញបន្តិច",
+            "Hi, I sent $300 to your account by mistake. Please send it back to this account.",
+            "I accidentally transferred money to you, can you return it to my other account quickly?",
+        ] {
+            let found = check(text);
+            assert!(
+                found.signals.contains(&Signal::ReturnTransfer),
+                "{:?}: {text}",
+                found.signals
+            );
+            assert_eq!(
+                crate::verdict::decide(&found),
+                crate::verdict::Level::Suspicious,
+                "{text}"
+            );
+        }
+        for text in [
+            "ខ្ញុំផ្ទេរលុយច្រឡំទៅគណនីគេ ត្រូវធ្វើម៉េចទើបយកលុយមកវិញបាន?",
+            "បើអ្នកផ្ទេរប្រាក់ខុស សូមទាក់ទងធនាគាររបស់អ្នកភ្លាមៗ",
+            "Sorry, I sent the wrong file by mistake. I'll send it back tomorrow.",
+            "ប៉ូលិសព្រមាន៖ ជនបោកប្រាស់ផ្ទេរលុយចូលគណនីអ្នក រួចថាច្រឡំ ហើយសុំឱ្យផ្ទេរត្រឡប់មកវិញ",
+        ] {
+            assert!(!signals(text).contains(&Signal::ReturnTransfer), "{text}");
         }
     }
 

@@ -931,7 +931,7 @@ fn rule_category(signal: Signal) -> Option<ScamCategory> {
         Signal::AccountThreat => ScamCategory::Account,
         Signal::AuthorityThreat => ScamCategory::Authority,
         Signal::InvestmentBait => ScamCategory::Investment,
-        Signal::AccountRental | Signal::MoveMoneyOut => ScamCategory::Mule,
+        Signal::AccountRental | Signal::MoveMoneyOut | Signal::ReturnTransfer => ScamCategory::Mule,
         Signal::FamilyImpersonation => ScamCategory::Family,
         Signal::TelegramTakeover | Signal::TelegramLogin | Signal::VoteLure => {
             ScamCategory::Telegram
@@ -1860,6 +1860,10 @@ fn reason(signal: Signal, lang: Lang) -> String {
         Signal::WrongTransfer => (
             "សារនេះប្រាប់ថាអ្នកផ្ទេរលុយខុស ឬគណនីហាងត្រូវបានបិទ ហើយឱ្យបង់ម្តងទៀតដើម្បីដោះស្រាយ។ ហាងពិតមិនឱ្យអ្នកបង់ពីរដងទេ។ សូមតេទៅហាងតាមលេខដែលអ្នកស្គាល់ ឬសួរធនាគាររបស់អ្នក។",
             "This message says your payment went to the wrong account or the shop's account is blocked, and asks you to pay again to fix it. Real shops don't make you pay twice. Call the shop on a number you know, or ask your bank.",
+        ),
+        Signal::ReturnTransfer => (
+            "សារនេះប្រាប់ថាគេផ្ទេរលុយច្រឡំមកអ្នក ហើយសុំឱ្យអ្នកផ្ទេរត្រឡប់ទៅវិញ។ លុយនោះអាចជាលុយដែលគេបោកពីអ្នកដទៃ។ កុំផ្ទេរទៅវិញដោយខ្លួនឯង។ សូមតេទៅធនាគាររបស់អ្នក ហើយឱ្យធនាគារជាអ្នកដោះស្រាយ។",
+            "This message says money was sent to you by mistake and asks you to send it back. It may be money stolen from someone else. Don't send it back yourself. Call your bank and let them return it.",
         ),
         Signal::FakeDocument => (
             "សារនេះទទួលធ្វើបណ្ណបើកបរ លិខិតឆ្លងដែន ឬឯកសាររដ្ឋផ្សេងទៀត ដោយមិនបាច់ប្រឡង ឬមិនបាច់ទៅស្ថាប័នផ្ទាល់។ ឯកសារបែបនេះជាឯកសារក្លែងក្លាយ ឬគេយកលុយហើយបាត់ខ្លួន។ សូមធ្វើតែនៅស្ថាប័នរដ្ឋ ឬតាមកម្មវិធីផ្លូវការប៉ុណ្ណោះ។",

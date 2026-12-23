@@ -99,6 +99,7 @@ pub enum Signal {
     PayBeforeMeeting,
     ShopBait,
     WrongTransfer,
+    ReturnTransfer,
     FakeDocument,
     RecoveryScam,
     IdPhotoRequest,
@@ -210,6 +211,7 @@ impl Signal {
             | Self::FaceScan
             | Self::IdPhotoRequest
             | Self::VoteLure
+            | Self::ReturnTransfer
             | Self::Model { .. } => 0.5,
             Self::Lookalike(_)
             | Self::DisguisedLink
@@ -254,7 +256,7 @@ impl Signal {
     }
 }
 
-const TEXT_RULE_SIGNALS: [(Signal, &str); 29] = [
+const TEXT_RULE_SIGNALS: [(Signal, &str); 30] = [
     (Signal::OtpRequest, "otp_request"),
     (Signal::UpfrontFee, "upfront_fee"),
     (Signal::MoveMoneyOut, "move_money_out"),
@@ -277,6 +279,7 @@ const TEXT_RULE_SIGNALS: [(Signal, &str); 29] = [
     (Signal::PayBeforeMeeting, "pay_before_meeting"),
     (Signal::ShopBait, "shop_bait"),
     (Signal::WrongTransfer, "wrong_transfer"),
+    (Signal::ReturnTransfer, "return_transfer"),
     (Signal::FakeDocument, "fake_document"),
     (Signal::RecoveryScam, "recovery_scam"),
     (Signal::IdPhotoRequest, "id_photo_request"),
