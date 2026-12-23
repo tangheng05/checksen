@@ -2707,19 +2707,21 @@ pub mod tests {
             origin_of(8, false),
             serde_json::json!({"type": "hidden_user", "date": 0, "sender_user_name": "CheckSen"}),
         ];
+        let mut warned = 0;
         for reply in explained_replies() {
             assert!(reply.contains("📖"), "{reply}");
             let own = forwarded("group", &reply, &origin_of(99, true));
             assert_eq!(watched(own).await, Vec::<String>::new(), "{reply}");
+            let typed = forwarded("group", &reply, &serde_json::Value::Null);
+            let unforwarded = watched(typed).await;
+            warned += usize::from(unforwarded == ["deleteMessage", "sendMessage"]);
             for origin in &others {
                 let other = forwarded("group", &reply, origin);
-                assert_eq!(
-                    watched(other).await,
-                    ["deleteMessage", "sendMessage"],
-                    "{origin}: {reply}"
-                );
+                assert_eq!(watched(other).await, unforwarded, "{origin}: {reply}");
             }
         }
+        // The Khmer locked account reply isn't High risk when retyped.
+        assert_eq!(warned, 5);
     }
 
     #[tokio::test]

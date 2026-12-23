@@ -812,17 +812,28 @@ impl Scam {
     /// The card that tells the same story as the check's warning.
     fn matching(check: &Check) -> Option<Self> {
         let category = scam_category(check)?;
-        match leading_rule(check).map(|(signal, _)| signal) {
+        let headline = top_signal(check, decide(check));
+        if headline == Some(Signal::FaceScan) {
+            return None;
+        }
+        let rule = headline
+            .filter(|signal| rule_category(*signal).is_some())
+            .or_else(|| leading_rule(check).map(|(signal, _)| signal));
+        match rule {
             // Their category's card tells a different story.
             Some(
                 Signal::PayToVerify
                 | Signal::RemoteAccess
                 | Signal::AccountRental
                 | Signal::FakeDocument
-                | Signal::WrongTransfer,
+                | Signal::WrongTransfer
+                | Signal::PasteCommand
+                | Signal::Extortion,
             ) => None,
             Some(Signal::ReturnTransfer) => Some(Self::Shopping),
-            _ => Self::of(category),
+            Some(signal) => rule_category(signal).and_then(Self::of),
+            None if matches!(category, ScamCategory::Mule | ScamCategory::Extortion) => None,
+            None => Self::of(category),
         }
     }
 
@@ -839,7 +850,8 @@ impl Scam {
     /// The guide's card for a kind of scam, when it has one.
     pub fn of(category: ScamCategory) -> Option<Self> {
         Some(match category {
-            ScamCategory::Otp | ScamCategory::Account => Self::Codes,
+            ScamCategory::Otp => Self::Codes,
+            ScamCategory::Account => Self::Links,
             ScamCategory::Mule => Self::MoveMoney,
             ScamCategory::Authority => Self::Officials,
             ScamCategory::Prize => Self::Prize,
@@ -1378,8 +1390,7 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
     lines.join("\n")
 }
 
-/// `render` under the fixed advice, if any. A chat reply isn't cut to fit, so the explanation
-/// is left out of one it would push over the limit.
+/// `render` under its preface, without the explanation if that wouldn't fit one message.
 pub fn reply(preface: Option<&str>, checks: &[Check], about: About, lang: Lang) -> String {
     let whole = |about| {
         let verdict = render(checks, about, lang);
@@ -3487,7 +3498,7 @@ mod tests {
             (C::Job, Some(Scam::Jobs)),
             (C::Otp, Some(Scam::Codes)),
             (C::Prize, Some(Scam::Prize)),
-            (C::Account, Some(Scam::Codes)),
+            (C::Account, Some(Scam::Links)),
             (C::Authority, Some(Scam::Officials)),
             (C::Investment, Some(Scam::Investment)),
             (C::Mule, Some(Scam::MoveMoney)),
@@ -3813,6 +3824,54 @@ mod tests {
         let how = how_line(Scam::Codes, Level::HighRisk, Lang::En);
         assert!(reply.contains(&how), "{reply}");
         assert_eq!(Scam::for_check(&text_check(vec![model])), Some(Scam::Codes));
+    }
+
+    #[test]
+    fn the_story_follows_the_headline() {
+        let model = |category| Signal::Model {
+            category,
+            cited: true,
+        };
+        use Signal as S;
+        let rows = [
+            // Ties go to the headline, not the last rule.
+            (vec![S::LoanBait, S::FakeDocument], Some(Scam::Loans)),
+            (
+                vec![S::MoveMoneyOut, S::TelegramTakeover],
+                Some(Scam::MoveMoney),
+            ),
+            (vec![S::PasteCommand], None),
+            (vec![S::Extortion], None),
+            (vec![S::FaceScan, S::LoanBait], None),
+            (vec![model(ScamCategory::Mule), S::Urgency], None),
+            (vec![model(ScamCategory::Extortion), S::Urgency], None),
+            (vec![S::AccountThreat], Some(Scam::Links)),
+            (
+                vec![model(ScamCategory::Account), S::Urgency],
+                Some(Scam::Links),
+            ),
+            (vec![S::UpfrontFee, S::LoanBait], Some(Scam::Loans)),
+            (
+                vec![S::UpfrontFee, model(ScamCategory::Investment)],
+                Some(Scam::Investment),
+            ),
+            (vec![S::PayBeforeMeeting, S::JobBait], Some(Scam::Jobs)),
+            (vec![S::PaymentRedirect, S::ShopBait], Some(Scam::Shopping)),
+        ];
+        for (signals, card) in rows {
+            let check = text_check(signals.clone());
+            assert_eq!(Scam::for_check(&check), card, "{signals:?}");
+            for lang in [Lang::Km, Lang::En] {
+                let reply = render(std::slice::from_ref(&check), asked(), lang);
+                match card {
+                    Some(card) => {
+                        let how = how_line(card, decide(&check), lang);
+                        assert!(reply.contains(&how), "{signals:?}: {reply}");
+                    }
+                    None => assert!(!reply.contains("📖"), "{signals:?}: {reply}"),
+                }
+            }
+        }
     }
 
     #[test]
