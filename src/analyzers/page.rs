@@ -22,6 +22,8 @@ pub const ASKS: [Signal; 9] = [
 
 const MAX_CHARS: usize = 4_000;
 const MIN_LETTERS: usize = 40;
+/// The weight one of the link's own signals needs before its page can add to it.
+const LINK_LOOKS_BAD: f32 = 0.4;
 
 /// A page that got cut off can end inside any of these.
 static UNSEEN: LazyLock<Regex> = LazyLock::new(|| {
@@ -66,8 +68,8 @@ impl PageText {
     }
 }
 
-/// Adds the model's answer to the link's check when it calls the page a scam, and what the page
-/// asks for only when the model cited it.
+/// Adds the model's answer to the link's check when it calls the page a scam. What the page asks
+/// for counts only when the link looks bad too, since a quoted scam fools the rules and the model.
 pub async fn judge(
     check: &mut Check,
     page: PageText,
@@ -78,8 +80,13 @@ pub async fn judge(
     let Ok((Some(model), _)) = llm::ask(&text, &asks, classifier, timeout).await else {
         return;
     };
-    check.signals.push(model);
-    if matches!(model, Signal::Model { cited: true, .. }) {
+    let Signal::Model { category, cited } = model else {
+        return;
+    };
+    let supported = |signal: &Signal| signal.weight() >= LINK_LOOKS_BAD;
+    let cited = cited && check.signals.iter().any(supported);
+    check.signals.push(Signal::Model { category, cited });
+    if cited {
         check.signals.extend(asks);
     }
 }
@@ -355,16 +362,43 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_cited_ask_counts_as_it_does_in_a_message() {
+    async fn a_cited_ask_is_high_risk_only_when_the_link_looks_bad_too() {
+        const CITED: Signal = Signal::Model {
+            category: ScamCategory::Job,
+            cited: true,
+        };
         for confidence in [Confidence::High, Confidence::Medium] {
+            for before in [vec![], vec![Signal::PasswordPage]] {
+                let cites = Cites(vec![Signal::OtpRequest], confidence);
+                let (signals, level) = judged(NEWS, &before, cites).await;
+                assert_eq!(signals, [before, vec![GUESS]].concat());
+                assert_eq!(level, Level::Suspicious);
+            }
             let cites = Cites(vec![Signal::OtpRequest], confidence);
-            let (signals, level) = judged(NEWS, &[], cites).await;
-            let model = Signal::Model {
-                category: ScamCategory::Job,
-                cited: true,
-            };
-            assert_eq!(signals, [model, Signal::OtpRequest]);
+            let (signals, level) = judged(NEWS, &[Signal::NewDomain], cites).await;
+            assert_eq!(signals, [Signal::NewDomain, CITED, Signal::OtpRequest]);
             assert_eq!(level, Level::HighRisk);
+        }
+    }
+
+    #[tokio::test]
+    async fn honest_pages_that_quote_or_ask_are_suspicious_at_most() {
+        for (page, ask) in [
+            (NEWS, Signal::OtpRequest),
+            (
+                "<p>How the loan scam works. They say your loan is approved, but you must pay an \
+                 insurance fee first before you receive the money. Then they vanish.</p>",
+                Signal::UpfrontFee,
+            ),
+            (
+                "<p>Apply for a loan online. Send a photo of your ID card and a selfie, and our \
+                 officer will call you to visit a branch.</p>",
+                Signal::IdPhotoRequest,
+            ),
+        ] {
+            assert!(text::check(page).signals.contains(&ask), "{page}");
+            let (_, level) = judged(page, &[], Cites(vec![ask], Confidence::High)).await;
+            assert_eq!(level, Level::Suspicious, "{page}");
         }
     }
 

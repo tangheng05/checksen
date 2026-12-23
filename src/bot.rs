@@ -3493,11 +3493,7 @@ pub mod tests {
         let (reply, _) = page_reply("acme.example", TALKS_BACK, ScamCategory::Job).await;
         assert_eq!(
             reply.summary.unwrap().signals,
-            [
-                "PasswordPage",
-                "Model { category: Job, cited: true }",
-                "PayToVerifyForWork"
-            ]
+            ["PasswordPage", "Model { category: Job, cited: false }"]
         );
     }
 
@@ -3526,8 +3522,9 @@ pub mod tests {
                 .asked_by(7)
                 .model(CLASSIFIER_BUDGET);
             let mut checks = vec![link_check()];
+            checks[0].signals.push(Signal::NewDomain);
             read_page(&mut checks, vec![PageText::read(ASKING)], &services, turn).await;
-            assert!(!checks[0].signals.is_empty());
+            assert!(checks[0].signals.len() > 1);
             let mut outcome = Outcome::of(checks);
             let channel = Sender {
                 personal: false,
@@ -3538,7 +3535,7 @@ pub mod tests {
             let (reply, _) = outcome.finish(verdict::About::default(), Lang::En);
             signals.push(reply.summary.unwrap().signals.len());
         }
-        assert_eq!(signals, [0, 2]);
+        assert_eq!(signals, [1, 3]);
     }
 
     #[tokio::test(start_paused = true)]
