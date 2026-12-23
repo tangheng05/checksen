@@ -6,7 +6,6 @@ use teloxide::types::{
     InputMessageContent, InputMessageContentText,
 };
 
-use checksen::analyzers::llm::ScamCategory;
 use checksen::verdict::{self, Lang, Level, Scam};
 
 use crate::guard::Reply;
@@ -19,13 +18,11 @@ pub fn add_button(
     reply: &Reply,
     lang: Lang,
 ) -> Option<InlineKeyboardMarkup> {
-    let scam = reply
+    let high_risk = reply
         .summary
         .as_ref()
-        .filter(|summary| summary.level == Level::HighRisk.name())
-        .and_then(|summary| ScamCategory::from_name(summary.category))
-        .and_then(Scam::of);
-    let Some(scam) = scam else {
+        .is_some_and(|summary| summary.level == Level::HighRisk.name());
+    let Some(scam) = reply.scam.filter(|_| high_risk) else {
         return keyboard;
     };
     let button = InlineKeyboardButton::switch_inline_query(
@@ -54,7 +51,7 @@ mod tests {
 
     use crate::guard::Summary;
 
-    fn reply(level: Level, category: &'static str) -> Reply {
+    fn reply(level: Level, scam: Option<Scam>) -> Reply {
         Reply {
             text: String::new(),
             account: None,
@@ -62,10 +59,11 @@ mod tests {
             html: true,
             devices: false,
             context: None,
+            scam,
             summary: Some(Summary {
                 level: level.name(),
                 subject: "text",
-                category,
+                category: "",
                 signals: Vec::new(),
             }),
         }
@@ -74,7 +72,7 @@ mod tests {
     #[test]
     fn the_button_goes_last_and_carries_only_the_kind_of_scam() {
         let rated = InlineKeyboardMarkup::new([[InlineKeyboardButton::callback("👍", "f:1")]]);
-        let high = reply(Level::HighRisk, ScamCategory::Otp.name());
+        let high = reply(Level::HighRisk, Some(Scam::Codes));
         for (lang, label) in [
             (Lang::Km, "📣 ប្រាប់គ្រួសារឱ្យប្រយ័ត្ន"),
             (Lang::En, "📣 Warn my family"),
@@ -96,12 +94,11 @@ mod tests {
     #[test]
     fn no_button_without_high_risk_and_a_known_scam() {
         for reply in [
-            reply(Level::Suspicious, ScamCategory::Otp.name()),
-            reply(Level::HighRisk, ""),
-            reply(Level::HighRisk, ScamCategory::Loan.name()),
+            reply(Level::Suspicious, Some(Scam::Codes)),
+            reply(Level::HighRisk, None),
             Reply {
                 summary: None,
-                ..reply(Level::HighRisk, "")
+                ..reply(Level::HighRisk, Some(Scam::Codes))
             },
         ] {
             assert_eq!(add_button(None, &reply, Lang::En), None);

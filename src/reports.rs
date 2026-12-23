@@ -270,6 +270,7 @@ mod tests {
             reportable: checksen::analyzers::indicators::in_text("call 012 345 678"),
             html: true,
             summary: None,
+            scam: None,
             devices: false,
             context: None,
         };

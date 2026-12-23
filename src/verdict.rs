@@ -507,6 +507,9 @@ pub enum Scam {
     Family,
     Telegram,
     Sextortion,
+    Links,
+    Loans,
+    Investment,
 }
 
 struct Card {
@@ -643,8 +646,8 @@ const APPS_CARD: Card = Card {
         "Apps sent in a chat or from sites other than Google Play or the App Store, and apps that ask for Accessibility or SMS access.",
     ),
     act: text(
-        "ដំឡើងកម្មវិធីតែពី Google Play ឬ App Store ប៉ុណ្ណោះ។ ផ្ញើឯកសារមកខ្ញុំពិនិត្យ មុនបើក។ បើបានដំឡើងរួចហើយ សូមបិទអ៊ីនធឺណិត ហើយតេទៅធនាគារ។",
-        "Only install apps from Google Play or the App Store. Send me the file before you open it. If you installed one, turn off the internet and call your bank.",
+        "ដំឡើងកម្មវិធីតែពី Google Play ឬ App Store ប៉ុណ្ណោះ។ ផ្ញើឯកសារទៅ CheckSen ពិនិត្យសិន មុនបើក។ បើបានដំឡើងរួចហើយ សូមបិទអ៊ីនធឺណិត ហើយតេទៅធនាគារ។",
+        "Only install apps from Google Play or the App Store. Send the file to CheckSen before you open it. If you installed one, turn off the internet and call your bank.",
     ),
 };
 const FAMILY_CARD: Card = Card {
@@ -698,9 +701,54 @@ const SEXTORTION_CARD: Card = Card {
         "Don't pay: paying only brings more demands. Stop replying, keep screenshots, block them, and report the account in that app and to the police. It's not your fault.",
     ),
 };
+const LINKS_CARD: Card = Card {
+    title: text("🔗 Link និងគេហទំព័រក្លែងក្លាយ", "🔗 Fake links and websites"),
+    how: text(
+        "គេផ្ញើ link ដែលមើលទៅដូចគេហទំព័រធនាគារ ក្រុមហ៊ុន ឬរដ្ឋ។ ពេលអ្នកវាយលេខសម្ងាត់ ឬលេខកាតចូល គេយកវាទៅដកលុយ ឬចូលគណនីរបស់អ្នក។",
+        "You're sent a link that looks like a bank, company or government site. If you type a password or card number there, the scammer uses it to take your money or your account.",
+    ),
+    spot: text(
+        "អាសយដ្ឋានខុសអក្សរបន្តិច ឬមានពាក្យបន្ថែម ហើយសារជំរុញឱ្យអ្នកចុចភ្លាមៗ។",
+        "The address has a letter changed or an extra word, and the message pushes you to tap right away.",
+    ),
+    act: text(
+        "កុំចុច link ក្នុងសារ។ បើកកម្មវិធី ឬវាយអាសយដ្ឋានផ្លូវការដោយខ្លួនឯង។ បើបានវាយលេខសម្ងាត់រួចហើយ ប្តូរវាភ្លាម ហើយតេទៅធនាគារ។",
+        "Don't tap links in messages. Open the app, or type the official address yourself. If you already typed a password, change it now and call your bank.",
+    ),
+};
+const LOANS_CARD: Card = Card {
+    title: text("💸 កម្ចីអនឡាញ", "💸 Online loans"),
+    how: text(
+        "គេផ្តល់កម្ចីលឿន មិនបាច់មានអ្នកធានា រួចឱ្យបង់ថ្លៃសេវា ឬប្រាក់កក់មុន។ បង់ហើយ គេសុំថែមទៀត ឬបាត់ខ្លួន។ ខ្លះយករូបអត្តសញ្ញាណប័ណ្ណ ឬរូបផ្ទាល់ខ្លួនទៅគំរាម។",
+        "You're offered a fast loan with no guarantor, then told to pay a fee or deposit first. Once you pay, they ask for more or disappear. Some use your ID card or private photos to threaten you.",
+    ),
+    spot: text(
+        "សុំលុយមុនឱ្យកម្ចី ឬសុំរូបផ្ទាល់ខ្លួន ហើយនិយាយគ្នាតែតាម Telegram ឬ Facebook។",
+        "They want money before the loan, or private photos, and only talk on Telegram or Facebook.",
+    ),
+    act: text(
+        "កុំបង់លុយមុន ហើយកុំផ្ញើអត្តសញ្ញាណប័ណ្ណ ឬរូបផ្ទាល់ខ្លួន។ ចង់ខ្ចីលុយ សូមទៅសាខាធនាគារ ឬគ្រឹះស្ថានមីក្រូហិរញ្ញវត្ថុដោយផ្ទាល់។",
+        "Don't pay first, and don't send your ID card or private photos. To borrow, go to a bank or microfinance branch yourself.",
+    ),
+};
+const INVESTMENT_CARD: Card = Card {
+    title: text("📈 វិនិយោគចំណេញខ្ពស់", "📈 High-return investments"),
+    how: text(
+        "គេអួតថាដាក់លុយតិច ចំណេញច្រើនក្នុងពេលខ្លី តាម crypto ឬការជួញដូរ។ ដំបូងគេឱ្យដកលុយបានបន្តិច ដើម្បីឱ្យអ្នកជឿ។ ពេលដាក់លុយច្រើន ដកមិនបានវិញទេ។",
+        "You're promised big, quick profits from crypto or trading. At first you can take out a little, so you trust them. Once you put in more, you can't get it back.",
+    ),
+    spot: text(
+        "ធានាថាចំណេញ ជំរុញឱ្យដាក់លុយថែម ហើយសុំបង់ពន្ធ ឬថ្លៃសេវា មុនឱ្យដកលុយ។",
+        "Guaranteed profit, pressure to add more, and a tax or fee before you can withdraw.",
+    ),
+    act: text(
+        "កុំផ្ទេរលុយថែម ទោះគេថាត្រូវបង់ដើម្បីដកលុយក៏ដោយ។ ទុករូបថតអេក្រង់ ហើយប្រាប់ធនាគារ និងប៉ូលិស។",
+        "Don't send more, even if they say it unlocks your money. Keep screenshots, and tell your bank and the police.",
+    ),
+};
 
 impl Scam {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 13] = [
         Self::Codes,
         Self::MoveMoney,
         Self::Officials,
@@ -711,6 +759,9 @@ impl Scam {
         Self::Family,
         Self::Telegram,
         Self::Sextortion,
+        Self::Links,
+        Self::Loans,
+        Self::Investment,
     ];
 
     fn card(self) -> &'static Card {
@@ -725,11 +776,25 @@ impl Scam {
             Self::Family => &FAMILY_CARD,
             Self::Telegram => &TELEGRAM_CARD,
             Self::Sextortion => &SEXTORTION_CARD,
+            Self::Links => &LINKS_CARD,
+            Self::Loans => &LOANS_CARD,
+            Self::Investment => &INVESTMENT_CARD,
         }
     }
 
     pub fn button(self, lang: Lang) -> &'static str {
         self.card().title.get(lang)
+    }
+
+    /// The card to warn others with after a check, when the guide has one that fits.
+    pub fn for_check(check: &Check) -> Option<Self> {
+        let by_category = scam_category(check).and_then(Self::of);
+        by_category.or_else(|| match check.subject {
+            Subject::File(_) => Some(Self::Apps),
+            Subject::Link(_) if check.signals.iter().any(spreads_malware) => Some(Self::Apps),
+            Subject::Link(_) => Some(Self::Links),
+            _ => None,
+        })
     }
 
     /// The guide's card for a kind of scam, when it has one.
@@ -745,9 +810,9 @@ impl Scam {
             ScamCategory::Family => Self::Family,
             ScamCategory::Telegram => Self::Telegram,
             ScamCategory::Extortion => Self::Sextortion,
-            ScamCategory::Loan
-            | ScamCategory::Investment
-            | ScamCategory::Charity
+            ScamCategory::Loan => Self::Loans,
+            ScamCategory::Investment => Self::Investment,
+            ScamCategory::Charity
             | ScamCategory::Gambling
             | ScamCategory::OtherScam
             | ScamCategory::None => return None,
@@ -779,6 +844,16 @@ impl Scam {
             last.get(lang)
         )
     }
+}
+
+/// A link that downloads a program or is listed for malware.
+fn spreads_malware(signal: &Signal) -> bool {
+    matches!(
+        signal,
+        Signal::DownloadsProgram(_)
+            | Signal::KnownMalwareLink
+            | Signal::KnownBadSite(Threat::Malware | Threat::UnwantedSoftware)
+    )
 }
 
 /// The /scams list, as plain text; its buttons open each card.
@@ -3062,13 +3137,13 @@ mod tests {
     fn every_category_maps_to_its_card_or_to_none() {
         use ScamCategory as C;
         for (category, scam) in [
-            (C::Loan, None),
+            (C::Loan, Some(Scam::Loans)),
             (C::Job, Some(Scam::Jobs)),
             (C::Otp, Some(Scam::Codes)),
             (C::Prize, Some(Scam::Prize)),
             (C::Account, Some(Scam::Codes)),
             (C::Authority, Some(Scam::Officials)),
-            (C::Investment, None),
+            (C::Investment, Some(Scam::Investment)),
             (C::Mule, Some(Scam::MoveMoney)),
             (C::Family, Some(Scam::Family)),
             (C::Telegram, Some(Scam::Telegram)),
@@ -3082,6 +3157,75 @@ mod tests {
             (C::None, None),
         ] {
             assert_eq!(Scam::of(category), scam, "{category:?}");
+        }
+    }
+
+    #[test]
+    fn checks_without_a_category_still_find_a_card() {
+        use crate::analyzers::file::Scans;
+        let apk = Check {
+            subject: Subject::File(Box::new(FileInfo {
+                name: "photo.jpg".to_owned(),
+                real: Some(FileKind::AndroidApp),
+                scans: Scans::default(),
+                unread: None,
+                package: None,
+                powers: Vec::new(),
+                links: Vec::new(),
+                inside: Vec::new(),
+                qrs: Vec::new(),
+                pictures: Pictures::default(),
+            })),
+            signals: vec![Signal::DisguisedFile {
+                shown: FileKind::Image,
+                real: FileKind::AndroidApp,
+            }],
+        };
+        assert_eq!(Scam::for_check(&apk), Some(Scam::Apps));
+
+        let lookalike = link_check(vec![Signal::Lookalike("ABA"), Signal::NewDomain]);
+        assert_eq!(decide(&lookalike), Level::HighRisk);
+        assert_eq!(Scam::for_check(&lookalike), Some(Scam::Links));
+        let phishing = link_check(vec![Signal::KnownBadSite(Threat::Phishing)]);
+        assert_eq!(Scam::for_check(&phishing), Some(Scam::Links));
+        for signal in [
+            Signal::KnownMalwareLink,
+            Signal::KnownBadSite(Threat::Malware),
+            Signal::KnownBadSite(Threat::UnwantedSoftware),
+            Signal::DownloadsProgram(FileKind::AndroidApp),
+        ] {
+            assert_eq!(
+                Scam::for_check(&link_check(vec![signal])),
+                Some(Scam::Apps),
+                "{signal:?}"
+            );
+        }
+
+        let otp = crate::analyzers::text::check("Send me the OTP code now");
+        assert_eq!(Scam::for_check(&otp), Some(Scam::Codes));
+        let loan = Check {
+            subject: Subject::Text,
+            signals: vec![Signal::LoanBait, Signal::UpfrontFee],
+        };
+        assert_eq!(Scam::for_check(&loan), Some(Scam::Loans));
+
+        let edited = INDIVIDUAL_KHR_500.replace("5303116", "5303840");
+        let edited = khqr::check(&edited);
+        assert!(edited.signals.contains(&Signal::ChecksumInvalid));
+        assert_eq!(Scam::for_check(&edited), None);
+    }
+
+    #[test]
+    fn no_card_speaks_as_the_bot() {
+        assert_eq!(Scam::ALL.len(), 13);
+        for scam in Scam::ALL {
+            let km = scam.warning(Lang::Km);
+            assert!(!km.contains("ខ្ញុំ"), "{km}");
+            let en = scam.warning(Lang::En).replace("t.me/", "");
+            let speaks = en
+                .split(|c: char| !c.is_ascii_alphabetic())
+                .any(|word| matches!(word, "I" | "me" | "Me" | "my" | "My"));
+            assert!(!speaks, "{en}");
         }
     }
 

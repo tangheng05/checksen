@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use moka::sync::Cache;
 
 use checksen::analyzers::indicators::Indicator;
-use checksen::verdict::{Context, Lang};
+use checksen::verdict::{Context, Lang, Scam};
 
 use crate::store::Store;
 
@@ -39,6 +39,8 @@ pub struct Reply {
     pub html: bool,
     /// What a verdict found, kept with 👍/👎 feedback; fixed answers have none.
     pub summary: Option<Summary>,
+    /// The guide card to warn family with, when one fits.
+    pub scam: Option<Scam>,
     /// Shows device buttons for someone who already opened something.
     pub devices: bool,
     /// What the verdict said, for follow-up questions; fixed answers have none.
@@ -451,6 +453,7 @@ mod tests {
         guard.store(
             key,
             Arc::new(Reply {
+                scam: None,
                 text: "reply".to_owned(),
                 account: Some("sok@abaa".to_owned()),
                 reportable: Vec::new(),

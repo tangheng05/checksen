@@ -167,6 +167,7 @@ impl Outcome {
                 account: None,
                 reportable: Vec::new(),
                 html: false,
+                scam: None,
                 summary: None,
                 devices: false,
                 context: None,
@@ -176,6 +177,7 @@ impl Outcome {
                 account: None,
                 reportable: Vec::new(),
                 html: false,
+                scam: None,
                 summary: None,
                 devices: true,
                 context: None,
@@ -189,7 +191,9 @@ impl Outcome {
                     (Some(account), None) => Some(account),
                     _ => None,
                 };
-                let summary = verdict::lead(&checks).map(|lead| Summary {
+                let lead = verdict::lead(&checks);
+                let scam = lead.and_then(verdict::Scam::for_check);
+                let summary = lead.map(|lead| Summary {
                     level: verdict::decide(lead).name(),
                     subject: lead.subject.name(),
                     category: verdict::scam_category(lead).map_or("", ScamCategory::name),
@@ -211,6 +215,7 @@ impl Outcome {
                     reportable: self.reportable,
                     html: true,
                     summary,
+                    scam,
                     devices: false,
                     context,
                 }
@@ -2157,6 +2162,7 @@ pub mod tests {
             html: true,
             devices: false,
             context: None,
+            scam: None,
             summary: Some(Summary {
                 level: level.name(),
                 subject: "text",
@@ -2170,6 +2176,7 @@ pub mod tests {
         assert!(!worth_warning(&reply(Level::Suspicious, Vec::new())));
         assert!(!worth_warning(&reply(Level::NoKnownSignals, phone)));
         let answer = Reply {
+            scam: None,
             summary: None,
             ..reply(Level::HighRisk, Vec::new())
         };
@@ -2194,6 +2201,7 @@ pub mod tests {
             html: true,
             devices: false,
             context: None,
+            scam: Some(verdict::Scam::Codes),
             summary: Some(Summary {
                 level: Level::HighRisk.name(),
                 subject: "text",
@@ -2208,6 +2216,35 @@ pub mod tests {
         // No database here, so the warning is the only button.
         let keyboard = buttons(&services, &reply, true, Lang::En).unwrap();
         assert_eq!(keyboard.inline_keyboard.concat().len(), 1);
+    }
+
+    #[test]
+    fn a_high_risk_file_reply_offers_to_warn_family() {
+        let file = Check {
+            subject: Subject::File(Box::new(file::FileInfo {
+                name: "ABA.apk".to_owned(),
+                real: Some(FileKind::AndroidApp),
+                scans: Scans::default(),
+                unread: None,
+                package: None,
+                powers: Vec::new(),
+                links: Vec::new(),
+                inside: Vec::new(),
+                qrs: Vec::new(),
+                pictures: Default::default(),
+            })),
+            signals: vec![Signal::FakeBankApp("ABA")],
+        };
+        let (reply, _) = Outcome::of(vec![file]).finish(verdict::About::default(), Lang::En);
+        let mut services = services();
+        services.inline = true;
+        let rows = buttons(&services, &reply, true, Lang::En)
+            .unwrap()
+            .inline_keyboard;
+        assert_eq!(
+            rows[0][0].kind,
+            InlineKeyboardButtonKind::SwitchInlineQuery("warn:Apps".to_owned())
+        );
     }
 
     #[test]

@@ -38,7 +38,7 @@ Numbers, usernames and sites that 3 people report are flagged for everyone, then
 | Command | What it does |
 |---|---|
 | `/check <text or link>` | Checks the text after it; in a group, `/check` in reply to a message checks that message |
-| `/scams` | A guide to ten common scams and what to do |
+| `/scams` | A guide to thirteen common scams and what to do |
 | `/lang` | Switches replies between Khmer and English (`/lang km`, `/lang en`) |
 | `/forget` | Deletes your reports, ratings, shared messages and saved language |
 | `/help` | How to use the bot and what it keeps |
