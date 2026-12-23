@@ -131,8 +131,12 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(guest::log_mode(bot.clone()));
     register_commands(&bot, &admins).await;
     let clamav = ClamAv::from_env();
-    if clamav.is_none() {
-        tracing::warn!("CLAMD_ADDRESS is not set; files are not scanned with ClamAV");
+    match &clamav {
+        None => tracing::warn!("CLAMD_ADDRESS is not set; files are not scanned with ClamAV"),
+        Some(clamav) if !clamav.on_this_server() => tracing::warn!(
+            "CLAMD_ADDRESS is not on this server; files in private chats are not scanned with it"
+        ),
+        Some(_) => {}
     }
     let virustotal = VirusTotalClient::from_env(Duration::from_secs(5))?;
     if virustotal.is_none() {

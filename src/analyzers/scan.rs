@@ -13,7 +13,8 @@ use crate::env_var;
 const CHUNK_BYTES: usize = 64 * 1024;
 const MAX_REPLY_BYTES: u64 = 4 * 1024;
 
-/// A local clamd, reached over its Unix socket (a path) or TCP (host:port). Files never leave the server.
+/// A clamd reached over its Unix socket (a path) or TCP (host:port). It gets the whole file, so it
+/// should run on this server.
 pub struct ClamAv {
     address: String,
 }
@@ -34,7 +35,9 @@ impl ClamAv {
         }
         match self.address.parse::<SocketAddr>() {
             Ok(address) => address.ip().is_loopback(),
-            Err(_) => self.address.starts_with("localhost:"),
+            Err(_) => self.address.split_once(':').is_some_and(|(host, port)| {
+                host.eq_ignore_ascii_case("localhost") && port.parse::<u16>().is_ok()
+            }),
         }
     }
 
@@ -163,6 +166,10 @@ mod tests {
             ("127.0.0.1:3310", true),
             ("[::1]:3310", true),
             ("localhost:3310", true),
+            ("LocalHost:3310", true),
+            ("localhost", false),
+            ("localhost:", false),
+            ("localhost:clamd", false),
             ("10.0.0.5:3310", false),
             ("clamd.example:3310", false),
             ("localhost.example:3310", false),

@@ -25,6 +25,7 @@ use checksen::analyzers::llm::{
 use checksen::analyzers::page::{self, PageText};
 use checksen::analyzers::scan::{self, ClamAv, VirusTotalClient};
 use checksen::analyzers::senders::{self, Sender};
+use checksen::analyzers::sites::Kind;
 use checksen::analyzers::text::RULES_VERSION;
 use checksen::analyzers::{self, Check, Signal, Subject, khqr, text};
 use checksen::verdict::{self, Lang, Level, Step, Text};
@@ -690,32 +691,64 @@ impl<'a> Progress<'a> {
 
     /// How long the classifier may take and for whom, or None when it must not be asked.
     fn model(&self, budget: Duration) -> Option<Turn> {
-        let asker = self.asker;
-        (self.care == Care::Asked).then_some(Turn {
-            budget,
-            asker,
-            page: true,
-        })
+        match self.care {
+            Care::Asked => Some(Turn {
+                budget,
+                asker: self.asker,
+                page: true,
+            }),
+            Care::Group | Care::Private => None,
+        }
+    }
+
+    fn classifier<'s>(&self, services: &'s Services) -> Option<&'s dyn Classifier> {
+        match self.care {
+            Care::Asked => services.classifier.as_deref(),
+            Care::Group | Care::Private => None,
+        }
     }
 
     fn transcriber<'s>(&self, services: &'s Services) -> Option<&'s dyn Transcriber> {
-        services
-            .transcriber
-            .as_deref()
-            .filter(|_| self.care == Care::Asked)
+        match self.care {
+            Care::Asked => services.transcriber.as_deref(),
+            Care::Group | Care::Private => None,
+        }
     }
 
     fn listener<'s>(&self, services: &'s Services) -> Option<&'s dyn Transcriber> {
-        services
-            .listener
-            .as_deref()
-            .filter(|_| self.care == Care::Asked)
+        match self.care {
+            Care::Asked => services.listener.as_deref(),
+            Care::Group | Care::Private => None,
+        }
     }
 
     fn links<'s>(&self, services: &'s Services) -> &'s LinkChecker {
         match self.care {
             Care::Asked | Care::Group => &services.links,
             Care::Private => &services.offline_links,
+        }
+    }
+
+    fn clamav<'s>(&self, services: &'s Services) -> Option<&'s ClamAv> {
+        let clamav = services.clamav.as_ref();
+        match self.care {
+            Care::Asked | Care::Group => clamav,
+            Care::Private => clamav.filter(|clamav| clamav.on_this_server()),
+        }
+    }
+
+    /// Its small daily allowance is kept for people who asked, not quiet group checks.
+    fn virustotal<'s>(&self, services: &'s Services) -> Option<&'s VirusTotalClient> {
+        match self.care {
+            Care::Asked => services.virustotal.as_ref(),
+            Care::Group | Care::Private => None,
+        }
+    }
+
+    fn malwarebazaar<'s>(&self, services: &'s Services) -> Option<&'s AbuseCh> {
+        match self.care {
+            Care::Asked | Care::Group => services.abusech.as_deref(),
+            Care::Private => None,
         }
     }
 
@@ -1176,7 +1209,7 @@ async fn check(
         (Outcome::of(Vec::new()), None)
     };
     if let Body::Checks(checks) = &mut outcome.body {
-        flag_disguised_links(checks, msg);
+        flag_disguised_links(checks, msg, progress.care);
     }
     let sender = sender(msg);
     if let Some(sender) = &sender {
@@ -1214,7 +1247,7 @@ async fn check(
 }
 
 /// Marks the check of a link whose visible text is the address of another site.
-fn flag_disguised_links(checks: &mut [Check], msg: &Message) {
+fn flag_disguised_links(checks: &mut [Check], msg: &Message, care: Care) {
     for entity in entities(msg) {
         let MessageEntityKind::TextLink { url } = entity.kind() else {
             continue;
@@ -1233,7 +1266,11 @@ fn flag_disguised_links(checks: &mut [Check], msg: &Message) {
             if link.redirected_to.as_deref()
                 .and_then(url_from_entity_text)
                 .is_some_and(|end| !link::shows_other_site(entity.text(), &end)));
-        if !honest && !check.signals.contains(&Signal::DisguisedLink) {
+        // A private check never learns where a short link goes, so it can't say it hides anything.
+        let unknown = care == Care::Private
+            && matches!(&check.subject, Subject::Link(link) if link.redirected_to.is_none()
+                && link.site.is_some_and(|site| site.kind == Kind::Shortener));
+        if !honest && !unknown && !check.signals.contains(&Signal::DisguisedLink) {
             check.signals.push(Signal::DisguisedLink);
         }
     }
@@ -1403,14 +1440,14 @@ async fn parted_text_checks(
     let ((text_check, reading), link_checks) = tokio::join!(
         async {
             match turn.filter(|_| classify) {
-                Some(turn) => classify_text(text_check, message, services, turn).await,
+                Some(turn) => classify_text(text_check, message, services, progress, turn).await,
                 None => (text_check, Reading::default()),
             }
         },
         join_all(urls.into_iter().map(|url| analyzers::check_link(
             url,
             progress.links(services),
-            reads_pages(services, turn)
+            reads_pages(services, progress, turn)
         )))
     );
     let mut text_check = text_check;
@@ -1432,7 +1469,7 @@ async fn parted_text_checks(
         &mut link_checks,
     )
     .await;
-    read_page(&mut link_checks, pages, services, turn).await;
+    read_page(&mut link_checks, pages, services, progress, turn).await;
 
     let mut checks = Vec::new();
     if show_text
@@ -1447,8 +1484,8 @@ async fn parted_text_checks(
     (checks, reading, reportable)
 }
 
-fn reads_pages(services: &Services, turn: Option<Turn>) -> bool {
-    services.classifier.is_some() && turn.is_some_and(|turn| turn.page)
+fn reads_pages(services: &Services, progress: &Progress<'_>, turn: Option<Turn>) -> bool {
+    progress.classifier(services).is_some() && turn.is_some_and(|turn| turn.page)
 }
 
 /// Lets the model judge the first page whose link isn't High risk already. Returns whether there
@@ -1457,12 +1494,12 @@ async fn read_page(
     checks: &mut [Check],
     pages: Vec<Option<PageText>>,
     services: &Services,
+    progress: &Progress<'_>,
     turn: Option<Turn>,
 ) -> bool {
-    let (Some(turn), Some(classifier)) = (
-        turn.filter(|turn| turn.page),
-        services.classifier.as_deref(),
-    ) else {
+    let (Some(turn), Some(classifier)) =
+        (turn.filter(|turn| turn.page), progress.classifier(services))
+    else {
         return false;
     };
     let first = checks.iter_mut().zip(pages).find_map(|(check, page)| {
@@ -1487,13 +1524,13 @@ async fn qr_checks(
     progress: &Progress<'_>,
     turn: Option<Turn>,
 ) -> (Vec<Check>, bool) {
-    let read = reads_pages(services, turn);
+    let read = reads_pages(services, progress, turn);
     let opened = payloads
         .iter()
         .map(|payload| analyzers::check_qr_payload(payload, progress.links(services), read));
     let (checks, pages): (Vec<_>, Vec<_>) = join_all(opened).await.into_iter().unzip();
     let mut checks = reports::with_reports(checks, services.store.as_deref()).await;
-    let page_read = read_page(&mut checks, pages, services, turn).await;
+    let page_read = read_page(&mut checks, pages, services, progress, turn).await;
     (checks, page_read)
 }
 
@@ -1501,9 +1538,10 @@ async fn classify_text(
     mut text_check: Check,
     message: &str,
     services: &Services,
+    progress: &Progress<'_>,
     turn: Turn,
 ) -> (Check, Reading) {
-    match services.classifier.as_deref() {
+    match progress.classifier(services) {
         Some(classifier) if services.guard.allow_model_call(ModelCall::Text, turn.asker) => {
             llm::classify(text_check, message, classifier, turn.budget).await
         }
@@ -1573,9 +1611,9 @@ async fn check_file(
 
     let (scans, scanned) = match &bytes {
         Ok(bytes) => {
-            if services.clamav.is_some()
-                || services.virustotal.is_some()
-                || services.abusech.is_some()
+            if progress.clamav(services).is_some()
+                || progress.virustotal(services).is_some()
+                || progress.malwarebazaar(services).is_some()
             {
                 progress.step(Step::Scan).await;
             }
@@ -1662,8 +1700,6 @@ async fn check_file(
     )
 }
 
-/// Runs the configured antivirus checks; the flag is false when one of them failed.
-/// VirusTotal's small daily allowance is kept for people who asked, not quiet group checks.
 fn clamav_budget(bytes: usize) -> Duration {
     if bytes < BIG_FILE_BYTES as usize {
         CLAMAV_BUDGET
@@ -1672,16 +1708,14 @@ fn clamav_budget(bytes: usize) -> Duration {
     }
 }
 
+/// Runs the configured antivirus checks; the flag is false when one of them failed.
 async fn scan(bytes: &[u8], services: &Services, progress: &Progress<'_>) -> (Scans, bool) {
     let sha256 = scan::fingerprint(bytes);
     // Unpacking takes a moment for a big program, so other tasks run meanwhile.
     let packed = tokio::task::block_in_place(|| file::packed_program(bytes))
         .map(|(name, program)| (name, scan::fingerprint(&program)));
     let clamav = async {
-        let clamav = services
-            .clamav
-            .as_ref()
-            .filter(|clamav| progress.care != Care::Private || clamav.on_this_server())?;
+        let clamav = progress.clamav(services)?;
         match tokio::time::timeout(clamav_budget(bytes.len()), clamav.is_clean(bytes)).await {
             Ok(Ok(clean)) => Some(Ok(clean)),
             Ok(Err(error)) => {
@@ -1725,10 +1759,7 @@ async fn lookups(
     progress: &Progress<'_>,
 ) -> (Option<Result<VirusTotal, ()>>, Option<Result<bool, ()>>) {
     let virustotal = async {
-        let virustotal = services
-            .virustotal
-            .as_ref()
-            .filter(|_| progress.care == Care::Asked)?;
+        let virustotal = progress.virustotal(services)?;
         if !services
             .guard
             .allow_model_call(ModelCall::FileLookup, progress.asker)
@@ -1749,11 +1780,8 @@ async fn lookups(
         }
     };
     let malwarebazaar = async {
-        let abusech = services
-            .abusech
-            .as_ref()
-            .filter(|_| progress.care != Care::Private)?;
-        match tokio::time::timeout(VIRUSTOTAL_BUDGET, abusech.known_file(sha256)).await {
+        let malwarebazaar = progress.malwarebazaar(services)?;
+        match tokio::time::timeout(VIRUSTOTAL_BUDGET, malwarebazaar.known_file(sha256)).await {
             Ok(Ok(known)) => Some(Ok(known)),
             Ok(Err(error)) => {
                 tracing::warn!(%error, "MalwareBazaar lookup failed");
@@ -2247,18 +2275,19 @@ pub mod tests {
         assert!(cache_key(&guard, &captioned, Lang::Km).is_some());
     }
 
+    fn shown_as(shown: &str, url: &str) -> Message {
+        serde_json::from_value(serde_json::json!({
+            "message_id": 5, "date": 0,
+            "chat": {"id": 7, "type": "private", "first_name": "Sok"},
+            "from": {"id": 7, "is_bot": false, "first_name": "Sok"},
+            "text": shown,
+            "entities": [{"type": "text_link", "offset": 0, "length": shown.len(), "url": url}],
+        }))
+        .unwrap()
+    }
+
     #[test]
     fn links_shown_as_another_site_are_flagged() {
-        let message = |shown: &str, url: &str| -> Message {
-            serde_json::from_value(serde_json::json!({
-                "message_id": 5, "date": 0,
-                "chat": {"id": 7, "type": "private", "first_name": "Sok"},
-                "from": {"id": 7, "is_bot": false, "first_name": "Sok"},
-                "text": shown,
-                "entities": [{"type": "text_link", "offset": 0, "length": shown.len(), "url": url}],
-            }))
-            .unwrap()
-        };
         let signals = |msg: &Message| {
             let mut checks = vec![Check {
                 subject: Subject::Link(link::LinkInfo {
@@ -2271,14 +2300,14 @@ pub mod tests {
                 }),
                 signals: Vec::new(),
             }];
-            flag_disguised_links(&mut checks, msg);
+            flag_disguised_links(&mut checks, msg, Care::Asked);
             checks.remove(0).signals
         };
-        let fake = message("https://www.ababank.com", "https://evil.example/x");
+        let fake = shown_as("https://www.ababank.com", "https://evil.example/x");
         assert_eq!(signals(&fake), [Signal::DisguisedLink]);
-        assert!(signals(&message("Click here", "https://evil.example/x")).is_empty());
+        assert!(signals(&shown_as("Click here", "https://evil.example/x")).is_empty());
 
-        let honest = message("https://www.ababank.com", "https://bit.ly/aba");
+        let honest = shown_as("https://www.ababank.com", "https://bit.ly/aba");
         let mut checks = vec![Check {
             subject: Subject::Link(link::LinkInfo {
                 host: "bit.ly".to_owned(),
@@ -2290,7 +2319,7 @@ pub mod tests {
             }),
             signals: Vec::new(),
         }];
-        flag_disguised_links(&mut checks, &honest);
+        flag_disguised_links(&mut checks, &honest, Care::Asked);
         assert!(checks[0].signals.is_empty());
     }
 
@@ -3834,6 +3863,10 @@ pub mod tests {
             captioned("document", file)
         };
         let voice = serde_json::to_value(voice_message("voice", 30)).unwrap()["voice"].clone();
+        let audio = serde_json::json!({
+            "file_id": "f", "file_unique_id": "a", "duration": 30, "file_size": 900,
+            "mime_type": "audio/mpeg"
+        });
         // The model is never asked about a bare link, or about words that are High risk already.
         let mut text = serde_json::to_value(links(&link)).unwrap();
         text["text"] = format!("{FAKE} {PAY_TO_VERIFY}").into();
@@ -3863,6 +3896,11 @@ pub mod tests {
                 &[],
             ),
             (
+                "audio",
+                with_links(captioned("audio", audio), "caption", &link),
+                &[],
+            ),
+            (
                 "video",
                 with_links(captioned("video", video), "caption", &link),
                 &[],
@@ -3878,6 +3916,16 @@ pub mod tests {
             let lookalike = r#"Lookalike("ABA")"#.to_owned();
             assert!(signals.contains(&lookalike), "{kind}: {signals:?}");
         }
+        let card = serde_json::json!({"phone_number": "012345678", "first_name": "Dara"});
+        for msg in [
+            alone(captioned("contact", card)),
+            message("private", KHQR, None),
+        ] {
+            let progress = Progress::private(&bot, &msg, Lang::En, 7);
+            let (reply, _) = check(&bot, &msg, &[], Lang::En, &services, &progress).await;
+            assert!(reply.summary.is_some());
+            assert_eq!((outside.names(), outside.asked_ai()), (0, 0));
+        }
         for (kind, msg, album) in &messages {
             let before = outside.names();
             let progress = Progress::quiet(&bot, msg, Lang::En);
@@ -3885,6 +3933,63 @@ pub mod tests {
             assert!(outside.names() > before, "{kind}");
         }
         assert_eq!(outside.asked_ai(), 0);
+    }
+
+    /// The list is by hand, so a new outside service belongs in it.
+    #[test]
+    fn outside_services_are_only_reached_through_progress() {
+        let code = include_str!("bot.rs")
+            .split("\npub mod tests")
+            .next()
+            .unwrap();
+        let (before, rest) = code.split_once("impl<'a> Progress<'a> {").unwrap();
+        let (gates, after) = rest.split_once("\n}\n").unwrap();
+        let joined = |code: &str| code.split_whitespace().collect::<String>();
+        let (gates, elsewhere) = (joined(gates), joined(before) + &joined(after));
+        for service in [
+            "links",
+            "classifier",
+            "transcriber",
+            "listener",
+            "clamav",
+            "virustotal",
+            "abusech",
+        ] {
+            let used = format!("services.{service}");
+            assert!(gates.contains(&used), "{service} has no gate");
+            assert!(!elsewhere.contains(&used), "{service} skips its gate");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_private_check_does_not_doubt_a_short_link_it_cannot_follow() {
+        let (services, outside) = Outside::services();
+        let bot = Bot::new("0:test");
+        for (url, in_private) in [
+            ("https://bit.ly/aba", false),
+            ("https://evil.example/x", true),
+            ("https://www.google.com/url?q=https://evil.example/", true),
+        ] {
+            let msg = shown_as("https://www.ababank.com", url);
+            let private = Progress::private(&bot, &msg, Lang::En, 7);
+            let (reply, _) = check(&bot, &msg, &[], Lang::En, &services, &private).await;
+            assert_eq!(outside.names(), 0);
+            assert_eq!(worth_warning(&reply), in_private, "{url}");
+            let signals = reply.summary.unwrap().signals;
+            assert_eq!(
+                signals.contains(&"DisguisedLink".to_owned()),
+                in_private,
+                "{url}"
+            );
+        }
+        let msg = shown_as("https://www.ababank.com", "https://bit.ly/aba");
+        for progress in [
+            Progress::silent(&bot, &msg, Lang::En),
+            Progress::quiet(&bot, &msg, Lang::En),
+        ] {
+            let (reply, _) = check(&bot, &msg, &[], Lang::En, &services, &progress).await;
+            assert_eq!(reply.summary.unwrap().signals, ["DisguisedLink"]);
+        }
     }
 
     #[tokio::test]
@@ -4002,12 +4107,19 @@ pub mod tests {
         for cites in [false, true] {
             let mut services = services();
             judged_by(&mut services, judges(ScamCategory::Job, cites));
-            let turn = Progress::new(&Bot::new("0:test"), &links(&[]), Lang::En)
-                .asked_by(7)
-                .model(CLASSIFIER_BUDGET);
+            let (bot, msg) = (Bot::new("0:test"), links(&[]));
+            let progress = Progress::new(&bot, &msg, Lang::En).asked_by(7);
+            let turn = progress.model(CLASSIFIER_BUDGET);
             let mut checks = vec![link_check()];
             checks[0].signals.push(Signal::NewDomain);
-            read_page(&mut checks, vec![PageText::read(ASKING)], &services, turn).await;
+            read_page(
+                &mut checks,
+                vec![PageText::read(ASKING)],
+                &services,
+                &progress,
+                turn,
+            )
+            .await;
             assert!(checks[0].signals.len() > 1);
             let mut outcome = Outcome::of(checks);
             let channel = Sender {
@@ -4024,11 +4136,9 @@ pub mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_page_that_cannot_be_judged_leaves_the_reply_as_it_was() {
-        let turn = Turn {
-            budget: CLASSIFIER_BUDGET,
-            asker: 7,
-            page: true,
-        };
+        let (bot, msg) = (Bot::new("0:test"), links(&[]));
+        let progress = Progress::new(&bot, &msg, Lang::En).asked_by(7);
+        let turn = progress.model(CLASSIFIER_BUDGET);
         let render = |checks: &[Check]| verdict::render(checks, Default::default(), Lang::En);
         let before = render(&[link_check()]);
 
@@ -4044,7 +4154,7 @@ pub mod tests {
             let started = tokio::time::Instant::now();
             let pages = vec![PageText::read(HIRED_PAGE)];
             assert!(pages[0].is_some());
-            assert!(read_page(&mut checks, pages, &services, Some(turn)).await);
+            assert!(read_page(&mut checks, pages, &services, &progress, turn).await);
             assert_eq!(started.elapsed().as_secs(), secs);
             assert_eq!(render(&checks), before);
             assert!(!Outcome::of(checks).cacheable);
