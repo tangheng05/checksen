@@ -1284,10 +1284,13 @@ fn flag_disguised_links(checks: &mut [Check], msg: &Message, care: Care) {
             if link.redirected_to.as_deref()
                 .and_then(url_from_entity_text)
                 .is_some_and(|end| !link::shows_other_site(entity.text(), &end)));
-        // A private check never learns where a short link goes, so it can't say it hides anything.
+        // A private check never learns where a short link goes, so it can only doubt the address shown.
         let unknown = care == Care::Private
-            && matches!(&check.subject, Subject::Link(link) if link.redirected_to.is_none()
-                && link.site.is_some_and(|site| site.kind == Kind::Shortener));
+            && matches!(&check.subject, Subject::Link(link)
+                if link.site.is_some_and(|site| site.kind == Kind::Shortener))
+            && url_from_entity_text(entity.text())
+                .and_then(|shown| Some(link::lookalike_signals(shown.host_str()?).is_empty()))
+                .unwrap_or(false);
         if !honest && !unknown && !check.signals.contains(&Signal::DisguisedLink) {
             check.signals.push(Signal::DisguisedLink);
         }
@@ -3955,13 +3958,44 @@ pub mod tests {
         assert_eq!(outside.asked_ai(), 0);
     }
 
-    /// The list is by hand, so a new outside service belongs in it.
+    /// Every field is named, so a new one doesn't compile here until someone decides whether it
+    /// reaches outside this server and so belongs in the list below.
+    #[allow(dead_code)]
+    fn every_field_is_known(services: Services) {
+        let Services {
+            links: _,
+            classifier: _,
+            transcriber: _,
+            listener: _,
+            clamav: _,
+            virustotal: _,
+            abusech: _,
+            // The rest stay on this server.
+            offline_links: _,
+            guard: _,
+            store: _,
+            max_file_bytes: _,
+            big_files: _,
+            small_files: _,
+            albums: _,
+            admins: _,
+            stats: _,
+            alert_channel: _,
+            protected: _,
+            ai: _,
+            inline: _,
+        } = services;
+    }
+
     #[test]
     fn outside_services_are_only_reached_through_progress() {
         let code = include_str!("bot.rs")
             .split("\npub mod tests")
             .next()
             .unwrap();
+        for client in ["Client::new", "Client::builder"] {
+            assert!(!code.contains(client), "{client}");
+        }
         let (before, rest) = code.split_once("impl<'a> Progress<'a> {").unwrap();
         let (gates, after) = rest.split_once("\n}\n").unwrap();
         let joined = |code: &str| code.split_whitespace().collect::<String>();
@@ -3985,16 +4019,34 @@ pub mod tests {
     async fn a_private_check_does_not_doubt_a_short_link_it_cannot_follow() {
         let (services, outside) = Outside::services();
         let bot = Bot::new("0:test");
-        for (url, in_private) in [
-            ("https://bit.ly/aba", false),
-            ("https://evil.example/x", true),
-            ("https://www.google.com/url?q=https://evil.example/", true),
+        let bank = "https://www.ababank.com";
+        for (shown, url, in_private) in [
+            (bank, "https://bit.ly/aba", false),
+            (bank, "https://evil.example/x", true),
+            (
+                bank,
+                "https://www.google.com/url?q=https://evil.example/",
+                true,
+            ),
+            (
+                bank,
+                "https://www.google.com/url?q=https://bit.ly/aba",
+                false,
+            ),
+            (
+                bank,
+                "https://l.facebook.com/l.php?u=https%3A%2F%2Fbit.ly%2Faba",
+                false,
+            ),
+            ("https://ababank-verify.top", "https://bit.ly/aba", true),
         ] {
-            let msg = shown_as("https://www.ababank.com", url);
+            let msg = shown_as(shown, url);
             let private = Progress::private(&bot, &msg, Lang::En, 7);
             let (reply, _) = check(&bot, &msg, &[], Lang::En, &services, &private).await;
             assert_eq!(outside.names(), 0);
-            assert_eq!(worth_warning(&reply), in_private, "{url}");
+            // A short link can't be reported, so one shown as a lookalike is flagged but only Suspicious.
+            let warned = in_private && !url.contains("bit.ly");
+            assert_eq!(worth_warning(&reply), warned, "{url}");
             let signals = reply.summary.unwrap().signals;
             assert_eq!(
                 signals.contains(&"DisguisedLink".to_owned()),

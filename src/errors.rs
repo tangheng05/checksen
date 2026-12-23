@@ -36,7 +36,6 @@ mod tests {
 
     use anyhow::Context;
     use serde_json::json;
-    use teloxide::prelude::*;
     use teloxide::types::Seconds;
 
     use super::*;

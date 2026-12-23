@@ -1,12 +1,19 @@
-//! A panic's message can quote the text being checked, so only where it happened is logged.
+//! A panic's message can quote the text being checked, so only where it happened is logged,
+//! with the calls that led there when RUST_BACKTRACE is set.
 
+use std::backtrace::{Backtrace, BacktraceStatus};
 use std::panic::Location;
 
 use tokio::task::JoinError;
 
 pub fn hide_messages() {
     std::panic::set_hook(Box::new(|panic| {
-        tracing::error!("panicked at {}", place(panic.location()));
+        let place = place(panic.location());
+        let backtrace = Backtrace::capture();
+        match backtrace.status() {
+            BacktraceStatus::Captured => tracing::error!("panicked at {place}\n{backtrace}"),
+            _ => tracing::error!("panicked at {place}"),
+        }
     }));
 }
 
@@ -57,6 +64,7 @@ mod tests {
             .args(["--exact", "--nocapture"])
             .arg("panics::tests::a_panic_logs_only_where_it_happened")
             .env(CHILD, "1")
+            .env("RUST_BACKTRACE", "1")
             .env_remove("RUST_LOG")
             .output()
             .unwrap();
@@ -64,6 +72,7 @@ mod tests {
         let logged = String::from_utf8_lossy(&logged);
         assert!(output.status.success(), "{logged}");
         assert!(logged.contains("panicked at src/panics.rs:"), "{logged}");
+        assert!(logged.contains("panics::tests::slip"), "{logged}");
         assert!(!logged.contains("private words"), "{logged}");
     }
 }
