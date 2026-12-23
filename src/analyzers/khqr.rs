@@ -88,12 +88,14 @@ fn payloads(results: Vec<RXingResult>) -> Vec<String> {
             payloads.push(text);
         }
     }
+    // A login code must be noticed however many codes are around it.
+    payloads.sort_by_key(|payload| !is_telegram_login(payload));
     payloads.truncate(MAX_QRS_PER_IMAGE);
     payloads
 }
 
-fn is_telegram_login(payload: &str) -> bool {
-    let payload = payload.to_ascii_lowercase();
+pub fn is_telegram_login(payload: &str) -> bool {
+    let payload = payload.trim().to_ascii_lowercase();
     payload.starts_with("tg://login") || payload.starts_with("tg:login")
 }
 
@@ -186,6 +188,13 @@ pub(crate) mod tests {
             assert_eq!(check(payload).signals, [Signal::TelegramLogin], "{payload}");
         }
         assert!(Signal::TelegramLogin.is_hard());
+    }
+
+    #[test]
+    fn a_telegram_login_code_is_kept_among_many() {
+        let results = ["a", "b", "c", "tg://login?token=x"]
+            .map(|text| RXingResult::new(text, vec![], vec![], BarcodeFormat::QR_CODE));
+        assert_eq!(payloads(results.into()), ["tg://login?token=x", "a", "b"]);
     }
 
     #[test]

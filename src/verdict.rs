@@ -166,12 +166,12 @@ const KEEPS: Text = text(
     "CheckSen doesn't keep your messages, images or voice messages, unless you choose to share one after tapping 👎. It remembers only the language you use, for 30 days, under a hashed Telegram ID.",
 );
 const AI_SHARED: Text = text(
-    "ដើម្បីពិនិត្យ អត្ថបទ រូបភាព សារសំឡេង និងឯកសារសំឡេងខ្លីៗ អាចត្រូវបានផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ ដែលអាចយកទៅកែលម្អសេវារបស់គេ ហើយមនុស្សអាចមើលឃើញ។ សូមបិទលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
-    "To check them, text, images, voice messages and short audio files may be sent to an outside company's AI service, which may use them to improve its service and let people see them. Please hide account numbers and personal details before sending.",
+    "ដើម្បីពិនិត្យ អត្ថបទ រូបភាព (រួមទាំងរូបដែលមានកូដ QR) សារសំឡេង និងឯកសារសំឡេងខ្លីៗ អាចត្រូវបានផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ ដែលអាចយកទៅកែលម្អសេវារបស់គេ ហើយមនុស្សអាចមើលឃើញ។ សូមបិទលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
+    "To check them, text, images (including ones with a QR code), voice messages and short audio files may be sent to an outside company's AI service, which may use them to improve its service and let people see them. Please hide account numbers and personal details before sending.",
 );
 const AI_PRIVATE: Text = text(
-    "ដើម្បីពិនិត្យ អត្ថបទ រូបភាព សារសំឡេង និងឯកសារសំឡេងខ្លីៗ អាចត្រូវបានផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ ដែលមិនយកវាទៅបង្វឹក AI របស់គេទេ។ ទោះយ៉ាងណា សូមបិទលេខគណនីសិន មុនផ្ញើ។",
-    "To check them, text, images, voice messages and short audio files may be sent to an outside company's AI service, which doesn't use them to train its AI. Please still hide account numbers before sending.",
+    "ដើម្បីពិនិត្យ អត្ថបទ រូបភាព (រួមទាំងរូបដែលមានកូដ QR) សារសំឡេង និងឯកសារសំឡេងខ្លីៗ អាចត្រូវបានផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ ដែលមិនយកវាទៅបង្វឹក AI របស់គេទេ។ ទោះយ៉ាងណា សូមបិទលេខគណនីសិន មុនផ្ញើ។",
+    "To check them, text, images (including ones with a QR code), voice messages and short audio files may be sent to an outside company's AI service, which doesn't use them to train its AI. Please still hide account numbers before sending.",
 );
 const AI_OFF: Text = text(
     "សារត្រូវបានពិនិត្យតែដោយច្បាប់ផ្ទាល់របស់ CheckSen នៅលើម៉ាស៊ីនមេរបស់ខ្លួនប៉ុណ្ណោះ គ្មានសេវា AI ណាមើលឃើញវាទេ។",
@@ -3583,6 +3583,9 @@ mod tests {
     #[test]
     fn help_and_privacy_say_which_ai_sees_messages() {
         let privacy = |ai| answer(Intent::AsksPrivacy, Lang::En, ai).unwrap();
+        for lang in [Lang::Km, Lang::En] {
+            assert!(AI_SHARED.get(lang).contains("QR") && AI_PRIVATE.get(lang).contains("QR"));
+        }
         assert!(help(Ai::Shared, Lang::En).contains("may use them to improve its service"));
         assert!(privacy(Ai::Shared).contains("may use them to improve its service"));
         assert!(help(Ai::Private, Lang::En).contains("doesn't use them to train its AI"));

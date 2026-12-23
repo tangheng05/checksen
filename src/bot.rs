@@ -16,7 +16,7 @@ use url::Url;
 use checksen::analyzers::abusech::AbuseCh;
 use checksen::analyzers::contacts;
 use checksen::analyzers::file::{self, Content, FileKind, Packed, Scans, Unread, VirusTotal};
-use checksen::analyzers::indicators::{self, Indicator};
+use checksen::analyzers::indicators::{self, Indicator, IndicatorKind};
 use checksen::analyzers::intent::{self, FollowUp, Intent};
 use checksen::analyzers::link::{self, LinkChecker};
 use checksen::analyzers::llm::{
@@ -1663,7 +1663,6 @@ async fn check_photo(
     }
 }
 
-/// The text in the image and the caption are checked together, as one message.
 async fn check_image(
     image: Vec<u8>,
     msg: &Message,
@@ -1671,87 +1670,9 @@ async fn check_image(
     services: &Services,
     progress: &Progress<'_>,
 ) -> (Outcome, Option<MessageKind>) {
-    progress.step(Step::FindQr).await;
-    let caption = msg.caption();
-    let failed = || Outcome::text(verdict::no_qr_found(lang), false);
-    let decoded = tokio::task::spawn_blocking(move || {
-        let payloads = khqr::payloads_from_image(&image);
-        (image, payloads)
-    })
-    .await;
-    let (image, payloads) = match decoded {
-        Ok(decoded) => decoded,
-        Err(error) => {
-            tracing::warn!(%error, "QR decoding failed");
-            return caption_or(msg, services, progress, failed()).await;
-        }
-    };
-    if !payloads.is_empty() {
-        let checks = join_all(
-            payloads
-                .iter()
-                .map(|payload| analyzers::check_qr_payload(payload, &services.links)),
-        )
-        .await;
-        let mut checks = reports::with_reports(checks, services.store.as_deref()).await;
-        let mut reportable = Vec::new();
-        if let Some(caption) = caption {
-            let (caption_checks, _, caption_reportable) = text_checks(
-                caption,
-                urls_in(msg),
-                false,
-                services,
-                progress.model(CLASSIFIER_BUDGET),
-            )
-            .await;
-            checks.extend(caption_checks);
-            reportable = caption_reportable;
-        }
-        return (Outcome::of(checks).reporting(reportable), None);
-    }
-
-    let Some(transcriber) = progress.transcriber(services) else {
-        return caption_or(msg, services, progress, Outcome::of(Vec::new())).await;
-    };
-    let unread = || Outcome::text(verdict::screenshot_unread(lang), false);
-    if !services
-        .guard
-        .allow_model_call(ModelCall::Screenshot, progress.asker)
-    {
-        tracing::warn!("daily screenshot budget used up");
-        return caption_or(msg, services, progress, unread()).await;
-    }
-    progress.step(Step::ReadText).await;
-    match llm::transcribe(&image, Media::Image, transcriber, TRANSCRIBE_BUDGET).await {
-        Ok(Some(transcript)) => {
-            let message = match caption {
-                Some(caption) => format!("{caption}\n\n{transcript}"),
-                None => transcript,
-            };
-            let urls = urls_in(msg);
-            let show_text = urls.is_empty();
-            let (checks, reading, reportable) = text_checks(
-                &message,
-                urls,
-                show_text,
-                services,
-                progress.model(SCREENSHOT_CLASSIFIER_BUDGET),
-            )
-            .await;
-            (Outcome::of(checks).reporting(reportable), reading.kind)
-        }
-        Ok(None) => {
-            let nothing = Outcome::text(verdict::NOTHING_IN_PHOTO.get(lang), true);
-            caption_or(msg, services, progress, nothing).await
-        }
-        Err(error) => {
-            tracing::warn!(%error, "screenshot transcription failed");
-            caption_or(msg, services, progress, unread()).await
-        }
-    }
+    check_pictures(vec![image], true, msg, lang, services, progress).await
 }
 
-/// An album is one post, so its photos and caption are checked together, like `check_image`.
 async fn check_album(
     bot: &Bot,
     msg: &Message,
@@ -1763,25 +1684,45 @@ async fn check_album(
     progress.step(Step::FindQr).await;
     let photos: Vec<&PhotoSize> = album.iter().filter_map(largest_photo).collect();
     let downloads = join_all(photos.iter().map(|photo| download_photo(bot, photo))).await;
-    let decoded = join_all(downloads.into_iter().filter_map(|download| {
-        download
-            .map_err(|error| tracing::warn!(%error, "photo download failed"))
-            .ok()
-            .map(|image| {
-                tokio::task::spawn_blocking(move || {
-                    let payloads = khqr::payloads_from_image(&image);
-                    (image, payloads)
-                })
-            })
+    let pictures: Vec<Vec<u8>> = downloads
+        .into_iter()
+        .filter_map(|download| {
+            download
+                .map_err(|error| tracing::warn!(%error, "photo download failed"))
+                .ok()
+        })
+        .collect();
+    let complete = pictures.len() == photos.len();
+    check_pictures(pictures, complete, msg, lang, services, progress).await
+}
+
+/// The pictures of one post: their QR codes are checked, and the text in them is checked with
+/// the caption as one message. `complete` is false when some of them are missing.
+async fn check_pictures(
+    pictures: Vec<Vec<u8>>,
+    mut complete: bool,
+    msg: &Message,
+    lang: Lang,
+    services: &Services,
+    progress: &Progress<'_>,
+) -> (Outcome, Option<MessageKind>) {
+    progress.step(Step::FindQr).await;
+    let decoded = join_all(pictures.into_iter().map(|image| {
+        tokio::task::spawn_blocking(move || {
+            let payloads = khqr::payloads_from_image(&image);
+            (image, payloads)
+        })
     }))
     .await;
-    let mut complete = decoded.len() == photos.len();
     let mut payloads: Vec<String> = Vec::new();
-    let mut without_qr = Vec::new();
+    let mut to_read = Vec::new();
     for result in decoded {
         match result {
-            Ok((image, found)) if found.is_empty() => without_qr.push(image),
-            Ok((_, found)) => {
+            Ok((image, found)) => {
+                // A picture with a login code is never sent anywhere.
+                if !found.iter().any(|payload| khqr::is_telegram_login(payload)) {
+                    to_read.push((image, !found.is_empty()));
+                }
                 for payload in found {
                     if !payloads.contains(&payload) {
                         payloads.push(payload);
@@ -1801,62 +1742,63 @@ async fn check_album(
     )
     .await;
     let mut checks = reports::with_reports(checks, services.store.as_deref()).await;
+    let has_qr = !checks.is_empty();
 
-    let mut transcripts = Vec::new();
-    if let Some(transcriber) = progress.transcriber(services)
-        && !without_qr.is_empty()
-    {
-        progress.step(Step::ReadText).await;
-        let read = join_all(without_qr.iter().map(|image| async move {
-            if !services
-                .guard
-                .allow_model_call(ModelCall::Screenshot, progress.asker)
-            {
-                tracing::warn!("daily screenshot budget used up");
-                return Err(());
-            }
-            llm::transcribe(image, Media::Image, transcriber, TRANSCRIBE_BUDGET)
-                .await
-                .map_err(|error| tracing::warn!(%error, "screenshot transcription failed"))
-        }))
+    let transcriber = progress.transcriber(services);
+    let mut texts: Vec<String> = msg.caption().map(str::to_owned).into_iter().collect();
+    let mut beside_qr = Vec::new();
+    let mut budget = CLASSIFIER_BUDGET;
+    if let Some(transcriber) = transcriber {
+        let read = join_all(
+            to_read
+                .iter()
+                .map(|(image, _)| read_picture(image, transcriber, services, progress)),
+        )
         .await;
-        for result in read {
-            match result {
-                Ok(transcript) => transcripts.extend(transcript),
+        for (text, (_, with_qr)) in read.into_iter().zip(&to_read) {
+            match text {
+                Ok(Some(text)) => {
+                    budget = SCREENSHOT_CLASSIFIER_BUDGET;
+                    if *with_qr { &mut beside_qr } else { &mut texts }.push(text);
+                }
+                Ok(None) => {}
                 Err(()) => complete = false,
             }
         }
     }
 
-    let budget = if transcripts.is_empty() {
-        CLASSIFIER_BUDGET
-    } else {
-        SCREENSHOT_CLASSIFIER_BUDGET
-    };
-    let message = msg
-        .caption()
-        .map(str::to_owned)
-        .into_iter()
-        .chain(transcripts)
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    let had_qr = !checks.is_empty();
+    let own_text = texts.join("\n\n");
+    texts.extend(beside_qr);
+    let message = texts.join("\n\n");
     let mut kind = None;
     let mut reportable = Vec::new();
     if !message.is_empty() {
         let urls = urls_in(msg);
-        let show_text = !had_qr && urls.is_empty();
-        let (text, reading, found) =
+        let show_text = has_qr || urls.is_empty();
+        let (mut found, reading, contacts) =
             text_checks(&message, urls, show_text, services, progress.model(budget)).await;
-        checks.extend(text);
-        reportable = found;
-        kind = reading.kind.filter(|_| !had_qr);
+        reportable = contacts;
+        kind = reading.kind.filter(|_| !has_qr);
+        // Next to a QR code, a picture's text without any signs adds nothing to the reply, not
+        // even a button to report the phone number on a shop's poster.
+        let no_sign = |signal: &Signal| signal.weight() <= 0.0 || *signal == Signal::Urgency;
+        if has_qr && found[0].signals.iter().all(no_sign) {
+            let text_check = found.remove(0);
+            complete &= !text_check.signals.contains(&Signal::ModelUnavailable);
+            reportable.retain(|contact| contact.kind == IndicatorKind::Domain);
+            reportable.splice(0..0, indicators::in_text(&own_text));
+            let own_check = text::check(&own_text);
+            if own_check.signals == [Signal::Urgency] {
+                found.insert(0, own_check);
+            }
+        }
+        checks.extend(found);
     }
     let outcome = if !checks.is_empty() {
         Outcome::of(checks).reporting(reportable)
     } else if !complete {
         Outcome::text(verdict::screenshot_unread(lang), false)
-    } else if progress.transcriber(services).is_some() {
+    } else if transcriber.is_some() {
         Outcome::text(verdict::NOTHING_IN_PHOTO.get(lang), true)
     } else {
         Outcome::of(checks)
@@ -1869,6 +1811,26 @@ async fn check_album(
         },
         kind,
     )
+}
+
+/// The text in a picture, if it has any; an error when it couldn't be read this time.
+async fn read_picture(
+    image: &[u8],
+    transcriber: &dyn Transcriber,
+    services: &Services,
+    progress: &Progress<'_>,
+) -> Result<Option<String>, ()> {
+    if !services
+        .guard
+        .allow_model_call(ModelCall::Screenshot, progress.asker)
+    {
+        tracing::warn!("daily screenshot budget used up");
+        return Err(());
+    }
+    progress.step(Step::ReadText).await;
+    llm::transcribe(image, Media::Image, transcriber, TRANSCRIBE_BUDGET)
+        .await
+        .map_err(|error| tracing::warn!(%error, "screenshot transcription failed"))
 }
 
 /// A voice message or short audio file is written down, then checked like a typed message with
@@ -2037,6 +1999,11 @@ pub fn url_from_entity_text(text: &str) -> Option<Url> {
 
 #[cfg(test)]
 pub mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use checksen::analyzers::llm::{Classification, Confidence};
+    use futures::future::BoxFuture;
+
     use super::*;
 
     #[test]
@@ -2820,6 +2787,236 @@ pub mod tests {
             .map(|indicator| indicator.value.as_str())
             .collect();
         assert_eq!(values, ["85512345678", "fast_loan_kh"]);
+    }
+
+    const KHQR: &str = "00020101021229180014jonhsmith@nbcq52045999530311654035005802KH5910Jonh Smith6010PHNOM PENH99170013173949577872263046894";
+    const URGENT: &str = "Hurry, limited time offer, act now";
+    const PAY_TO_VERIFY: &str = "Pay 10,000 riel to verify your bank account";
+
+    struct Reads {
+        says: fn() -> anyhow::Result<Option<String>>,
+        asked: AtomicUsize,
+    }
+
+    impl Transcriber for Reads {
+        fn transcribe<'a>(
+            &'a self,
+            _media: &'a [u8],
+            _kind: Media,
+        ) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+            self.asked.fetch_add(1, Ordering::Relaxed);
+            Box::pin(async { (self.says)() })
+        }
+    }
+
+    fn reading(says: fn() -> anyhow::Result<Option<String>>) -> (Services, Arc<Reads>) {
+        let reads = Arc::new(Reads {
+            says,
+            asked: AtomicUsize::new(0),
+        });
+        let mut services = services();
+        services.transcriber = Some(reads.clone());
+        (services, reads)
+    }
+
+    /// Notes what it is asked about, and calls it a job scam or fails.
+    struct Judges {
+        works: bool,
+        asked: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl Classifier for Judges {
+        fn classify<'a>(
+            &'a self,
+            text: &'a str,
+            _found: &'a [Signal],
+        ) -> BoxFuture<'a, anyhow::Result<Classification>> {
+            self.asked.lock().unwrap().push(text.to_owned());
+            Box::pin(async {
+                anyhow::ensure!(self.works, "busy");
+                Ok(Classification {
+                    category: ScamCategory::Job,
+                    confidence: Confidence::High,
+                    cited: Vec::new(),
+                    intent: None,
+                    kind: Some(MessageKind::JobAd),
+                })
+            })
+        }
+    }
+
+    fn judging(services: &mut Services, works: bool) -> Arc<Judges> {
+        let judges = Arc::new(Judges {
+            works,
+            asked: Default::default(),
+        });
+        services.classifier = Some(judges.clone());
+        judges
+    }
+
+    fn picture(caption: Option<&str>) -> Message {
+        let mut json = serde_json::json!({
+            "message_id": 1, "date": 0,
+            "chat": {"id": 7, "type": "private", "first_name": "Sok"},
+            "from": {"id": 7, "is_bot": false, "first_name": "Sok"},
+            "photo": [{"file_id": "f", "file_unique_id": "u", "width": 400, "height": 400}],
+        });
+        if let Some(caption) = caption {
+            json["caption"] = caption.into();
+        }
+        serde_json::from_value(json).unwrap()
+    }
+
+    /// The reply to a picture of one QR code, and whether it may be cached.
+    async fn qr_reply(payload: &str, caption: Option<&str>, services: &Services) -> (Reply, bool) {
+        let (bot, msg) = (Bot::new("0:test"), picture(caption));
+        let progress = Progress::silent(&bot, &msg, Lang::En).asked_by(7);
+        let png = khqr_core::to_png(payload, 400).unwrap();
+        let (outcome, kind) = check_image(png, &msg, Lang::En, services, &progress).await;
+        let about = verdict::About {
+            kind,
+            ..Default::default()
+        };
+        outcome.finish(about, Lang::En)
+    }
+
+    fn qr_only(caption: Option<&str>) -> String {
+        let checks: Vec<Check> = std::iter::once(khqr::check(KHQR))
+            .chain(caption.map(text::check))
+            .collect();
+        verdict::render(&checks, verdict::About::default(), Lang::En)
+    }
+
+    #[tokio::test]
+    async fn the_text_around_a_qr_code_is_checked_with_its_caption() {
+        let (mut services, reads) = reading(|| Ok(Some(PAY_TO_VERIFY.to_owned())));
+        let (reply, cacheable) = qr_reply(KHQR, None, &services).await;
+        let summary = reply.summary.unwrap();
+        assert_eq!(
+            (summary.level, summary.subject),
+            (Level::Suspicious.name(), "text")
+        );
+        assert!(summary.signals.contains(&"PayToVerify".to_owned()));
+        assert!(reply.text.contains("Jonh Smith"), "{}", reply.text);
+        assert!(reply.text.contains("jonhsmith"), "{}", reply.text);
+        assert_eq!(reply.account.as_deref(), Some("jonhsmith@nbcq"));
+        assert!(cacheable);
+        assert_eq!(reads.asked.load(Ordering::Relaxed), 1);
+
+        let judges = judging(&mut services, true);
+        let caption = "Hello, HR here, scan this one please";
+        let (reply, _) = qr_reply(KHQR, Some(caption), &services).await;
+        assert_eq!(
+            *judges.asked.lock().unwrap(),
+            [format!("{caption}\n\n{PAY_TO_VERIFY}")]
+        );
+        assert!(reply.text.contains("Jonh Smith"), "{}", reply.text);
+    }
+
+    #[tokio::test]
+    async fn links_read_beside_a_qr_code_are_not_checked() {
+        let (services, _) = reading(|| {
+            Ok(Some(
+                "Send me the OTP code now at aba-verify.top".to_owned(),
+            ))
+        });
+        let (reply, cacheable) = qr_reply(KHQR, None, &services).await;
+        assert_eq!(reply.summary.unwrap().level, Level::HighRisk.name());
+        assert!(!reply.text.contains("aba-verify"), "{}", reply.text);
+        assert!(cacheable);
+    }
+
+    #[tokio::test]
+    async fn a_qr_reply_stays_the_same_when_its_picture_cannot_be_read() {
+        assert_eq!(text::check(URGENT).signals, [Signal::Urgency]);
+        for caption in [None, Some("Send me the OTP code now"), Some(URGENT)] {
+            let expected = qr_only(caption);
+            let (failing, _) = reading(|| anyhow::bail!("busy"));
+            let (empty, _) = reading(|| Ok(None));
+            let (blank, _) = reading(|| Ok(Some(" \n".to_owned())));
+            let (capped, reads) = reading(|| Ok(Some(PAY_TO_VERIFY.to_owned())));
+            while capped.guard.allow_model_call(ModelCall::Screenshot, 7) {}
+            // A picture that may be readable later isn't cached.
+            for (services, cached) in [
+                (services(), true),
+                (empty, true),
+                (blank, true),
+                (failing, false),
+                (capped, false),
+            ] {
+                let (reply, cacheable) = qr_reply(KHQR, caption, &services).await;
+                assert_eq!(reply.text, expected);
+                assert_eq!(cacheable, cached);
+            }
+            assert_eq!(reads.asked.load(Ordering::Relaxed), 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_clean_qr_posters_reply_is_unchanged() {
+        let (mut services, reads) = reading(|| {
+            Ok(Some(format!(
+                "Dara Coffee. {URGENT}. Scan to pay with any bank app. Call 012 345 678"
+            )))
+        });
+        let (reply, cacheable) = qr_reply(KHQR, None, &services).await;
+        assert_eq!(reads.asked.load(Ordering::Relaxed), 1);
+        assert_eq!(reply.text, qr_only(None));
+        assert!(reply.reportable.is_empty() && cacheable);
+        let (reply, _) = qr_reply(KHQR, Some("Order from @dara_coffee_kh"), &services).await;
+        assert_eq!(reply.text, qr_only(None));
+        assert_eq!(reply.reportable, indicators::in_text("@dara_coffee_kh"));
+
+        let (reply, _) = qr_reply(KHQR, Some(URGENT), &services).await;
+        assert_eq!(reply.text, qr_only(Some(URGENT)));
+
+        judging(&mut services, false);
+        let (reply, cacheable) = qr_reply(KHQR, None, &services).await;
+        assert_eq!(reply.text, qr_only(None));
+        assert!(!cacheable);
+    }
+
+    #[tokio::test]
+    async fn a_telegram_login_qr_is_never_sent_to_be_read() {
+        let (services, reads) = reading(|| Ok(Some(PAY_TO_VERIFY.to_owned())));
+        for payload in ["tg://login?token=AQIDBAUG", " TG://Login?token=AQIDBAUG"] {
+            let (reply, _) = qr_reply(payload, None, &services).await;
+            let summary = reply.summary.unwrap();
+            assert_eq!(summary.level, Level::HighRisk.name());
+            assert_eq!(summary.signals, ["TelegramLogin"]);
+        }
+        assert_eq!(reads.asked.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn an_albums_qr_photos_are_read_too_but_never_a_login_qr() {
+        let (services, reads) = reading(|| Ok(Some(PAY_TO_VERIFY.to_owned())));
+        let (bot, msg) = (Bot::new("0:test"), picture(None));
+        let progress = Progress::silent(&bot, &msg, Lang::En);
+        let photos = [KHQR, "tg://login?token=AQIDBAUG"]
+            .map(|payload| khqr_core::to_png(payload, 400).unwrap());
+        let (outcome, _) =
+            check_pictures(photos.into(), true, &msg, Lang::En, &services, &progress).await;
+        let (reply, _) = outcome.finish(verdict::About::default(), Lang::En);
+        let signals = reply.summary.unwrap().signals;
+        assert_eq!(signals, ["TelegramLogin", "PayToVerify"]);
+        assert!(reply.text.contains("Jonh Smith"), "{}", reply.text);
+        assert_eq!(reads.asked.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn quiet_checks_never_read_pictures() {
+        let (mut services, reads) = reading(|| Ok(Some(PAY_TO_VERIFY.to_owned())));
+        let judges = judging(&mut services, true);
+        let (bot, msg) = (
+            Bot::new("0:test"),
+            picture(Some("Scan this to pay for the coffee")),
+        );
+        let progress = Progress::quiet(&bot, &msg, Lang::En);
+        let png = khqr_core::to_png(KHQR, 400).unwrap();
+        check_image(png, &msg, Lang::En, &services, &progress).await;
+        assert_eq!(reads.asked.load(Ordering::Relaxed), 0);
+        assert!(judges.asked.lock().unwrap().is_empty());
     }
 
     #[test]

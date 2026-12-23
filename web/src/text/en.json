@@ -51,7 +51,7 @@
     ],
     [
       "AI checks",
-      "Text, photos, voice messages and short audio files are sent to Google Gemini. Google may use them to improve its products and people may review them. That includes a message you tag @CheckSen_bot on in any chat. <strong>Hide account numbers and personal details before you send.</strong>"
+      "Text, photos (including ones with a QR code), voice messages and short audio files are sent to Google Gemini. Google may use them to improve its products and people may review them. That includes a message you tag @CheckSen_bot on in any chat. <strong>Hide account numbers and personal details before you send.</strong>"
     ],
     [
       "Reports",

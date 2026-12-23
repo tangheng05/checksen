@@ -21,7 +21,7 @@ A free Telegram bot that checks messages, links, KHQR codes, screenshots, voice 
 
 | You send | It checks |
 |---|---|
-| **KHQR code** | Who it really pays, and whether the code is valid or was edited. Telegram login QRs are flagged |
+| **KHQR code** | Who it really pays, and whether the code is valid or was edited. Telegram login QRs are flagged. The text around the code is read by AI, like a screenshot |
 | **Link** | Known bad sites, where it really leads, domain age, bank and government lookalikes, app downloads, fake logins and "paste this command" pages |
 | **Text** | Khmer and English scam patterns: OTP requests, fees, threats, fake jobs and loans, account theft, remote-control apps and more |
 | **Screenshot** | Its text, read by AI, plus QR codes and caption |
@@ -109,7 +109,7 @@ Data, labels and how they were collected are in [`evals/`](evals/README.md). A p
 | Data | What happens |
 |---|---|
 | Messages, images, audio, contact cards | Checked in memory, never saved. Replies are cached for an hour under a hash of the content. A message someone tags `@CheckSen_bot` on in any chat is treated the same, and nothing about that person or chat is saved |
-| AI | When on, text, screenshots, voice messages and short audio files go to Gemini's free tier, which Google may use to improve its products, so `/help` asks you to hide account numbers first. `GEMINI_PAID=true`, Claude, or `AI_MODE=off` avoid that; `/help` always describes the mode actually running |
+| AI | When on, text, pictures (screenshots and photos with a QR code), voice messages and short audio files go to Gemini's free tier, which Google may use to improve its products, so `/help` asks you to hide account numbers first. `GEMINI_PAID=true`, Claude, or `AI_MODE=off` avoid that; `/help` always describes the mode actually running. A picture where the bot finds a Telegram login QR is never sent |
 | Links | Sent to Safe Browsing and URLhaus when configured; links found in files go without their query string. Unknown sites are opened to see where they lead and read the title; banks, email and logins never are |
 | Files | Downloaded into memory and discarded. ClamAV runs on the same server; VirusTotal and MalwareBazaar get only the SHA-256 |
 | Reports | When you tap "No" on a KHQR check or "🚩 Report as a scam", stored against the account, number, username or site, linked to a keyed hash of your Telegram ID. Shown only after 3 people report it |
@@ -137,7 +137,7 @@ For systemd, ClamAV and files up to 150 MB, see [docs/self-hosting.md](docs/self
 | Variable | Required | Meaning |
 |---|---|---|
 | `TELOXIDE_TOKEN` | yes | Telegram bot token |
-| `GEMINI_API_KEY` | recommended | AI text checks and screenshot reading, free tier from [Google AI Studio](https://aistudio.google.com/apikey) |
+| `GEMINI_API_KEY` | recommended | AI text checks and reading the text in pictures, free tier from [Google AI Studio](https://aistudio.google.com/apikey) |
 | `GEMINI_MODEL` | | Model, or a comma-separated list tried in order (default `gemini-3.5-flash-lite,gemini-3.1-flash-lite`). Use one model for `eval --llm` |
 | `GEMINI_PAID` | | `true` if the key is on a paid account, which doesn't train on input |
 | `ANTHROPIC_API_KEY` | | Use Claude instead of Gemini for text checks |
