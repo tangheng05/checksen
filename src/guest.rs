@@ -28,6 +28,7 @@ use checksen::verdict::{self, Lang};
 use crate::bot::{self, Services};
 use crate::guard::{Admission, Guard, Reply};
 use crate::inline;
+use crate::panics;
 
 /// Together under 15 seconds, the most this may hold up the bot's start.
 const ALLOW_TRIES: u32 = 3;
@@ -302,7 +303,10 @@ pub async fn answer_all(
 pub async fn finish(mut answering: JoinHandle<()>, limit: Duration) {
     match tokio::time::timeout(limit, &mut answering).await {
         Ok(Ok(())) => {}
-        Ok(Err(error)) => tracing::warn!(%error, "could not finish answering tags"),
+        Ok(Err(error)) => {
+            let error = panics::ended(&error);
+            tracing::warn!(error, "could not finish answering tags");
+        }
         Err(_) => {
             answering.abort();
             tracing::warn!("stopped before every tag was answered");
@@ -1371,6 +1375,18 @@ pub mod tests {
         });
         finish(quick, Duration::from_secs(5)).await;
         assert!(answered.await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_panic_while_stopping_is_logged_without_its_message() {
+        let log = Log::default();
+        let logging = log.start();
+        let broken = tokio::spawn(async { panic!("{SCAM}") });
+        finish(broken, Duration::from_secs(5)).await;
+        drop(logging);
+        let log = log.text();
+        assert!(log.contains("could not finish answering tags"), "{log}");
+        assert!(!log.contains(SCAM), "{log}");
     }
 
     #[tokio::test]

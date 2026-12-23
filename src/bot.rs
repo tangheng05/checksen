@@ -37,7 +37,7 @@ use crate::reports;
 use crate::share;
 use crate::stats::{self, Stats};
 use crate::store::Store;
-use crate::{devices, guide, language, quiz};
+use crate::{devices, guide, language, panics, quiz};
 
 const MAX_PHOTO_BYTES: u32 = file::BIG_PICTURE_BYTES as u32;
 /// Long enough for any scam call script; longer ones are music or lectures.
@@ -1634,7 +1634,7 @@ async fn check_file(
     let (file_check, inspected) = match inspected {
         Ok(check) => (check, true),
         Err(error) => {
-            tracing::warn!(%error, "file inspection failed");
+            tracing::warn!(error = panics::ended(&error), "file inspection failed");
             let unread = Content::Unread(Unread::DownloadFailed);
             (file::inspect(name, mime, unread, Scans::default()), false)
         }
@@ -1897,7 +1897,7 @@ async fn check_pictures(
                 }
             }
             Err(error) => {
-                tracing::warn!(%error, "QR decoding failed");
+                tracing::warn!(error = panics::ended(&error), "QR decoding failed");
                 complete = false;
             }
         }

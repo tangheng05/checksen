@@ -7,6 +7,7 @@ mod guest;
 mod guide;
 mod inline;
 mod language;
+mod panics;
 mod protect;
 mod quiz;
 mod reports;
@@ -37,6 +38,7 @@ use teloxide::types::{BotCommand, BotCommandScope, Recipient};
 async fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
     tracing_subscriber::fmt::init();
+    panics::hide_messages();
     tracing::info!("starting CheckSen");
 
     let safe_browsing = SafeBrowsing::from_env(Duration::from_secs(3))?;
