@@ -1,6 +1,7 @@
 mod admin;
 mod bot;
 mod devices;
+mod errors;
 mod feedback;
 mod guard;
 mod guest;
@@ -30,7 +31,7 @@ use checksen::analyzers::scan::{ClamAv, VirusTotalClient};
 use checksen::env_var;
 use checksen::verdict;
 use teloxide::RequestError;
-use teloxide::dispatching::UpdateHandler;
+use teloxide::dispatching::{DefaultKey, DispatcherBuilder, UpdateHandler};
 use teloxide::prelude::*;
 use teloxide::types::{BotCommand, BotCommandScope, Recipient};
 
@@ -172,8 +173,7 @@ async fn main() -> anyhow::Result<()> {
     let answering = tokio::spawn(guest::answer_all(bot.clone(), me, services.clone(), queue));
     let listener = guest::listen(&bot, guests).await;
 
-    Dispatcher::builder(bot, handlers())
-        .dependencies(dptree::deps![services, store.clone()])
+    dispatcher(bot, services)
         .enable_ctrlc_handler()
         .build()
         .dispatch_with_listener(listener, Arc::new(guest::log_poll_error))
@@ -184,6 +184,17 @@ async fn main() -> anyhow::Result<()> {
         stats.flush(store).await;
     }
     Ok(())
+}
+
+fn dispatcher(
+    bot: Bot,
+    services: Arc<bot::Services>,
+) -> DispatcherBuilder<Bot, RequestError, DefaultKey> {
+    let store = services.store.clone();
+    Dispatcher::builder(bot, handlers())
+        .dependencies(dptree::deps![services, store])
+        .default_handler(guest::log_unhandled)
+        .error_handler(Arc::new(errors::log_unanswered))
 }
 
 /// Every kind of update handled here must also be in `guest::ALLOWED_UPDATES`.
@@ -315,7 +326,10 @@ async fn register_commands(bot: &Bot, admins: &admin::Admins) {
     }
     for request in requests {
         if let Err(error) = request.await {
-            tracing::warn!(%error, "could not register bot commands");
+            tracing::warn!(
+                error = errors::telegram(&error),
+                "could not register bot commands"
+            );
         }
     }
 }

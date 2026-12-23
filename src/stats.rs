@@ -11,6 +11,7 @@ use checksen::env_var;
 use checksen::verdict::{self, Lang};
 
 use crate::bot::Services;
+use crate::errors;
 use crate::guard::Summary;
 use crate::store::{Counted, Store};
 
@@ -102,7 +103,10 @@ pub async fn send_weekly_drafts(bot: Bot, services: Arc<Services>) {
         match store.claim_week(last_week).await {
             Ok(true) => {
                 if let Err(error) = send_draft(&bot, &services, store, last_week).await {
-                    tracing::warn!(%error, "could not send the weekly numbers; retrying next hour");
+                    tracing::warn!(
+                        error = errors::any(&error),
+                        "could not send the weekly numbers; retrying next hour"
+                    );
                     if let Err(error) = store.unclaim_week(last_week).await {
                         tracing::warn!(%error, "could not retry the weekly numbers");
                     }
@@ -240,7 +244,10 @@ pub async fn handle_callback(
         Err(error) => Err(error),
     };
     if let Err(error) = posted {
-        tracing::warn!(%error, "could not post the weekly numbers");
+        tracing::warn!(
+            error = errors::any(&error),
+            "could not post the weekly numbers"
+        );
         if let Err(error) = store.mark_posted(week, false).await {
             tracing::warn!(%error, "could not undo a failed weekly post");
         }
@@ -252,7 +259,10 @@ pub async fn handle_callback(
         .edit_message_reply_markup(message.chat.id, message.id)
         .await
     {
-        tracing::warn!(%error, "could not remove the post button");
+        tracing::warn!(
+            error = errors::telegram(&error),
+            "could not remove the post button"
+        );
     }
     Ok(())
 }

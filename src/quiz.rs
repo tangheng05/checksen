@@ -15,6 +15,7 @@ use checksen::verdict::quiz::{
 };
 
 use crate::bot;
+use crate::errors;
 use crate::share;
 
 const PREFIX: &str = "q:";
@@ -201,7 +202,7 @@ pub async fn handle_callback(
         .link_preview_options(no_preview())
         .reply_markup(keyboard);
     if let Err(error) = edit.await {
-        tracing::debug!(%error, "quiz not shown");
+        tracing::debug!(error = errors::telegram(&error), "quiz not shown");
     }
     Ok(())
 }

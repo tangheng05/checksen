@@ -37,7 +37,7 @@ use crate::reports;
 use crate::share;
 use crate::stats::{self, Stats};
 use crate::store::Store;
-use crate::{devices, guide, language, panics, quiz};
+use crate::{devices, errors, guide, language, panics, quiz};
 
 const MAX_PHOTO_BYTES: u32 = file::BIG_PICTURE_BYTES as u32;
 /// Long enough for any scam call script; longer ones are music or lectures.
@@ -352,7 +352,10 @@ async fn answer_album(bot: Bot, key: (ChatId, String), services: Arc<Services>) 
         respond(&bot, lead, &parts, key, sender, lang, &services).await
     };
     if let Err(error) = result {
-        tracing::warn!(%error, "could not answer an album");
+        tracing::warn!(
+            error = errors::telegram(&error),
+            "could not answer an album"
+        );
     }
 }
 
@@ -516,7 +519,10 @@ async fn watch(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
             Ok(_) => true,
             // Usually the bot lacks the right to delete; it still warns.
             Err(error) => {
-                tracing::warn!(%error, "could not delete a high risk message");
+                tracing::warn!(
+                    error = errors::telegram(&error),
+                    "could not delete a high risk message"
+                );
                 false
             }
         };
@@ -525,7 +531,10 @@ async fn watch(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
         false => reply,
     };
     if let Err(error) = progress.finish(&warning, keyboard).await {
-        tracing::warn!(%error, "could not warn a protected group");
+        tracing::warn!(
+            error = errors::telegram(&error),
+            "could not warn a protected group"
+        );
     }
 }
 
@@ -778,7 +787,7 @@ impl<'a> Progress<'a> {
                 .map(|sent| shown.message = Some(sent.id)),
         };
         if let Err(error) = result {
-            tracing::debug!(%error, "progress update failed");
+            tracing::debug!(error = errors::telegram(&error), "progress update failed");
         }
     }
 
@@ -800,9 +809,15 @@ impl<'a> Progress<'a> {
             match edit.await {
                 Ok(_) => return Ok(()),
                 Err(error) => {
-                    tracing::warn!(%error, "could not turn the status message into the reply");
+                    tracing::warn!(
+                        error = errors::telegram(&error),
+                        "could not turn the status message into the reply"
+                    );
                     if let Err(error) = self.bot.delete_message(chat, id).await {
-                        tracing::debug!(%error, "could not delete the status message");
+                        tracing::debug!(
+                            error = errors::telegram(&error),
+                            "could not delete the status message"
+                        );
                     }
                 }
             }
@@ -817,7 +832,7 @@ impl<'a> Progress<'a> {
         };
         if let Err(error) = sent {
             // Usually a reply over Telegram's length limit; the person still needs an answer.
-            tracing::warn!(%error, "could not send the reply");
+            tracing::warn!(error = errors::telegram(&error), "could not send the reply");
             answer(self.bot, self.to, verdict::REPLY_FAILED.get(self.lang)).await?;
         }
         Ok(())
@@ -840,7 +855,10 @@ pub async fn remove_row(bot: &Bot, message: &Message, tapped: &str) {
         edit = edit.reply_markup(InlineKeyboardMarkup::new(rows));
     }
     if let Err(error) = edit.await {
-        tracing::warn!(%error, "could not remove the tapped buttons");
+        tracing::warn!(
+            error = errors::telegram(&error),
+            "could not remove the tapped buttons"
+        );
     }
 }
 
@@ -869,7 +887,7 @@ impl Drop for StopOnDrop {
 async fn keep_typing(bot: Bot, chat: ChatId) {
     loop {
         if let Err(error) = bot.send_chat_action(chat, ChatAction::Typing).await {
-            tracing::debug!(%error, "typing action failed");
+            tracing::debug!(error = errors::telegram(&error), "typing action failed");
         }
         tokio::time::sleep(TYPING_EVERY).await;
     }
@@ -1587,7 +1605,7 @@ async fn check_file(
         progress.step(Step::Download).await;
         download(bot, &file.id)
             .await
-            .map_err(|error| tracing::warn!(%error, "file download failed"))
+            .map_err(|error| tracing::warn!(error = errors::any(&error), "file download failed"))
             .map_err(|()| Unread::DownloadFailed)
     } else {
         Err(Unread::TooBig(services.max_file_bytes / (1024 * 1024)))
@@ -1823,7 +1841,7 @@ async fn check_photo(
     match download_photo(bot, photo).await {
         Ok(image) => check_image(image, msg, lang, services, progress).await,
         Err(error) => {
-            tracing::warn!(%error, "photo download failed");
+            tracing::warn!(error = errors::any(&error), "photo download failed");
             let failed = Outcome::text(verdict::no_qr_found(lang), false);
             caption_or(msg, services, progress, failed).await
         }
@@ -1855,7 +1873,9 @@ async fn check_album(
         .into_iter()
         .filter_map(|download| {
             download
-                .map_err(|error| tracing::warn!(%error, "photo download failed"))
+                .map_err(|error| {
+                    tracing::warn!(error = errors::any(&error), "photo download failed")
+                })
                 .ok()
         })
         .collect();
@@ -2047,7 +2067,7 @@ async fn check_voice(
         Ok(Some(transcript)) => transcript,
         Ok(None) => return (unheard(true), None),
         Err(error) => {
-            tracing::warn!(%error, "voice transcription failed");
+            tracing::warn!(error = errors::any(&error), "voice transcription failed");
             return (unheard(false), None);
         }
     };

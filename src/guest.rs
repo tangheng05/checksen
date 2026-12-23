@@ -26,6 +26,7 @@ use tokio::task::{Id, JoinHandle, JoinSet};
 use checksen::verdict::{self, Lang};
 
 use crate::bot::{self, Services};
+use crate::errors;
 use crate::guard::{Admission, Guard, Reply};
 use crate::inline;
 use crate::panics;
@@ -207,25 +208,29 @@ fn readable<E>(
             let _ = guests.send(guest);
         }
         None => {
-            let mut fields = raw.as_object().into_iter().flat_map(|raw| raw.keys());
-            let kind = fields.find(|field| *field != "update_id");
-            tracing::warn!(kind, "skipped an update the bot can't read");
+            tracing::warn!(kind = kind(raw), "skipped an update the bot can't read");
         }
     }
     None
 }
 
-/// Unlike teloxide's own handler, never logs the URL or the updates in an unreadable answer.
+/// Unlike teloxide's own handler, never logs the updates in an unreadable answer.
 pub async fn log_poll_error(error: RequestError) {
-    let error = match error {
-        RequestError::InvalidJson { .. } => "unreadable answer".to_owned(),
-        RequestError::Network(error) => Arc::into_inner(error).map_or_else(
-            || "network error".to_owned(),
-            |error| format!("{:#}", anyhow::Error::from(error.without_url())),
-        ),
-        error => error.to_string(),
-    };
-    tracing::error!(error, "could not get updates");
+    tracing::error!(error = errors::telegram(&error), "could not get updates");
+}
+
+/// Unlike teloxide's own handler, never logs the update itself.
+pub async fn log_unhandled(update: Arc<Update>) {
+    let raw = serde_json::to_value(&*update).unwrap_or_default();
+    tracing::warn!(kind = kind(&raw), "skipped an update nothing handles");
+}
+
+/// An update's one field besides its id, which names what it is.
+fn kind(raw: &Value) -> Option<&str> {
+    let mut fields = raw.as_object()?.keys();
+    fields
+        .find(|field| *field != "update_id")
+        .map(String::as_str)
 }
 
 /// A tag that counted against its asker's limit.
@@ -475,13 +480,13 @@ pub mod tests {
     pub struct Calls(Arc<Mutex<Vec<(String, Value)>>>);
 
     impl Calls {
-        fn of(&self, method: &str) -> Vec<Value> {
+        pub fn of(&self, method: &str) -> Vec<Value> {
             let calls = self.0.lock().unwrap();
             let named = calls.iter().filter(|(name, _)| name == method);
             named.map(|(_, body)| body.clone()).collect()
         }
 
-        fn methods(&self) -> Vec<String> {
+        pub fn methods(&self) -> Vec<String> {
             let calls = self.0.lock().unwrap();
             calls.iter().map(|(name, _)| name.clone()).collect()
         }
@@ -673,7 +678,7 @@ pub mod tests {
     }
 
     /// From text, as teloxide does; it can't read an `Update` from a `Value`.
-    fn read(raw: &Value) -> Update {
+    pub fn read(raw: &Value) -> Update {
         serde_json::from_str(&raw.to_string()).unwrap()
     }
 
@@ -685,7 +690,7 @@ pub mod tests {
     }
 
     #[derive(Clone, Default)]
-    struct Log(Arc<Mutex<Vec<u8>>>);
+    pub struct Log(Arc<Mutex<Vec<u8>>>);
 
     impl std::io::Write for Log {
         fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
@@ -699,7 +704,7 @@ pub mod tests {
     }
 
     impl Log {
-        fn start(&self) -> tracing::subscriber::DefaultGuard {
+        pub fn start(&self) -> tracing::subscriber::DefaultGuard {
             let log = self.clone();
             tracing::subscriber::set_default(
                 tracing_subscriber::fmt()
@@ -710,7 +715,7 @@ pub mod tests {
             )
         }
 
-        fn text(&self) -> String {
+        pub fn text(&self) -> String {
             String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
         }
     }
@@ -755,16 +760,16 @@ pub mod tests {
         assert!(!log.contains("OTP"), "{log}");
     }
 
-    fn handlers_dispatcher(
-        bot: &Bot,
-        services: &Arc<Services>,
-    ) -> Dispatcher<Bot, RequestError, teloxide::dispatching::DefaultKey> {
-        Dispatcher::builder(bot.clone(), crate::handlers())
-            .dependencies(dptree::deps![
-                services.clone(),
-                None::<Arc<crate::store::Store>>
-            ])
+    /// Runs these updates through the dispatcher `main` uses.
+    pub async fn dispatch(bot: &Bot, services: &Arc<Services>, updates: Vec<Update>) {
+        let updates = Fake {
+            updates,
+            ..Fake::default()
+        };
+        crate::dispatcher(bot.clone(), services.clone())
             .build()
+            .dispatch_with_listener(updates, Arc::new(log_poll_error))
+            .await;
     }
 
     #[tokio::test]
@@ -776,7 +781,8 @@ pub mod tests {
             ..Fake::default()
         };
         let services = Arc::new(bot::tests::services());
-        handlers_dispatcher(&bot, &services)
+        crate::dispatcher(bot, services)
+            .build()
             .dispatch_with_listener(fake, Arc::new(log_poll_error))
             .await;
         let handled = serde_json::to_value(&*hinted.lock().unwrap()).unwrap();
@@ -1096,7 +1102,7 @@ pub mod tests {
         let services = Arc::new(bot::tests::services());
         let (guests, queue) = unbounded_channel();
         let listener = listen(bot, guests).await;
-        let mut dispatcher = handlers_dispatcher(bot, &services);
+        let mut dispatcher = crate::dispatcher(bot.clone(), services.clone()).build();
         let stop = dispatcher.shutdown_token();
         let answering = answer_all(bot.clone(), bot::tests::me(), services, queue);
         let running = async {

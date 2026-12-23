@@ -10,6 +10,7 @@ use checksen::env_var;
 use checksen::verdict::{self, Lang};
 
 use crate::bot::Services;
+use crate::errors;
 use crate::guard::Guard;
 use crate::store::{Decision, Labelled, Queue, Review, Store};
 
@@ -52,7 +53,10 @@ impl Admins {
                 .send_message(*admin, verdict::REVIEW_DUE.get(lang))
                 .await
             {
-                tracing::warn!(%error, "could not tell a reviewer about new reports");
+                tracing::warn!(
+                    error = errors::telegram(&error),
+                    "could not tell a reviewer about new reports"
+                );
             }
         }
     }
@@ -281,7 +285,10 @@ pub async fn handle_callback(
             .map(drop),
     };
     if let Err(error) = edited {
-        tracing::warn!(%error, "could not mark a review as done");
+        tracing::warn!(
+            error = errors::telegram(&error),
+            "could not mark a review as done"
+        );
     }
     // A decided item leaves the queue; a skipped one stays, so step past it.
     let skipped = skipped + i64::from(decision == Decision::Skip);

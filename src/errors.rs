@@ -1,0 +1,128 @@
+//! What a log may say about a failed call to Telegram. Its raw answer can hold a whole message, and
+//! its own words can quote one.
+
+use teloxide::{ApiError, RequestError};
+
+pub fn telegram(error: &RequestError) -> String {
+    match error {
+        RequestError::InvalidJson { .. } => "unreadable answer".to_owned(),
+        RequestError::Api(ApiError::CantParseEntities(_)) => "can't parse entities".to_owned(),
+        // Telegram puts what it quotes in quotation marks.
+        RequestError::Api(ApiError::Unknown(words)) => {
+            let own = words.split(['"', '\'']).next().unwrap_or_default();
+            format!("Telegram said: {}", own.trim())
+        }
+        RequestError::Network(_) => format!("{:#}", anyhow::Error::from(error.clone())),
+        _ => error.to_string(),
+    }
+}
+
+/// `telegram` for an error that may also come from somewhere else, like a failed file check.
+pub fn any(error: &anyhow::Error) -> String {
+    error
+        .chain()
+        .find_map(|cause| cause.downcast_ref())
+        .map_or_else(|| error.to_string(), telegram)
+}
+
+/// For the errors handlers return, which teloxide's own handler logs whole.
+pub async fn log_unanswered(error: RequestError) {
+    tracing::error!(error = telegram(&error), "could not handle an update");
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use anyhow::Context;
+    use serde_json::json;
+    use teloxide::prelude::*;
+    use teloxide::types::Seconds;
+
+    use super::*;
+    use crate::bot;
+    use crate::guest::tests::{Log, dispatch, ok, read, telegram as stand_in};
+
+    const SCAM: &str = "Send me the OTP code now";
+
+    fn unreadable() -> RequestError {
+        let source = Arc::new(serde_json::from_str::<u8>(&json!(SCAM).to_string()).unwrap_err());
+        assert!(source.to_string().contains("OTP"), "serde quotes it too");
+        RequestError::InvalidJson {
+            source,
+            raw: format!(r#"{{"ok":true,"result":{{"text":"{SCAM}"}}}}"#).into(),
+        }
+    }
+
+    #[test]
+    fn errors_keep_their_kind_but_not_the_message() {
+        let quoted = |start: &str| format!("{start} \"{SCAM}\" at byte offset 4");
+        for (error, says) in [
+            (unreadable(), "unreadable answer"),
+            (
+                ApiError::CantParseEntities(quoted("Bad Request: can't parse entities: tag"))
+                    .into(),
+                "can't parse",
+            ),
+            (
+                ApiError::Unknown(quoted("Bad Request: wrong button")).into(),
+                "Bad Request: wrong button",
+            ),
+            (
+                ApiError::Unknown("Bad Request: TOPIC_CLOSED".to_owned()).into(),
+                "TOPIC_CLOSED",
+            ),
+            (ApiError::BotBlocked.into(), "bot was blocked by the user"),
+            (
+                RequestError::RetryAfter(Seconds::from_seconds(7)),
+                "Retry after 7",
+            ),
+        ] {
+            let wrapped = Err::<(), _>(error.clone()).context("could not download");
+            for shown in [telegram(&error), any(&wrapped.unwrap_err())] {
+                assert!(shown.contains(says), "{shown}");
+                assert!(!shown.contains("OTP"), "{shown}");
+            }
+        }
+        assert_eq!(any(&anyhow::anyhow!("photo too large")), "photo too large");
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_answer_from_telegram_is_logged_without_the_message_in_it() {
+        let (bot, calls) = stand_in(|method, _| match method {
+            "getMe" => ok(serde_json::to_value(bot::tests::me()).unwrap()),
+            _ => ok(json!({"text": SCAM})),
+        })
+        .await;
+        let update = read(&json!({"update_id": 1, "message": {
+            "message_id": 1, "date": 0, "text": SCAM,
+            "chat": {"id": 7, "type": "private", "first_name": "Sok"},
+            "from": {"id": 7, "is_bot": false, "first_name": "Sok"},
+        }}));
+        let log = Log::default();
+        let logging = log.start();
+        dispatch(&bot, &Arc::new(bot::tests::services()), vec![update]).await;
+        drop(logging);
+        let log = log.text();
+        assert!(!calls.of("sendMessage").is_empty());
+        assert!(log.contains("could not send the reply"), "{log}");
+        assert!(log.contains("could not handle an update"), "{log}");
+        assert!(!log.contains("OTP"), "{log}");
+    }
+
+    #[tokio::test]
+    async fn an_update_without_a_handler_is_logged_by_its_kind() {
+        let (bot, _) = stand_in(|_, _| ok(serde_json::to_value(bot::tests::me()).unwrap())).await;
+        let update = read(&json!({"update_id": 1, "channel_post": {
+            "message_id": 1, "date": 0, "text": SCAM,
+            "chat": {"id": -7, "type": "channel", "title": "News"},
+        }}));
+        let log = Log::default();
+        let logging = log.start();
+        dispatch(&bot, &Arc::new(bot::tests::services()), vec![update]).await;
+        drop(logging);
+        let log = log.text();
+        assert!(log.contains("channel_post"), "{log}");
+        assert!(!log.contains("OTP"), "{log}");
+    }
+}

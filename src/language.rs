@@ -6,6 +6,7 @@ use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup,
 use checksen::verdict::{self, Lang};
 
 use crate::bot::Services;
+use crate::errors;
 
 const PREFIX: &str = "l:";
 
@@ -70,7 +71,10 @@ pub async fn handle_callback(
         .edit_message_text(message.chat.id, message.id, text)
         .await
     {
-        tracing::debug!(%error, "language choice not shown");
+        tracing::debug!(
+            error = errors::telegram(&error),
+            "language choice not shown"
+        );
     }
     Ok(())
 }

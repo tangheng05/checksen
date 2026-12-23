@@ -3,6 +3,8 @@ use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup}
 
 use checksen::verdict::{self, Lang, Scam};
 
+use crate::errors;
+
 const PREFIX: &str = "g:";
 const LIST: &str = "g:list";
 
@@ -45,7 +47,7 @@ pub async fn handle_callback(bot: Bot, query: CallbackQuery) -> ResponseResult<(
         .edit_message_text(message.chat.id, message.id, text)
         .reply_markup(keyboard);
     if let Err(error) = edit.await {
-        tracing::debug!(%error, "scam guide not shown");
+        tracing::debug!(error = errors::telegram(&error), "scam guide not shown");
     }
     Ok(())
 }

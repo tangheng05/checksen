@@ -9,6 +9,7 @@ use teloxide::types::{ChatMemberUpdated, Me, ReplyParameters};
 use checksen::verdict::{self, Lang, Text};
 
 use crate::bot::Services;
+use crate::errors;
 use crate::store::Store;
 
 /// Groups where an admin turned on `/protect`, and whether each deletes High risk messages,
@@ -183,7 +184,10 @@ async fn sent_by_admin(bot: &Bot, msg: &Message) -> bool {
     match bot.get_chat_member(msg.chat.id, user.id).await {
         Ok(member) => member.is_privileged(),
         Err(error) => {
-            tracing::warn!(%error, "could not check a group admin");
+            tracing::warn!(
+                error = errors::telegram(&error),
+                "could not check a group admin"
+            );
             false
         }
     }
@@ -197,7 +201,10 @@ async fn sees_messages(bot: &Bot, chat: ChatId, me: &Me) -> bool {
     match bot.get_chat_member(chat, me.id).await {
         Ok(member) => member.is_privileged(),
         Err(error) => {
-            tracing::warn!(%error, "could not check the bot's own rights");
+            tracing::warn!(
+                error = errors::telegram(&error),
+                "could not check the bot's own rights"
+            );
             false
         }
     }
@@ -207,7 +214,10 @@ async fn can_delete(bot: &Bot, chat: ChatId, me: &Me) -> bool {
     match bot.get_chat_member(chat, me.id).await {
         Ok(member) => member.kind.can_delete_messages(),
         Err(error) => {
-            tracing::warn!(%error, "could not check the bot's own rights");
+            tracing::warn!(
+                error = errors::telegram(&error),
+                "could not check the bot's own rights"
+            );
             false
         }
     }
