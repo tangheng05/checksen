@@ -155,10 +155,12 @@ async fn check(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
         Some(album) => (msg.chat.id, Some(album), None),
         None => (msg.chat.id, None, Some(msg.id)),
     };
-    let high = reply
-        .summary
-        .as_ref()
-        .is_some_and(|summary| summary.level == Level::HighRisk.name());
+    // An app is how accounts get stolen, so it counts with the High risk ones.
+    let high = reply.android_app
+        || reply
+            .summary
+            .as_ref()
+            .is_some_and(|summary| summary.level == Level::HighRisk.name());
     let (to, by) = (owner.id.0, from.id.0);
     let Some(claim) = guard.claim_warning(to, by, about, high, reply.only_name) else {
         return;
@@ -669,6 +671,33 @@ mod tests {
         }
         let expected = [["suspicious"; 3], ["high"; 3]].concat();
         assert_eq!(levels(&calls), expected);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn smaller_warnings_do_not_hide_an_app() {
+        let app = |id: i32, size: u32| {
+            message(json!({"message_id": id, "document": {"file_id": "f",
+                "file_unique_id": size.to_string(), "file_size": size,
+                "file_name": "Wedding invitation.apk"}}))
+        };
+        let decoy = |id: i32| message(json!({"text": DECOY, "message_id": id}));
+        for size in [8, 60 * 1024 * 1024] {
+            for before in [vec![decoy(1), decoy(2), decoy(3)], vec![decoy(4)]] {
+                let (bot, calls, services) = watching().await;
+                let warned = before.len() + 1;
+                // The last one is an edit of the fourth message, or a new message.
+                for msg in before.into_iter().chain([app(4, size), decoy(4)]) {
+                    check(bot.clone(), msg, me(), services.clone()).await;
+                }
+                let texts = warnings(&calls);
+                assert_eq!(texts.len(), warned, "{size}");
+                let last = &texts[warned - 1];
+                assert!(
+                    last.contains("Wedding") && last.contains("Android"),
+                    "{last}"
+                );
+            }
+        }
     }
 
     #[tokio::test]

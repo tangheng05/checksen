@@ -104,6 +104,7 @@ impl Downloads {
         while let Some(entry) = entries.next_entry().await? {
             let path = entry.path();
             if path.extension().is_some_and(|kind| kind == "binlog") {
+                tracing::warn!("a folder with the Bot API server's own files is never cleared");
                 return Ok(());
             }
             // Neither of these follows a link.
@@ -261,9 +262,18 @@ mod tests {
         }
         save(&root.join("file"), 0);
         let downloads = Downloads::new(true);
+        let log = Log::default();
+        let logging = log.start();
         assert_eq!(
             downloads.take(&root.join("file")).await.unwrap(),
             b"private"
+        );
+        drop(logging);
+        let log = log.text();
+        assert_eq!(log.matches("WARN").count(), 1, "{log}");
+        assert!(
+            !log.contains("binlog") && !log.contains("checksen-server"),
+            "{log}"
         );
         downloads.sweep_all().await;
         assert!(!root.join("file").exists());

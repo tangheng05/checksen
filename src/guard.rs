@@ -239,11 +239,13 @@ impl Guard {
             marks: Vec::new(),
             sent,
         };
+        let high_mark = self.key(("high risk warning", about));
+        let outranked = !high && self.warned.contains_key(&high_mark);
         let own = match high {
-            true => Some(self.key(("high risk warning", about))),
+            true => Some(high_mark),
             false => only_name.then(|| self.key(("name warning", owner, sender))),
         };
-        let mut free = before < CONTACT_WARNINGS_PER_WINDOW;
+        let mut free = before < CONTACT_WARNINGS_PER_WINDOW && !outranked;
         for (mark, may_exist) in [(own, false), (Some(about), high)] {
             let Some(mark) = mark.filter(|_| free) else {
                 continue;
@@ -454,6 +456,18 @@ mod tests {
         let other = |high| guard.claim_warning(1, 3, "another", high, false);
         assert!(other(true).is_some());
         assert!(other(false).is_none(), "it was High risk already");
+    }
+
+    #[test]
+    fn a_smaller_warning_given_back_never_follows_a_high_risk_one() {
+        let guard = Guard::new();
+        let claim = |high| guard.claim_warning(1, 2, "message", high, false);
+        let smaller = claim(false).unwrap();
+        let high = claim(true).unwrap();
+        guard.give_back(smaller);
+        assert!(claim(false).is_none());
+        guard.give_back(high);
+        assert!(claim(false).is_some(), "neither was sent");
     }
 
     #[test]
