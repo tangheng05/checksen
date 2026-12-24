@@ -333,9 +333,12 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         answer(&bot, target, unchecked(target, services.ai, lang)).await?;
         return Ok(());
     };
-    // A plain reply to the bot is checked like any other message.
-    let added = added_to_own_words(&msg, &me)
-        .filter(|_| command.is_none() && target.id == msg.id && mentions(&msg, &me));
+    let added = typed_under_own_words(&msg, &me)
+        .filter(|_| command.is_none() && target.id == msg.id)
+        .map(|added| Added {
+            plain: !mentions(&msg, &me),
+            ..added
+        });
     let asker = (sender, lang);
     respond(&bot, target, &[], key, asker, added, &services).await
 }
@@ -437,7 +440,7 @@ async fn cached_or_checked(
 ) -> Arc<Reply> {
     // The same words elsewhere get another reply.
     let key = match progress.added {
-        Some(_) => services.guard.key(("added", key)),
+        Some(added) => services.guard.key(("added", added.plain, key)),
         None => key,
     };
     if let Some(reply) = services.guard.cached(key) {
@@ -477,7 +480,7 @@ pub async fn guest_reply(
     };
     let progress = Progress::silent(bot, target, lang)
         .asked_by(asker)
-        .adding(added_to_own_words(target, me));
+        .adding(typed_under_own_words(target, me));
     let reply = cached_or_checked(target, &[], key, services, &progress).await;
     if let Some(summary) = &reply.summary {
         services.stats.count(summary);
@@ -1001,7 +1004,7 @@ fn target<'a>(msg: &'a Message, me: &Me, command: Option<&str>) -> Option<&'a Me
         && !typed
         && matches!(command, None | Some("check"))
         && let Some(replied) = msg.reply_to_message()
-        && added_to_own_words(msg, me).is_none()
+        && !adds_to_own_words(msg, me)
     {
         return Some(replied);
     }
@@ -1147,25 +1150,35 @@ pub fn own_answer(msg: &Message, me: &Me) -> Option<&'static Text> {
     (own && !own_page(msg)).then_some(&verdict::OWN_ANSWER)
 }
 
-/// Something new typed or sent under the bot's own words.
+/// What someone typed under the bot's own words.
 #[derive(Clone, Copy)]
 pub struct Added {
+    /// More than thanks or a question about the bot's answer.
+    new: bool,
+    /// A reply without a tag, whose questions still get their own answers.
+    plain: bool,
     /// Read without the bot's name in the text.
     intent: Option<Intent>,
     /// A link, phone number or username, which gets a verdict even with no signs.
     details: bool,
 }
 
-pub fn added_to_own_words(msg: &Message, me: &Me) -> Option<Added> {
-    let replied = msg.reply_to_message()?;
-    if !own_page(replied) {
-        own_answer(replied, me)?;
-    }
-    if msg.text().is_none() {
-        return Some(Added {
-            intent: None,
-            details: true,
-        });
+fn replies_to_own_words(msg: &Message, me: &Me) -> bool {
+    msg.reply_to_message()
+        .is_some_and(|replied| own_page(replied) || own_answer(replied, me).is_some())
+}
+
+/// Whether a reply to the bot's own words has something to check itself.
+pub fn adds_to_own_words(msg: &Message, me: &Me) -> bool {
+    let sent = msg.text().is_none() || msg.forward_origin().is_some();
+    replies_to_own_words(msg, me)
+        && (sent || typed_under_own_words(msg, me).is_some_and(|added| added.new))
+}
+
+/// None for a photo, file or forward, which is checked like any other.
+fn typed_under_own_words(msg: &Message, me: &Me) -> Option<Added> {
+    if !replies_to_own_words(msg, me) || msg.forward_origin().is_some() {
+        return None;
     }
     // A command without anything to check adds nothing.
     let text = checked_text(msg)?.to_lowercase();
@@ -1179,13 +1192,18 @@ pub fn added_to_own_words(msg: &Message, me: &Me) -> Option<Added> {
         Some(_) => is_remark(words),
     };
     let details = names_details(msg, words);
-    let adds = details
+    let new = details
         // Thanks may name the amount saved.
         || (text::names_amount(words) && !thanks)
         || !text::check(words).signals.is_empty()
         || intent.is_some_and(needs_help)
         || !about_bot;
-    adds.then_some(Added { intent, details })
+    Some(Added {
+        new,
+        plain: false,
+        intent,
+        details,
+    })
 }
 
 fn needs_help(intent: Intent) -> bool {
@@ -1579,7 +1597,9 @@ async fn check_text(
         {
             return (Outcome::text(answer, true), None);
         }
-        if progress.added.is_none() && too_short(message) && text::check(message).signals.is_empty()
+        if progress.added.is_none_or(|added| !added.new)
+            && too_short(message)
+            && text::check(message).signals.is_empty()
         {
             let answer = rules.and_then(|intent| Outcome::answer(intent, lang, services.ai, true));
             return (
@@ -1608,13 +1628,21 @@ async fn check_text(
         .iter()
         .any(|check| check.signals.contains(&Signal::ModelUnavailable));
     // "No scam signs" under the bot's warning would read as taking it back.
-    let nothing_new = progress
+    let no_signs = progress
         .added
-        .is_some_and(|added| !flagged && !added.details);
+        .filter(|added| !flagged && !added.details && !needs_help(intent));
     let verdict = Outcome::of(checks).reporting(reportable);
     let cacheable = verdict.cacheable;
-    if nothing_new && !needs_help(intent) {
-        let text = verdict::new_words_unknown(ai_is_down, lang);
+    if let Some(added) = no_signs {
+        let intent = match intent {
+            // With nothing new and no question, it is thanks or an emoji.
+            Intent::Check if !added.new => rules.unwrap_or(Intent::Thanks),
+            intent => intent,
+        };
+        let text = match verdict::answer(intent, lang, services.ai) {
+            Some(answer) if added.plain => answer.to_owned(),
+            _ => verdict::new_words_unknown(ai_is_down, lang),
+        };
         return (Outcome::text(text, cacheable), None);
     }
     let outcome = match verdict::answer(intent, lang, services.ai) {
@@ -3549,6 +3577,7 @@ pub mod tests {
         works: bool,
         cites: bool,
         says: ScamCategory,
+        intent: Option<Intent>,
         after: Duration,
         pub asked: std::sync::Mutex<Vec<String>>,
     }
@@ -3571,7 +3600,7 @@ pub mod tests {
                     } else {
                         Vec::new()
                     },
-                    intent: None,
+                    intent: self.intent,
                     kind: Some(MessageKind::JobAd),
                 })
             })
@@ -3595,11 +3624,21 @@ pub mod tests {
         judged_by(services, judges(says, true))
     }
 
+    /// Finds nothing, but takes every text for a message to check.
+    pub fn wanting_a_check(services: &mut Services) {
+        let judges = Judges {
+            intent: Some(Intent::Check),
+            ..judges(ScamCategory::None, true)
+        };
+        judged_by(services, judges);
+    }
+
     fn judges(says: ScamCategory, cites: bool) -> Judges {
         Judges {
             works: true,
             cites,
             says,
+            intent: None,
             after: Duration::ZERO,
             asked: Default::default(),
         }

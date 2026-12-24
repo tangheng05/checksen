@@ -367,7 +367,7 @@ async fn language(message: &Message, services: &Services) -> Lang {
 /// What to check: the message replied to, or else the tag's own words.
 fn target(mut message: Message, me: &Me) -> Message {
     if let Some(replied) = message.reply_to_message()
-        && bot::added_to_own_words(&message, me).is_none()
+        && !bot::adds_to_own_words(&message, me)
     {
         return replied.clone();
     }
@@ -1227,7 +1227,7 @@ pub mod tests {
     }
 
     /// What someone may type when they reply to the bot's own answer with a tag.
-    const NEW_WORDS: [(&str, Gets); 52] = [
+    const NEW_WORDS: [(&str, Gets); 57] = [
         ("Send me the OTP code now", Gets::Verdict),
         ("សូមផ្ញើលេខកូដ OTP មកខ្ញុំ", Gets::Verdict),
         (
@@ -1310,6 +1310,14 @@ pub mod tests {
         ),
         ("hello", Gets::Fixed),
         ("👍", Gets::Fixed),
+        ("wrong, it is not a scam", Gets::Unknown),
+        ("No, he is my brother", Gets::Unknown),
+        ("ទេ គាត់ជាបងប្រុសរបស់ខ្ញុំ", Gets::Unknown),
+        ("នេះជាហាងរបស់បងប្អូនជីដូនមួយខ្ញុំ មិនមែនបោកប្រាស់ទេបង", Gets::Unknown),
+        (
+            "Is this really a scam? He sounds so kind when he calls me",
+            Gets::Unknown,
+        ),
         ("I love you dear", Gets::Unknown),
         ("អូនស្រលាញ់បងណាស់", Gets::Unknown),
         (
@@ -1421,17 +1429,232 @@ pub mod tests {
                     assert_eq!(Gets::of(shown, down && asks_ai), gets, "{words}");
                 }
             }
-            for own in own_answers() {
-                for (down, services) in finding_nothing() {
-                    let (bot, calls) = telegram(accepts).await;
-                    let group = json!({"id": -5, "type": "group", "title": "Family"});
-                    let message = asked(&group, &format!("@CheckSen_bot {words}"), &own);
-                    let _ = bot::handle(bot, message, bot::tests::me(), services).await;
-                    let shown = calls.of("sendMessage")[0]["text"].clone();
-                    assert_eq!(Gets::of(shown.as_str().unwrap(), down), gets, "{words}");
+            for replied in own_answers().into_iter().chain([warning.clone()]) {
+                for chat in both_chats() {
+                    for (down, services) in finding_nothing() {
+                        let message = asked(&chat, &format!("@CheckSen_bot {words}"), &replied);
+                        let shown = said(message, &services).await;
+                        assert_eq!(Gets::of(&shown, down), gets, "{chat} {words}");
+                    }
                 }
             }
         }
+    }
+
+    /// Questions and thanks keep their own answers when the bot isn't tagged.
+    const ANSWERED: [(&str, Intent); 13] = [
+        ("Thanks! I almost paid $50, you saved me", Intent::Thanks),
+        ("Thanks! He told me to send $50", Intent::Thanks),
+        ("thank you so much", Intent::Thanks),
+        ("អរគុណ", Intent::Thanks),
+        ("hello", Intent::Greeting),
+        ("is it real?", Intent::OtherQuestion),
+        ("ពិតទេ?", Intent::OtherQuestion),
+        (
+            "Why do you think this one is a scam?",
+            Intent::OtherQuestion,
+        ),
+        (
+            "Is this really a scam? He sounds so kind when he calls me",
+            Intent::OtherQuestion,
+        ),
+        (
+            "Hello dear, can you help me receive a package from my late husband?",
+            Intent::OtherQuestion,
+        ),
+        (
+            "Do you trust me, my dear? What should I do to come and live with you in Cambodia?",
+            Intent::OtherQuestion,
+        ),
+        (
+            "Did you get the code of the parcel my dear, I am waiting here?",
+            Intent::AsksAboutCodes,
+        ),
+        ("How do I report a scam?", Intent::AsksHowToReport),
+    ];
+
+    fn is_answer(shown: &str, intent: Intent) -> bool {
+        [Lang::Km, Lang::En]
+            .iter()
+            .any(|&lang| Some(shown) == verdict::answer(intent, lang, verdict::Ai::Off))
+    }
+
+    #[tokio::test]
+    async fn new_words_in_a_plain_reply_to_the_bots_answer_are_checked() {
+        let own = own_answers()[0].clone();
+        let mut page = own.clone();
+        page["text"] = verdict::Scam::Codes.warning(Lang::En).into();
+        let extra = [("How do I report a scam?", Gets::Fixed)];
+        for (words, gets) in NEW_WORDS.into_iter().chain(extra) {
+            let asks_ai = words.chars().count() >= 20;
+            let answered = ANSWERED.iter().find(|(asked, _)| *asked == words);
+            for replied in [&own, &page] {
+                for chat in both_chats() {
+                    for (down, services) in finding_nothing() {
+                        let shown = said(asked(&chat, words, replied), &services).await;
+                        let too_short = [Lang::Km, Lang::En]
+                            .iter()
+                            .any(|&lang| shown == verdict::TOO_SHORT.get(lang));
+                        match (answered, gets) {
+                            (Some(&(_, intent)), _) => {
+                                assert!(is_answer(&shown, intent), "{chat} {words}: {shown}");
+                            }
+                            (None, Gets::Fixed) => assert!(too_short, "{chat} {words}: {shown}"),
+                            _ => assert_eq!(
+                                Gets::of(&shown, down && asks_ai),
+                                gets,
+                                "{chat} {words}"
+                            ),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_question_the_ai_takes_for_a_message_never_gets_no_signs() {
+        for (words, intent) in ANSWERED {
+            for chat in both_chats() {
+                let mut services = bot::tests::services();
+                bot::tests::wanting_a_check(&mut services);
+                let message = asked(&chat, words, &own_answers()[0]);
+                let shown = said(message, &Arc::new(services)).await;
+                let answered = is_answer(&shown, intent);
+                assert!(
+                    answered || Gets::of(&shown, false) == Gets::Unknown,
+                    "{shown}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_plain_reply_to_the_bots_answer_changes_nothing_else() {
+        let own = own_answers()[0].clone();
+        let words = "The shop closes at nine tonight, see you there";
+        let file = json!({"file_id": "f", "file_unique_id": "u", "file_size": 9});
+        let mut voice = file.clone();
+        voice["duration"] = 3.into();
+        let mut size = file.clone();
+        size["width"] = 9.into();
+        size["height"] = 9.into();
+        let origin = json!({"type": "hidden_user", "date": 0, "sender_user_name": "Dara"});
+        let kinds = [
+            json!({"text": SCAM}),
+            json!({"text": "I was scammed"}),
+            json!({"text": "I already opened the file"}),
+            json!({"text": "thanks for the help"}),
+            json!({"text": format!("/check {words}")}),
+            json!({"text": "/help"}),
+            json!({"text": words, "forward_origin": origin}),
+            json!({"text": "is it real?", "forward_origin": origin}),
+            json!({"text": SCAM, "forward_origin": origin}),
+            json!({"document": file, "caption": words}),
+            json!({"photo": [size], "caption": words}),
+            json!({"voice": voice}),
+            json!({"contact": {"phone_number": "+85596123456", "first_name": "Dara"}}),
+            json!({"dice": {"emoji": "🎲", "value": 3}}),
+        ];
+        for kind in kinds {
+            let mut shown = Vec::new();
+            for replies in [false, true] {
+                let private = both_chats()[0].clone();
+                let mut message = serde_json::to_value(asked(&private, "x", &own)).unwrap();
+                message.as_object_mut().unwrap().remove("text");
+                message.as_object_mut().unwrap().remove("entities");
+                if !replies {
+                    message.as_object_mut().unwrap().remove("reply_to_message");
+                }
+                for (field, value) in kind.as_object().unwrap() {
+                    message[field] = value.clone();
+                }
+                let services = finding_nothing()[1].1.clone();
+                shown.push(said(serde_json::from_value(message).unwrap(), &services).await);
+            }
+            assert_eq!(shown[0], shown[1], "{kind}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_forward_in_reply_to_the_bots_answer_is_checked_as_a_message() {
+        for chat in both_chats() {
+            for text in [
+                "The shop closes at nine tonight, see you there",
+                "@CheckSen_bot The shop closes at nine tonight, see you there",
+                "@CheckSen_bot thanks, see you at nine",
+            ] {
+                let message = asked(&chat, text, &own_answers()[0]);
+                let mut message = serde_json::to_value(message).unwrap();
+                message["forward_origin"] =
+                    json!({"type": "hidden_user", "date": 0, "sender_user_name": "Dara"});
+                let services = finding_nothing()[0].1.clone();
+                let shown = said(serde_json::from_value(message).unwrap(), &services).await;
+                assert!(shown.starts_with("<b>⚪"), "{chat} {text}: {shown}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn plain_replies_tags_and_ordinary_checks_share_no_cached_reply() {
+        let words = "Do you trust me, my dear? What should I do to come and live with you?";
+        let own = own_answers()[0].clone();
+        let [private, _] = both_chats();
+        let mut on_own = tag(&format!("@CheckSen_bot {words}"));
+        on_own["reply_to_message"] = tag_on(own.clone())["reply_to_message"].clone();
+        for tag_first in [true, false] {
+            let services = finding_nothing()[0].1.clone();
+            for tagged in [tag_first, !tag_first] {
+                if tagged {
+                    let content = answer_to(on_own.clone(), &services).await;
+                    let shown = content["message_text"].as_str().unwrap();
+                    assert_eq!(Gets::of(shown, false), Gets::Unknown);
+                } else {
+                    let shown = said(asked(&private, words, &own), &services).await;
+                    assert!(is_answer(&shown, Intent::OtherQuestion), "{shown}");
+                }
+            }
+        }
+        let words = "This one is really my cousin's shop, not a scam";
+        for reply_first in [true, false] {
+            let services = finding_nothing()[0].1.clone();
+            for replies in [reply_first, !reply_first] {
+                let mut message = asked(&private, words, &own);
+                if !replies {
+                    let mut plain = serde_json::to_value(message).unwrap();
+                    plain.as_object_mut().unwrap().remove("reply_to_message");
+                    message = serde_json::from_value(plain).unwrap();
+                }
+                let gets = if replies {
+                    Gets::Unknown
+                } else {
+                    Gets::NoSigns
+                };
+                assert_eq!(Gets::of(&said(message, &services).await, false), gets);
+            }
+        }
+    }
+
+    fn both_chats() -> [Value; 2] {
+        [
+            json!({"id": 7, "type": "private", "first_name": "Sok"}),
+            json!({"id": -5, "type": "group", "title": "Family"}),
+        ]
+    }
+
+    /// What the bot says about a message in a chat it is in.
+    async fn said(message: Message, services: &Arc<Services>) -> String {
+        let sent = serde_json::to_value(&message).unwrap();
+        let (bot, calls) = telegram(move |method, body| match method {
+            "sendMessage" | "editMessageText" => ok(sent.clone()),
+            _ => accepts(method, body),
+        })
+        .await;
+        let _ = bot::handle(bot, message, bot::tests::me(), services.clone()).await;
+        let mut shown = calls.of("sendMessage");
+        shown.extend(calls.of("editMessageText"));
+        let last = shown.last().expect("an answer");
+        last["text"].as_str().unwrap().to_owned()
     }
 
     #[tokio::test]
@@ -1477,7 +1700,7 @@ pub mod tests {
         replied["message_id"] = 1.into();
         replied["date"] = 0.into();
         replied["chat"] = chat.clone();
-        let mut message = match text.contains('@') {
+        let mut message = match text.contains("@CheckSen_bot") {
             true => tag(text),
             false => json!({"text": text}),
         };
@@ -1485,6 +1708,9 @@ pub mod tests {
         message["date"] = 0.into();
         message["chat"] = chat.clone();
         message["from"] = json!({"id": 7, "is_bot": false, "first_name": "Sok"});
+        if replied.get("from").is_none() {
+            replied["from"] = json!({"id": 8, "is_bot": false, "first_name": "Dara"});
+        }
         message["reply_to_message"] = replied;
         serde_json::from_value(message).unwrap()
     }
