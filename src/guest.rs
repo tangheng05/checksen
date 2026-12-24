@@ -19,7 +19,7 @@ use teloxide::types::{
     AllowedUpdate, InputMessageContentText, Me, MediaKind, MessageEntity, MessageEntityKind,
     MessageKind, ParseMode, UpdateKind,
 };
-use teloxide::update_listeners::{AsUpdateStream, Polling, UpdateListener, polling_default};
+use teloxide::update_listeners::{AsUpdateStream, UpdateListener};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::task::{Id, JoinHandle, JoinSet};
 
@@ -30,6 +30,7 @@ use crate::errors;
 use crate::guard::{Admission, Guard, Reply};
 use crate::inline;
 use crate::panics;
+use crate::updates::Polling;
 
 /// Together under 15 seconds, the most this may hold up the bot's start.
 const ALLOW_TRIES: u32 = 3;
@@ -147,10 +148,10 @@ pub struct Listener<L> {
     keeps_allowed: bool,
 }
 
-/// teloxide's own long polling, with guest updates when Telegram allows them.
-pub async fn listen(bot: &Bot, guests: UnboundedSender<Guest>) -> Listener<Polling<Bot>> {
+/// Long polling, with guest updates when Telegram allows them.
+pub async fn listen(bot: &Bot, guests: UnboundedSender<Guest>) -> Listener<Polling> {
     // First, because it removes a webhook, and getUpdates fails while there is one.
-    let inner = polling_default(bot.clone()).await;
+    let inner = Polling::new(bot.clone()).await;
     let allowed = allow_with_retries(bot, ALLOW_TIMEOUT, ALLOW_PAUSE).await;
     if let Err(error) = &allowed {
         tracing::warn!(%error, "could not ask for guest updates; tags in other chats go unanswered");
@@ -1114,8 +1115,13 @@ pub mod tests {
     }
 
     /// Runs the real dispatcher on the real polling listener until `done`.
-    async fn run_until(bot: &Bot, calls: &Calls, done: impl Fn(&Calls) -> bool) {
-        let services = Arc::new(bot::tests::services());
+    pub async fn run_until(
+        bot: &Bot,
+        calls: &Calls,
+        services: Services,
+        done: impl Fn(&Calls) -> bool,
+    ) {
+        let services = Arc::new(services);
         let (guests, queue) = unbounded_channel();
         let listener = listen(bot, guests).await;
         let mut dispatcher = crate::dispatcher(bot.clone(), services.clone()).build();
@@ -1167,7 +1173,7 @@ pub mod tests {
             _ => accepts(method, body),
         })
         .await;
-        run_until(&bot, &calls, both_answered).await;
+        run_until(&bot, &calls, bot::tests::services(), both_answered).await;
         assert_eq!(calls.of("answerGuestQuery").len(), 1);
         let polls = calls.of("getUpdates");
         assert_eq!(polls[0]["allowed_updates"], json!(ALLOWED_UPDATES));
@@ -1191,7 +1197,7 @@ pub mod tests {
             _ => accepts(method, body),
         })
         .await;
-        run_until(&bot, &calls, both_answered).await;
+        run_until(&bot, &calls, bot::tests::services(), both_answered).await;
         let asked = calls.of("getUpdates")[3]["allowed_updates"].clone();
         assert_eq!(asked.as_array().unwrap().len(), ALLOWED_UPDATES.len() - 1);
     }

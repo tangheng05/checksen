@@ -18,6 +18,7 @@ mod reports;
 mod share;
 mod stats;
 mod store;
+mod updates;
 
 use std::sync::Arc;
 use std::time::Duration;
