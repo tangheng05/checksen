@@ -412,6 +412,51 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn who_is_no_admin_is_asked_about_once_a_minute() {
+        let services = Arc::new(bot::tests::services());
+        let (bot, calls) = telegram(|method, body| match method {
+            "getChatMember" => ok(json!({
+                "status": if body["user_id"] == 8 { "creator" } else { "member" },
+                "is_anonymous": false,
+                "user": {"id": body["user_id"], "is_bot": false, "first_name": "Sok"},
+            })),
+            _ => accepts(method, body),
+        })
+        .await;
+        let asked =
+            |chat, user, from| (from..from + 50).map(move |n| said(n, chat, user, "/protect"));
+        dispatch(&bot, &services, asked(-5, 7, 0).collect()).await;
+        assert_eq!(calls.of("getChatMember").len(), 1);
+        assert!(!services.protected.contains(ChatId(-5)));
+        // Only this person, and only in this group.
+        dispatch(&bot, &services, vec![said(100, -6, 7, "/protect")]).await;
+        assert_eq!(calls.of("getChatMember").len(), 2);
+        dispatch(&bot, &services, vec![said(101, -5, 8, "/protect")]).await;
+        assert!(services.protected.contains(ChatId(-5)));
+    }
+
+    #[tokio::test]
+    async fn an_admin_telegram_could_not_look_up_can_try_again() {
+        let services = Arc::new(bot::tests::services());
+        let tries = AtomicUsize::new(0);
+        let (bot, _calls) = telegram(move |method, body| match method {
+            "getChatMember" if tries.fetch_add(1, Ordering::SeqCst) == 0 => {
+                json!({"ok": false, "error_code": 400, "description": "Bad Request"})
+            }
+            "getChatMember" => ok(json!({
+                "status": "creator", "is_anonymous": false,
+                "user": {"id": 7, "is_bot": false, "first_name": "Sok"},
+            })),
+            _ => accepts(method, body),
+        })
+        .await;
+        dispatch(&bot, &services, vec![said(1, -5, 7, "/protect")]).await;
+        assert!(!services.protected.contains(ChatId(-5)));
+        dispatch(&bot, &services, vec![said(2, -5, 7, "/protect")]).await;
+        assert!(services.protected.contains(ChatId(-5)));
+    }
+
+    #[tokio::test]
     async fn checks_go_on_when_the_fixed_answers_are_used_up() {
         let services = Arc::new(bot::tests::services());
         let (bot, calls) = telegram(accepts).await;

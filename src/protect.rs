@@ -10,6 +10,7 @@ use checksen::verdict::{self, Lang, Text};
 
 use crate::bot::{self, Services};
 use crate::errors;
+use crate::guard::Guard;
 use crate::store::Store;
 
 /// Groups where an admin turned on `/protect`, and whether each deletes High risk messages,
@@ -81,7 +82,7 @@ pub async fn command(
     let chat = msg.chat.id;
     let refusal = if msg.chat.is_private() || msg.chat.is_channel() {
         Some(&verdict::PROTECT_GROUPS_ONLY)
-    } else if !sent_by_admin(bot, msg).await {
+    } else if !sent_by_admin(bot, msg, &services.guard).await {
         Some(&verdict::PROTECT_ADMINS_ONLY)
     } else {
         None
@@ -179,7 +180,7 @@ async fn say(bot: &Bot, msg: &Message, text: &Text, lang: Lang) -> ResponseResul
 }
 
 /// An anonymous admin writes as the group itself.
-async fn sent_by_admin(bot: &Bot, msg: &Message) -> bool {
+async fn sent_by_admin(bot: &Bot, msg: &Message, guard: &Guard) -> bool {
     if msg
         .sender_chat
         .as_ref()
@@ -190,8 +191,15 @@ async fn sent_by_admin(bot: &Bot, msg: &Message) -> bool {
     let Some(user) = &msg.from else {
         return false;
     };
+    if guard.refused_admin(msg.chat.id.0, user.id.0) {
+        return false;
+    }
     match bot.get_chat_member(msg.chat.id, user.id).await {
-        Ok(member) => member.is_privileged(),
+        Ok(member) if member.is_privileged() => true,
+        Ok(_) => {
+            guard.refuse_admin(msg.chat.id.0, user.id.0);
+            false
+        }
         Err(error) => {
             tracing::warn!(
                 error = errors::telegram(&error),

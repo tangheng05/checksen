@@ -369,6 +369,17 @@ impl Guard {
         count.fetch_add(1, Ordering::Relaxed) < limit
     }
 
+    /// Remembers for a minute that this person is no admin of the group.
+    pub fn refuse_admin(&self, chat: i64, user: u64) {
+        self.minutes
+            .insert(self.key(("not admin", chat, user)), Arc::default());
+    }
+
+    pub fn refused_admin(&self, chat: i64, user: u64) -> bool {
+        self.minutes
+            .contains_key(&self.key(("not admin", chat, user)))
+    }
+
     pub fn admit_press(&self, user: u64) -> bool {
         self.within_minute(("press", user), PRESSES_PER_MINUTE)
     }
