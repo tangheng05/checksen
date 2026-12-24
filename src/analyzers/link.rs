@@ -89,6 +89,21 @@ const BRANDS: [Brand; 15] = [
     brand("Telegram", &["telegram"], &["telegram"], &[]),
 ];
 
+/// Brands as people's names spell them in Khmer. ស្ថាបនា alone is an ordinary word.
+const KHMER_NAMES: [(&str, &str); 11] = [
+    ("ABA", "អេប៊ីអេ"),
+    ("ABA", "វឌ្ឍនៈអាស៊ី"),
+    ("ACLEDA", "អេស៊ីលីដា"),
+    ("Wing", "វីង"),
+    ("Bakong", "បាគង"),
+    ("Canadia", "កាណាឌីយ៉ា"),
+    ("Sathapana", "ធនាគារស្ថាបនា"),
+    ("PRASAC", "ប្រាសាក់"),
+    ("PRASAC", "ខេប៊ីប្រាសាក់"),
+    ("Cellcard", "សែលកាត"),
+    ("Telegram", "តេឡេក្រាម"),
+];
+
 const GOVERNMENT_SERVICES: [&str; 4] = ["arrival", "evisa", "visa", "immigration"];
 
 const OFFICIAL_TELEGRAM_ACCOUNTS: [&str; 4] = ["telegram", "botfather", "telegramtips", "durov"];
@@ -763,7 +778,11 @@ pub fn office_brand(name: &str) -> Option<&'static str> {
         .filter(|c| c.is_alphabetic() || ('\u{17B4}'..='\u{17D3}').contains(c))
         .collect();
     let is_office = |brand: &&Brand| {
-        let brand_words = brand.tokens.iter().chain(brand.stems);
+        let in_khmer = KHMER_NAMES
+            .iter()
+            .filter(|(name, _)| *name == brand.name)
+            .map(|(_, word)| word);
+        let brand_words = brand.tokens.iter().chain(brand.stems).chain(in_khmer);
         let words: Vec<(&str, usize)> = brand_words
             .map(|word| (*word, BRAND))
             .chain(OFFICE_WORDS.map(|word| (word, OFFICE)))

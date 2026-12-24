@@ -41,6 +41,7 @@ pub fn impersonated(sender: &Sender) -> Option<&'static str> {
         .as_deref()
         .and_then(link::impersonated_brand)
         .or_else(|| link::impersonated_brand(&name_as_handle))
+        .or_else(|| link::office_brand(&sender.name))
         .or_else(|| {
             sender
                 .name
@@ -80,7 +81,17 @@ mod tests {
             impersonated(&person("Telegram Security", None)),
             Some("Telegram")
         );
-        assert_eq!(impersonated(&person("Wing", None)), None);
+        for (name, brand) in [
+            ("ជំនួយ វីង", "Wing"),
+            ("ABA ផ្លូវការ", "ABA"),
+            ("សេវាអតិថិជន អេស៊ីលីដា", "ACLEDA"),
+        ] {
+            assert_eq!(impersonated(&person(name, None)), Some(brand), "{name}");
+        }
+        for name in ["Wing", "វីង", "សុខា វីង", "ភ្នាក់ងារ វីង"]
+        {
+            assert_eq!(impersonated(&person(name, None)), None, "{name}");
+        }
         assert_eq!(impersonated(&person("សុខា", Some("sokha_kh"))), None);
         let channel = Sender {
             personal: false,
@@ -108,6 +119,16 @@ mod tests {
             ("Telegram\u{200B}សន្តិសុខ", "Telegram"),
             ("ABA Support KH", "ABA"),
             ("ជំនួយ ABA Cambodia", "ABA"),
+            ("ជំនួយ វីង", "Wing"),
+            ("ធនាគារ វីង ផ្លូវការ", "Wing"),
+            ("សេវាអតិថិជន អេ ប៊ី អេ", "ABA"),
+            ("អេស៊ីលីដា ផ្នែកគាំទ្រ", "ACLEDA"),
+            ("បាគង ជំនួយ", "Bakong"),
+            ("សេវាអតិថិជន កាណាឌីយ៉ា", "Canadia"),
+            ("ធនាគារ ខេប៊ីប្រាសាក់ ជំនួយ", "PRASAC"),
+            ("ធនាគារ ស្ថាបនា ផ្លូវការ", "Sathapana"),
+            ("សែលកាត សេវាអតិថិជន", "Cellcard"),
+            ("សន្តិសុខ តេឡេក្រាម", "Telegram"),
         ] {
             assert_eq!(office(&person(name, None)), Some(brand), "{name}");
             let by_username = person("Sokha", Some(name));
@@ -133,6 +154,16 @@ mod tests {
             "សុខា សេវា Wing",
             "សេវាអតិថិជន",
             "Wing KH",
+            "វីង",
+            "ដារ៉ា វីង",
+            "ភ្នាក់ងារ វីង",
+            "ជំនួយ វីង សុខា",
+            "ធនាគារ អេស៊ីលីដា",
+            "បាគង",
+            "ស្ថាបនា",
+            "ក្រុមការងារ ស្ថាបនា",
+            "ធនាគារ ស្ថាបនា",
+            "ជំនួយ ប្រាសាទ បាគង",
             "Wing Cambodia",
             "ABA Bank Cambodia",
             "Sokha",
