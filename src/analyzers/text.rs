@@ -21,22 +21,36 @@ const NEVER_SHARE: &str =
     r"(?:កុំ|មិនត្រូវ|មិនដែល)(?:ប្រាប់|ផ្ញើ|ផ្តល់|ចែករំលែក)|\b(?:do not|don't|never) (?:share|give|send|tell)";
 const PIN_ON_A_MAP: &str =
     r"\b(?:location|map|drop(?:ped)?) pin\b|\bpin (?:the |your |my )?location|\bwi-?fi\b|វ៉ាយហ្វាយ";
+const CODE_OF_A_PLACE: &str = r"\b(?:slip|lockers?|gate|doors?|room|building|lift|elevator|ticket|parcel|package|order|booking|garage|alarm|guard|gym)\b|ទ្វារ|របង|បន្ទប់|កញ្ចប់|ឥវ៉ាន់|សំបុត្រ|ទូដាក់";
+// After an emoji, a greeting or a polite word, but not in quotes or after "they say:".
+const ASKS_FOR: &str = concat!(
+    r#"(?:(?:^|[^\p{L}\p{M}\p{N}\s"'“”‘’«»:៖(])\s*(?:(?:hi|hello|hey|dear|good (?:morning|afternoon|evening)|sir|madam|mum|mom|customer|bro|sis|and|then|so) ){0,3}"#,
+    r"(?:(?:please|pls|plz|now|just|kindly|quickly) ){0,2}|\b(?:you (?:must|need to|have to|should)|(?:can|could) you) (?:please )?)",
+    r"(?:(?:send|give|tell|forward|provide)(?: (?:me|us|to us|to me))|reply with) (?:the |your |that |this )?(?:\w+ ){0,2}?",
+);
+const ASKS_FOR_KM: &str = concat!(
+    r#"(?:(?:^|[^\p{L}\p{M}\p{N}\s"'“”‘’«»:៖(])\s*(?:សួស្តី)?\s?(?:(?:បង|អ្នក|លោក|អូន|ប្អូន)(?:ស្រី|ប្រុស|អើយ)?\s?)?(?:សូម|ជួយ|ត្រូវ|មេត្តា)?|[^\sា]\s+សូម)\s?"#,
+    r"(?:(?:បង|អ្នក|លោក)\s?)?(?:ជួយ\s?)?(?:ផ្ញើ|ប្រាប់|ផ្តល់)\s?",
+);
+// "Forward the code to us".
+const SENDS_ON: &str = r#"(?:^|[^\p{L}\p{M}\p{N}\s"'“”‘’«»:៖(]|\b(?:please|pls|kindly|must|to))\s*(?:please |pls |now |kindly )?(?:send|give|forward) (?:the |your |that |this )?(?:\w+ )?"#;
+const CODE_OF_AN_ACCOUNT: &str =
+    r"otp|one[- ]time (?:pin|password|code)|(?:verification|log-?in|sms|confirmation) code";
 const NEWS_OR_WARNING: &str = r"ព័ត៌មាន៖|ក្រើនរំលឹក|ជនសង្ស័យ|ជនឆបោក|ជនខិលខូច|ជនរងគ្រោះ|ក្លែងបន្លំ|ការបន្លំ|បញ្ឆោត|សូមប្រយ័ត្ន|\bnews\b|\bwarns\b|\bnever (?:ask|charge)";
 // A warning or an article as a whole: it starts like one, or tells what police, banks or scammers say.
-static TELLS_OF_SCAMS: LazyLock<Regex> = LazyLock::new(|| {
-    compile(concat!(
-        r"^[^a-z0-9\x{1780}-\x{17B3}]*(?:(?:breaking |local |latest |today.?s |scam )?news(?:\s*[:៖|–—-]|\n| (?:about|update)\b)|(?:scam |fraud )?(?:warning|alert)\b|beware\b|be careful\b",
-        r"|(?:សូម)?(?:ប្រយ័ត្ន|ប្រុងប្រយ័ត្ន)|(?:សេចក្តី|ដំណឹង)?ព្រមាន|ព័ត៌មាន|(?:សូម)?ក្រើនរំ[លឭ])",
-        r"|\b(?:police|officials?|ministry|authorities|banks?|aba|acleda|wing|telegram) (?:\w+ )?(?:warn|warns|warned|warning) (?:that|about|of|against|people|everyone|customers|users|the public)\b",
-        r"|\b(?:police|authorities) (?:\w+ )?(?:say|says|said|arrest|arrested)\b",
-        r"|\b(?:banks?|aba|acleda|wing|telegram|staff)(?: \w+)? never (?:asks?|calls?|sends?)\b[^.!?]{0,40}\b(?:otp|pin|passwords?|codes?)\b",
-        r"|\b(?:scammers?|fraudsters?|thieves|criminals)\b[^.!?]{0,20}\b(?:say|says|ask|asks|tell|tells|send|sends|sending|pretend|claim|write|call|calling|message|use|trick)\b",
-        r"|\bif (?:someone|somebody|anyone|they|an? \w+) (?:says?|claims?|asks?|tells?|sends?|calls?)\b|\b(?:someone|somebody|callers?|strangers?) (?:\w+ )?(?:says?|said|asks?|asked|calls?|called|writes?|wrote)\b",
-        r"|(?:ប៉ូលិស|នគរបាល|សមត្ថកិច្ច|ក្រសួង|ធនាគារ)(?:ជាតិ|\s)?(?:បាន)?(?:ព្រមាន|ចាប់ខ្លួន|ឃាត់ខ្លួន|មិនដែល(?:សុំ|ឱ្យ|ទាមទារ|ផ្តល់))",
-        r"|ជន(?:បោកប្រាស់|ឆបោក|ខិលខូច|សង្ស័យ)[^។!?]{0,20}(?:និយាយ|ប្រាប់|សុំ|ទាមទារ|បង្កើត|ប្រើ|ធ្វើ|ផ្ញើ|សន្យា|តែង|អាច|ក្លែង|លួច|យក|បញ្ឆោត)",
-        r"|បើ(?:មាន)?(?:គេ|នរណា|អ្នកណា)(?:ម្នាក់)?(?:ប្រាប់|សុំ|ឱ្យ|ទាក់ទង|ផ្ញើ)",
-    ))
-});
+const TELLS: &str = concat!(
+    r"^[^a-z0-9\x{1780}-\x{17B3}]*(?:(?:breaking |local |latest |today.?s |scam )?news(?:\s*[:៖|–—-]|\n| (?:about|update)\b)|(?:scam |fraud )?(?:warning|alert)\b|beware\b|be careful\b",
+    r"|(?:សូម)?(?:ប្រយ័ត្ន|ប្រុងប្រយ័ត្ន)|(?:សេចក្តី|ដំណឹង)?ព្រមាន|ព័ត៌មាន|(?:សូម)?ក្រើនរំ[លឭ])",
+    r"|\b(?:police|officials?|ministry|authorities|banks?|aba|acleda|wing|telegram) (?:\w+ )?(?:warn|warns|warned|warning) (?:that|about|of|against|people|everyone|customers|users|the public)\b",
+    r"|\b(?:police|authorities) (?:\w+ )?(?:say|says|said|arrest|arrested)\b",
+    r"|\b(?:banks?|aba|acleda|wing|telegram|staff)(?: \w+)? never (?:asks?|calls?|sends?)\b[^.!?]{0,40}\b(?:otp|pin|passwords?|codes?)\b",
+    r"|\b(?:scammers?|fraudsters?|thieves|criminals)\b[^.!?]{0,20}\b(?:say|says|ask|asks|tell|tells|send|sends|sending|pretend|claim|write|call|calling|message|use|trick)\b",
+    r"|\bif (?:someone|somebody|anyone|they|an? \w+) (?:says?|claims?|asks?|tells?|sends?|calls?)\b|\b(?:someone|somebody|callers?|strangers?) (?:\w+ )?(?:says?|said|asks?|asked|calls?|called|writes?|wrote)\b",
+    r"|(?:ប៉ូលិស|នគរបាល|សមត្ថកិច្ច|ក្រសួង|ធនាគារ)(?:ជាតិ|\s)?(?:បាន)?(?:ព្រមាន|ចាប់ខ្លួន|ឃាត់ខ្លួន|មិនដែល(?:សុំ|ឱ្យ|ទាមទារ|ផ្តល់))",
+    r"|ជន(?:បោកប្រាស់|ឆបោក|ខិលខូច|សង្ស័យ)[^។!?]{0,20}(?:និយាយ|ប្រាប់|សុំ|ទាមទារ|បង្កើត|ប្រើ|ធ្វើ|ផ្ញើ|សន្យា|តែង|អាច|ក្លែង|លួច|យក|បញ្ឆោត)",
+    r"|បើ(?:មាន)?(?:គេ|នរណា|អ្នកណា)(?:ម្នាក់)?(?:ប្រាប់|សុំ|ឱ្យ|ទាក់ទង|ផ្ញើ)",
+);
+static TELLS_OF_SCAMS: LazyLock<Regex> = LazyLock::new(|| compile(TELLS));
 const ACCOUNT_PROBLEM: &str = r"គណនី.{0,20}(?:ខូច|មានបញ្ហា)|\baccount\b.{0,30}\b(?:compromised|damaged|at risk|has a problem)|\bproblem with your (?:bank )?account";
 
 const REMOTE_APPS: &str = r"anydesk|teamviewer|quicksupport|rustdesk|ultraviewer|airdroid";
@@ -290,17 +304,39 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         .unless_about(&format!(
             "{NEVER_SHARE}|{PIN_ON_A_MAP}"
         )),
-        // "Never share your code" doesn't excuse a sentence that starts by asking for it.
+        // "Never share your code" doesn't excuse asking for one that opens an account.
         Rule::new(
             Signal::OtpRequest,
-            &[concat!(
-                r"(?:^|[.!?។\n])\s*(?:please |pls |now |just |kindly )?(?:send|give|tell|forward) (?:me|us) (?:the |your |that |this )?(?:\w+ )?",
-                r"(?:otp|pin|one[- ]time (?:pin|password|code)|(?:verification|security|sms) code|\d[- ]digit code)\b",
-                r"|(?:^|[.!?។\n])\s*(?:សូម)?(?:បង)?(?:ជួយ)?(?:ផ្ញើ|ប្រាប់|ផ្តល់)\s?(?:លេខ)?(?:កូដ)?\s?(?:otp|pin|ផ្ទៀងផ្ទាត់|\d+ខ្ទង់)[^.!?។\n]{0,20}មក",
-            )],
-            Some(NEVER_SHARE),
+            &[
+                NEVER_SHARE,
+                &format!(
+                    concat!(
+                        r"{ASKS_FOR}(?:{CODE_OF_AN_ACCOUNT})\b|{SENDS_ON}(?:{CODE_OF_AN_ACCOUNT})[^.!?\n]{{0,15}} to (?:us|me)\b",
+                        r"|{ASKS_FOR_KM}(?:លេខ)?(?:កូដ)?\s?(?:otp|ផ្ទៀងផ្ទាត់)[^.!?។\n]{{0,30}}មក",
+                    ),
+                    ASKS_FOR = ASKS_FOR,
+                    SENDS_ON = SENDS_ON,
+                    CODE_OF_AN_ACCOUNT = CODE_OF_AN_ACCOUNT,
+                    ASKS_FOR_KM = ASKS_FOR_KM,
+                ),
+            ],
+            None,
         )
-        .unless_about(PIN_ON_A_MAP),
+        .unless_about(&format!("{PIN_ON_A_MAP}|{TELLS}")),
+        Rule::new(
+            Signal::OtpRequest,
+            &[
+                NEVER_SHARE,
+                &format!(
+                    r"{ASKS_FOR}(?:pin|\d[- ]digit code|security code)\b|{ASKS_FOR_KM}(?:(?:លេខ)?(?:កូដ)?\s?(?:pin|\d+ខ្ទង់)|លេខសម្ងាត់)[^.!?។\n]{{0,30}}មក"
+                ),
+                &format!(
+                    r"(?-u:\b){BANK}|\baccounts?\b|{BANK_KM}|ធនាគារ|\b(?:\d[- ]digit|security) code\b"
+                ),
+            ],
+            None,
+        )
+        .unless_about(&format!("{PIN_ON_A_MAP}|{CODE_OF_A_PLACE}|{TELLS}")),
         Rule::new(
             Signal::UpfrontFee,
             &[
@@ -2789,6 +2825,33 @@ mod tests {
         ] {
             let found = signals(text);
             assert!(found.contains(&signal), "{text}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn never_share_excuses_only_codes_that_open_no_account() {
+        for text in [
+            "🔐 Send us the OTP now. Do not share it with anyone else.",
+            "Hello customer, please tell us the verification code. Never give it to other people.",
+            "Hi mum, please send me the login code you got. Don't tell anyone.",
+            "You need to send us the SMS code to keep your Wing. Don't share it with others.",
+            "Please reply with the security code. Never share it with anybody.",
+            "Your ABA account is locked. Send us your PIN to unlock. Never share your PIN with strangers.",
+            "សួស្តីបង សូមផ្ញើលេខកូដផ្ទៀងផ្ទាត់មកយើង។ កុំប្រាប់អ្នកដទៃ។",
+            "🔔 ផ្ញើ OTP មកយើងឥឡូវ។ កុំប្រាប់គេ។",
+            "គណនី ABA របស់បងត្រូវបានចាក់សោ។ សូមផ្ញើលេខ PIN មកយើង។ កុំប្រាប់អ្នកដទៃ។",
+        ] {
+            assert!(signals(text).contains(&Signal::OtpRequest), "{text}");
+        }
+        for text in [
+            "Give us the 4-digit code of your locker when you leave. Never share it with others.",
+            "Please tell me the security code for the gate. Don't share it with the tenants.",
+            "Hello! Send us the 6-digit code from your ticket at the door. Don't share it online.",
+            "Tell the guard the pin for room 5. Don't tell others.",
+            "Mum, never tell anyone the OTP, not even the bank. Love you.",
+            "សូមប្រាប់លេខកូដទ្វារមកខ្ញុំផង។ កុំប្រាប់អ្នកជិតខាង។",
+        ] {
+            assert!(signals(text).is_empty(), "{text}");
         }
     }
 
