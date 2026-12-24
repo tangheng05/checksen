@@ -17,7 +17,7 @@ const GROUP_CHECKS_PER_WINDOW: u32 = 200;
 /// one can't crowd out the others.
 const PRIVATE_CHECKS_PER_WINDOW: u32 = 1_000;
 const CONTACT_CHECKS_PER_WINDOW: u32 = 200;
-/// Warnings one person gets about the same contact, of each level.
+/// Warnings one person gets about the same contact, of each kind.
 const CONTACT_WARNINGS_PER_WINDOW: u32 = 3;
 /// Telegram sends a query as the person types, so a single check takes several.
 const INLINE_CHECKS_PER_WINDOW: u32 = 200;
@@ -90,6 +90,19 @@ impl ModelCall {
             Self::FileLookup => FILE_LOOKUPS_PER_DAY,
         }
     }
+}
+
+/// Kinds of private chat warnings, smallest first. A smaller one never holds back a bigger one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Warning {
+    Suspicious,
+    /// An Android app, which is how accounts get stolen.
+    App,
+    HighRisk,
+}
+
+impl Warning {
+    const ALL: [Self; 3] = [Self::Suspicious, Self::App, Self::HighRisk];
 }
 
 /// The right to send one warning about a private chat. Given back if it can't be sent.
@@ -220,43 +233,36 @@ impl Guard {
     }
 
     /// For a warning to `owner` about something `sender` sent; `about` is the same for an edit
-    /// and for the rest of an album. None when it was warned about, the hour's are used up, or
-    /// it's `only_name` and this contact's name was warned about today.
-    ///
-    /// A `high` risk is held back only by other high ones, so smaller warnings can't hide it.
+    /// and for the rest of an album. None when an equal or bigger kind was warned about, the
+    /// hour's are used up, or it's `only_name` and this contact's name was warned about today.
     pub fn claim_warning(
         &self,
         owner: u64,
         sender: u64,
         about: impl Hash,
-        high: bool,
+        kind: Warning,
         only_name: bool,
     ) -> Option<Claim> {
         let about = self.key(("private warning", owner, about));
-        let sent = self.count(("private warnings", owner, sender, high));
+        let mark = |kind| self.key((kind, about));
+        let sent = self.count(("private warnings", owner, sender, kind));
         let before = sent.fetch_add(1, Ordering::Relaxed);
         let mut claim = Claim {
             marks: Vec::new(),
             sent,
         };
-        let high_mark = self.key(("high risk warning", about));
-        let outranked = !high && self.warned.contains_key(&high_mark);
-        let own = match high {
-            true => Some(high_mark),
-            false => only_name.then(|| self.key(("name warning", owner, sender))),
-        };
-        let mut free = before < CONTACT_WARNINGS_PER_WINDOW && !outranked;
-        for (mark, may_exist) in [(own, false), (Some(about), high)] {
-            let Some(mark) = mark.filter(|_| free) else {
-                continue;
-            };
-            let fresh = self.warned.entry(mark).or_insert(()).is_fresh();
-            free = fresh || may_exist;
-            if fresh {
+        let name = only_name.then(|| self.key(("name warning", owner, sender)));
+        let mut free = before < CONTACT_WARNINGS_PER_WINDOW;
+        for mark in name.into_iter().chain([mark(kind)]) {
+            free = free && self.warned.entry(mark).or_insert(()).is_fresh();
+            if free {
                 claim.marks.push(mark);
             }
         }
-        if !free {
+        let outranked = Warning::ALL
+            .into_iter()
+            .any(|other| other > kind && self.warned.contains_key(&mark(other)));
+        if !free || outranked {
             self.give_back(claim);
             return None;
         }
@@ -447,27 +453,29 @@ mod tests {
     #[test]
     fn a_high_risk_given_back_leaves_the_smaller_warnings_mark() {
         let guard = Guard::new();
-        let claim = |high| guard.claim_warning(1, 2, "message", high, false);
-        assert!(claim(false).is_some());
-        guard.give_back(claim(true).unwrap());
-        assert!(claim(false).is_none());
-        assert!(claim(true).is_some());
-        assert!(claim(true).is_none() && claim(false).is_none());
-        let other = |high| guard.claim_warning(1, 3, "another", high, false);
-        assert!(other(true).is_some());
-        assert!(other(false).is_none(), "it was High risk already");
+        let (small, high) = (Warning::Suspicious, Warning::HighRisk);
+        let claim = |kind| guard.claim_warning(1, 2, "message", kind, false);
+        assert!(claim(small).is_some());
+        guard.give_back(claim(high).unwrap());
+        assert!(claim(small).is_none());
+        assert!(claim(high).is_some());
+        assert!(claim(high).is_none() && claim(small).is_none());
+        let other = |kind| guard.claim_warning(1, 3, "another", kind, false);
+        assert!(other(high).is_some());
+        assert!(other(small).is_none(), "it was High risk already");
     }
 
     #[test]
     fn a_smaller_warning_given_back_never_follows_a_high_risk_one() {
         let guard = Guard::new();
-        let claim = |high| guard.claim_warning(1, 2, "message", high, false);
-        let smaller = claim(false).unwrap();
-        let high = claim(true).unwrap();
+        let (small, high) = (Warning::Suspicious, Warning::HighRisk);
+        let claim = |kind| guard.claim_warning(1, 2, "message", kind, false);
+        let smaller = claim(small).unwrap();
+        let bigger = claim(high).unwrap();
         guard.give_back(smaller);
-        assert!(claim(false).is_none());
-        guard.give_back(high);
-        assert!(claim(false).is_some(), "neither was sent");
+        assert!(claim(small).is_none());
+        guard.give_back(bigger);
+        assert!(claim(small).is_some(), "neither was sent");
     }
 
     #[test]

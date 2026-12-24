@@ -14,7 +14,7 @@ use checksen::verdict::{self, Lang, Level};
 
 use crate::bot::{self, Services};
 use crate::errors;
-use crate::guard::Reply;
+use crate::guard::{Reply, Warning};
 
 const KEPT_FOR: Duration = Duration::from_secs(60 * 60);
 const MAX_KEPT: u64 = 100_000;
@@ -155,14 +155,14 @@ async fn check(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
         Some(album) => (msg.chat.id, Some(album), None),
         None => (msg.chat.id, None, Some(msg.id)),
     };
-    // An app is how accounts get stolen, so it counts with the High risk ones.
-    let high = reply.android_app
-        || reply
-            .summary
-            .as_ref()
-            .is_some_and(|summary| summary.level == Level::HighRisk.name());
+    let level = reply.summary.as_ref().map(|summary| summary.level);
+    let kind = match level == Some(Level::HighRisk.name()) {
+        true => Warning::HighRisk,
+        false if reply.android_app => Warning::App,
+        false => Warning::Suspicious,
+    };
     let (to, by) = (owner.id.0, from.id.0);
-    let Some(claim) = guard.claim_warning(to, by, about, high, reply.only_name) else {
+    let Some(claim) = guard.claim_warning(to, by, about, kind, reply.only_name) else {
         return;
     };
     let mut request = bot
@@ -697,6 +697,81 @@ mod tests {
                     "{last}"
                 );
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn each_kind_of_warning_has_its_own_limit_and_only_a_bigger_one_follows() {
+        let part = |id: i32, what: &str, album: bool| {
+            let mut msg = sent(json!({"message_id": id}));
+            let words = if what == "suspicious" { DECOY } else { SCAM };
+            if what.starts_with("app") {
+                msg["document"] = json!({"file_id": "f", "file_unique_id": id.to_string(),
+                    "file_size": 60 * 1024 * 1024, "file_name": "Wedding invitation.apk"});
+            } else if album {
+                msg["photo"] = json!([{"file_id": "f", "file_unique_id": id.to_string(),
+                    "file_size": 8, "width": 1, "height": 1}]);
+            } else {
+                msg["text"] = words.into();
+            }
+            if what == "app edited" || (album && what != "app") {
+                msg["caption"] = words.into();
+            }
+            if album {
+                msg["media_group_id"] = "a".into();
+            }
+            serde_json::from_value::<Message>(msg).unwrap()
+        };
+        let (low, app, high) = ("suspicious", "app", "high");
+        let new = |kinds: &[&'static str]| (1..).zip(kinds.to_vec()).collect::<Vec<_>>();
+        let same = |kinds: &[&'static str]| kinds.iter().map(|&kind| (1, kind)).collect();
+        for (messages, album, expected) in [
+            (
+                new(&[app, app, app, app, high]),
+                false,
+                vec![app, app, app, high],
+            ),
+            (
+                new(&[low, low, low, low, app, high]),
+                false,
+                vec![low, low, low, app, high],
+            ),
+            (
+                new(&[high, high, high, high, app, low]),
+                false,
+                vec![high, high, high, app, low],
+            ),
+            (new(&[app; 200]), false, vec![app; 3]),
+            (same(&[app, "app edited", app]), false, vec![app, high]),
+            (
+                same(&[low, app, low, high, app]),
+                false,
+                vec![low, app, high],
+            ),
+            (
+                new(&[low, low, app, app, low, high, high, app]),
+                true,
+                vec![low, app, high],
+            ),
+            (new(&[high, app, low]), true, vec![high]),
+            (new(&[app, low, high]), true, vec![app, high]),
+        ] {
+            let (bot, calls, services) = watching().await;
+            for &(id, what) in &messages {
+                let msg = part(id, what, album);
+                check(bot.clone(), msg, me(), services.clone()).await;
+            }
+            let shown: Vec<_> = levels(&calls)
+                .into_iter()
+                .zip(warnings(&calls))
+                .map(
+                    |(level, text)| match text.contains("Wedding") && level == low {
+                        true => app,
+                        false => level,
+                    },
+                )
+                .collect();
+            assert_eq!(shown, expected, "{messages:?}");
         }
     }
 
