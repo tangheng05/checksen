@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
@@ -748,8 +749,31 @@ fn usernames(text: &Normalized) -> Vec<String> {
     TELEGRAM_USERNAME
         .captures_iter(&text.spaced)
         .filter_map(|captures| captures.get(1).or(captures.get(2)))
+        .filter(|name| !is_on_another_app(text, name.range()))
         .map(|name| name.as_str().to_owned())
         .collect()
+}
+
+/// CheckSen is @checksen on TikTok and the like, which isn't its name on Telegram.
+fn is_on_another_app(text: &Normalized, name: Range<usize>) -> bool {
+    static APPS: LazyLock<Regex> = LazyLock::new(|| {
+        compile(r"\b(?:tik ?tok|facebook|instagram|youtube)\b|ទីកតុក|តិកតុក|ហ្វេសប៊ុក|អ៊ីនស្តាក្រាម|យូធូប")
+    });
+    const TELEGRAM: &str = r"(?:\btelegram\b|តេឡេក្រាម)";
+    static ON_TELEGRAM: LazyLock<Regex> = LazyLock::new(|| {
+        compile(&format!(
+            r"{TELEGRAM}[^@]{{0,20}}@checksen(?:$|\W)|@checksen (?:on|in|via|at|លើ|នៅ|ក្នុង)\s?{TELEGRAM}"
+        ))
+    });
+    if !text.spaced[..name.start].ends_with('@') || &text.spaced[name.clone()] != "checksen" {
+        return false;
+    }
+    let mut sentences = SENTENCE.find_iter(&text.spaced);
+    sentences
+        .find(|sentence| sentence.range().contains(&name.start))
+        .is_some_and(|sentence| {
+            APPS.is_match(sentence.as_str()) && !ON_TELEGRAM.is_match(sentence.as_str())
+        })
 }
 
 pub fn asks_for_money(text: &str) -> bool {
@@ -856,6 +880,9 @@ fn same_ask(found: Signal, signal: Signal) -> bool {
     found == signal || (to_verify(found) && to_verify(signal)) || (fee(found) && fee(signal))
 }
 
+static SENTENCE: LazyLock<Regex> =
+    LazyLock::new(|| compile(r"(?:[^.!?។៕\n]|\.[^\s.])+(?:[.!?។៕\n]\s*)*|[.!?។៕\n]\s*"));
+
 pub(super) struct Normalized {
     pub(super) spaced: String,
     pub(super) compact: String,
@@ -899,8 +926,6 @@ impl Normalized {
 
     /// The sentences that don't have these words.
     fn without(&self, words: &Regex) -> Self {
-        static SENTENCE: LazyLock<Regex> =
-            LazyLock::new(|| compile(r"(?:[^.!?។៕\n]|\.[^\s.])+(?:[.!?។៕\n]\s*)*|[.!?។៕\n]\s*"));
         let spaced: String = SENTENCE
             .find_iter(&self.spaced)
             .map(|sentence| sentence.as_str())
@@ -1087,6 +1112,46 @@ mod tests {
             "I like CheckSen, my friends call it checksen too",
         ] {
             assert!(signals(message).is_empty(), "{message}");
+        }
+    }
+
+    #[test]
+    fn checksens_own_name_on_other_apps_is_ordinary() {
+        for message in [
+            "Follow CheckSen on TikTok @checksen for tips",
+            "TikTok: @checksen",
+            "Our videos are on TikTok (@CheckSen), new ones every week",
+            "Find @checksen on Facebook and TikTok",
+            "Subscribe to @checksen on YouTube!",
+            "Instagram @checksen posts the same tips",
+            "Watch the fake QR video by @checksen on tik tok",
+            "On TikTok it's @checksen, on Telegram it's @CheckSen_bot",
+            "Send a message to @CheckSen_bot. TikTok: @checksen",
+            "តាមដាន CheckSen នៅ TikTok @checksen",
+            "មើលវីដេអូនៅ TikTok៖ @checksen",
+            "ហ្វេសប៊ុក @checksen មានព័ត៌មានថ្មីៗ",
+            "សូមចុច Follow @checksen លើទីកតុក",
+            "យូធូប @checksen",
+            "TikTok @checksen និង Telegram @CheckSen_bot",
+        ] {
+            assert!(signals(message).is_empty(), "{message}");
+            assert!(!telegram_usernames(message).contains(&"checksen".to_owned()));
+        }
+        let copy = Signal::ImpersonatedAccount("CheckSen");
+        for message in [
+            "t.me/checksen",
+            "Follow us on TikTok: t.me/checksen",
+            "message @checksen on Telegram",
+            "Saw us on TikTok? Message @checksen on Telegram",
+            "Saw us on TikTok, now message @checksen on Telegram",
+            "TikTok is slow, use Telegram @checksen",
+            "Contact @checksen to get your money back",
+            "We are on TikTok. Contact @checksen",
+            "TikTok support: @checksen_help",
+            "Follow @checksen1 on TikTok",
+            "ឃើញក្នុង TikTok ហើយ សូមឆាត Telegram @checksen",
+        ] {
+            assert!(signals(message).contains(&copy), "{message}");
         }
     }
 
