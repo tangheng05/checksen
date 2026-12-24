@@ -450,7 +450,7 @@ pub mod tests {
 
     use crate::guard::ModelCall;
     use checksen::analyzers::intent::Intent;
-    use checksen::analyzers::llm::{Media, Transcriber};
+    use checksen::analyzers::llm::{Media, ScamCategory, Transcriber};
     use checksen::analyzers::text;
     use checksen::verdict::Text;
     use futures::future::BoxFuture;
@@ -1227,7 +1227,7 @@ pub mod tests {
     }
 
     /// What someone may type when they reply to the bot's own answer with a tag.
-    const NEW_WORDS: [(&str, Gets); 30] = [
+    const NEW_WORDS: [(&str, Gets); 44] = [
         ("Send me the OTP code now", Gets::Verdict),
         ("សូមផ្ញើលេខកូដ OTP មកខ្ញុំ", Gets::Verdict),
         (
@@ -1243,22 +1243,22 @@ pub mod tests {
         ("៥០០ដុល្លារ", Gets::Verdict),
         (
             "They also wrote that the shop closes at nine tonight",
-            Gets::Fixed,
+            Gets::Unknown,
         ),
         (
             "Thanks a lot, my mother and I are happy we asked you first",
-            Gets::Fixed,
+            Gets::Unknown,
         ),
-        ("អរគុណច្រើនណាស់ ខ្ញុំនិងម៉ាក់សប្បាយចិត្តដែលបានសួរមុន", Gets::Fixed),
+        ("អរគុណច្រើនណាស់ ខ្ញុំនិងម៉ាក់សប្បាយចិត្តដែលបានសួរមុន", Gets::Unknown),
         (
             "Thank you CheckSen, you saved my mother from losing her money!",
-            Gets::Fixed,
+            Gets::Unknown,
         ),
         (
             "This one is really my cousin's shop, not a scam",
-            Gets::Fixed,
+            Gets::Unknown,
         ),
-        ("អរគុណច្រើនណាស់បងសម្រាប់ការជួយពិនិត្យសារនេះឱ្យម្តាយខ្ញុំ", Gets::Fixed),
+        ("អរគុណច្រើនណាស់បងសម្រាប់ការជួយពិនិត្យសារនេះឱ្យម្តាយខ្ញុំ", Gets::Unknown),
         ("Thanks! I almost paid $50, you saved me", Gets::Fixed),
         ("អរគុណបង ខ្ញុំជិតផ្ទេរ ៥០ដុល្លារហើយ", Gets::Fixed),
         ("Thanks! And what about 096 123 4567", Gets::Verdict),
@@ -1276,6 +1276,47 @@ pub mod tests {
         ("I installed it", Gets::OpenedHelp),
         ("ខ្ញុំបានបើកវាហើយ", Gets::OpenedHelp),
         ("បើកហើយ ធ្វើម៉េចបង?", Gets::OpenedHelp),
+        (
+            "And this one: hello dear, I am a lonely widow from Canada and I want to share my late husband's fortune with you, please write back",
+            Gets::Unknown,
+        ),
+        (
+            "បងសម្លាញ់ អូនជាទាហានអាមេរិកនៅស៊ីរី អូនចង់ផ្ញើកញ្ចប់មាសទៅបង សូមបងជួយទទួលវាផង",
+            Gets::Unknown,
+        ),
+        (
+            "Thank you for your order. You get a refund of $200, please answer this message to receive it today",
+            Gets::Verdict,
+        ),
+        (
+            "Thank you for your order. Please answer this message to receive your gift today",
+            Gets::Unknown,
+        ),
+        (
+            "Hello dear, can you help me receive a package from my late husband?",
+            Gets::Unknown,
+        ),
+        (
+            "Hello dear, I am a lonely widow from Canada and nobody here wants to help me with the fortune of my late husband. Is it real that people in Cambodia are kind?",
+            Gets::Unknown,
+        ),
+        ("hello", Gets::Fixed),
+        ("👍", Gets::Fixed),
+        ("I love you dear", Gets::Unknown),
+        ("អូនស្រលាញ់បងណាស់", Gets::Unknown),
+        (
+            "Do you trust me, my dear? What should I do to come and live with you in Cambodia?",
+            Gets::Unknown,
+        ),
+        (
+            "Did you get the code of the parcel my dear, I am waiting here?",
+            Gets::Unknown,
+        ),
+        (
+            "Thanks for the order, my dear friend, I will write to you",
+            Gets::Unknown,
+        ),
+        ("អរគុណ", Gets::Fixed),
     ];
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1284,6 +1325,8 @@ pub mod tests {
         Verdict,
         /// The bot's fixed text about its own words.
         Fixed,
+        /// That words alone say nothing, and maybe that the AI wasn't asked.
+        Unknown,
         /// What to do after being scammed.
         Help,
         /// What to do after opening a file, or the question which device it was.
@@ -1291,7 +1334,15 @@ pub mod tests {
     }
 
     impl Gets {
-        fn of(answer: &str) -> Self {
+        fn of(answer: &str, ai_is_down: bool) -> Self {
+            let unknown = |lang| {
+                let note = verdict::AI_IS_DOWN.get(lang);
+                let words = verdict::NEW_WORDS_UNKNOWN.get(lang);
+                match ai_is_down {
+                    true => format!("{words}\n\n{note}"),
+                    false => words.to_owned(),
+                }
+            };
             let is = |text: Text| {
                 [Lang::Km, Lang::En]
                     .iter()
@@ -1304,6 +1355,13 @@ pub mod tests {
             match answer {
                 _ if is(verdict::OWN_ANSWER) || is(verdict::OWN_PAGE) => Self::Fixed,
                 _ if helps(answer) => Self::Help,
+                _ if [Lang::Km, Lang::En]
+                    .map(unknown)
+                    .iter()
+                    .any(|text| text == answer) =>
+                {
+                    Self::Unknown
+                }
                 _ if is(verdict::OPENED_FILE) || is(verdict::OPENED_ASK) => Self::OpenedHelp,
                 _ => {
                     assert!(answer.contains("<b>"), "{answer}");
@@ -1313,42 +1371,75 @@ pub mod tests {
         }
     }
 
-    /// Without AI, with one that fails, and with its daily calls used up.
-    fn without_an_answer_from_ai() -> [Arc<Services>; 3] {
-        [None, Some(false), Some(true)].map(|works| {
-            let mut services = bot::tests::services();
+    /// Whether the AI is down, and the services without it, with one that finds nothing, with one
+    /// that fails, and with its daily calls used up.
+    fn finding_nothing() -> [(bool, Arc<Services>); 4] {
+        let ready = || {
+            let services = bot::tests::services();
             english(&services);
-            if let Some(works) = works {
-                bot::tests::judging(&mut services, works);
-                while works && services.guard.allow_model_call(ModelCall::Text, 7) {}
-            }
-            Arc::new(services)
-        })
+            services
+        };
+        let [without, mut agrees, mut fails, mut used_up] = [(); 4].map(|()| ready());
+        bot::tests::judging_as(ScamCategory::None, &mut agrees);
+        bot::tests::judging(&mut fails, false);
+        bot::tests::judging(&mut used_up, true);
+        while used_up.guard.allow_model_call(ModelCall::Text, 7) {}
+        [
+            (false, without),
+            (false, agrees),
+            (true, fails),
+            (true, used_up),
+        ]
+        .map(|(down, services)| (down, Arc::new(services)))
     }
 
     #[tokio::test]
     async fn new_words_in_a_tagged_reply_to_the_bots_answer_are_checked() {
         let warning = json!({"text": verdict::Scam::Codes.warning(Lang::En)});
         for (words, gets) in NEW_WORDS {
+            // The AI is never asked about less.
+            let asks_ai = words.chars().count() >= 20;
             for replied in own_answers().into_iter().chain([warning.clone()]) {
-                for services in without_an_answer_from_ai() {
+                for (down, services) in finding_nothing() {
                     let mut extra = tag(&format!("@CheckSen_bot {words}"));
                     extra["reply_to_message"] = tag_on(replied.clone())["reply_to_message"].clone();
                     let content = answer_to(extra, &services).await;
                     let shown = content["message_text"].as_str().unwrap();
-                    assert_eq!(Gets::of(shown), gets, "{words}");
+                    assert_eq!(Gets::of(shown, down && asks_ai), gets, "{words}");
                 }
             }
             for own in own_answers() {
-                for services in without_an_answer_from_ai() {
+                for (down, services) in finding_nothing() {
                     let (bot, calls) = telegram(accepts).await;
                     let group = json!({"id": -5, "type": "group", "title": "Family"});
                     let message = asked(&group, &format!("@CheckSen_bot {words}"), &own);
                     let _ = bot::handle(bot, message, bot::tests::me(), services).await;
                     let shown = calls.of("sendMessage")[0]["text"].clone();
-                    assert_eq!(Gets::of(shown.as_str().unwrap()), gets, "{words}");
+                    assert_eq!(Gets::of(shown.as_str().unwrap(), down), gets, "{words}");
                 }
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn new_words_the_ai_could_not_check_are_asked_about_again() {
+        for (works, asked) in [(false, 2), (true, 1)] {
+            let mut services = bot::tests::services();
+            english(&services);
+            let judges = bot::tests::judging_as(ScamCategory::None, &mut services);
+            let judges = match works {
+                true => judges,
+                false => bot::tests::judging(&mut services, false),
+            };
+            let services = Arc::new(services);
+            for id in ["q1", "q2"] {
+                let mut extra = tag("@CheckSen_bot They also wrote that the shop closes at nine");
+                let own = own_answers()[0].clone();
+                extra["reply_to_message"] = tag_on(own)["reply_to_message"].clone();
+                let (bot, _) = telegram(accepts).await;
+                handle(bot, guest(id, extra), bot::tests::me(), services.clone()).await;
+            }
+            assert_eq!(judges.asked.lock().unwrap().len(), asked);
         }
     }
 

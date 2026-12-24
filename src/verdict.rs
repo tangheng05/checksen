@@ -986,6 +986,24 @@ pub const OWN_ANSWER: Text = text(
     "That's my own answer. To have a message checked, reply to that message with @CheckSen_bot.",
 );
 
+/// For words typed under the bot's answer that have no signs. They may be a stranger's.
+pub const NEW_WORDS_UNKNOWN: Text = text(
+    "ខ្ញុំមិនអាចប្រាប់អ្វីបានពីពាក្យទាំងនេះទេ។ បើមានគេផ្ញើវាមកអ្នក សូមបញ្ជូនបន្តសារទាំងមូលរបស់គេមកខ្ញុំ។",
+    "I can't tell anything from these words alone. If someone sent them to you, forward me their whole message.",
+);
+pub const AI_IS_DOWN: Text = text(
+    "ពេលនេះ AI មិនអាចពិនិត្យបានទេ។ សូមសាកម្តងទៀតនៅពេលក្រោយ។",
+    "The AI can't check right now. Please try again later.",
+);
+
+pub fn new_words_unknown(ai_is_down: bool, lang: Lang) -> String {
+    let words = NEW_WORDS_UNKNOWN.get(lang);
+    match ai_is_down {
+        true => format!("{words}\n\n{}", AI_IS_DOWN.get(lang)),
+        false => words.to_owned(),
+    }
+}
+
 /// What the bot writes that people pass on; a new shared text belongs here too.
 fn own_pages() -> impl Iterator<Item = String> {
     [Lang::Km, Lang::En].into_iter().flat_map(|lang| {
@@ -3512,6 +3530,8 @@ mod tests {
                 TOO_SHORT.get(lang),
                 UNCHECKABLE.get(lang),
                 OWN_ANSWER.get(lang),
+                NEW_WORDS_UNKNOWN.get(lang),
+                AI_IS_DOWN.get(lang),
                 GUARD_HOW.get(lang),
                 GUARD_IN_GROUP.get(lang),
                 GUARD_ON.get(lang),

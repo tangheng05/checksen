@@ -437,9 +437,7 @@ async fn cached_or_checked(
 ) -> Arc<Reply> {
     // The same words elsewhere get another reply.
     let key = match progress.added {
-        Some(added) => services
-            .guard
-            .key((added.about_own.get(progress.lang), key)),
+        Some(_) => services.guard.key(("added", key)),
         None => key,
     };
     if let Some(reply) = services.guard.cached(key) {
@@ -1152,8 +1150,6 @@ pub fn own_answer(msg: &Message, me: &Me) -> Option<&'static Text> {
 /// Something new typed or sent under the bot's own words.
 #[derive(Clone, Copy)]
 pub struct Added {
-    /// The reply when it has no signs.
-    about_own: &'static Text,
     /// Read without the bot's name in the text.
     intent: Option<Intent>,
     details: bool,
@@ -1161,30 +1157,31 @@ pub struct Added {
 
 pub fn added_to_own_words(msg: &Message, me: &Me) -> Option<Added> {
     let replied = msg.reply_to_message()?;
-    let about_own = match own_page(replied) {
-        true => &verdict::OWN_PAGE,
-        false => own_answer(replied, me)?,
-    };
-    let Some(text) = msg.text() else {
+    if !own_page(replied) {
+        own_answer(replied, me)?;
+    }
+    if msg.text().is_none() {
         return Some(Added {
-            about_own,
             intent: None,
             details: true,
         });
+    }
+    // A command without anything to check adds nothing.
+    let text = checked_text(msg)?.to_lowercase();
+    let words = text.replace(&me.mention().to_lowercase(), " ");
+    let words = words.trim();
+    let intent = intent::detect(words);
+    let about_bot = match intent {
+        None => short_thanks(words) || !words.contains(char::is_alphanumeric),
+        Some(Intent::OtherQuestion) => is_remark(words) && intent::follow_up(words).is_some(),
+        Some(_) => is_remark(words),
     };
-    let mention = me.mention().to_lowercase();
-    let words = text.to_lowercase().replace(&mention, " ");
-    let intent = intent::detect(&words);
-    let details = names_details(msg, &words);
+    let details = names_details(msg, words);
     let adds = details
-        || !text::check(&words).signals.is_empty()
+        || !text::check(words).signals.is_empty()
         || intent.is_some_and(needs_help)
-        || (!too_short(&words) && intent.is_none());
-    adds.then_some(Added {
-        about_own,
-        intent,
-        details,
-    })
+        || !about_bot;
+    adds.then_some(Added { intent, details })
 }
 
 fn needs_help(intent: Intent) -> bool {
@@ -1195,7 +1192,16 @@ fn needs_help(intent: Intent) -> bool {
 fn names_details(msg: &Message, text: &str) -> bool {
     !urls_in(msg).is_empty()
         || !indicators::in_text(text).is_empty()
-        || (text::names_amount(text) && !intent::starts_with_thanks(text))
+        || (text::names_amount(text) && !short_thanks(text))
+}
+
+fn short_thanks(text: &str) -> bool {
+    is_remark(text) && intent::starts_with_thanks(text)
+}
+
+/// Short enough to be about the bot's answer. Anything longer may be a stranger's message.
+fn is_remark(text: &str) -> bool {
+    text.trim().chars().count() < MAX_FRAGMENT_CHARS
 }
 
 fn fixed_reply(msg: &Message) -> Option<&'static Text> {
@@ -1598,14 +1604,18 @@ async fn check_text(
             .iter()
             .any(|check| verdict::decide(check) != Level::NoKnownSignals);
     let mut signals = checks.iter().flat_map(|check| &check.signals);
+    let ai_is_down = signals
+        .clone()
+        .any(|signal| *signal == Signal::ModelUnavailable);
     let no_signs = signals.all(|signal| *signal == Signal::ModelUnavailable);
-    let nothing_new = progress.added.filter(|added| no_signs && !added.details);
+    let nothing_new = progress
+        .added
+        .is_some_and(|added| no_signs && !added.details);
     let verdict = Outcome::of(checks).reporting(reportable);
     let cacheable = verdict.cacheable;
-    if let Some(added) = nothing_new
-        && !needs_help(intent)
-    {
-        return (Outcome::text(added.about_own.get(lang), cacheable), None);
+    if nothing_new && !needs_help(intent) {
+        let text = verdict::new_words_unknown(ai_is_down, lang);
+        return (Outcome::text(text, cacheable), None);
     }
     let outcome = match verdict::answer(intent, lang, services.ai) {
         Some(answer) if intent == Intent::AlreadyScammed && flagged => Outcome {
