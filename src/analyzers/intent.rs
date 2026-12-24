@@ -63,7 +63,7 @@ static VICTIM: LazyLock<Regex> = LazyLock::new(|| {
         r"|\b(?:i|we)\b.{0,15}\b(?:got|been|was|were|am|get) (?:scammed|hacked|cheated|tricked|robbed)\b",
         r"|\blost (?:all )?(?:my |the )?money\b|\bmy (?:\w+ )?account (?:was|got|has been|is) hacked",
         r"|\bi (?:already |just |accidentally )?(?:gave|sent|shared|told|entered|typed) (?:them |him |her |it |the |my )*(?:otp|code|pin|password)",
-        r"|\bi (?:already |just )?(?:paid|transferred|sent (?:the |them )?money)\b.{0,60}\b(?:scam|fake|now what|what (?:do|should|can) i do|help)",
+        r"|\bi (?:already |just )?(?:paid|transferred|sent (?:(?:the|them|him|her|my|some) ){0,2}money)\b.{0,60}\b(?:scam|fake|now what|what (?:do|should|can) i do|help)",
     ))
 });
 static OPENED: LazyLock<Regex> = LazyLock::new(|| {
@@ -207,6 +207,7 @@ mod tests {
             "ខ្ញុំផ្ទេរលុយ 100$ ទៅគេហើយ ធ្វើម៉េចឥឡូវ",
             "I think I got scammed",
             "I already gave them the OTP code",
+            "I already sent them the money, what can I do now?",
             "my telegram account was hacked",
         ] {
             assert_eq!(detect(text), Some(Intent::AlreadyScammed), "{text}");

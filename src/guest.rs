@@ -367,7 +367,7 @@ async fn language(message: &Message, services: &Services) -> Lang {
 /// What to check: the message replied to, or else the tag's own words.
 fn target(mut message: Message, me: &Me) -> Message {
     if let Some(replied) = message.reply_to_message()
-        && !bot::adds_to_own_words(&message, replied, me)
+        && bot::added_to_own_words(&message, me).is_none()
     {
         return replied.clone();
     }
@@ -448,8 +448,10 @@ pub mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use checksen::analyzers::intent::Intent;
     use checksen::analyzers::llm::{Media, Transcriber};
     use checksen::analyzers::text;
+    use checksen::verdict::Text;
     use futures::future::BoxFuture;
     use teloxide::stop::mk_stop_token;
     use teloxide::types::ChatId;
@@ -1224,30 +1226,85 @@ pub mod tests {
     }
 
     /// What someone may type when they reply to the bot's own answer with a tag.
-    const NEW_WORDS: [(&str, bool); 7] = [
-        ("Send me the OTP code now", true),
-        ("សូមផ្ញើលេខកូដ OTP មកខ្ញុំ", true),
+    const NEW_WORDS: [(&str, Gets); 20] = [
+        ("Send me the OTP code now", Gets::Verdict),
+        ("សូមផ្ញើលេខកូដ OTP មកខ្ញុំ", Gets::Verdict),
         (
             "My cousin got this one: can you send me the OTP code?",
-            true,
+            Gets::Verdict,
         ),
-        ("They also wrote that the shop closes at nine tonight", true),
-        ("is it real?", false),
-        ("ពិតទេ?", false),
-        ("thank you so much", false),
+        ("096 123 4567", Gets::Verdict),
+        ("ok 096 123 4567", Gets::Verdict),
+        ("០៩៦ ១២៣ ៤៥៦៧", Gets::Verdict),
+        ("@sok_helper_kh", Gets::Verdict),
+        ("t.me/sok_helper_kh", Gets::Verdict),
+        ("send $500", Gets::Verdict),
+        ("៥០០ដុល្លារ", Gets::Verdict),
+        (
+            "They also wrote that the shop closes at nine tonight",
+            Gets::Fixed,
+        ),
+        (
+            "Thanks a lot, my mother and I are happy we asked you first",
+            Gets::Fixed,
+        ),
+        ("អរគុណច្រើនណាស់ ខ្ញុំនិងម៉ាក់សប្បាយចិត្តដែលបានសួរមុន", Gets::Fixed),
+        ("is it real?", Gets::Fixed),
+        ("ពិតទេ?", Gets::Fixed),
+        ("thank you so much", Gets::Fixed),
+        ("Why do you think this one is a scam?", Gets::Fixed),
+        (
+            "I already sent them the money, what can I do now?",
+            Gets::Help,
+        ),
+        ("ខ្ញុំបានផ្ទេរលុយឱ្យគេហើយ ធ្វើម៉េចទៅ?", Gets::Help),
+        ("I was scammed", Gets::Help),
     ];
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Gets {
+        /// A check of the new words.
+        Verdict,
+        /// The bot's fixed text about its own words.
+        Fixed,
+        /// What to do after being scammed.
+        Help,
+    }
+
+    impl Gets {
+        fn of(answer: &str) -> Self {
+            let is = |text: Text| {
+                [Lang::Km, Lang::En]
+                    .iter()
+                    .any(|&lang| answer == text.get(lang))
+            };
+            let helps = |answer: &str| {
+                let help = |lang| verdict::answer(Intent::AlreadyScammed, lang, verdict::Ai::Off);
+                [Lang::Km, Lang::En].map(help).contains(&Some(answer))
+            };
+            match answer {
+                _ if is(verdict::OWN_ANSWER) || is(verdict::OWN_PAGE) => Self::Fixed,
+                _ if helps(answer) => Self::Help,
+                _ => {
+                    assert!(answer.contains("<b>"), "{answer}");
+                    Self::Verdict
+                }
+            }
+        }
+    }
 
     #[tokio::test]
     async fn new_words_in_a_tagged_reply_to_the_bots_answer_are_checked() {
         let warning = json!({"text": verdict::Scam::Codes.warning(Lang::En)});
-        for (words, checked) in NEW_WORDS {
+        for (words, gets) in NEW_WORDS {
             for replied in own_answers().into_iter().chain([warning.clone()]) {
                 let services = Arc::new(bot::tests::services());
                 english(&services);
                 let mut extra = tag(&format!("@CheckSen_bot {words}"));
                 extra["reply_to_message"] = tag_on(replied)["reply_to_message"].clone();
                 let content = answer_to(extra, &services).await;
-                assert_eq!(content.get("parse_mode").is_some(), checked, "{words}");
+                let shown = content["message_text"].as_str().unwrap();
+                assert_eq!(Gets::of(shown), gets, "{words}");
             }
             for own in own_answers() {
                 let (bot, calls) = telegram(accepts).await;
@@ -1257,12 +1314,7 @@ pub mod tests {
                 let message = asked(&group, &format!("@CheckSen_bot {words}"), &own);
                 let _ = bot::handle(bot, message, bot::tests::me(), services).await;
                 let shown = calls.of("sendMessage")[0]["text"].clone();
-                let fixed = [Lang::Km, Lang::En].map(|lang| verdict::OWN_ANSWER.get(lang));
-                assert_eq!(
-                    !fixed.iter().any(|fixed| shown == *fixed),
-                    checked,
-                    "{words}"
-                );
+                assert_eq!(Gets::of(shown.as_str().unwrap()), gets, "{words}");
             }
         }
     }

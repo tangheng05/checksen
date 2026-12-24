@@ -62,7 +62,8 @@ const VERIFY_FEE: &str = concat!(
     r"|ប្រាក់ធានា(?:ការ)?(?:ផ្ទៀងផ្ទាត់|គណនី)|ថ្លៃ(?:ផ្ទៀងផ្ទាត់|បើកដំណើរការ|ធ្វើឱ្យសកម្ម)",
 );
 const PAY_ACCOUNT: &str = r"\b(?:salary|payroll)\b|\bbank account verification|\bverification of (?:your )?bank account|ប្រាក់ខែ|បៀវត្ស|ផ្ទៀងផ្ទាត់គណនីធនាគារ";
-const AMOUNT: &str = r"\$\s?\d|\d[\d,.]*\s?(?:riels?\b|khr|usd|dollars?|៛|\$|រៀល|ដុល្លារ)|ម៉ឺនរៀល";
+pub(super) const AMOUNT: &str =
+    r"\$\s?\d|\d[\d,.]*\s?(?:riels?\b|khr|usd|dollars?|៛|\$|រៀល|ដុល្លារ)|ម៉ឺនរៀល";
 pub(super) const NO_FEE: &str = concat!(
     r"\bno (?:\w+ )?fee|\bno need to pay|\bcovered by|\bfree\b|\bdeduct",
     r"|ឥតគិតថ្លៃ|មិនគិតថ្លៃ|មិនចាំបាច់បង់|ក្រុមហ៊ុនចេញ|កាត់ពីប្រាក់ខែ",

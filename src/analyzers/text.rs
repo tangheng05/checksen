@@ -4,7 +4,7 @@ use regex::Regex;
 
 use super::{Check, Signal, Subject};
 use jobs::{
-    ASK_TO_PAY, BOT_INTERVIEW, EASY_MONEY, HIRED, HIRED_THEN_HAND_OVER, JOB_FEE, NO_FEE,
+    AMOUNT, ASK_TO_PAY, BOT_INTERVIEW, EASY_MONEY, HIRED, HIRED_THEN_HAND_OVER, JOB_FEE, NO_FEE,
     PAY_TO_VERIFY, SCHOOL, UNIFORM_FEE, UNIFORM_GIVEN, WORK, books_through_bot, links_free_hosting,
 };
 
@@ -595,6 +595,11 @@ pub fn telegram_usernames(text: &str) -> Vec<String> {
         .filter_map(|captures| captures.get(1).or(captures.get(2)))
         .map(|name| name.as_str().to_owned())
         .collect()
+}
+
+pub fn names_amount(text: &str) -> bool {
+    static AMOUNTS: LazyLock<Regex> = LazyLock::new(|| compile(AMOUNT));
+    Normalized::new(text).matches(&AMOUNTS)
 }
 
 pub fn check(text: &str) -> Check {
