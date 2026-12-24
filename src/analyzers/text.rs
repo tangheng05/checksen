@@ -199,9 +199,11 @@ const CHAT_ONLY: &str = r"\b(?:telegram|whatsapp) only\b|\bonly (?:on|by|via|thr
 static PAID_FROM_AFAR: LazyLock<String> = LazyLock::new(|| {
     format!(
         concat!(
-            r"\b(?:transfer|wire|send|pay)(?: (?:it|this|the|a|only|just|small|delivery|shipping|fee|cost|money|payment|deposit|{SUM}))* to (?:(?:my|our|this|the) )?(?:(?:phone |wing )?number)?[\s:]*{number}",
-            r"|(?:វេរ|ផ្ទេរ|បាញ់|ផ្ញើ|បង់)(?:លុយ|ប្រាក់|ថ្លៃដឹក(?:ជញ្ជូន)?|{SUM}|\s)*(?:មក|ទៅ|តាម)(?:ខ្ញុំ|យើង)?\s?(?:លេខ(?:ទូរស័ព្ទ)?)?[\s:៖]*{number}",
+            r"\b(?:(?:transfer|wire|send|pay)(?: (?:it|this|the|a|only|just|small|delivery|shipping|fee|cost|money|payment|deposit|{SUM}))*|money|cash|payment|fee) to (?:(?:my|our|this|the) )?(?:(?:phone |wing )?number)?[\s:]*{number}",
+            r"|(?:វេរ|ផ្ទេរ|បាញ់|ផ្ញើ|បង់)(?:លុយ|ប្រាក់|ថ្លៃដឹក(?:ជញ្ជូន)?|{SUM}|\s)*(?:មក|ទៅ|តាម|ចូល)(?:ខ្ញុំ|យើង)?\s?(?:លេខ(?:ទូរស័ព្ទ)?)?[\s:៖]*{number}",
             r"|\bscan (?:this|our|my|the (?:attached )?(?:qr|khqr)(?: code)? (?:below|here|above|to pay (?:the|for|your|now)))\b|\bscan (?:(?:the|a) )?(?:qr|khqr)(?: code)? to pay\b",
+            r"|\bscan (?:[\w'’]+ ){{0,4}}?to (?:confirm|settle|clear|complete) (?:the |your )?(?:{SUM} )?(?:\w+ )?(?:fee|cost|payment|transfer)\b",
+            r"|\bpay(?: [\w$.]+){{0,4}}? (?:by|with|via|using|through) (?:the |this |our |my |a )?(?:qr|khqr)(?: code)? (?:(?:that )?(?:we|i)|below|above|here|attached|in this)\b",
             r"|ស្កេន\s?(?:(?:qr|khqr|កូដ|code)\s?)*(?:នេះ|ខាងក្រោម|ខាងលើ|(?:ដើម្បី)?(?:បង់|ទូទាត់))",
         ),
         SUM = SUM,
@@ -224,6 +226,17 @@ static NOT_ORDINARY: LazyLock<Regex> = LazyLock::new(|| {
         PAID_FROM_AFAR = *PAID_FROM_AFAR,
         BANK = BANK,
         BANK_KM = BANK_KM,
+    ))
+});
+static SCANS_AND_PAYS: LazyLock<Regex> = LazyLock::new(|| {
+    compile(&format!(
+        r"\bscan\b[^.!?\n]{{0,60}} and pay (?:the |your |a )?(?:small )?(?:{SUM} )?(?:delivery |shipping )?(?:fee|cost)(?: (?:here|online|now|first|with it))?\s*(?:[.,!?\n]|$)"
+    ))
+});
+static SCANS_TO_TRACK: LazyLock<Regex> = LazyLock::new(|| {
+    compile(concat!(
+        r"\bscan (?:[\w'’]+ ){0,5}?to (?:track|follow|locate|see (?:where|when|(?:the |your |its )?(?:status|location|map|route))|find out (?:where|when)|check (?:where|(?:the |your |its )?(?:status|location)))\b",
+        r"|ស្កេន[^។!?\n]{0,20}ដើម្បី\s?(?:តាមដាន|ដឹង|(?:មើល|ពិនិត្យ)\s?(?:ទីតាំង|ស្ថានភាព|កញ្ចប់|ឥវ៉ាន់))",
     ))
 });
 static PAID_ON_ARRIVAL: LazyLock<Regex> = LazyLock::new(|| {
@@ -1139,7 +1152,11 @@ fn delivery_is_ordinary(text: &Normalized) -> bool {
         text.matches(&PAID_ON_ARRIVAL) && !text.matches(&PAID_BEFORE) && !text.matches(&AN_OFFER)
     };
     let picks_up = || text.leaving_out(&THEY_PICK_UP).matches(&PICKED_UP);
-    text.matches(&DELIVERY_PAYMENT) && (on_arrival() || picks_up()) && !text.matches(&NOT_ORDINARY)
+    let ordinary = || {
+        let tracked = text.leaving_out(&SCANS_TO_TRACK);
+        !tracked.matches(&NOT_ORDINARY) && !text.matches(&SCANS_AND_PAYS)
+    };
+    text.matches(&DELIVERY_PAYMENT) && (on_arrival() || picks_up()) && ordinary()
 }
 
 /// Whether the text asks the reader for a code, a loan, an app or a photo of their ID, or threatens
@@ -1859,6 +1876,12 @@ mod tests {
             "កញ្ចប់បងមកពីចិន ថ្លៃដឹកជញ្ជូន ៤ដុល្លារ វេរមក ០១២ ៣៤៥ ៦៧៨ ឬបង់ពេលទទួល",
             "កញ្ចប់មកដល់ហើយ សូមផ្ទេរថ្លៃដឹកជញ្ជូន ៨០០០រៀល ទៅលេខ ០១២៣៤៥៦៧៨ ឬឱ្យអ្នកដឹក",
             "កញ្ចប់មកដល់ហើយ ស្កេន QR នេះដើម្បីបង់ថ្លៃដឹកជញ្ជូន ៣ដុល្លារ ឬបង់ពេលទទួល",
+            "Your parcel is ready. The delivery fee is $3, pay by QR we sent you, or cash on delivery for the rest.",
+            "Your parcel: delivery fee $4. Money to 012 345 678 please, or pay the driver.",
+            "You have a parcel. Scan the QR code to confirm the delivery fee of $3, then sign on delivery.",
+            "Scan this QR to track your parcel and pay the $2 delivery fee. Cash on delivery is for bigger ones.",
+            "Scan this QR to track your parcel. The delivery fee is $2, transfer to 012 345 678, or pay the driver.",
+            "កញ្ចប់បងមកដល់ ថ្លៃដឹកជញ្ជូន ៣ដុល្លារ ផ្ញើចូល 012 345 678 ឬបង់ពេលទទួល",
             "Work from home, $15 per hour, message me on WhatsApp to start",
             "Data entry online, paid every week $250, Telegram @data_job_kh",
             "Work from home, $1,500 a month, no skills needed",
@@ -1876,6 +1899,11 @@ mod tests {
             "Your parcel arrives at 3. Delivery fee $1, cash or scan the driver's QR when it arrives.",
             "ឥវ៉ាន់បងចេញហើយ ថ្លៃដឹកជញ្ជូន ១ដុល្លារ បង់ពេលទទួល។ សូមផ្ញើទីតាំងមក 012 345 678",
             "កញ្ចប់មកដល់ស្អែក ថ្លៃដឹកជញ្ជូន ៦០០០រៀល បង់ពេលទទួល សាច់ប្រាក់ ឬស្កេន QR អ្នកដឹក",
+            "Your parcel is on the way. Scan this QR to track it. Delivery fee $1.50, pay the driver in cash.",
+            "Scan our QR code to see where your parcel is. The delivery fee is 6,000 riel, cash to the driver please.",
+            "Your parcel is here. Delivery fee $2, cash on delivery. Scan the QR to confirm you received it.",
+            "កញ្ចប់បងចេញហើយ ស្កេន QR នេះដើម្បីតាមដាន។ ថ្លៃដឹកជញ្ជូន ៥០០០រៀល ឱ្យអ្នកដឹក។",
+            "ស្កេន QR ខាងក្រោមដើម្បីមើលទីតាំងកញ្ចប់។ ថ្លៃដឹកជញ្ជូន ១ដុល្លារ បង់ពេលទទួល។",
             "Package from mum arrives at 5. Pay the rider $1 delivery fee when it arrives, I'll pay you back.",
             "Your prize is waiting at our shop. Collect it yourself or pay the $1 delivery fee.",
             "You won the raffle! Pay $2 delivery or come to the shop to get your prize.",
