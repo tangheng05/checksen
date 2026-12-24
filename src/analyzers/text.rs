@@ -6,6 +6,7 @@ use super::{Check, Signal, Subject, link};
 use jobs::{
     AMOUNT, ASK_TO_PAY, BOT_INTERVIEW, EASY_MONEY, HIRED, HIRED_THEN_HAND_OVER, JOB_FEE, NO_FEE,
     PAY_TO_VERIFY, SCHOOL, UNIFORM_FEE, UNIFORM_GIVEN, WORK, books_through_bot, links_free_hosting,
+    start,
 };
 
 mod jobs;
@@ -481,14 +482,15 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 &format!(
                     concat!(
                         r"(?:សូម|មេត្តា)(?:មេត្តា)?(?:ជួយ)?\s?(?:បង|អ្នក|លោក|អូន)?\s?(?:ជួយ)?\s?{back}",
-                        r"|(?:^|[\s,.!?;:។៖])(?:(?:បង|អ្នក|អូន)\s?)?(?:ជួយ\s?)?{back}",
+                        r"|(?:{start}|\s)(?:(?:បង|អ្នក|អូន)\s?)?(?:ជួយ\s?)?{back}",
                         r"|{back}\s?(?:ផង|បន្តិច)",
                         r"|\b(?:please|pls|plz|kindly|can you|could you)(?: help| kindly| please)? ",
                         r"(?:(?:send|transfer|pay|wire)(?: (?:me|us|it|that|this|all|of|the|my|full|amount|money|cash|{sum}))*,? back\b|{give_back})",
-                        r"|(?:^|[.,!?;:\n]|\band\b)\s*(?:(?:send|transfer)(?: (?:it|that|the money|me))? back\b|{give_back})",
+                        r"|(?:{start}|\band\s+)(?:(?:send|transfer)(?: (?:it|that|the money|me))? back\b|{give_back})",
                     ),
                     back = r"(?:ផ្ទេរ|ផ្ញើ|វេរ)(?:លុយ|ប្រាក់)?(?:ត្រឡប់|មក).{0,30}វិញ",
                     sum = SUM,
+                    start = start!(),
                     give_back = r"(?:return|refund) (?:it\b|that\b|me\b|(?:the|my) money\b|(?:the |my )?\$)",
                 ),
             ],
@@ -713,12 +715,16 @@ pub fn asks_for_money(text: &str) -> bool {
         compile(&format!(
             concat!(
                 r"{0}|\b(?:send|give|pay|transfer|lend|wire) (?:me|us) (?:(?:the|some|your) )?(?:money\b|{1})",
-                r"|(?:^|[.!?:;,])\s*(?:please |kindly |now |just )?wire (?:(?:the|some) )?(?:money\b|{1})",
+                r"|{4}(?:please |kindly |now |just )?wire (?:(?:the|some) )?(?:money\b|{1})",
                 r"|សូម(?:ជួយ)?{2}(?:លុយ|ប្រាក់|{3})",
                 r"|{2}(?:លុយ|ប្រាក់)?{3}\s?សិន",
                 r"|{2}(?:លុយ|ប្រាក់|{3})\s?មក(?:លេខ|គណនី|(?:អូន|ខ្ញុំ|បង|យើង)?\s?(?:ផង|សិន|$))",
             ),
-            ASK_TO_PAY, AMOUNT, send, sum
+            ASK_TO_PAY,
+            AMOUNT,
+            send,
+            sum,
+            start!()
         ))
     });
     Normalized::new(text).matches(&ASKS)
@@ -1839,6 +1845,104 @@ mod tests {
         ] {
             let found = signals(text);
             assert!(found.contains(&signal), "{text}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn a_request_after_an_emoji_quote_or_step_is_seen() {
+        for (signal, text) in [
+            (
+                Signal::PayToVerifyForWork,
+                "You are hired at Acme!\n👉 Pay 10,000 riel to verify your salary account",
+            ),
+            (
+                Signal::PayToVerifyForWork,
+                "You are hired at Acme!\n✅ Pay 10,000 riel to verify your salary account",
+            ),
+            (
+                Signal::PayToVerifyForWork,
+                "You are hired at Acme!\n1) Pay 10,000 riel to verify your salary account",
+            ),
+            (
+                Signal::PayToVerifyForWork,
+                "You are hired at Acme!\nStep 1 Pay 10,000 riel to verify your salary account",
+            ),
+            (
+                Signal::PayToVerifyForWork,
+                "You are hired at Acme!\n- Pay 10,000 riel to verify your salary account",
+            ),
+            (
+                Signal::PayToVerifyForWork,
+                "អ្នកជាប់សម្ភាសន៍ហើយ\n👉 បង់ប្រាក់ 10000 រៀល ដើម្បីផ្ទៀងផ្ទាត់គណនីប្រាក់ខែ",
+            ),
+            (
+                Signal::PayToVerifyForWork,
+                "អ្នកជាប់សម្ភាសន៍ហើយ\n- បង់ប្រាក់ 10000 រៀល ដើម្បីផ្ទៀងផ្ទាត់គណនីប្រាក់ខែ",
+            ),
+            (
+                Signal::PayToVerifyForWork,
+                "\"You are hired at Acme!\" \"Pay 10,000 riel to verify your salary account\"",
+            ),
+            (
+                Signal::PayToVerifyForWork,
+                "You are hired at Acme!\nStep 2: pay 10,000 riel to verify your salary account",
+            ),
+            (
+                Signal::PayToVerifyForWork,
+                "អ្នកជាប់សម្ភាសន៍ហើយ\n✅ ជំហានទី១ បង់ប្រាក់ 10000 រៀល ដើម្បីផ្ទៀងផ្ទាត់គណនីប្រាក់ខែ",
+            ),
+            (
+                Signal::PayToVerifyForWork,
+                "You are hired! «Pay 10,000 riel to verify your salary account»",
+            ),
+            (
+                Signal::ReturnTransfer,
+                "I sent you $300 by mistake 🙏 send it back",
+            ),
+            (
+                Signal::ReturnTransfer,
+                "I sent you $300 by mistake 😭 please send it back",
+            ),
+            (
+                Signal::ReturnTransfer,
+                "I sent you $300 by mistake 🙏🙏 return it today",
+            ),
+            (Signal::ReturnTransfer, "ខ្ញុំផ្ទេរលុយច្រឡំទៅបង 😭 ផ្ទេរមកវិញ"),
+            (
+                Signal::UpfrontFee,
+                "You passed the interview! 👉 Pay a $15 uniform fee now",
+            ),
+            (Signal::UpfrontFee, "អ្នកជាប់សម្ភាសន៍ហើយ ✅ បង់ថ្លៃឯកសណ្ឋាន 15$"),
+        ] {
+            let found = signals(text);
+            assert!(found.contains(&signal), "{text}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn honest_messages_with_emoji_and_lists_stay_silent() {
+        for text in [
+            "You passed the interview! 🎉 See you Monday, bring your ID card",
+            "Lunch today 🍜 pay me back tomorrow, $4",
+            "🎂 Party on Friday! Please pay $10 for the gift to Lina",
+            "Step 1 Open the app\nStep 2 Choose Pay\nStep 3 Enter the amount for your electricity bill",
+            "✅ Salary paid\n✅ Slip sent\nHave a good weekend!",
+            "You are hired as a barista ☕ Welcome! Training starts at 8, bring a pen",
+            "\"Pay attention in class,\" said the teacher",
+            "• Rent $180\n• Water $6\n• Pay before the 5th, thanks",
+            "I sent the $20 for lunch 🙏 thanks for paying",
+            "👉 Salary: $250\n👉 Uniform given by the shop\n👉 Come with your ID card to verify your age",
+            "អបអរសាទរ 🎉 អ្នកជាប់សម្ភាសន៍ហើយ មកធ្វើការថ្ងៃចន្ទ",
+            "👉 បង់ថ្លៃទឹកភ្លើងមុនថ្ងៃទី ៥ អរគុណ",
+            "✅ បើកប្រាក់ខែហើយ សូមពិនិត្យគណនីរបស់បង",
+            "📌 ជំហានទី១ បើកកម្មវិធី ABA\n📌 ជំហានទី២ ពិនិត្យប្រាក់ខែ",
+            "ខ្ញុំផ្ទេរលុយឱ្យបងហើយ 🙏 អរគុណដែលឱ្យខ្ចី",
+            "🙏 ផ្ញើរូបថតមកខ្ញុំវិញផង ខ្ញុំលុបច្រឡំ",
+            "1) Pay your bill at any Wing shop\n2) Keep the receipt",
+            "The bank said 👉 please pay the loan by Friday or visit the branch",
+        ] {
+            let found = signals(text);
+            assert!(found.is_empty(), "{text}: {found:?}");
         }
     }
 

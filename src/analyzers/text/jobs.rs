@@ -7,28 +7,44 @@ use regex::Regex;
 use super::super::{Signal, sites};
 use super::{NEWS_OR_WARNING, Normalized, Rule, compile};
 
+/// Where a request can start: after any mark, as in "👉 Pay", or after "Step 1".
+macro_rules! start {
+    () => {
+        r"(?:^|[^\p{L}\p{M}\p{N}\s]|\n|\bstep \d+|ជំហាន(?:ទី)?\s?\d+)\s*"
+    };
+}
+pub(super) use start;
+
 // The writer telling the reader to pay. Transfers and deposits count only when money moves.
 pub(super) const ASK_TO_PAY: &str = concat!(
     r"\b(?:payment|fee|deposit)\b[^.!?]{0,30}\b(?:is |must be )(?:required|needed|paid)\b|",
-    r"(?:(?:(?:^|[.!?:;,)\n•-])\s*(?:please |kindly |now |just |simply )?|\b(?:please|kindly) ",
+    r"(?:(?:",
+    start!(),
+    r"(?:please |kindly |now |just |simply )?|\b(?:please|kindly) ",
     r"|\b(?:you|applicants?|candidates?|new (?:staff|employees?))(?:['’]ll| will)? (?:must|need to|have to|should|(?:are|is) (?:required|requested|asked) to) |\bwe (?:need|require) you to )",
     r"(?:(?:first |now )?pay\b|make (?:a |the )?(?:small )?(?:payment|transfer|deposit)\b",
     r"|(?:transfer|deposit|send(?: us)?) (?:(?:a|the) )?(?:(?:small|refundable) )?(?:\$\s?\d|\d[\d,.]*\s?(?:riels?|khr|usd|dollars?|៛|\$)|money\b|payment\b|fee\b)",
     r"|scan (?:the |this |our |your |below )?(?:k?hqr|qr)\b)",
     r"|(?:សូម(?:មេត្តា|អញ្ជើញ|ជួយ)?(?:បេក្ខជន|លោកអ្នក|លោក|អ្នក|បង|ប្អូន|អូន)?(?:ស្រី|ប្រុស)?(?:មេត្តា|ជួយ)?",
     r"|(?:បេក្ខជន|អ្នក|បង|ប្អូន|អូន)(?:ស្រី|ប្រុស)?(?:ចាំបាច់)?(?:ត្រូវ|តម្រូវឱ្យ|ជួយ|មេត្តា)",
-    r"|(?:^|[.!?;:,។៖\n•-])\s*(?:ត្រូវ|តម្រូវឱ្យ)?)",
+    r"|",
+    start!(),
+    r"(?:ត្រូវ|តម្រូវឱ្យ)?)",
     r"\s?(?:ធ្វើការ)?(?:បង់|ទូទាត់|ស្កេនបង់|ស្កេន.{0,15}(?:qr|ខ្យូអរ)",
     r"|(?:ផ្ទេរ|វេរ|ផ្ញើ|ដាក់|បាញ់|បញ្ចូល)(?:លុយ|(?:ប្រាក់)?(?:ចំនួន)?\s?(?:\$\s?\d|\d[\d,.]*\s?(?:ម៉ឺន|រៀល|៛|ដុល្លារ|\$)))))",
 );
 // Sending in an ID or a photo of one, then paying.
 const ID_THEN_PAY: &str = concat!(
-    r"(?:(?:(?:^|[.!?:;,)\n•-])\s*(?:please |kindly |now |just |simply )?|\b(?:please|kindly) |\b(?:must|need to|have to|should) )",
+    r"(?:(?:",
+    start!(),
+    r"(?:please |kindly |now |just |simply )?|\b(?:please|kindly) |\b(?:must|need to|have to|should) )",
     r"(?:(?:send|upload|submit|provide)\b[^.!?]{0,40}\b(?:id (?:card|photo)|your id|identity card|passport|selfie)s?\b",
     r"|take (?:an? |your )?(?:\w+ )?(?:selfie\b|(?:photo|picture)\b[^.!?]{0,20}\b(?:id|passport)\b))",
     r"[^.!?]{0,30}(?:\b(?:and|then)\b|&) ?(?:then )?",
     r"(?:scan (?:the |this |our |your )?(?:k?hqr|qr)(?: code)? (?:to|and) pay|pay|transfer) (?:\$\s?\d[\d,.]*|\d[\d,.]*\s?(?:riels?|khr|usd|dollars?|៛|\$))",
-    r"|(?:សូម(?:មេត្តា|ជួយ)?|(?:បេក្ខជន|អ្នក|បង|ប្អូន|អូន)(?:ស្រី|ប្រុស)?(?:ត្រូវ|តម្រូវឱ្យ|ជួយ|មេត្តា)|(?:^|[.!?;:,។៖\n•-])\s*(?:ត្រូវ)?)\s?",
+    r"|(?:សូម(?:មេត្តា|ជួយ)?|(?:បេក្ខជន|អ្នក|បង|ប្អូន|អូន)(?:ស្រី|ប្រុស)?(?:ត្រូវ|តម្រូវឱ្យ|ជួយ|មេត្តា)|",
+    start!(),
+    r"(?:ត្រូវ)?)\s?",
     r"(?:ផ្ញើ|ថត|ផ្តល់)[^.!?។]{0,30}(?:អត្តសញ្ញាណប័ណ្ណ|លិខិតឆ្លងដែន|ប៉ាស្ព័រ|សែលហ្វី|selfie)[^.!?។]{0,30}(?:ហើយ|រួច|និង|&)\s?(?:ត្រូវ)?",
     r"(?:ស្កេន\s?(?:qr|ខ្យូអរ)[^.!?។]{0,10})?(?:បង់|ទូទាត់|ផ្ទេរ)(?:លុយ|ប្រាក់)?(?:ចំនួន)?\s?(?:\$\s?\d[\d,.]*|\d[\d,.]*\s?(?:ម៉ឺន\s?)?(?:រៀល|៛|ដុល្លារ|\$)))",
     r"(?:\s?(?:now|today|first|ឥឡូវ(?:នេះ)?|ថ្ងៃនេះ|ជាមុន|សិន))?",
