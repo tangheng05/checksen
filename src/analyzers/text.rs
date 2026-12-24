@@ -180,11 +180,24 @@ const LINK: &str = concat!(
 );
 const USERNAME: &str = r"(?:^|[^\w@.])@[a-z]\w{3,}";
 const CHAT_ONLY: &str = r"\b(?:telegram|whatsapp) only\b|\bonly (?:on|by|via|through) (?:telegram|whatsapp)\b|(?:telegram|តេឡេក្រាម|whatsapp)\s?តែ(?:ប៉ុណ្ណោះ|មួយ)";
+/// Money sent to a phone number, or by scanning a QR that isn't the driver's.
+static PAID_FROM_AFAR: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        concat!(
+            r"\b(?:transfer|wire|send|pay)(?: (?:it|this|the|a|only|just|small|delivery|shipping|fee|cost|money|payment|deposit|{SUM}))* to (?:(?:my|our|this|the) )?(?:(?:phone |wing )?number)?[\s:]*{number}",
+            r"|(?:វេរ|ផ្ទេរ|បាញ់|ផ្ញើ|បង់)(?:លុយ|ប្រាក់|ថ្លៃដឹក(?:ជញ្ជូន)?|{SUM}|\s)*(?:មក|ទៅ|តាម)(?:ខ្ញុំ|យើង)?\s?(?:លេខ(?:ទូរស័ព្ទ)?)?[\s:៖]*{number}",
+            r"|\bscan (?:this|our|my|the (?:attached )?(?:qr|khqr)(?: code)? (?:below|here|above|to pay (?:the|for|your|now)))\b|\bscan (?:(?:the|a) )?(?:qr|khqr)(?: code)? to pay\b",
+            r"|ស្កេន\s?(?:(?:qr|khqr|កូដ|code)\s?)*(?:នេះ|ខាងក្រោម|ខាងលើ|(?:ដើម្បី)?(?:បង់|ទូទាត់))",
+        ),
+        SUM = SUM,
+        number = r"\+?\d(?:[\s.-]?\d){7,}",
+    )
+});
 /// With any of these, paying a driver or picking something up is no longer ordinary.
 static NOT_ORDINARY: LazyLock<Regex> = LazyLock::new(|| {
     compile(&format!(
         concat!(
-            r"{LINK}|{USERNAME}|{CHAT_ONLY}|(?-u:\b)(?:{BANK}|accounts?\b)|{BANK_KM}",
+            r"{LINK}|{USERNAME}|{CHAT_ONLY}|{PAID_FROM_AFAR}|(?-u:\b)(?:{BANK}|accounts?\b)|{BANK_KM}",
             r"|\b(?:held|stuck|on hold|seized)\b|ឃាត់ទុក|ជាប់(?:គយ|នៅ)",
             r"|(?:\bno|\bnot|\bcannot|n['’]?t) (?:\w+ ){{0,2}}cash\b|\bcash (?:\w+ )?(?:is|are)?(?: not|n['’]t)\b|\b(?:arrival|delivery) is(?: not|n['’]t)\b|មិន\S{{0,12}}(?:សាច់ប្រាក់|លុយសុទ្ធ)",
             r"|\b(?:police|arrest\w*|jail|court)\b|ប៉ូលិស|នគរបាល|ចាប់ខ្លួន|តុលាការ",
@@ -193,6 +206,7 @@ static NOT_ORDINARY: LazyLock<Regex> = LazyLock::new(|| {
         LINK = LINK,
         USERNAME = USERNAME,
         CHAT_ONLY = CHAT_ONLY,
+        PAID_FROM_AFAR = *PAID_FROM_AFAR,
         BANK = BANK,
         BANK_KM = BANK_KM,
     ))
@@ -1642,6 +1656,12 @@ mod tests {
             "កញ្ចប់មកដល់ហើយ សូមបង់ថ្លៃដឹកជញ្ជូន ២ដុល្លារ អ្នកដឹកមិនទទួលសាច់ប្រាក់ទេ បង់ពេលទទួល",
             "កញ្ចប់បងត្រូវបានឃាត់ទុក ថ្លៃដឹកជញ្ជូន ៥ដុល្លារ បង់ពេលទទួល",
             "បងឈ្នះទូរស័ព្ទ! អ្នកដឹកនឹងមកយកនៅហាងឱ្យបង បង់ថ្លៃដឹក $១០ ដើម្បីទទួលរង្វាន់",
+            "Your parcel comes from China. The delivery fee is $4, transfer to 012 345 678, or pay the driver.",
+            "Parcel waiting for you. Pay the $2 delivery fee to 012-345-678 and get it when it arrives.",
+            "Your parcel is ready. Scan this QR to pay the $3 delivery fee, or cash on delivery.",
+            "កញ្ចប់បងមកពីចិន ថ្លៃដឹកជញ្ជូន ៤ដុល្លារ វេរមក ០១២ ៣៤៥ ៦៧៨ ឬបង់ពេលទទួល",
+            "កញ្ចប់មកដល់ហើយ សូមផ្ទេរថ្លៃដឹកជញ្ជូន ៨០០០រៀល ទៅលេខ ០១២៣៤៥៦៧៨ ឬឱ្យអ្នកដឹក",
+            "កញ្ចប់មកដល់ហើយ ស្កេន QR នេះដើម្បីបង់ថ្លៃដឹកជញ្ជូន ៣ដុល្លារ ឬបង់ពេលទទួល",
             "Work from home, $15 per hour, message me on WhatsApp to start",
             "Data entry online, paid every week $250, Telegram @data_job_kh",
             "Work from home, $1,500 a month, no skills needed",
@@ -1655,6 +1675,10 @@ mod tests {
         assert!(missed.is_empty(), "{missed:#?}");
         for text in [
             "Your parcel is on the van. Delivery fee 6,000 riel, please have cash ready for the driver.",
+            "Your parcel is on the van. Delivery fee 6,000 riel, pay the driver. Send your location to 012 345 678 please.",
+            "Your parcel arrives at 3. Delivery fee $1, cash or scan the driver's QR when it arrives.",
+            "ឥវ៉ាន់បងចេញហើយ ថ្លៃដឹកជញ្ជូន ១ដុល្លារ បង់ពេលទទួល។ សូមផ្ញើទីតាំងមក 012 345 678",
+            "កញ្ចប់មកដល់ស្អែក ថ្លៃដឹកជញ្ជូន ៦០០០រៀល បង់ពេលទទួល សាច់ប្រាក់ ឬស្កេន QR អ្នកដឹក",
             "Package from mum arrives at 5. Pay the rider $1 delivery fee when it arrives, I'll pay you back.",
             "Your prize is waiting at our shop. Collect it yourself or pay the $1 delivery fee.",
             "You won the raffle! Pay $2 delivery or come to the shop to get your prize.",
