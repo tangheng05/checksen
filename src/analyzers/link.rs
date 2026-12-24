@@ -95,7 +95,7 @@ const KHMER_NAMES: [(&str, &str); 11] = [
     ("ABA", "វឌ្ឍនៈអាស៊ី"),
     ("ACLEDA", "អេស៊ីលីដា"),
     ("Wing", "វីង"),
-    ("Bakong", "បាគង"),
+    ("Bakong", BAKONG),
     ("Canadia", "កាណាឌីយ៉ា"),
     ("Sathapana", "ធនាគារស្ថាបនា"),
     ("PRASAC", "ប្រាសាក់"),
@@ -103,6 +103,10 @@ const KHMER_NAMES: [(&str, &str); 11] = [
     ("Cellcard", "សែលកាត"),
     ("Telegram", "តេឡេក្រាម"),
 ];
+
+/// Also a temple and a district, so it's the brand only with one of `BAKONG_OFFICE`.
+const BAKONG: &str = "បាគង";
+const BAKONG_OFFICE: [&str; 3] = ["ធនាគារ", "ជំនួយ", "ផ្លូវការ"];
 
 const GOVERNMENT_SERVICES: [&str; 4] = ["arrival", "evisa", "visa", "immigration"];
 
@@ -800,6 +804,9 @@ pub fn office_brand(name: &str) -> Option<&'static str> {
         // Khmer signs aren't letters, but tell words apart.
         .filter(|c| c.is_alphabetic() || ('\u{17B4}'..='\u{17D3}').contains(c))
         .collect();
+    if letters.contains(BAKONG) && !BAKONG_OFFICE.iter().any(|word| letters.contains(word)) {
+        return None;
+    }
     let is_office = |brand: &&Brand| {
         let in_khmer = KHMER_NAMES
             .iter()
