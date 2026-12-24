@@ -16,9 +16,11 @@ use teloxide::requests::{JsonRequest, Payload};
 use teloxide::stop::{StopFlag, StopToken, mk_stop_token};
 use teloxide::types::{
     AllowedUpdate, Document, ExternalReplyInfo, InlineKeyboardButton, MessageEntity, MessageKind,
-    MessageOrigin, UpdateId, UpdateKind,
+    MessageOrigin, Recipient, UpdateId, UpdateKind,
 };
 use teloxide::update_listeners::{self, AsUpdateStream, UpdateListener};
+
+use checksen::verdict;
 
 use crate::bot;
 use crate::inline;
@@ -64,8 +66,15 @@ struct Raw {
     rest: Map<String, Value>,
 }
 
+/// Who writes our own warnings, which quote a scam's words.
+struct Own {
+    bot: u64,
+    alerts: Option<Recipient>,
+}
+
 pub struct Polling {
     bot: Bot,
+    own: Own,
     /// Sent until Telegram answers, which then keeps it.
     allowed: Option<Vec<AllowedUpdate>>,
     token: StopToken,
@@ -103,13 +112,17 @@ impl<'a> AsUpdateStream<'a> for Polling {
 }
 
 impl Polling {
-    pub async fn new(bot: Bot) -> Self {
+    pub async fn new(bot: Bot, alerts: Option<Recipient>) -> Self {
         // getUpdates fails while there is a webhook.
         let builder = update_listeners::Polling::builder(bot.clone());
         drop(builder.delete_webhook().await);
         let (token, flag) = mk_stop_token();
+        // A token starts with the bot's id.
+        let id = bot.token().split(':').next();
+        let id = id.and_then(|id| id.parse().ok()).unwrap_or_default();
         Self {
             bot,
+            own: Own { bot: id, alerts },
             allowed: None,
             token,
             flag,
@@ -159,17 +172,25 @@ impl Polling {
         if let Some(last) = updates.last() {
             self.offset = UpdateId(last.update_id).as_offset();
         }
-        // A token starts with the bot's id.
-        let id = self.bot.token().split(':').next();
-        let id = id.and_then(|id| id.parse().ok()).unwrap_or_default();
-        Some(updates.into_iter().map(|raw| Ok(read(raw, id))).collect())
+        let read = |raw| Ok(read(raw, &self.own));
+        Some(updates.into_iter().map(read).collect())
     }
 }
 
-fn read(mut raw: Raw, bot_id: u64) -> Update {
+impl Own {
+    fn wrote(&self, origin: &Value) -> bool {
+        match MessageOrigin::deserialize(origin) {
+            Ok(MessageOrigin::User { sender_user, .. }) => sender_user.id.0 == self.bot,
+            Ok(MessageOrigin::Channel { chat, .. }) => bot::is_channel(&chat, &self.alerts),
+            _ => false,
+        }
+    }
+}
+
+fn read(mut raw: Raw, own: &Own) -> Update {
     for name in MESSAGES {
         if let Some(message) = raw.rest.get_mut(name) {
-            add_quotes(message, bot_id);
+            add_quotes(message, own);
         }
     }
     let update = parse(&raw);
@@ -194,22 +215,22 @@ fn read(mut raw: Raw, bot_id: u64) -> Update {
 
 /// Adds the words quoted from another chat to a message, and to the one it replies to. A quote
 /// from the same chat is left alone, since that message was checked itself.
-fn add_quotes(message: &mut Value, bot_id: u64) {
+fn add_quotes(message: &mut Value, own: &Own) {
     match message.get_mut("reply_to_message") {
         // It never says what it replies to itself, only when that is in another chat.
-        Some(replied) if replied.get("external_reply").is_some() => add_quote(replied, bot_id),
+        Some(replied) if replied.get("external_reply").is_some() => add_quote(replied, own),
         Some(_) => {}
-        None => add_quote(message, bot_id),
+        None => add_quote(message, own),
     }
 }
 
 /// `bot::own_words` takes them apart again.
-fn add_quote(message: &mut Value, bot_id: u64) {
+fn add_quote(message: &mut Value, own: &Own) {
     let Some(quoted) = message["quote"]["text"].as_str().map(str::to_owned) else {
         return;
     };
-    // A warning quotes a scam's words.
-    if message["external_reply"]["origin"]["sender_user"]["id"] == bot_id {
+    // A part of a page counts only by its origin, since a scammer could quote just the example.
+    if verdict::is_own_page(&quoted) || own.wrote(&message["external_reply"]["origin"]) {
         return;
     }
     let has = |kind: &&str| message.get(kind).is_some();
@@ -339,7 +360,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
 
-    use checksen::verdict::Lang;
+    use checksen::verdict::{Lang, Scam};
     use teloxide::types::{ChatId, UserId};
 
     use super::*;
@@ -608,7 +629,15 @@ mod tests {
     }
 
     fn message(update: Value) -> Message {
-        match read(serde_json::from_value(update).unwrap(), 99).kind {
+        match read(
+            serde_json::from_value(update).unwrap(),
+            &Own {
+                bot: 99,
+                alerts: None,
+            },
+        )
+        .kind
+        {
             UpdateKind::Message(message) => message,
             UpdateKind::CallbackQuery(query) => query.regular_message().unwrap().clone(),
             other => panic!("{other:?}"),
@@ -708,7 +737,7 @@ mod tests {
             _ => ok(json!(true)),
         })
         .await;
-        let mut polling = Polling::new(bot).await;
+        let mut polling = Polling::new(bot, None).await;
         polling.hint_allowed_updates(&mut [AllowedUpdate::BusinessMessage].into_iter());
         for fails in [true, false, false] {
             let batch = polling.next().await.unwrap();
@@ -800,13 +829,71 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_bots_own_words_quoted_from_another_chat_are_not_checked() {
-        let own = json!({"id": 99, "is_bot": true, "first_name": "CheckSen"});
-        let origin = json!({"type": "user", "date": 0, "sender_user": own});
-        let read = message(json!({"update_id": 1, "message": sent(1, 7, 7, &with(
-            &quote("why?", SCAM),
-            &json!({"external_reply": {"origin": origin}}),
-        ))}));
-        assert_eq!(read.text(), Some("why?"));
+    async fn quotes_of_our_own_warnings_are_left_alone() {
+        let user = |id: u64| {
+            json!({"type": "user", "date": 0,
+                   "sender_user": {"id": id, "is_bot": id == 99, "first_name": "CheckSen"}})
+        };
+        let post = |id: i64, username: &str| {
+            json!({"type": "channel", "date": 0, "message_id": 4, "chat":
+                   {"id": id, "type": "channel", "title": "Alerts", "username": username}})
+        };
+        let page = Scam::ALL[0].warning(Lang::En);
+        let (_, example) = page.trim().split_once('\n').unwrap();
+        let alerts = [
+            None,
+            Some(ChatId(-1007).into()),
+            Some(Recipient::ChannelUsername("@SenAlerts".to_owned())),
+        ];
+        for channel in &alerts {
+            let is_ours = channel.is_some();
+            for (name, quoted, origin, checked) in [
+                ("this bot", SCAM, user(99), false),
+                ("someone", SCAM, user(8), true),
+                ("our channel", SCAM, post(-1007, "senalerts"), !is_ours),
+                ("another channel", SCAM, post(-1008, "SenAlerts2"), true),
+                ("a page from someone", &*page, user(8), false),
+                ("a page from nowhere", &*page, Value::Null, false),
+                ("a part of a page", example, user(8), true),
+                ("a part from nowhere", example, Value::Null, true),
+            ] {
+                let mut sent = sent(1, WARNS, 7, &quote("careful everyone", quoted));
+                if !origin.is_null() {
+                    sent["external_reply"] = json!({"origin": origin});
+                }
+                let raw = json!({"update_id": 1, "message": sent});
+                let own = Own {
+                    bot: 99,
+                    alerts: channel.clone(),
+                };
+                let UpdateKind::Message(read) =
+                    read(serde_json::from_value(raw).unwrap(), &own).kind
+                else {
+                    panic!("{name}");
+                };
+                let text = read.text().unwrap();
+                assert!(text.starts_with("careful everyone"), "{name}");
+                assert_eq!(text.contains(quoted), checked, "{name}, {channel:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_group_keeps_a_warning_that_quotes_ours_but_not_the_scam_beside_it() {
+        let post = json!({"type": "channel", "date": 0, "message_id": 4,
+                          "chat": {"id": -1007, "type": "channel", "title": "Alerts"}});
+        for (own, removed) in [("careful everyone", 0), (SCAM, 1)] {
+            let services = Services {
+                alert_channel: Some(ChatId(-1007).into()),
+                ..services()
+            };
+            services.protected.set(ChatId(DELETES), true, Some(true));
+            let message = with(
+                &quote(own, SCAM),
+                &json!({"external_reply": {"origin": post}}),
+            );
+            let told = answers(DELETES, vec![message], services).await;
+            assert_eq!(told.len(), removed, "{own}: {told:?}");
+        }
     }
 }

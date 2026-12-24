@@ -209,7 +209,7 @@ async fn run(
 ) {
     let (guests, queue) = tokio::sync::mpsc::unbounded_channel();
     let answering = tokio::spawn(guest::answer_all(bot.clone(), me, services.clone(), queue));
-    let listener = guest::listen(&bot, guests).await;
+    let listener = guest::listen(&bot, services.alert_channel.clone(), guests).await;
     let mut dispatcher = dispatcher(bot, services.clone()).build();
     let stop = dispatcher.shutdown_token();
     let work = async {

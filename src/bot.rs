@@ -9,9 +9,9 @@ use teloxide::net::Download;
 use teloxide::prelude::*;
 use teloxide::requests::Output;
 use teloxide::types::{
-    Audio, ChatAction, Contact, FileId, FileMeta, InlineKeyboardButton, InlineKeyboardButtonKind,
-    InlineKeyboardMarkup, Me, MessageEntityKind, MessageId, MessageOrigin, ParseMode, PhotoSize,
-    Recipient, ReplyParameters, Voice,
+    Audio, Chat, ChatAction, Contact, FileId, FileMeta, InlineKeyboardButton,
+    InlineKeyboardButtonKind, InlineKeyboardMarkup, Me, MessageEntityKind, MessageId,
+    MessageOrigin, ParseMode, PhotoSize, Recipient, ReplyParameters, Voice,
 };
 use tokio::sync::{Mutex, OnceCell};
 use tokio_util::task::TaskTracker;
@@ -1423,7 +1423,11 @@ pub fn from_alerts(msg: &Message, services: &Services) -> bool {
     let Some(MessageOrigin::Channel { chat, .. }) = msg.forward_origin() else {
         return false;
     };
-    match &services.alert_channel {
+    is_channel(chat, &services.alert_channel)
+}
+
+pub fn is_channel(chat: &Chat, channel: &Option<Recipient>) -> bool {
+    match channel {
         Some(Recipient::Id(id)) => chat.id == *id,
         Some(Recipient::ChannelUsername(name)) => chat.username().is_some_and(|username| {
             name.strip_prefix('@')

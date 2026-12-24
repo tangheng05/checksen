@@ -17,7 +17,7 @@ use teloxide::prelude::*;
 use teloxide::stop::StopToken;
 use teloxide::types::{
     AllowedUpdate, InputMessageContentText, Me, MediaKind, MessageEntity, MessageEntityKind,
-    MessageKind, ParseMode, UpdateKind,
+    MessageKind, ParseMode, Recipient, UpdateKind,
 };
 use teloxide::update_listeners::{AsUpdateStream, UpdateListener};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -149,9 +149,13 @@ pub struct Listener<L> {
 }
 
 /// Long polling, with guest updates when Telegram allows them.
-pub async fn listen(bot: &Bot, guests: UnboundedSender<Guest>) -> Listener<Polling> {
+pub async fn listen(
+    bot: &Bot,
+    alerts: Option<Recipient>,
+    guests: UnboundedSender<Guest>,
+) -> Listener<Polling> {
     // First, because it removes a webhook, and getUpdates fails while there is one.
-    let inner = Polling::new(bot.clone()).await;
+    let inner = Polling::new(bot.clone(), alerts).await;
     let allowed = allow_with_retries(bot, ALLOW_TIMEOUT, ALLOW_PAUSE).await;
     if let Err(error) = &allowed {
         tracing::warn!(%error, "could not ask for guest updates; tags in other chats go unanswered");
@@ -1123,7 +1127,7 @@ pub mod tests {
     ) {
         let services = Arc::new(services);
         let (guests, queue) = unbounded_channel();
-        let listener = listen(bot, guests).await;
+        let listener = listen(bot, services.alert_channel.clone(), guests).await;
         let mut dispatcher = crate::dispatcher(bot.clone(), services.clone()).build();
         let stop = dispatcher.shutdown_token();
         let answering = answer_all(bot.clone(), bot::tests::me(), services, queue);
