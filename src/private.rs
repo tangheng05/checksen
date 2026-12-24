@@ -258,7 +258,7 @@ mod tests {
 
     use super::*;
     use crate::bot::tests::{me, services, zipped};
-    use crate::downloads::Downloads;
+    use crate::downloads::{Downloads, tests::folder};
     use crate::guest::tests::{Calls, Log, dispatch, ok, read, telegram};
     use crate::store::Store;
 
@@ -959,8 +959,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn an_android_app_is_warned_about_and_an_ordinary_file_is_not() {
-        let folder = std::env::temp_dir().join(format!("checksen-app-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = folder("app");
         let path = folder.join("file");
         let served = path.clone();
         // A local Bot API server hands out paths.
@@ -1001,7 +1000,6 @@ mod tests {
         for text in texts {
             assert!(text.contains("🟠 Suspicious"), "{text}");
         }
-        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1159,7 +1157,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn no_file_is_fetched_for_a_private_check_while_files_cannot_be_deleted() {
-        let folder = std::env::temp_dir().join(format!("checksen-kept-{}", std::process::id()));
+        let folder = folder("kept");
         // A folder can't be deleted as a file.
         std::fs::create_dir_all(folder.join("file")).unwrap();
         let served = folder.join("file");
@@ -1212,7 +1210,6 @@ mod tests {
         std::fs::remove_dir(folder.join("file")).unwrap();
         check(bot, message(json!({"photo": photo})), me(), services).await;
         assert_eq!(fetched(), 3, "files can be deleted again");
-        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[tokio::test]

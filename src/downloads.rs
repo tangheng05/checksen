@@ -148,18 +148,35 @@ pub async fn keep_clear(services: Arc<Services>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::fs;
     use std::time::SystemTime;
 
     use super::*;
     use crate::guest::tests::Log;
 
-    fn folder(name: &str) -> PathBuf {
+    /// A test's own folder, since `Downloads` clears old files from any folder it reads.
+    pub struct Folder(PathBuf);
+
+    impl std::ops::Deref for Folder {
+        type Target = Path;
+
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    pub fn folder(name: &str) -> Folder {
         let folder = std::env::temp_dir().join(format!("checksen-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).unwrap();
-        folder
+        Folder(folder)
     }
 
     fn save(path: &Path, minutes_ago: u64) {
@@ -204,7 +221,6 @@ mod tests {
         downloads.take(&root.join("new")).await.unwrap();
         assert!(!root.join("outside").exists());
         assert!(downloads.deletes().await);
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test(start_paused = true)]
@@ -235,7 +251,6 @@ mod tests {
             assert!(root.join("unseen/left").exists(), "never read from");
         }
         clearing.abort();
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]
@@ -250,7 +265,6 @@ mod tests {
         downloads.sweep_all().await;
         assert!(root.join("file").exists() && root.join("old").exists());
         assert!(downloads.deletes().await);
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]
@@ -281,7 +295,6 @@ mod tests {
             assert!(root.join(name).exists(), "{name}");
         }
         assert!(downloads.deletes().await);
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]
@@ -319,6 +332,5 @@ mod tests {
             !log.contains("secret-name") && !log.contains("checksen-stuck"),
             "{log}"
         );
-        fs::remove_dir_all(root).unwrap();
     }
 }

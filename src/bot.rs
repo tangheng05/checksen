@@ -2466,6 +2466,7 @@ pub fn url_from_entity_text(text: &str) -> Option<Url> {
 
 #[cfg(test)]
 pub mod tests {
+    use std::path::Path;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use checksen::analyzers::llm::{Classification, Confidence};
@@ -4274,14 +4275,14 @@ pub mod tests {
     }
 
     /// A Telegram that hands out these files by their id, as a Bot API server on this computer does.
-    async fn telegram_with(files: Vec<(&'static str, Vec<u8>)>) -> Bot {
+    async fn telegram_with(folder: &Path, files: Vec<(&'static str, Vec<u8>)>) -> Bot {
+        let folder = folder.to_owned();
         let handed = AtomicUsize::new(0);
         let answer = move |_: &str, body: &serde_json::Value| {
             let id = body["file_id"].as_str().unwrap();
             let (_, bytes) = files.iter().find(|(name, _)| *name == id).unwrap();
             let copy = handed.fetch_add(1, Ordering::Relaxed);
-            let name = format!("checksen-{}-{copy}-{id}", std::process::id());
-            let path = std::env::temp_dir().join(name);
+            let path = folder.join(format!("{copy}-{id}"));
             std::fs::write(&path, bytes).unwrap();
             crate::guest::tests::ok(serde_json::json!({
                 "file_id": id, "file_unique_id": id, "file_size": bytes.len(), "file_path": path,
@@ -4305,14 +4306,18 @@ pub mod tests {
         poster.extend(gray.as_raw());
         poster.extend(b"\nendstream endobj\n");
         let archive = zipped(&[("ABA.apk", b"PK\x03\x04 not really an app")]);
-        let bot = telegram_with(vec![
-            ("qr", qr),
-            ("screenshot", NO_QR.to_vec()),
-            ("bill.pdf", pdf),
-            ("poster.pdf", poster),
-            ("app.zip", archive),
-            ("f", b"OggS".to_vec()),
-        ])
+        let folder = crate::downloads::tests::folder("private");
+        let bot = telegram_with(
+            &folder,
+            vec![
+                ("qr", qr),
+                ("screenshot", NO_QR.to_vec()),
+                ("bill.pdf", pdf),
+                ("poster.pdf", poster),
+                ("app.zip", archive),
+                ("f", b"OggS".to_vec()),
+            ],
+        )
         .await;
 
         let link = [FAKE.to_owned()];
