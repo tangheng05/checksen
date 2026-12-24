@@ -176,6 +176,7 @@ async fn main() -> anyhow::Result<()> {
         owners: private::Owners::default(),
         downloads: downloads::Downloads::default(),
     });
+    tokio::spawn(downloads::keep_clear(services.clone()));
     tokio::spawn(stats::send_weekly_drafts(bot.clone(), services.clone()));
 
     let (guests, queue) = tokio::sync::mpsc::unbounded_channel();

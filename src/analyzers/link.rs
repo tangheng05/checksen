@@ -111,7 +111,7 @@ const SUPPORT_WORDS: [&str; 16] = [
     "loan",
 ];
 /// What an office calls itself. People who work there use "agent" or "staff", next to their name.
-const OFFICE_WORDS: [&str; 20] = [
+const OFFICE_WORDS: [&str; 26] = [
     "support",
     "help",
     "desk",
@@ -129,10 +129,18 @@ const OFFICE_WORDS: [&str; 20] = [
     "admin",
     "bot",
     "info",
-    "cambodia",
-    "kh",
-    "bank",
+    "ផ្លូវការ",
+    "សេវា",
+    "សេវាកម្ម",
+    "អតិថិជន",
+    "ជំនួយ",
+    "គាំទ្រ",
+    "ផ្នែក",
+    "ក្រុមការងារ",
+    "សន្តិសុខ",
 ];
+/// Words in a bank's own name, which don't make it an office.
+const NAME_WORDS: [&str; 5] = ["bank", "cambodia", "kh", "ធនាគារ", "កម្ពុជា"];
 const PAGE_BANKING_WORDS: [&str; 9] = [
     "bank",
     "login",
@@ -744,21 +752,22 @@ pub fn impersonated_brand(username: &str) -> Option<&'static str> {
         .map(|brand| brand.name)
 }
 
-/// The brand in a name made only of the brand and office words, like "ABA Bank Support". "Bank"
-/// alone doesn't make it an office, since it's part of a bank's own name.
+/// The brand in a name made only of the brand and office words, like "ABA Bank Support".
 pub fn office_brand(name: &str) -> Option<&'static str> {
     const BRAND: usize = 1;
     const OFFICE: usize = 2;
     let letters: String = name
         .to_lowercase()
         .chars()
-        .filter(|c| c.is_alphabetic())
+        // Khmer signs aren't letters, but tell words apart.
+        .filter(|c| c.is_alphabetic() || ('\u{17B4}'..='\u{17D3}').contains(c))
         .collect();
     let is_office = |brand: &&Brand| {
         let brand_words = brand.tokens.iter().chain(brand.stems);
         let words: Vec<(&str, usize)> = brand_words
             .map(|word| (*word, BRAND))
-            .chain(OFFICE_WORDS.map(|word| (word, if word == "bank" { 0 } else { OFFICE })))
+            .chain(OFFICE_WORDS.map(|word| (word, OFFICE)))
+            .chain(NAME_WORDS.map(|word| (word, 0)))
             .collect();
         // For each place a word can start, what the words before it can add up to.
         let mut found = vec![[false; 4]; letters.len() + 1];

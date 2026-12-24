@@ -1,32 +1,25 @@
 //! A local Bot API server saves each file it hands out to the disk, where private messages must
 //! not stay.
 
+use std::collections::HashMap;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use moka::sync::Cache;
+use tokio::time::Instant;
+
+use crate::bot::Services;
 
 /// Files left behind longer than this are deleted, and looked for this often.
 const LEFT_BEHIND: Duration = Duration::from_secs(60 * 60);
 
+#[derive(Default)]
 pub struct Downloads {
-    swept: Cache<PathBuf, ()>,
+    /// The folders files came from, and when each was last cleared.
+    folders: Mutex<HashMap<PathBuf, Instant>>,
     /// A file that couldn't be deleted.
     stuck: Mutex<Option<PathBuf>>,
-}
-
-impl Default for Downloads {
-    fn default() -> Self {
-        Self {
-            swept: Cache::builder()
-                .max_capacity(1_000)
-                .time_to_live(LEFT_BEHIND)
-                .build(),
-            stuck: Mutex::default(),
-        }
-    }
 }
 
 impl Downloads {
@@ -36,13 +29,21 @@ impl Downloads {
         if !self.delete(path).await {
             tracing::warn!("could not delete a downloaded file");
         }
-        if let Some(folder) = path.parent()
-            && self.swept.entry(folder.to_owned()).or_insert(()).is_fresh()
-            && let Err(error) = self.sweep(folder).await
-        {
-            tracing::warn!(%error, "could not look for files left behind");
+        if let Some(folder) = path.parent() {
+            let cleared = self.folders().get(folder).copied();
+            if cleared.is_none_or(|at| at.elapsed() >= LEFT_BEHIND) {
+                self.sweep(folder).await;
+            }
         }
         bytes
+    }
+
+    /// Clears the folders seen since the start.
+    async fn sweep_all(&self) {
+        let folders: Vec<PathBuf> = self.folders().keys().cloned().collect();
+        for folder in folders {
+            self.sweep(&folder).await;
+        }
     }
 
     /// Whether files can be deleted, as far as is known. Tries again if the last one couldn't.
@@ -75,8 +76,15 @@ impl Downloads {
         true
     }
 
+    async fn sweep(&self, folder: &Path) {
+        self.folders().insert(folder.to_owned(), Instant::now());
+        if let Err(error) = self.clear(folder).await {
+            tracing::warn!(%error, "could not look for files left behind");
+        }
+    }
+
     /// Deletes files a stopped or failed check left in `folder`.
-    async fn sweep(&self, folder: &Path) -> io::Result<()> {
+    async fn clear(&self, folder: &Path) -> io::Result<()> {
         let mut entries = tokio::fs::read_dir(folder).await?;
         let mut left = 0;
         while let Some(entry) = entries.next_entry().await? {
@@ -96,8 +104,22 @@ impl Downloads {
         Ok(())
     }
 
+    fn folders(&self) -> MutexGuard<'_, HashMap<PathBuf, Instant>> {
+        self.folders.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn stuck(&self) -> MutexGuard<'_, Option<PathBuf>> {
         self.stuck.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Doesn't wait for the next file to clear what is left.
+pub async fn keep_clear(services: Arc<Services>) {
+    let mut every = tokio::time::interval(LEFT_BEHIND);
+    every.tick().await;
+    loop {
+        every.tick().await;
+        services.downloads.sweep_all().await;
     }
 }
 
@@ -158,6 +180,35 @@ mod tests {
         downloads.take(&root.join("new")).await.unwrap();
         assert!(!root.join("outside").exists());
         assert!(downloads.deletes().await);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn files_left_behind_are_deleted_every_hour_without_another_one() {
+        let root = folder("timer");
+        let services = Arc::new(crate::bot::tests::services());
+        let clearing = tokio::spawn(keep_clear(services.clone()));
+        for name in ["photos", "documents", "unseen"] {
+            fs::create_dir(root.join(name)).unwrap();
+        }
+        for name in ["photos/new", "documents/new"] {
+            save(&root.join(name), 0);
+            services.downloads.take(&root.join(name)).await.unwrap();
+        }
+        for hour in 0..2 {
+            for name in ["photos/left", "documents/left", "unseen/left"] {
+                save(&root.join(name), 61);
+            }
+            save(&root.join("photos/recent"), 1);
+            tokio::time::sleep(LEFT_BEHIND - Duration::from_secs(60 * (1 + hour))).await;
+            assert!(root.join("photos/left").exists());
+            tokio::time::sleep(Duration::from_secs(120)).await;
+            assert!(!root.join("photos/left").exists(), "hour {hour}");
+            assert!(!root.join("documents/left").exists(), "hour {hour}");
+            assert!(root.join("photos/recent").exists());
+            assert!(root.join("unseen/left").exists(), "never read from");
+        }
+        clearing.abort();
         fs::remove_dir_all(root).unwrap();
     }
 

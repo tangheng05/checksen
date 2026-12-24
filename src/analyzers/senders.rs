@@ -100,6 +100,14 @@ mod tests {
             ("AbaBankOnline168", "ABA"),
             ("Chip Mong Bank Info", "Chip Mong"),
             ("Verification Center - Bakong", "Bakong"),
+            ("សេវាអតិថិជន ABA", "ABA"),
+            ("ABA ផ្លូវការ", "ABA"),
+            ("ធនាគារ ABA ផ្នែកសេវាអតិថិជន", "ABA"),
+            ("ក្រុមការងារ គាំទ្រ Wing កម្ពុជា", "Wing"),
+            ("សេវាកម្ម ACLEDA ២៤", "ACLEDA"),
+            ("Telegram\u{200B}សន្តិសុខ", "Telegram"),
+            ("ABA Support KH", "ABA"),
+            ("ជំនួយ ABA Cambodia", "ABA"),
         ] {
             assert_eq!(office(&person(name, None)), Some(brand), "{name}");
             let by_username = person("Sokha", Some(name));
@@ -119,6 +127,14 @@ mod tests {
             "Bank Support",
             "ដារ៉ា ABA Support",
             "ABA Support សុខា",
+            "ធនាគារ ABA",
+            "ABA ធនាគារ កម្ពុជា",
+            "ដារ៉ា ABA",
+            "សុខា សេវា Wing",
+            "សេវាអតិថិជន",
+            "Wing KH",
+            "Wing Cambodia",
+            "ABA Bank Cambodia",
             "Sokha",
             "",
         ] {
