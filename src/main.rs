@@ -174,6 +174,7 @@ async fn main() -> anyhow::Result<()> {
         max_file_bytes: max_file_mb * 1024 * 1024,
         big_files: tokio::sync::Semaphore::new(3),
         small_files: tokio::sync::Semaphore::new(8),
+        quiet_files: tokio::sync::Semaphore::new(3),
         albums: bot::Albums::default(),
         admins,
         stats: stats.clone(),
@@ -528,6 +529,7 @@ mod tests {
         let services = bot::Services {
             max_file_bytes: 1024 * 1024,
             small_files: tokio::sync::Semaphore::new(8),
+            quiet_files: tokio::sync::Semaphore::new(3),
             ..services()
         };
         services.protected.set(ChatId(-5), true, Some(false));

@@ -106,6 +106,8 @@ pub struct Services {
     pub max_file_bytes: u32,
     pub big_files: tokio::sync::Semaphore,
     pub small_files: tokio::sync::Semaphore,
+    /// For checks nobody asked for, so people who ask don't wait for them.
+    pub quiet_files: tokio::sync::Semaphore,
     pub albums: Albums,
     pub admins: Admins,
     pub stats: Arc<Stats>,
@@ -2062,10 +2064,10 @@ async fn check_file(
             return (Outcome::text(verdict::RATE_LIMITED.get(lang), false), None);
         }
         progress.step(Step::Download).await;
-        let turns = if big {
-            &services.big_files
-        } else {
-            &services.small_files
+        let turns = match progress.care {
+            Care::Group | Care::Private => &services.quiet_files,
+            Care::Asked if big => &services.big_files,
+            Care::Asked => &services.small_files,
         };
         turns.acquire().await.ok()
     };
@@ -3947,6 +3949,7 @@ pub mod tests {
             max_file_bytes: 0,
             big_files: tokio::sync::Semaphore::new(1),
             small_files: tokio::sync::Semaphore::new(1),
+            quiet_files: tokio::sync::Semaphore::new(1),
             albums: Albums::default(),
             admins: Admins::default(),
             stats: Arc::default(),
@@ -5297,6 +5300,7 @@ pub mod tests {
             max_file_bytes: _,
             big_files: _,
             small_files: _,
+            quiet_files: _,
             albums: _,
             admins: _,
             stats: _,
@@ -5638,6 +5642,43 @@ pub mod tests {
         );
         let (reply, _) = check(&bot, &captioned, &[], Lang::En, &services, &progress).await;
         assert_eq!(reply.summary.unwrap().level, Level::HighRisk.name());
+    }
+
+    #[tokio::test]
+    async fn files_nobody_asked_about_never_hold_up_people_who_ask() {
+        let (bot, _) = crate::guest::tests::telegram(
+            |_, _| serde_json::json!({"ok": false, "error_code": 400, "description": "x"}),
+        )
+        .await;
+        let services = Services {
+            max_file_bytes: 1024,
+            ..services()
+        };
+        let mut msg = serde_json::to_value(message("private", "x", None)).unwrap();
+        msg.as_object_mut().unwrap().remove("text");
+        msg["document"] = serde_json::json!({"file_id": "f", "file_unique_id": "u",
+            "file_size": 8, "file_name": "notes.pdf"});
+        let msg: Message = serde_json::from_value(msg).unwrap();
+        for (care, own, others) in [
+            (Care::Asked, &services.small_files, &services.quiet_files),
+            (Care::Group, &services.quiet_files, &services.small_files),
+            (Care::Private, &services.quiet_files, &services.small_files),
+        ] {
+            let checked = async || {
+                let progress = Progress {
+                    care,
+                    ..Progress::silent(&bot, &msg, Lang::En)
+                };
+                let check = check(&bot, &msg, &[], Lang::En, &services, &progress);
+                tokio::time::timeout(Duration::from_millis(300), check)
+                    .await
+                    .is_ok()
+            };
+            let _all = others.acquire().await.unwrap();
+            assert!(checked().await, "{care:?}");
+            let _own = own.acquire().await.unwrap();
+            assert!(!checked().await, "{care:?}");
+        }
     }
 
     #[tokio::test]
