@@ -2607,7 +2607,7 @@ pub mod tests {
         })
         .await;
         let mut services = services();
-        services.max_file_bytes = 1024 * 1024;
+        services.max_file_bytes = 150 * 1024 * 1024;
         let mut msg = serde_json::to_value(message("group", "hello", None)).unwrap();
         msg.as_object_mut().unwrap().remove("text");
         msg["document"] = serde_json::json!({"file_id": "f", "file_unique_id": "a",
