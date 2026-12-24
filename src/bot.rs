@@ -1646,8 +1646,11 @@ async fn check_text(
         progress.model(CLASSIFIER_BUDGET),
     )
     .await;
-    // Under the bot's own words, a wrong guess by the AI would answer a stranger's message.
-    let guess = reading.intent.filter(|_| progress.added.is_none());
+    // Under the bot's own words, a wrong guess by the AI would answer a stranger's message, but
+    // a victim the rules don't recognise must still get help.
+    let guess = reading
+        .intent
+        .filter(|&intent| progress.added.is_none() || needs_help(intent));
     let intent = intent::decide(rules, guess, message, forwarded);
     let flagged = has_links
         || checks

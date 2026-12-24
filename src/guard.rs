@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use anyhow::Context as _;
 use moka::sync::Cache;
 
 use checksen::analyzers::indicators::Indicator;
@@ -418,7 +419,7 @@ impl Guard {
         let known = self.languages.get(&key);
         if let Some(lang) = typed {
             if known != Some(lang)
-                && let Err(error) = store.save_language(sender, lang).await
+                && let Err(error) = save_language(store, sender, lang).await
             {
                 tracing::warn!(%error, "could not save a language");
             }
@@ -453,7 +454,7 @@ impl Guard {
         store: Option<&Store>,
     ) -> anyhow::Result<()> {
         if let Some(store) = store {
-            store.save_language(sender, lang).await?;
+            save_language(store, sender, lang).await?;
         }
         self.languages.insert(self.key(("lang", sender)), lang);
         Ok(())
@@ -470,6 +471,12 @@ impl Guard {
     pub fn store(&self, key: u64, reply: Arc<Reply>) {
         self.replies.insert(key, reply);
     }
+}
+
+async fn save_language(store: &Store, sender: u64, lang: Lang) -> anyhow::Result<()> {
+    tokio::time::timeout(LANGUAGE_BUDGET, store.save_language(sender, lang))
+        .await
+        .context("took too long")?
 }
 
 #[cfg(test)]
@@ -751,6 +758,15 @@ mod tests {
 
         let lang = guard.saved_language(user, None, Some(&store)).await;
         assert_eq!(lang, Lang::En, "asked again");
+
+        let start = std::time::Instant::now();
+        let typed = guard.saved_language(user, Some(Lang::Km), Some(&hanging));
+        assert_eq!(typed.await, Lang::Km);
+        assert!(start.elapsed() < Duration::from_secs(5));
+        let start = std::time::Instant::now();
+        let chosen = guard.set_language(user, Lang::En, Some(&hanging));
+        assert!(chosen.await.is_err(), "told that it wasn't saved");
+        assert!(start.elapsed() < Duration::from_secs(5));
         store.forget(user).await.unwrap();
     }
 

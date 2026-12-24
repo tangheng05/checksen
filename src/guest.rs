@@ -451,7 +451,7 @@ pub mod tests {
     use crate::guard::ModelCall;
     use crate::store::{REPORT_THRESHOLD, Store};
     use checksen::analyzers::indicators;
-    use checksen::analyzers::intent::Intent;
+    use checksen::analyzers::intent::{self, Intent};
     use checksen::analyzers::llm::{Media, ScamCategory, Transcriber};
     use checksen::analyzers::text;
     use checksen::verdict::Text;
@@ -1587,6 +1587,26 @@ pub mod tests {
                 let message = asked(&chat, words, &own_answers()[0]);
                 let shown = said(message, &Arc::new(services)).await;
                 assert_eq!(Gets::of(&shown, false), Gets::Unknown, "{shown}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_victim_only_the_ai_recognises_gets_help_under_the_bots_answer() {
+        // Words the rules don't know.
+        let words = "He has all my savings now and I cannot sleep";
+        assert_eq!(intent::detect(words), None);
+        for (intent, gets) in [
+            (Intent::AlreadyScammed, Gets::Help),
+            (Intent::OpenedFile, Gets::OpenedHelp),
+        ] {
+            for chat in both_chats() {
+                let mut services = bot::tests::services();
+                english(&services);
+                bot::tests::taking_for(intent, &mut services);
+                let message = asked(&chat, words, &own_answers()[0]);
+                let shown = said(message, &Arc::new(services)).await;
+                assert_eq!(Gets::of(&shown, false), gets, "{shown}");
             }
         }
     }
