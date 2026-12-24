@@ -63,6 +63,16 @@ static LEND_ME: LazyLock<String> = LazyLock::new(|| {
     ]
     .join("|")
 });
+/// A discount, change or a refund, which sounds like money to send.
+static MONEY_OFF: LazyLock<Regex> = LazyLock::new(|| {
+    compile(&format!(
+        concat!(
+            r"(?:{SUM}|\bmoney) ?(?:off|discount|change|refund)\b",
+            r"|(?:(?:ផ្ញើ|ផ្ទេរ|វេរ|បាញ់)\s?)?(?:{SUM}\s?)?(?:លុយ|ប្រាក់)អាប់(?:\s?{SUM})?|បញ្ចុះតម្លៃ\s?{SUM}",
+        ),
+        SUM = SUM,
+    ))
+});
 const DONT_CALL_ME: &str = concat!(
     r"កុំ(?:ទាន់|អាល)?(?:តេ|ទូរស័ព្ទ|ខល|call)(?:មក|រកខ្ញុំ|ណា|[\s,។!]|$)",
     r"|\b(?:do not|don['’]?t) (?:call|phone|ring)(?: (?:me|back|yet|now|right now|today|this number|i|i['’]?m)\b|\s?(?:[.,;!]|$))",
@@ -120,6 +130,8 @@ struct Rule {
     unless: Option<Regex>,
     /// Clears the rule wherever it stands, since it tells what the message is about.
     unless_about: Option<Regex>,
+    /// Left out before the rule looks.
+    ignores: Option<&'static Regex>,
 }
 
 impl Rule {
@@ -129,6 +141,14 @@ impl Rule {
             all: all.iter().map(|pattern| compile(pattern)).collect(),
             unless: unless.map(compile),
             unless_about: None,
+            ignores: None,
+        }
+    }
+
+    fn ignoring(self, words: &'static Regex) -> Self {
+        Self {
+            ignores: Some(words),
+            ..self
         }
     }
 
@@ -146,6 +166,8 @@ impl Rule {
     }
 
     fn fires(&self, text: &Normalized) -> bool {
+        let rest = self.ignores.map(|words| text.leaving_out(words));
+        let text = rest.as_ref().unwrap_or(text);
         if !self.asks(text) {
             return false;
         }
@@ -327,7 +349,8 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Signal::FamilyImpersonation,
             &[&LEND_ME, DONT_CALL_ME],
             Some(NEWS_OR_WARNING),
-        ),
+        )
+        .ignoring(&MONEY_OFF),
         Rule::new(
             Signal::IdPhotoRequest,
             &[
@@ -812,18 +835,18 @@ pub fn asks_for_money(text: &str) -> bool {
             start!()
         ))
     });
-    Normalized::new(text).matches(&ASKS)
+    Normalized::new(text).leaving_out(&MONEY_OFF).matches(&ASKS)
 }
 
 pub fn check(text: &str) -> Check {
     let mut normalized = Normalized::new(text);
     // "The uniform fee is on us" asks for nothing, but another fee beside it still counts.
     if normalized.matches(&UNIFORM_GIVEN) {
-        normalized = Normalized::new(&UNIFORM_FEE.replace_all(&normalized.spaced, ""));
+        normalized = normalized.leaving_out(&UNIFORM_FEE);
     }
     // Who can also pick it up needn't pay for the delivery, but another fee still counts.
     if normalized.matches(&PICKED_UP) {
-        normalized = Normalized::new(&DELIVERY_PAYMENT.replace_all(&normalized.spaced, ""));
+        normalized = normalized.leaving_out(&DELIVERY_PAYMENT);
     }
     let mut signals = Vec::new();
     let rules = RULES.iter().chain(PAY_TO_VERIFY.iter());
@@ -943,6 +966,10 @@ impl Normalized {
     fn of(spaced: String) -> Self {
         let compact = spaced.chars().filter(|c| !c.is_whitespace()).collect();
         Self { spaced, compact }
+    }
+
+    fn leaving_out(&self, words: &Regex) -> Self {
+        Self::of(words.replace_all(&self.spaced, "").into_owned())
     }
 
     /// The sentences that don't have these words.
@@ -1225,6 +1252,53 @@ mod tests {
             ),
         ] {
             assert_eq!(signals(message), wanted, "{message}");
+        }
+    }
+
+    #[test]
+    fn a_discount_change_or_refund_is_not_asking_for_money() {
+        for message in [
+            "Please give me $5 off, don't call, I'm in class",
+            "Can you give me $5 off? Dont call, I'm in class",
+            "Can you give me $10 discount? Don't call now, text me",
+            "Could you give me 5 dollars off the shoes? Don't call, I'm at work",
+            "Please give me $3 change when you come. Don't call, the baby is asleep",
+            "Please send me $20 refund for the broken cup. Don't call, I'm in a meeting",
+            "Please give me money off next time. Don't call now",
+            "Can you give me a refund of $20? Don't call, just text",
+            "Please transfer me the $12 change. Don't ring, I'm driving",
+            "Please give me 10,000 riel off the delivery. Dont phone, I'm in class",
+            "ផ្ញើលុយអាប់ $3 មកខ្ញុំផង កុំទាន់តេ ខ្ញុំរៀន",
+            "ផ្ញើលុយអាប់មកផង កុំតេមក កូនគេង",
+            "ផ្ញើ $3 លុយអាប់មកខ្ញុំផង កុំតេមក",
+            "ផ្ទេរប្រាក់អាប់ ៥០០០រៀលមកអូនផង កុំតេមក អូនប្រជុំ",
+            "សូមបញ្ចុះតម្លៃ $5 មកផង កុំតេមក ខ្ញុំរវល់",
+        ] {
+            let found = signals(message);
+            assert!(found.is_empty(), "{message}: {found:?}");
+        }
+        for text in [
+            "Thanks! Can you give me $5 off next time?",
+            "Thanks, give me $5 off",
+            "Thanks! Please give me $2 change",
+            "Thank you, please send me $20 refund today",
+            "Thanks! Give me money off please",
+            "អរគុណបង សូមផ្ញើលុយអាប់ផង",
+            "អរគុណបង សូមផ្ញើ $2 លុយអាប់",
+        ] {
+            assert!(!asks_for_money(text), "{text}");
+        }
+        assert!(asks_for_money("Thanks, pay me $5 then you get $5 off"));
+        for message in [
+            "Mom, please send me $20 for school lunch. Don't call now, I'm in class",
+            "Please send me $150, dont ring me, Im in class",
+            "Please send me $150, dont phone, my mic is broken",
+            "Please send me $150, DONT RING",
+            "Please send me $150 and I will give you $5 off later, don't call now",
+            "Please send me $150. I'll send you the change tonight, dont call",
+        ] {
+            let found = signals(message);
+            assert_eq!(found, [Signal::FamilyImpersonation], "{message}");
         }
     }
 
