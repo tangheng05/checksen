@@ -18,7 +18,7 @@ use super::file::{self, FileKind};
 use super::page::PageText;
 use super::reputation::{SafeBrowsing, Threat};
 use super::sites::{self, Kind, Site};
-use super::{Check, Signal, Subject};
+use super::{Check, Signal, Subject, khqr};
 
 const MAX_REDIRECTS: usize = 5;
 const NEW_DOMAIN_DAYS: i64 = 30;
@@ -907,12 +907,17 @@ pub fn office_brand(name: &str) -> Option<&'static str> {
     BRANDS.iter().find(is_office).map(|brand| brand.name)
 }
 
+const TELEGRAM_LOGIN: &str = "https://t.me/login?token";
+
 /// What the address itself gives away, before anything is looked up.
 fn url_signals(url: &Url) -> Vec<Signal> {
     let mut signals = Vec::new();
     // Browsers drop what's before the "@", so "ababank.com@evil.example" opens evil.example.
     if url.username().contains('.') {
         signals.push(Signal::DisguisedLink);
+    }
+    if url.as_str() == TELEGRAM_LOGIN {
+        signals.push(Signal::TelegramTakeover);
     }
     match url.host() {
         Some(Host::Ipv4(ip)) if is_public(ip.into()) => signals.push(Signal::BareAddress),
@@ -987,7 +992,8 @@ async fn next_hop(http: &Client, url: &Url) -> Option<Url> {
         return None;
     }
     let location = response.headers().get(LOCATION)?.to_str().ok()?;
-    url.join(location).ok().filter(|next| next.host().is_some())
+    let next = url.join(location).ok()?;
+    telegram_redirect(&next).or_else(|| Some(next).filter(|next| next.host().is_some()))
 }
 
 fn strip_private(url: &mut Url) {
@@ -1027,15 +1033,28 @@ fn is_new_domain(age_days: Option<i64>) -> bool {
     age_days.is_some_and(|days| days < NEW_DOMAIN_DAYS)
 }
 
+/// Telegram's own links for adding a proxy do the same as their t.me form.
+fn telegram_proxy(link: &str) -> Option<Url> {
+    let link = link
+        .strip_prefix("tg://")
+        .or_else(|| link.strip_prefix("tg:"))
+        .filter(|link| link.starts_with("proxy?") || link.starts_with("socks?"))?;
+    Url::parse(&format!("https://t.me/{link}")).ok()
+}
+
+/// Where a redirect into the Telegram app leads. The code of a login is left out, so it can't
+/// reach the lookups or the reply.
+fn telegram_redirect(to: &Url) -> Option<Url> {
+    match khqr::is_telegram_login(to.as_str()) {
+        true => Url::parse(TELEGRAM_LOGIN).ok(),
+        false => telegram_proxy(to.as_str()),
+    }
+}
+
 pub fn parse_http_url(text: &str) -> Option<Url> {
     let text = text.trim();
-    // Telegram's own links for adding a proxy do the same as their t.me form.
-    if let Some(proxy) = text
-        .strip_prefix("tg://")
-        .or_else(|| text.strip_prefix("tg:"))
-        .filter(|link| link.starts_with("proxy?") || link.starts_with("socks?"))
-    {
-        return Url::parse(&format!("https://t.me/{proxy}")).ok();
+    if let Some(proxy) = telegram_proxy(text) {
+        return Some(proxy);
     }
     Url::parse(text)
         .ok()

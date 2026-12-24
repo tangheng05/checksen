@@ -4393,6 +4393,29 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn a_web_link_that_opens_a_telegram_login_or_proxy_is_flagged() {
+        for (to, signal) in [
+            ("tg://login?token=AQIDBAUG", "TelegramTakeover"),
+            ("TG:login?token=AQIDBAUG", "TelegramTakeover"),
+            ("tg://proxy?server=1.example&port=443", "TelegramProxy"),
+            ("tg://socks?server=1.example", "TelegramProxy"),
+        ] {
+            let found = http("302 Found", &format!("Location: {to}\r\n"), b"");
+            let (services, site) = answering(vec![(0, found)]).await;
+            let msg = links(&[site.url("acme-hr.example")]);
+            let (reply, _) = reply_to(&msg, &services).await;
+            let summary = reply.summary.unwrap();
+            assert_eq!(
+                (summary.level, &summary.signals[..]),
+                (Level::Suspicious.name(), &[signal.to_owned()][..]),
+                "{to}"
+            );
+            assert!(reply.text.contains("t[.]me"), "{}", reply.text);
+            assert!(!reply.text.contains("AQIDBAUG"), "{}", reply.text);
+        }
+    }
+
+    #[tokio::test]
     async fn quiet_checks_never_send_a_page() {
         let (mut services, site) = serving(HIRED_PAGE).await;
         let judges = judging(&mut services, true);

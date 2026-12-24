@@ -2110,7 +2110,7 @@ fn reason_for(check: &Check, signal: Signal, lang: Lang) -> String {
                 Lang::En => format!("The AI thinks this page looks like {category}."),
             }
         }
-        _ if ASKS.contains(&signal) => reason(signal, lang)
+        _ if ASKS.contains(&signal) || signal == Signal::TelegramTakeover => reason(signal, lang)
             .replace("សារនេះ", "ទំព័រនេះ")
             .replace("This message", "This page"),
         _ => reason(signal, lang),
