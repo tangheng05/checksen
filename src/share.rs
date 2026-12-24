@@ -14,9 +14,9 @@ use crate::guard::Reply;
 const WARN: &str = "warn:";
 const QUIZ: &str = "quiz:";
 
-/// The inline query behind "Challenge a friend".
-pub fn quiz_query(score: usize) -> String {
-    format!("{QUIZ}{score}")
+/// The inline query behind "Challenge a friend", in the language the quiz was played in.
+pub fn quiz_query(score: usize, lang: Lang) -> String {
+    format!("{QUIZ}{score}:{}", lang.code())
 }
 
 /// Adds the button under a High risk reply about a scam the guide covers.
@@ -39,9 +39,19 @@ pub fn add_button(
     Some(keyboard.unwrap_or_default().append_row([button]))
 }
 
+/// A score and the language to share it in: `saved` when the button names none.
+fn quiz_score(query: &str, saved: Lang) -> Option<(usize, Lang)> {
+    let (score, lang) = match query.strip_prefix(QUIZ)?.split_once(':') {
+        Some((score, code)) => (score, Lang::from_code(code)?),
+        None => (query.strip_prefix(QUIZ)?, saved),
+    };
+    let score = (0..=5).find(|known| known.to_string() == score)?;
+    Some((score, lang))
+}
+
 /// The warning or quiz score an inline query from one of those buttons asks for.
 pub fn result(query: &str, lang: Lang) -> Option<InlineQueryResult> {
-    if let Some(score) = (0..=5).find(|&score| query == quiz_query(score)) {
+    if let Some((score, lang)) = quiz_score(query, lang) {
         let text = InputMessageContentText::new(shared_score(score, lang));
         let article = InlineQueryResultArticle::new(
             "quiz",
@@ -120,10 +130,19 @@ mod tests {
     #[test]
     fn a_quiz_score_is_shared_and_nothing_else_is() {
         for lang in [Lang::Km, Lang::En] {
-            for score in 0..=5 {
-                let Some(InlineQueryResult::Article(article)) =
-                    result(&format!("quiz:{score}"), lang)
-                else {
+            // The page's language wins; buttons sent before it was added have none.
+            let other = match lang {
+                Lang::Km => Lang::En,
+                Lang::En => Lang::Km,
+            };
+            let queries = (0..=5).flat_map(|score| {
+                [
+                    (score, quiz_query(score, lang), other),
+                    (score, format!("quiz:{score}"), lang),
+                ]
+            });
+            for (score, query, saved) in queries {
+                let Some(InlineQueryResult::Article(article)) = result(&query, saved) else {
                     panic!("no article for {score}");
                 };
                 assert_eq!(article.title, CHALLENGE_BUTTON.get(lang));
@@ -134,7 +153,14 @@ mod tests {
                 assert_eq!(content.parse_mode, None);
             }
             for query in [
-                "quiz:6", "quiz:x", "quiz:", "quiz:04", "quiz:+4", "quiz:4 x",
+                "quiz:6",
+                "quiz:x",
+                "quiz:",
+                "quiz:04",
+                "quiz:+4",
+                "quiz:4 x",
+                "quiz:4:fr",
+                "quiz:6:en",
             ] {
                 assert!(result(query, lang).is_none(), "{query}");
             }

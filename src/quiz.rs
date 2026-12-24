@@ -117,7 +117,7 @@ fn page(step: Step, lang: Lang, inline: bool) -> (String, InlineKeyboardMarkup) 
         if inline {
             rows.push(vec![InlineKeyboardButton::switch_inline_query(
                 CHALLENGE_BUTTON.get(lang),
-                share::quiz_query(step.score),
+                share::quiz_query(step.score, lang),
             )]);
         }
         return (
@@ -282,7 +282,7 @@ mod tests {
                     let end = buttons(&keyboard);
                     assert_eq!(end[0].0, AGAIN_BUTTON.get(lang));
                     assert_eq!(end[1].0, CHALLENGE_BUTTON.get(lang));
-                    assert_eq!(end[1].1, format!("quiz:{score}"));
+                    assert_eq!(end[1].1, share::quiz_query(score, lang));
                     let again = Step::parse(&end[0].1).unwrap();
                     assert_ne!(again.seed, seed);
                     assert_eq!(again, Step::start(again.seed));

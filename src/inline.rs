@@ -126,6 +126,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_warning_to_pass_on_is_given_even_over_the_limit() {
+        use crate::guest::tests::{ok, telegram};
+        let services = Arc::new(bot::tests::services());
+        while services.guard.admit_inline(7) {}
+        for (query, id) in [
+            ("warn:Codes", "warn"),
+            ("quiz:4", "quiz"),
+            ("Send me the OTP code now", "verdict"),
+        ] {
+            let (bot, calls) = telegram(|_, _| ok(true.into())).await;
+            let query = serde_json::json!({"id": "1", "query": query, "offset": "",
+                "from": {"id": 7, "is_bot": false, "first_name": "Sok"}});
+            let query = serde_json::from_value(query).unwrap();
+            handle(bot, query, services.clone()).await.unwrap();
+            let results = calls.of("answerInlineQuery")[0]["results"].clone();
+            assert_eq!(results.as_array().unwrap().len(), 1);
+            assert_eq!(results[0]["id"], id);
+            let limited = verdict::RATE_LIMITED.get(verdict::Lang::Km);
+            assert_eq!(results[0]["title"] == limited, id == "verdict");
+        }
+    }
+
+    #[tokio::test]
     async fn links_are_never_opened_or_sent_to_the_model() {
         let page = "<p>Congratulations, you are hired at Acme! Send us your papers today</p>\
             <input type=file>";
