@@ -12,6 +12,7 @@ use checksen::verdict::{self, Lang};
 use crate::bot::Services;
 use crate::errors;
 use crate::guard::Guard;
+use crate::press;
 use crate::store::{Decision, Labelled, Queue, Review, Store};
 
 /// The people in `ADMIN_IDS`, who review reported contacts.
@@ -32,6 +33,11 @@ impl Admins {
             })
             .collect::<anyhow::Result<_>>()
             .map(Self)
+    }
+
+    #[cfg(test)]
+    pub fn of(ids: Vec<UserId>) -> Self {
+        Self(ids)
     }
 
     pub fn ids(&self) -> &[UserId] {
@@ -229,14 +235,14 @@ pub async fn handle_callback(
         query.regular_message(),
         query.data.as_deref(),
     ) else {
-        bot.answer_callback_query(query.id.clone()).await?;
+        press::answer(bot.answer_callback_query(query.id.clone())).await;
         return Ok(());
     };
     let review = store.verify_review_callback(data);
     let Some((queue, decision, id, skipped)) =
         review.filter(|_| services.admins.contains(Some(&query.from)))
     else {
-        bot.answer_callback_query(query.id.clone()).await?;
+        press::answer(bot.answer_callback_query(query.id.clone())).await;
         return Ok(());
     };
     let lang = services.guard.language(query.from.id.0, None);
@@ -262,9 +268,10 @@ pub async fn handle_callback(
         Ok(done) => done,
         Err(error) => {
             tracing::warn!(%error, "could not save a review");
-            bot.answer_callback_query(query.id.clone())
-                .text(verdict::REVIEW_FAILED.get(lang))
-                .await?;
+            let toast = bot
+                .answer_callback_query(query.id.clone())
+                .text(verdict::REVIEW_FAILED.get(lang));
+            press::answer(toast).await;
             return Ok(());
         }
     };
@@ -272,7 +279,7 @@ pub async fn handle_callback(
     if decision != Decision::Skip {
         answer = answer.text(verdict::REVIEW_SAVED.get(lang));
     }
-    answer.await?;
+    press::answer(answer).await;
     let edited = match done {
         Some(text) => bot
             .edit_message_text(chat, message.id, text)

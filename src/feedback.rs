@@ -6,6 +6,7 @@ use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup,
 use checksen::verdict::{self, Lang, Text};
 
 use crate::bot::{self, Services};
+use crate::press;
 use crate::store::Store;
 
 pub fn is_feedback(query: CallbackQuery) -> bool {
@@ -24,17 +25,17 @@ pub async fn handle_callback(
         query.regular_message(),
         query.data.as_deref(),
     ) else {
-        bot.answer_callback_query(query.id.clone()).await?;
+        press::answer(bot.answer_callback_query(query.id.clone())).await;
         return Ok(());
     };
     let lang = message.text().and_then(Lang::of).unwrap_or(Lang::Km);
     if let Some((helpful, id)) = store.verify_feedback_callback(data) {
         rate(&bot, &query, message, store, &services, helpful, id, lang).await
     } else if let Some((share, feedback)) = store.verify_share_callback(data) {
-        bot.answer_callback_query(query.id.clone()).await?;
+        press::answer(bot.answer_callback_query(query.id.clone())).await;
         answer_share(&bot, &query, message, store, share, feedback, lang).await
     } else {
-        bot.answer_callback_query(query.id.clone()).await?;
+        press::answer(bot.answer_callback_query(query.id.clone())).await;
         Ok(())
     }
 }
@@ -55,7 +56,7 @@ async fn rate(
             .text(text.get(lang))
     };
     let Some(summary) = services.guard.rated_by_button(id) else {
-        toast(&verdict::FEEDBACK_EXPIRED).await?;
+        press::answer(toast(&verdict::FEEDBACK_EXPIRED)).await;
         return Ok(());
     };
     let feedback = match store
@@ -64,12 +65,12 @@ async fn rate(
     {
         Ok(Some(feedback)) => feedback,
         Ok(None) => {
-            toast(&verdict::FEEDBACK_LIMIT).await?;
+            press::answer(toast(&verdict::FEEDBACK_LIMIT)).await;
             return Ok(());
         }
         Err(error) => {
             tracing::warn!(%error, "could not save feedback");
-            toast(&verdict::FEEDBACK_FAILED).await?;
+            press::answer(toast(&verdict::FEEDBACK_FAILED)).await;
             return Ok(());
         }
     };
@@ -81,10 +82,10 @@ async fn rate(
         .reply_to_message()
         .filter(|original| !helpful && message.chat.is_private() && shareable(original).is_some());
     let Some(original) = original else {
-        toast(&verdict::FEEDBACK_THANKS).await?;
+        press::answer(toast(&verdict::FEEDBACK_THANKS)).await;
         return Ok(());
     };
-    bot.answer_callback_query(query.id.clone()).await?;
+    press::answer(bot.answer_callback_query(query.id.clone())).await;
     let keyboard = InlineKeyboardMarkup::new([[
         InlineKeyboardButton::callback(
             verdict::SHARE_BUTTON.get(lang),

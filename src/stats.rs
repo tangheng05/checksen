@@ -13,6 +13,7 @@ use checksen::verdict::{self, Lang};
 use crate::bot::Services;
 use crate::errors;
 use crate::guard::Summary;
+use crate::press;
 use crate::store::{Counted, Store};
 
 const FLUSH_EVERY: Duration = Duration::from_secs(5 * 60);
@@ -227,11 +228,11 @@ pub async fn handle_callback(
             .as_deref()
             .and_then(|data| services.store.as_deref()?.verify_post_callback(data)),
     ) else {
-        bot.answer_callback_query(query.id.clone()).await?;
+        press::answer(bot.answer_callback_query(query.id.clone())).await;
         return Ok(());
     };
     if !services.admins.contains(Some(&query.from)) {
-        bot.answer_callback_query(query.id.clone()).await?;
+        press::answer(bot.answer_callback_query(query.id.clone())).await;
         return Ok(());
     }
     // Claiming first means a second tap, or another reviewer, can't post the week twice.
@@ -256,10 +257,10 @@ pub async fn handle_callback(
         if let Err(error) = store.mark_posted(week, false).await {
             tracing::warn!(%error, "could not undo a failed weekly post");
         }
-        toast(&verdict::POST_FAILED).await?;
+        press::answer(toast(&verdict::POST_FAILED)).await;
         return Ok(());
     }
-    toast(&verdict::POSTED).await?;
+    press::answer(toast(&verdict::POSTED)).await;
     if let Err(error) = bot
         .edit_message_reply_markup(message.chat.id, message.id)
         .await

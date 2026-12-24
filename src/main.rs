@@ -10,6 +10,7 @@ mod guide;
 mod inline;
 mod language;
 mod panics;
+mod press;
 mod private;
 mod protect;
 mod quiz;
@@ -219,6 +220,11 @@ fn handlers() -> UpdateHandler<RequestError> {
         .branch(Update::filter_edited_business_message().endpoint(private::watch))
         .branch(Update::filter_inline_query().endpoint(inline::handle))
         .branch(Update::filter_my_chat_member().endpoint(protect::on_membership))
+        .branch(
+            Update::filter_callback_query()
+                .filter(press::is_forged)
+                .endpoint(press::ignore),
+        )
         .branch(
             Update::filter_callback_query()
                 .filter(admin::is_review)

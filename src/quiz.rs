@@ -16,6 +16,7 @@ use checksen::verdict::quiz::{
 
 use crate::bot;
 use crate::errors;
+use crate::press;
 use crate::share;
 
 const PREFIX: &str = "q:";
@@ -188,7 +189,7 @@ pub async fn handle_callback(
     query: CallbackQuery,
     services: Arc<bot::Services>,
 ) -> ResponseResult<()> {
-    bot.answer_callback_query(query.id.clone()).await?;
+    press::answer(bot.answer_callback_query(query.id.clone())).await;
     let (Some(message), Some(step)) = (
         query.regular_message(),
         query.data.as_deref().and_then(Step::parse),

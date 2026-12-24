@@ -9,6 +9,7 @@ use checksen::verdict::{self, Lang};
 
 use crate::bot::{self, Services};
 use crate::guard::{Guard, Reply};
+use crate::press;
 use crate::store::{REPORT_THRESHOLD, ReportOutcome, Reports, Review, Store};
 
 /// A KHQR reply asks whether the payee is who they meant to pay; any phone number, username
@@ -73,7 +74,7 @@ pub async fn handle_callback(
     query: CallbackQuery,
     services: Arc<Services>,
 ) -> ResponseResult<()> {
-    bot.answer_callback_query(query.id.clone()).await?;
+    press::answer(bot.answer_callback_query(query.id.clone())).await;
     let (Some(store), Some(message), Some(data)) = (
         services.store.as_deref(),
         query.regular_message(),

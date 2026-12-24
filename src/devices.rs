@@ -3,7 +3,7 @@ use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup}
 
 use checksen::verdict::{Device, Lang};
 
-use crate::errors;
+use crate::{errors, press};
 
 const PREFIX: &str = "d:";
 
@@ -24,7 +24,7 @@ pub fn is_device(query: CallbackQuery) -> bool {
 }
 
 pub async fn handle_callback(bot: Bot, query: CallbackQuery) -> ResponseResult<()> {
-    bot.answer_callback_query(query.id.clone()).await?;
+    press::answer(bot.answer_callback_query(query.id.clone())).await;
     let device = Device::ALL
         .into_iter()
         .find(|&device| query.data.as_deref() == Some(data(device).as_str()));

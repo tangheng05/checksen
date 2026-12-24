@@ -6,7 +6,7 @@ use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup,
 use checksen::verdict::{self, Lang};
 
 use crate::bot::Services;
-use crate::errors;
+use crate::{errors, press};
 
 const PREFIX: &str = "l:";
 
@@ -60,7 +60,7 @@ pub async fn handle_callback(
     query: CallbackQuery,
     services: std::sync::Arc<Services>,
 ) -> ResponseResult<()> {
-    bot.answer_callback_query(query.id.clone()).await?;
+    press::answer(bot.answer_callback_query(query.id.clone())).await;
     let (Some(lang), Some(message)) = (chosen(query.data.as_deref()), query.regular_message())
     else {
         return Ok(());
