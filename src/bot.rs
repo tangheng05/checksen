@@ -974,6 +974,7 @@ fn target<'a>(msg: &'a Message, me: &Me, command: Option<&str>) -> Option<&'a Me
         && !typed
         && matches!(command, None | Some("check"))
         && let Some(replied) = msg.reply_to_message()
+        && !adds_to_own_words(msg, replied, me)
     {
         return Some(replied);
     }
@@ -1117,6 +1118,22 @@ pub fn own_answer(msg: &Message, me: &Me) -> Option<&'static Text> {
         .any(|user| user.id == me.id)
         || forwards_from(msg, me.id);
     (own && !own_page(msg)).then_some(&verdict::OWN_ANSWER)
+}
+
+/// Whether a tag under the bot's own words brings something new to check, not just a word about
+/// them.
+pub fn adds_to_own_words(msg: &Message, replied: &Message, me: &Me) -> bool {
+    if own_answer(replied, me).is_none() && !own_page(replied) {
+        return false;
+    }
+    let Some(text) = msg.text() else {
+        return true;
+    };
+    let mention = me.mention().to_lowercase();
+    let words = text.to_lowercase().replace(&mention, " ");
+    !urls_in(msg).is_empty()
+        || !text::check(&words).signals.is_empty()
+        || (!too_short(&words) && intent::detect(&words).is_none())
 }
 
 fn fixed_reply(msg: &Message) -> Option<&'static Text> {

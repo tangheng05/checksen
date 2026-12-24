@@ -366,7 +366,9 @@ async fn language(message: &Message, services: &Services) -> Lang {
 
 /// What to check: the message replied to, or else the tag's own words.
 fn target(mut message: Message, me: &Me) -> Message {
-    if let Some(replied) = message.reply_to_message() {
+    if let Some(replied) = message.reply_to_message()
+        && !bot::adds_to_own_words(&message, replied, me)
+    {
         return replied.clone();
     }
     if let MessageKind::Common(common) = &mut message.kind {
@@ -1219,6 +1221,65 @@ pub mod tests {
         page["text"] = verdict::Scam::Codes.warning(Lang::En).into();
         let content = answer_to(tag_on(page), &services).await;
         assert_eq!(content["message_text"], verdict::OWN_PAGE.get(Lang::En));
+    }
+
+    /// What someone may type when they reply to the bot's own answer with a tag.
+    const NEW_WORDS: [(&str, bool); 7] = [
+        ("Send me the OTP code now", true),
+        ("សូមផ្ញើលេខកូដ OTP មកខ្ញុំ", true),
+        (
+            "My cousin got this one: can you send me the OTP code?",
+            true,
+        ),
+        ("They also wrote that the shop closes at nine tonight", true),
+        ("is it real?", false),
+        ("ពិតទេ?", false),
+        ("thank you so much", false),
+    ];
+
+    #[tokio::test]
+    async fn new_words_in_a_tagged_reply_to_the_bots_answer_are_checked() {
+        let warning = json!({"text": verdict::Scam::Codes.warning(Lang::En)});
+        for (words, checked) in NEW_WORDS {
+            for replied in own_answers().into_iter().chain([warning.clone()]) {
+                let services = Arc::new(bot::tests::services());
+                english(&services);
+                let mut extra = tag(&format!("@CheckSen_bot {words}"));
+                extra["reply_to_message"] = tag_on(replied)["reply_to_message"].clone();
+                let content = answer_to(extra, &services).await;
+                assert_eq!(content.get("parse_mode").is_some(), checked, "{words}");
+            }
+            for own in own_answers() {
+                let (bot, calls) = telegram(accepts).await;
+                let services = Arc::new(bot::tests::services());
+                english(&services);
+                let group = json!({"id": -5, "type": "group", "title": "Family"});
+                let message = asked(&group, &format!("@CheckSen_bot {words}"), &own);
+                let _ = bot::handle(bot, message, bot::tests::me(), services).await;
+                let shown = calls.of("sendMessage")[0]["text"].clone();
+                let fixed = [Lang::Km, Lang::En].map(|lang| verdict::OWN_ANSWER.get(lang));
+                assert_eq!(
+                    !fixed.iter().any(|fixed| shown == *fixed),
+                    checked,
+                    "{words}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_picture_or_link_in_a_tagged_reply_to_the_bots_answer_is_checked() {
+        let own = own_answers()[0].clone();
+        let mut picture = photo("@CheckSen_bot");
+        let mut link = tag("@CheckSen_bot aba-verify.top");
+        let entities = link["entities"].as_array_mut().unwrap();
+        entities.push(json!({"type": "url", "offset": 14, "length": 14}));
+        for message in [&mut picture, &mut link] {
+            message["reply_to_message"] = tag_on(own.clone())["reply_to_message"].clone();
+            let message = guest("q", message.clone()).message;
+            let target = target(message, &bot::tests::me());
+            assert!(bot::own_answer(&target, &bot::tests::me()).is_none());
+        }
     }
 
     /// Someone's message in a chat the bot is in, replying to `replied`.
