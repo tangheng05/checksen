@@ -490,7 +490,12 @@ pub fn inspect(name: &str, mime: Option<&str>, content: Content, scans: Scans) -
             Some(named @ (FileKind::WindowsProgram | FileKind::OtherProgram)),
         ) => Some(named),
         (Some(real), _) => Some(real),
-        (None, _) => mime.and_then(kind_from_mime).or(named),
+        (None, _) => {
+            let stated = [mime.and_then(kind_from_mime), named];
+            let mut kinds = stated.into_iter().flatten();
+            let dangerous = kinds.clone().find(|kind| kind.is_dangerous());
+            dangerous.or_else(|| kinds.next())
+        }
     };
     let decoy = decoy_extension(name).or(named.filter(|kind| kind.is_harmless_looking()));
     match (decoy, real) {
@@ -885,6 +890,34 @@ mod tests {
             panic!("expected a file");
         };
         assert_eq!(info.unread, Some(Unread::TooBig(20)));
+    }
+
+    #[test]
+    fn an_unread_file_cannot_hide_a_dangerous_name_behind_its_type() {
+        let unread = Content::Unread(Unread::TooBig(20));
+        let zip = zip_with(&[("AndroidManifest.xml", false)]);
+        for (name, warns) in [
+            ("ABA Mobile.apk", true),
+            ("movie.mp4.apk", true),
+            ("setup.exe", true),
+            ("holiday.mp4", false),
+            ("menu.pdf", false),
+        ] {
+            for mime in ["video/mp4", "application/pdf", "image/jpeg"] {
+                let found = inspect(name, Some(mime), unread, Scans::default()).signals;
+                assert_eq!(!found.is_empty(), warns, "{name} as {mime}: {found:?}");
+                if name.ends_with(".apk") {
+                    assert_eq!(found, signals(name, &zip), "{name} as {mime}");
+                }
+            }
+        }
+        let app = Some("application/vnd.android.package-archive");
+        let found = inspect("photo.jpg", app, unread, Scans::default()).signals;
+        let disguised = Signal::DisguisedFile {
+            shown: FileKind::Image,
+            real: FileKind::AndroidApp,
+        };
+        assert_eq!(found, [disguised]);
     }
 
     #[test]

@@ -2657,17 +2657,38 @@ pub mod tests {
         services.max_file_bytes = 150 * 1024 * 1024;
         let services = Arc::new(services);
         let mut warned = Vec::new();
-        for (id, caption, name) in [
-            (1, "Photos from Sunday", "photos.zip"),
-            (2, "Please send me the OTP code", "photos.zip"),
-            (3, "Update your app", "ABA Mobile.apk"),
+        for (id, caption, field, name, mime) in [
+            (1, "Photos from Sunday", "document", "photos.zip", None),
+            (
+                2,
+                "Please send me the OTP code",
+                "document",
+                "photos.zip",
+                None,
+            ),
+            (3, "Update your app", "document", "ABA Mobile.apk", None),
+            (4, "Watch", "video", "ABA Mobile.apk", Some("video/mp4")),
+            (5, "Watch", "video", "movie.mp4.apk", Some("video/mp4")),
+            (
+                6,
+                "Read",
+                "document",
+                "ABA Mobile.apk",
+                Some("application/pdf"),
+            ),
+            (7, "Look", "document", "movie.mp4.apk", Some("image/jpeg")),
+            (8, "Watch", "video", "holiday.mp4", Some("video/mp4")),
         ] {
             let mut msg = serde_json::to_value(message("group", "hello", None)).unwrap();
             msg.as_object_mut().unwrap().remove("text");
             msg["message_id"] = id.into();
             msg["caption"] = caption.into();
-            msg["document"] = serde_json::json!({"file_id": "f", "file_unique_id": name,
-                "file_size": 60 * 1024 * 1024, "file_name": name});
+            msg[field] = serde_json::json!({"file_id": "f", "file_unique_id": id.to_string(),
+                "file_size": 60 * 1024 * 1024, "file_name": name,
+                "width": 1, "height": 1, "duration": 3});
+            if let Some(mime) = mime {
+                msg[field]["mime_type"] = mime.into();
+            }
             let before = calls.of("sendMessage").len();
             let msg = serde_json::from_value(msg).unwrap();
             watch(bot.clone(), msg, me(), services.clone()).await;
@@ -2675,7 +2696,7 @@ pub mod tests {
                 warned.push(id);
             }
         }
-        assert_eq!(warned, [2, 3]);
+        assert_eq!(warned, [2, 3, 4, 5, 6, 7]);
         assert!(calls.of("getFile").is_empty());
     }
 
