@@ -450,8 +450,8 @@ fn content(reply: &Reply, lang: Lang) -> InputMessageContentText {
 #[cfg(test)]
 pub mod tests {
     use std::collections::BTreeSet;
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{LazyLock, Mutex};
 
     use crate::guard::ModelCall;
     use crate::store::{REPORT_THRESHOLD, Store};
@@ -461,12 +461,13 @@ pub mod tests {
     use checksen::analyzers::text;
     use checksen::verdict::Text;
     use futures::future::BoxFuture;
+    use teloxide::dispatching::{DefaultKey, DispatcherBuilder};
     use teloxide::stop::mk_stop_token;
     use teloxide::types::{ChatId, MessageId};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::sync::mpsc::unbounded_channel;
-
-    use teloxide::dispatching::{DefaultKey, DispatcherBuilder};
+    use tracing::Dispatch;
+    use tracing::subscriber::NoSubscriber;
 
     use super::*;
 
@@ -728,6 +729,10 @@ pub mod tests {
 
     impl Log {
         pub fn start(&self) -> tracing::subscriber::DefaultGuard {
+            // With only one collector, a line another test writes first is turned off for all.
+            static OTHERS: LazyLock<[Dispatch; 2]> =
+                LazyLock::new(|| [(); 2].map(|()| Dispatch::new(NoSubscriber::new())));
+            LazyLock::force(&OTHERS);
             let log = self.clone();
             tracing::subscriber::set_default(
                 tracing_subscriber::fmt()
@@ -741,6 +746,16 @@ pub mod tests {
         pub fn text(&self) -> String {
             String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
         }
+    }
+
+    #[test]
+    fn a_log_has_the_lines_another_test_writes_first() {
+        let line = || tracing::debug!("written by two threads");
+        let log = Log::default();
+        let _logging = log.start();
+        std::thread::spawn(line).join().unwrap();
+        line();
+        assert_eq!(log.text().matches("written by two threads").count(), 1);
     }
 
     #[tokio::test]
