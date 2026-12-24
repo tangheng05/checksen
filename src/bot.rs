@@ -136,6 +136,8 @@ struct Outcome {
     reportable: Vec<Indicator>,
     /// What a voice message said, shown with the verdict.
     heard: Option<String>,
+    /// Said about a voice message nobody could hear when the words sent with it show no signs.
+    unheard: Option<&'static str>,
     /// For a picture with a payment QR that at most asks for a donation, the contacts that can
     /// still be reported when nothing else is wrong.
     donation: Option<Vec<Indicator>>,
@@ -153,6 +155,7 @@ impl Outcome {
             cacheable,
             reportable: Vec::new(),
             heard: None,
+            unheard: None,
             donation: None,
         }
     }
@@ -169,6 +172,7 @@ impl Outcome {
             cacheable,
             reportable: Vec::new(),
             heard: None,
+            unheard: None,
             donation: None,
         }
     }
@@ -210,6 +214,14 @@ impl Outcome {
 
     fn finish(mut self, about: verdict::About, lang: Lang) -> (Reply, bool) {
         let donation = self.excuse_donation();
+        if let (Some(unheard), Body::Checks(checks)) = (self.unheard, &self.body)
+            && checks
+                .iter()
+                .flat_map(|check| &check.signals)
+                .all(|signal| signal.weight() <= 0.0)
+        {
+            self.body = Body::Text(unheard.to_owned());
+        }
         let about = verdict::About {
             donation,
             heard: self.heard.as_deref(),
@@ -2533,20 +2545,25 @@ async fn check_voice(
     services: &Services,
     progress: &Progress<'_>,
 ) -> (Outcome, Option<MessageKind>) {
+    let unheard = async |text: &Text, cacheable| {
+        let text = text.get(lang);
+        let fallback = Outcome::text(text, cacheable);
+        let (mut outcome, kind) = caption_or(msg, services, progress, fallback).await;
+        outcome.unheard = Some(text);
+        (outcome, kind)
+    };
     let Some(listener) = progress.listener(services) else {
-        let cant = Outcome::text(verdict::CANT_LISTEN.get(lang), true);
-        return caption_or(msg, services, progress, cant).await;
+        return unheard(&verdict::CANT_LISTEN, true).await;
     };
     if msg.voice().is_some_and(too_long) {
-        return (Outcome::text(verdict::VOICE_TOO_LONG.get(lang), true), None);
+        return unheard(&verdict::VOICE_TOO_LONG, true).await;
     }
-    let unheard = |cacheable| Outcome::text(verdict::VOICE_UNHEARD.get(lang), cacheable);
     if !services
         .guard
         .allow_model_call(ModelCall::Voice, progress.asker)
     {
         tracing::warn!("daily voice budget used up");
-        return (unheard(false), None);
+        return unheard(&verdict::VOICE_UNHEARD, false).await;
     }
     progress.step(Step::Listen).await;
     let heard = match download(bot, &file.id, services, progress).await {
@@ -2555,10 +2572,10 @@ async fn check_voice(
     };
     let transcript = match heard {
         Ok(Some(transcript)) => transcript,
-        Ok(None) => return (unheard(true), None),
+        Ok(None) => return unheard(&verdict::VOICE_UNHEARD, true).await,
         Err(error) => {
             tracing::warn!(error = errors::any(&error), "voice transcription failed");
-            return (unheard(false), None);
+            return unheard(&verdict::VOICE_UNHEARD, false).await;
         }
     };
     let message = match msg.caption() {
@@ -2587,7 +2604,7 @@ fn listenable(audio: &Audio) -> Option<AudioFormat> {
     AudioFormat::of(mime, audio.file_name.as_deref()).filter(|_| short)
 }
 
-/// Checks the caption when the image itself gave nothing, otherwise replies with `fallback`.
+/// Checks the caption when the image or voice itself gave nothing, otherwise replies with `fallback`.
 async fn caption_or(
     msg: &Message,
     services: &Services,
@@ -5621,6 +5638,68 @@ pub mod tests {
         );
         let (reply, _) = check(&bot, &captioned, &[], Lang::En, &services, &progress).await;
         assert_eq!(reply.summary.unwrap().level, Level::HighRisk.name());
+    }
+
+    #[tokio::test]
+    async fn the_words_sent_with_an_unheard_voice_message_are_checked() {
+        use crate::guest::tests::{ok, telegram};
+        let unheard = verdict::VOICE_UNHEARD.get(Lang::En);
+        let too_long = verdict::VOICE_TOO_LONG.get(Lang::En);
+        let nothing: fn() -> anyhow::Result<Option<String>> = || Ok(None);
+        for (case, says, seconds, budget, told) in [
+            ("nothing is heard", nothing, 30, true, unheard),
+            (
+                "the AI is down",
+                || anyhow::bail!("down"),
+                30,
+                true,
+                unheard,
+            ),
+            ("too long", nothing, 121, true, too_long),
+            ("no calls left today", nothing, 30, false, unheard),
+        ] {
+            let (mut services, reads) = reading(says);
+            services.listener = Some(reads);
+            while !budget && services.guard.allow_model_call(ModelCall::Voice, 7) {}
+            let (bot, _) = telegram(|_, _| {
+                ok(
+                    serde_json::json!({"file_id": "f", "file_unique_id": "u", "file_size": 8,
+                                      "file_path": "files/1"}),
+                )
+            })
+            .await;
+            let lookalike = serde_json::json!([{"type": "text_link", "offset": 0, "length": 14,
+                "url": "https://aba-login.example/"}]);
+            let nobody = serde_json::json!({"type": "hidden_user", "date": 0,
+                "sender_user_name": "ABA Bank Support"});
+            for (caption, extra, level) in [
+                (None, serde_json::json!({}), None),
+                (Some("Listen to this"), serde_json::json!({}), None),
+                (Some(OTP), serde_json::json!({}), Some(Level::HighRisk)),
+                (
+                    Some("www.ababank.com"),
+                    serde_json::json!({"caption_entities": lookalike}),
+                    Some(Level::HighRisk),
+                ),
+                (
+                    Some("Listen to this"),
+                    serde_json::json!({"forward_origin": nobody}),
+                    Some(Level::Suspicious),
+                ),
+            ] {
+                let mut msg = serde_json::to_value(voice_message("v", seconds)).unwrap();
+                msg["caption"] = caption.into();
+                for (field, value) in extra.as_object().unwrap() {
+                    msg[field] = value.clone();
+                }
+                let msg: Message = serde_json::from_value(msg).unwrap();
+                let progress = Progress::silent(&bot, &msg, Lang::En);
+                let (reply, _) = check(&bot, &msg, &[], Lang::En, &services, &progress).await;
+                let found = reply.summary.map(|summary| summary.level);
+                assert_eq!(found, level.map(Level::name), "{case}: {caption:?}");
+                assert_eq!(reply.text == told, level.is_none(), "{case}: {caption:?}");
+            }
+        }
     }
 
     fn contact_card(number: &str) -> Message {
