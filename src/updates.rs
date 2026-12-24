@@ -15,8 +15,8 @@ use teloxide::prelude::*;
 use teloxide::requests::{JsonRequest, Payload};
 use teloxide::stop::{StopFlag, StopToken, mk_stop_token};
 use teloxide::types::{
-    AllowedUpdate, Document, ExternalReplyInfo, InlineKeyboardButton, MessageEntity, MessageKind,
-    MessageOrigin, Recipient, UpdateId, UpdateKind,
+    AllowedUpdate, Chat, Document, ExternalReplyInfo, InlineKeyboardButton, MessageEntity,
+    MessageKind, MessageOrigin, Recipient, UpdateId, UpdateKind, User,
 };
 use teloxide::update_listeners::{self, AsUpdateStream, UpdateListener};
 
@@ -36,6 +36,31 @@ const MESSAGES: [&str; 5] = [
     "guest_message",
 ];
 const CAPTIONED: [&str; 6] = ["photo", "video", "animation", "audio", "voice", "document"];
+/// Words come first, so a part that would hide them is left out.
+const MAIN_PARTS: [&str; 22] = [
+    "text",
+    "entities",
+    "photo",
+    "video",
+    "animation",
+    "audio",
+    "voice",
+    "document",
+    "contact",
+    "caption",
+    "caption_entities",
+    "from",
+    "sender_chat",
+    "forward_origin",
+    "via_bot",
+    "media_group_id",
+    "business_connection_id",
+    "guest_query_id",
+    "edit_date",
+    "reply_markup",
+    "link_preview_options",
+    "reply_to_message",
+];
 /// What gives way to the words quoted under it, since a message has either.
 const WORDLESS: [&str; 11] = [
     "sticker",
@@ -190,6 +215,7 @@ impl Own {
 fn read(mut raw: Raw, own: &Own) -> Update {
     for name in MESSAGES {
         if let Some(message) = raw.rest.get_mut(name) {
+            leave_topic(message);
             add_quotes(message, own);
         }
     }
@@ -210,7 +236,80 @@ fn read(mut raw: Raw, own: &Own) -> Update {
         return update;
     }
     raw.rest.values_mut().for_each(mend);
+    for (name, part) in &mut raw.rest {
+        if MESSAGES.contains(&name.as_str()) {
+            rescue(part);
+        } else if let Some(message) = part.get_mut("message") {
+            rescue(message);
+        }
+    }
     parse(&raw)
+}
+
+/// Keeps only the main parts of a message that still can't be read.
+fn rescue(message: &mut Value) {
+    if is_unread(message) {
+        *message = main_parts(message);
+    } else if let Some(replied) = message.get_mut("reply_to_message")
+        && is_unread(replied)
+    {
+        *replied = main_parts(replied);
+    }
+}
+
+fn is_unread(message: &Value) -> bool {
+    Message::deserialize(message).map_or(true, |message| is_empty(&message))
+}
+
+/// The id, date, chat, sender, words and media of a message, without any that can't be read.
+fn main_parts(message: &Value) -> Value {
+    let mut kept = json!({
+        "message_id": message["message_id"], "date": message["date"],
+        "chat": readable_chat(&message["chat"]),
+    });
+    for name in MAIN_PARTS {
+        let Some(part) = message.get(name) else {
+            continue;
+        };
+        let had_words = !is_unread(&kept);
+        kept[name] = match name {
+            "reply_to_message" => main_parts(part),
+            "sender_chat" => readable_chat(part),
+            "from" if !reads::<User>(part) => json!({
+                "id": part["id"], "is_bot": part["is_bot"] == true,
+                "first_name": part["first_name"].as_str().unwrap_or_default(),
+            }),
+            _ => part.clone(),
+        };
+        let unread = Message::deserialize(&kept).map(|message| is_empty(&message));
+        if unread.map_or(true, |empty| empty && had_words)
+            && let Some(kept) = kept.as_object_mut()
+        {
+            kept.remove(name);
+        }
+    }
+    kept
+}
+
+fn readable_chat(chat: &Value) -> Value {
+    if reads::<Chat>(chat) {
+        return chat.clone();
+    }
+    let kind = match chat["id"].as_i64() {
+        Some(id) if id > 0 => "private",
+        _ => "supergroup",
+    };
+    json!({"id": chat["id"], "type": kind, "title": chat["title"].as_str().unwrap_or_default()})
+}
+
+/// In a forum topic, a message that replies to nothing still replies to the topic's opening.
+fn leave_topic(message: &mut Value) {
+    let opens = |replied: &Value| replied.get("forum_topic_created").is_some();
+    if message.get("reply_to_message").is_some_and(opens)
+        && let Some(fields) = message.as_object_mut()
+    {
+        fields.remove("reply_to_message");
+    }
 }
 
 /// Adds the words quoted from another chat to a message, and to the one it replies to. A quote
@@ -380,6 +479,12 @@ mod tests {
         })
     }
 
+    /// What every message in a forum topic replies to when it replies to nothing else.
+    fn topic() -> Value {
+        let opening = json!({"forum_topic_created": {"name": "News", "icon_color": 7322096}});
+        with(&sent(1, WARNS, 8, &opening), &json!({}))
+    }
+
     /// Ordinary messages of every kind that quote these words from another chat.
     fn quoting(words: &str) -> Vec<(&'static str, Value)> {
         let person = json!({"type": "hidden_user", "date": 0, "sender_user_name": "Dara"});
@@ -411,6 +516,10 @@ mod tests {
                 json!({"photo": photo, "caption": "Lunch"}),
             ),
             ("quoted under a file", file),
+            (
+                "quoted in a forum topic",
+                json!({"text": "Look", "reply_to_message": topic()}),
+            ),
             (
                 "quoted under a contact",
                 json!({"contact": {"phone_number": "012345678", "first_name": "Dara"}}),
@@ -475,6 +584,33 @@ mod tests {
                 json!({"text": SCAM, "reply_to_message": replied}),
             ),
             ("a file whose type isn't one", odd_type),
+            (
+                "a reply to something unreadable",
+                json!({"text": SCAM, "reply_to_message": {"message_id": 1, "text": "Lunch?"}}),
+            ),
+            (
+                "a caption in reply to something unreadable",
+                json!({"photo": photo, "caption": SCAM, "reply_to_message": {"text": "Lunch?"}}),
+            ),
+            (
+                "a file in reply to something unreadable",
+                with(
+                    &media("document"),
+                    &json!({"reply_to_message": "a new kind"}),
+                ),
+            ),
+            (
+                "a new kind of sender",
+                json!({"text": SCAM, "sender_chat": {"id": -77, "type": "planet"}}),
+            ),
+            (
+                "a part of another shape",
+                json!({"text": SCAM, "via_bot": "a new kind"}),
+            ),
+            (
+                "in a forum topic",
+                json!({"text": SCAM, "reply_to_message": topic()}),
+            ),
             ("a new kind of media", media("live_photo")),
             (
                 "a new kind of media with a quote",
@@ -626,6 +762,27 @@ mod tests {
         let done = |_: &_| missing().is_empty() || started.elapsed() > Duration::from_secs(12);
         run_until(&bot, &calls, services, done).await;
         assert_eq!(missing(), [""; 0]);
+    }
+
+    #[tokio::test]
+    async fn what_replies_to_something_unreadable_still_knows_who_sent_it() {
+        let unreadable =
+            json!({"message_id": 1, "text": "x", "sender_chat": {"id": -77, "type": "planet"}});
+        let whole = with(
+            &sent(
+                2,
+                WARNS,
+                7,
+                &json!({"text": SCAM, "business_connection_id": "7"}),
+            ),
+            &json!({"reply_to_message": unreadable, "from": {"id": 7, "is_bot": false}}),
+        );
+        let read = message(json!({"update_id": 1, "message": whole}));
+        assert_eq!(read.from.as_ref().unwrap().id, UserId(7));
+        assert_eq!(read.chat.id, ChatId(WARNS));
+        assert_eq!(read.text(), Some(SCAM));
+        let read = serde_json::to_value(read).unwrap();
+        assert_eq!(read["business_connection_id"], "7");
     }
 
     fn message(update: Value) -> Message {
