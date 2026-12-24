@@ -214,6 +214,11 @@ impl Outcome {
                     .peekable();
                 let only_name = signs.peek().is_some()
                     && signs.all(|signal| matches!(signal, Signal::ImpersonatedWriter(_)));
+                let android_app = checks.iter().any(|check| {
+                    matches!(&check.subject, Subject::File(file)
+                        if file.real == Some(FileKind::AndroidApp)
+                            || file.inside.contains(&FileKind::AndroidApp))
+                });
                 let context = verdict::context(&checks, about.kind).map(Arc::new);
                 let text = verdict::reply(self.preface, &checks, about, lang);
                 Reply {
@@ -226,6 +231,7 @@ impl Outcome {
                     devices: false,
                     context,
                     only_name,
+                    android_app,
                 }
             }
         };
@@ -571,7 +577,8 @@ pub async fn check_private(
     let key = guard.key(("private", from, writer(msg), cache_key(guard, msg, lang)?));
     let progress = Progress::private(bot, msg, lang, owner);
     let reply = cached_or_checked(msg, &[], key, services, &progress).await;
-    worth_warning(&reply).then_some(reply)
+    // No friend needs to send an app, but groups share them, so only this check minds one.
+    (worth_warning(&reply) || reply.android_app).then_some(reply)
 }
 
 /// Only High risk messages are deleted, and only in groups that chose `/protect delete`.
@@ -2512,6 +2519,27 @@ pub mod tests {
         assert!(note.summary.is_some());
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_protected_group_is_not_warned_about_an_ordinary_app() {
+        use crate::guest::tests::{ok, telegram};
+        let (bot, calls) = telegram(|_, _| {
+            ok(
+                serde_json::json!({"file_id": "f", "file_unique_id": "u", "file_size": 8,
+                                  "file_path": "files/1"}),
+            )
+        })
+        .await;
+        let mut services = services();
+        services.max_file_bytes = 1024 * 1024;
+        let mut msg = serde_json::to_value(message("group", "hello", None)).unwrap();
+        msg.as_object_mut().unwrap().remove("text");
+        msg["document"] = serde_json::json!({"file_id": "f", "file_unique_id": "a",
+            "file_size": 8, "file_name": "Wedding invitation.apk"});
+        let msg = serde_json::from_value(msg).unwrap();
+        watch(bot, msg, me(), Arc::new(services)).await;
+        assert_eq!(calls.methods(), ["getFile"]);
+    }
+
     #[test]
     fn only_a_private_chat_with_inline_mode_on_offers_to_warn_family() {
         let reply = Reply {
@@ -3916,7 +3944,7 @@ pub mod tests {
         );
     }
 
-    fn zipped(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    pub fn zipped(entries: &[(&str, &[u8])]) -> Vec<u8> {
         use std::io::Write;
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         for (name, contents) in entries {

@@ -54,6 +54,8 @@ pub struct Reply {
     pub context: Option<Arc<Context>>,
     /// The only sign found is the name of the account that wrote the message.
     pub only_name: bool,
+    /// The message brings an Android app, which stolen accounts send as an invitation or a photo.
+    pub android_app: bool,
 }
 
 /// A verdict without the message: its level, what was checked, and the signals found.

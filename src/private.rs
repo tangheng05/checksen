@@ -246,7 +246,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::bot::tests::{me, services};
+    use crate::bot::tests::{me, services, zipped};
     use crate::guest::tests::{Calls, Log, dispatch, ok, read, telegram};
     use crate::store::Store;
 
@@ -695,6 +695,52 @@ mod tests {
             "{text}"
         );
         assert!(!text.to_lowercase().contains("forwarded"), "{text}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_android_app_is_warned_about_and_an_ordinary_file_is_not() {
+        let folder = std::env::temp_dir().join(format!("checksen-app-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("file");
+        let served = path.clone();
+        // A local Bot API server hands out paths.
+        let (bot, calls) = telegram(move |method, body| match method {
+            "getFile" => ok(
+                json!({"file_id": "f", "file_unique_id": "u", "file_size": 8,
+                                   "file_path": served}),
+            ),
+            _ => answers(method, body),
+        })
+        .await;
+        let mut services = services();
+        services.max_file_bytes = 1024 * 1024;
+        services.guard.language(OWNER, Some(Lang::En));
+        services.owners.update(&connected("c1", true));
+        let services = Arc::new(services);
+        let zip = zipped(&[("Wedding invitation.apk", b"app")]);
+        let photos = zipped(&[("1.jpg", b"photo"), ("2.jpg", b"photo")]);
+        for (id, name, bytes, warned) in [
+            (1, "Wedding invitation.apk", b"PK\x03\x04".as_slice(), 1),
+            (2, "Wedding invitation.zip", &zip, 2),
+            (3, "Menu.pdf", b"%PDF-1.4", 2),
+            (4, "Wedding.zip", &photos, 2),
+        ] {
+            std::fs::write(&path, bytes).unwrap();
+            let msg = message(json!({"message_id": id, "document": {"file_id": "f",
+                "file_unique_id": name, "file_size": 8, "file_name": name}}));
+            check(bot.clone(), msg, me(), services.clone()).await;
+            assert_eq!(warnings(&calls).len(), warned, "{name}");
+        }
+        std::fs::write(&path, b"photo").unwrap();
+        let photo = json!([{"file_id": "f", "file_unique_id": "u", "file_size": 8,
+                            "width": 1, "height": 1}]);
+        check(bot, message(json!({"photo": photo})), me(), services).await;
+        let texts = warnings(&calls);
+        assert_eq!(texts.len(), 2);
+        for text in texts {
+            assert!(text.contains("🟠 Suspicious"), "{text}");
+        }
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[tokio::test]
