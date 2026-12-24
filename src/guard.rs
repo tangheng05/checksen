@@ -5,6 +5,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context as _;
 use moka::sync::Cache;
+use teloxide::types::MessageId;
+use tokio::time::Instant;
 
 use checksen::analyzers::indicators::Indicator;
 use checksen::verdict::{Context, Lang, Scam};
@@ -40,6 +42,7 @@ const LANGUAGE_BUDGET: Duration = Duration::from_secs(2);
 const LANGUAGE_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const REPORT_BUTTON_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const CONTEXT_TTL: Duration = Duration::from_secs(30 * 60);
+const JUST_WARNED: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone, Default)]
 pub struct Reply {
@@ -141,6 +144,7 @@ pub struct Guard {
     warned: Cache<u64, ()>,
     guest_queries: Cache<u64, ()>,
     contexts: Cache<u64, Arc<Context>>,
+    just_warned: Cache<u64, Instant>,
 }
 
 impl Guard {
@@ -191,6 +195,10 @@ impl Guard {
                 .max_capacity(100_000)
                 .time_to_live(CONTEXT_TTL)
                 .build(),
+            just_warned: Cache::builder()
+                .max_capacity(100_000)
+                .time_to_live(CONTEXT_TTL)
+                .build(),
         }
     }
 
@@ -234,11 +242,32 @@ impl Guard {
 
     /// Keeps what the last verdict said to this person, for their follow-up questions.
     pub fn remember(&self, sender: u64, context: Arc<Context>) {
+        match context.warns() {
+            true => self.just_warned.insert(self.key(sender), Instant::now()),
+            false => self.just_warned.invalidate(&self.key(sender)),
+        }
         self.contexts.insert(self.key(("context", sender)), context);
     }
 
     pub fn context(&self, sender: u64) -> Option<Arc<Context>> {
         self.contexts.get(&self.key(("context", sender)))
+    }
+
+    /// Whether the last verdict warned this person a moment ago, so what they type is likely
+    /// about it.
+    pub fn just_warned(&self, sender: u64) -> bool {
+        let warned = self.just_warned.get(&self.key(sender));
+        warned.is_some_and(|at| at.elapsed() < JUST_WARNED)
+    }
+
+    /// Keeps what one of the bot's messages to this person said, for a question under it.
+    pub fn remember_answer(&self, sender: u64, answer: MessageId, context: Arc<Context>) {
+        let key = self.key(("answer", sender, answer));
+        self.contexts.insert(key, context);
+    }
+
+    pub fn answered(&self, sender: u64, answer: MessageId) -> Option<Arc<Context>> {
+        self.contexts.get(&self.key(("answer", sender, answer)))
     }
 
     /// True the first time a group message is warned about, so editing it doesn't warn again.
@@ -490,6 +519,24 @@ mod tests {
         assert!(!guard.first_warning(-100, 5));
         assert!(guard.first_warning(-100, 6));
         assert!(guard.first_warning(-200, 5));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_warning_is_fresh_for_ten_minutes() {
+        let guard = Guard::new();
+        let checked = |words| {
+            let check = checksen::analyzers::text::check(words);
+            Arc::new(checksen::verdict::context(&[check], None, true).unwrap())
+        };
+        assert!(!guard.just_warned(1));
+        guard.remember(1, checked("Send me the OTP code now"));
+        assert!(guard.just_warned(1) && !guard.just_warned(2));
+        tokio::time::advance(Duration::from_secs(9 * 60)).await;
+        assert!(guard.just_warned(1));
+        tokio::time::advance(Duration::from_secs(2 * 60)).await;
+        assert!(!guard.just_warned(1) && guard.context(1).is_some());
+        guard.remember(1, checked("See you at nine"));
+        assert!(!guard.just_warned(1), "nothing was wrong");
     }
 
     #[test]

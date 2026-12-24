@@ -57,6 +57,7 @@ pub const MAX_LINKS_PER_MESSAGE: usize = 3;
 const MIN_TEXT_CHARS: usize = 20;
 const MAX_FRAGMENT_WORDS: usize = 4;
 const MAX_FRAGMENT_CHARS: usize = 40;
+const MAX_REMARK_CHARS: usize = 120;
 const COMMANDS: [&str; 13] = [
     "start",
     "lang",
@@ -374,7 +375,9 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         answer(&bot, target, unchecked(target, services.ai, lang)).await?;
         return Ok(());
     };
+    let after_warning = msg.chat.is_private() && guard.just_warned(sender) && is_typed_remark(&msg);
     let added = typed_under_own_words(&msg, &me)
+        .or_else(|| typed_words(&msg, &me).filter(|_| after_warning))
         .filter(|_| command.is_none() && target.id == msg.id)
         .map(|added| Added {
             plain: !mentions(&msg, &me),
@@ -469,9 +472,10 @@ async fn respond(
         Admission::Silent => return Ok(()),
     }
 
-    let private = target.chat.is_private() && album.is_empty();
-    if private && let Some(text) = follow_up(target, guard, sender, lang) {
-        answer(bot, target, text).await?;
+    let private = target.chat.is_private();
+    if private && let Some((text, context)) = follow_up(target, guard, sender, lang) {
+        let sent = answer(bot, target, text).await?;
+        guard.remember_answer(sender, sent.id, context);
         return Ok(());
     }
 
@@ -483,11 +487,19 @@ async fn respond(
     if let Some(summary) = &reply.summary {
         services.stats.count(summary);
     }
-    if private && let Some(context) = &reply.context {
+    let context = reply.context.as_ref().filter(|_| private);
+    let about_warning = is_typed_remark(target) || target.contact().is_some();
+    if let Some(context) = context
+        && (context.warns() || !about_warning || !guard.just_warned(sender))
+    {
         guard.remember(sender, context.clone());
     }
     let keyboard = buttons(services, &reply, target.chat.is_private(), lang);
-    progress.finish(&reply, keyboard).await
+    let sent = progress.finish(&reply, keyboard).await?;
+    if let (Some(context), Some(sent)) = (context, sent) {
+        guard.remember_answer(sender, sent, context.clone());
+    }
+    Ok(())
 }
 
 async fn cached_or_checked(
@@ -940,12 +952,13 @@ impl<'a> Progress<'a> {
         }
     }
 
-    /// Turns the status message into the reply, or sends the reply when there was none.
+    /// Turns the status message into the reply, or sends the reply when there was none. Returns
+    /// the message that shows it, unless it couldn't be shown.
     async fn finish(
         self,
         reply: &Reply,
         keyboard: Option<InlineKeyboardMarkup>,
-    ) -> ResponseResult<()> {
+    ) -> ResponseResult<Option<MessageId>> {
         let chat = self.to.chat.id;
         if let Some(id) = self.shown.into_inner().message {
             let mut edit = self.bot.edit_message_text(chat, id, reply.text.as_str());
@@ -956,7 +969,7 @@ impl<'a> Progress<'a> {
                 edit = edit.reply_markup(keyboard);
             }
             match edit.await {
-                Ok(_) => return Ok(()),
+                Ok(_) => return Ok(Some(id)),
                 Err(error) => {
                     tracing::warn!(
                         error = errors::telegram(&error),
@@ -979,12 +992,15 @@ impl<'a> Progress<'a> {
             Some(keyboard) => request.reply_markup(keyboard).await,
             None => request.await,
         };
-        if let Err(error) = sent {
-            // Usually a reply over Telegram's length limit; the person still needs an answer.
-            tracing::warn!(error = errors::telegram(&error), "could not send the reply");
-            answer(self.bot, self.to, verdict::REPLY_FAILED.get(self.lang)).await?;
+        match sent {
+            Ok(sent) => Ok(Some(sent.id)),
+            Err(error) => {
+                // Usually a reply over Telegram's length limit; the person still needs an answer.
+                tracing::warn!(error = errors::telegram(&error), "could not send the reply");
+                answer(self.bot, self.to, verdict::REPLY_FAILED.get(self.lang)).await?;
+                Ok(None)
+            }
         }
-        Ok(())
     }
 }
 
@@ -1209,7 +1225,7 @@ pub fn own_answer(msg: &Message, me: &Me) -> Option<&'static Text> {
     (own && !own_page(msg)).then_some(&verdict::OWN_ANSWER)
 }
 
-/// What someone typed under the bot's own words.
+/// What someone typed under the bot's own words, or right after a warning.
 #[derive(Clone, Copy)]
 pub struct Added {
     /// More than thanks or a question about the bot's answer.
@@ -1232,9 +1248,13 @@ pub fn adds_to_own_words(msg: &Message, me: &Me) -> bool {
         && (sent || typed_under_own_words(msg, me).is_some_and(|added| added.new))
 }
 
-/// None for a photo, file or forward, which is checked like any other.
 fn typed_under_own_words(msg: &Message, me: &Me) -> Option<Added> {
-    if !replies_to_own_words(msg, me) || msg.forward_origin().is_some() {
+    typed_words(msg, me).filter(|_| replies_to_own_words(msg, me))
+}
+
+/// None for a photo, file or forward, which is checked like any other.
+fn typed_words(msg: &Message, me: &Me) -> Option<Added> {
+    if msg.forward_origin().is_some() {
         return None;
     }
     // A command without anything to check adds nothing.
@@ -1275,6 +1295,14 @@ fn is_remark(text: &str) -> bool {
     text.trim().chars().count() < MAX_FRAGMENT_CHARS
 }
 
+/// Short enough to be about a warning they just got, when it isn't a reply to it.
+fn is_typed_remark(msg: &Message) -> bool {
+    msg.text()
+        .is_some_and(|text| text.chars().count() <= MAX_REMARK_CHARS)
+        && msg.forward_origin().is_none()
+        && urls_in(msg).is_empty()
+}
+
 fn fixed_reply(msg: &Message) -> Option<&'static Text> {
     if own_page(msg) {
         Some(&verdict::OWN_PAGE)
@@ -1294,17 +1322,29 @@ fn fixed_reply(msg: &Message) -> Option<&'static Text> {
     }
 }
 
-/// The answer to a typed question about the result this person just got, if it is one.
-fn follow_up(msg: &Message, guard: &Guard, sender: u64, lang: Lang) -> Option<String> {
+/// The answer to a typed question about the result it replies to, or the last one, if it is one.
+fn follow_up(
+    msg: &Message,
+    guard: &Guard,
+    sender: u64,
+    lang: Lang,
+) -> Option<(String, Arc<verdict::Context>)> {
     let text = msg.text().filter(|text| !text.starts_with('/'))?;
     if msg.forward_origin().is_some() || !urls_in(msg).is_empty() {
         return None;
     }
-    let context = guard.context(sender)?;
-    match intent::follow_up(text)? {
-        FollowUp::Opened => context.opened(lang).map(str::to_owned),
-        FollowUp::AboutIt => Some(context.recap(lang).to_owned()),
-    }
+    let answer = msg
+        .reply_to_message()
+        .filter(|replied| sent_by_bot(replied) || replied.via_bot.is_some());
+    let context = match answer {
+        Some(answer) => guard.answered(sender, answer.id)?,
+        None => guard.context(sender)?,
+    };
+    let text = match intent::follow_up(text)? {
+        FollowUp::Opened => context.opened(lang)?.to_owned(),
+        FollowUp::AboutIt => context.recap(lang).to_owned(),
+    };
+    Some((text, context))
 }
 
 /// Posts sent as a channel or by an anonymous admin carry a shared bot in `from`.
@@ -3351,7 +3391,8 @@ pub mod tests {
     #[test]
     fn follow_ups_are_answered_from_the_last_result() {
         let guard = Guard::new();
-        let asked = |text: &str| follow_up(&message("private", text, None), &guard, 7, Lang::En);
+        let answer = |msg: &Message, sender| Some(follow_up(msg, &guard, sender, Lang::En)?.0);
+        let asked = |text: &str| answer(&message("private", text, None), 7);
         assert_eq!(asked("is it real?"), None);
 
         let checks = [text::check(
@@ -3372,17 +3413,9 @@ pub mod tests {
             "entities": [{"type": "url", "offset": 12, "length": 14}],
         }))
         .unwrap();
-        assert_eq!(follow_up(&linked, &guard, 7, Lang::En), None);
+        assert_eq!(answer(&linked, 7), None);
         assert_eq!(asked("How do I report a scam?"), None);
-        assert_eq!(
-            follow_up(
-                &message("private", "is it real?", None),
-                &guard,
-                8,
-                Lang::En
-            ),
-            None
-        );
+        assert_eq!(answer(&message("private", "is it real?", None), 8), None);
     }
 
     #[test]

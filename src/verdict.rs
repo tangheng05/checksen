@@ -2762,6 +2762,7 @@ fn opened_steps(info: &FileInfo, lang: Lang) -> String {
 /// What a verdict said, kept briefly so a follow-up question can be answered. Only the bot's own words.
 #[derive(Debug)]
 pub struct Context {
+    warns: bool,
     km: Recall,
     en: Recall,
 }
@@ -2773,6 +2774,11 @@ struct Recall {
 }
 
 impl Context {
+    /// Whether it was a warning rather than a result without signs.
+    pub fn warns(&self) -> bool {
+        self.warns
+    }
+
     /// The result again, for "is it real?" or "what should I do?".
     pub fn recap(&self, lang: Lang) -> &str {
         &self.recall(lang).recap
@@ -2822,6 +2828,7 @@ pub fn context(checks: &[Check], kind: Option<MessageKind>, asked: bool) -> Opti
         Recall { recap, opened }
     };
     Some(Context {
+        warns: !asked || matches!(level, Level::HighRisk | Level::Suspicious),
         km: recall(Lang::Km),
         en: recall(Lang::En),
     })

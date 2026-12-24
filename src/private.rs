@@ -8,7 +8,9 @@ use std::time::Duration;
 use moka::sync::Cache;
 use teloxide::RequestError;
 use teloxide::prelude::*;
-use teloxide::types::{BusinessConnection, BusinessConnectionId, Me, MessageKind, ParseMode};
+use teloxide::types::{
+    BusinessConnection, BusinessConnectionId, Me, MessageId, MessageKind, ParseMode,
+};
 
 use checksen::verdict::{self, Lang, Level};
 
@@ -171,19 +173,20 @@ async fn check(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
     if let Some(keyboard) = bot::buttons(&services, &reply, true, lang) {
         request = request.reply_markup(keyboard);
     }
-    if !warn(&bot, request, id, owner, &claim, &services).await {
+    let Some(sent) = warn(&bot, request, id, owner, &claim, &services).await else {
         guard.give_back(claim);
         return;
-    }
+    };
     if let Some(summary) = &reply.summary {
         services.stats.count(summary);
     }
     if let Some(context) = &reply.context {
         guard.remember(owner.id.0, context.clone());
+        guard.remember_answer(owner.id.0, sent, context.clone());
     }
 }
 
-/// Returns whether the warning was sent. The connection may be turned off while a file is
+/// Returns the warning if it was sent. The connection may be turned off while a file is
 /// scanned, or while Telegram asks the bot to wait, when a bigger warning may also come first.
 async fn warn(
     bot: &Bot,
@@ -192,10 +195,10 @@ async fn warn(
     to: Owner,
     claim: &Claim,
     services: &Services,
-) -> bool {
+) -> Option<MessageId> {
     let owners = &services.owners;
     if owner(bot, id, owners).await != Some(to) {
-        return false;
+        return None;
     }
     let mut sent = request.clone().await;
     if let Err(RequestError::RetryAfter(wait)) = &sent
@@ -203,7 +206,7 @@ async fn warn(
     {
         tokio::time::sleep(wait.duration()).await;
         if owner(bot, id, owners).await != Some(to) || services.guard.outranked(claim) {
-            return false;
+            return None;
         }
         sent = request.await;
     }
@@ -211,7 +214,7 @@ async fn warn(
         let error = errors::telegram(error);
         tracing::debug!(error, "could not warn someone about a private chat");
     }
-    sent.is_ok()
+    Some(sent.ok()?.id)
 }
 
 /// The owner of a connection that is on.
@@ -586,6 +589,8 @@ mod tests {
         assert_eq!(calls.of("sendMessage").len(), 1);
         assert_eq!(services.stats.counted(), 1);
         let context = context().unwrap();
+        assert!(services.guard.just_warned(OWNER));
+        assert!(services.guard.answered(OWNER, MessageId(1)).is_some());
         for (lang, about) in [
             (Lang::Km, "↩️ ចំពោះសារដែលខ្ញុំបានព្រមានអ្នក៖\n"),
             (Lang::En, "↩️ About the message I warned you about:\n"),

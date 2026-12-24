@@ -458,7 +458,7 @@ pub mod tests {
     use checksen::verdict::Text;
     use futures::future::BoxFuture;
     use teloxide::stop::mk_stop_token;
-    use teloxide::types::ChatId;
+    use teloxide::types::{ChatId, MessageId};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::sync::mpsc::unbounded_channel;
 
@@ -1561,11 +1561,6 @@ pub mod tests {
     #[tokio::test]
     async fn a_number_or_name_under_a_warning_keeps_it_the_last_result() {
         let private = both_chats()[0].clone();
-        let alone = |text: &str| {
-            let mut message = serde_json::to_value(asked(&private, text, &json!({}))).unwrap();
-            message.as_object_mut().unwrap().remove("reply_to_message");
-            serde_json::from_value::<Message>(message).unwrap()
-        };
         for words in [
             "096 123 4567",
             "@sok_helper_kh",
@@ -1573,13 +1568,163 @@ pub mod tests {
             "Don't worry mom, 012 345 678 is my uncle's number",
         ] {
             let services = finding_nothing()[0].1.clone();
-            let warned = said(alone(SCAM), &services).await;
+            let warned = said(typed(SCAM), &services).await;
             assert_eq!(Gets::of(&warned, false), Gets::Verdict);
             let shown = said(asked(&private, words, &own_answers()[0]), &services).await;
             assert_eq!(Gets::of(&shown, false), Gets::Unknown, "{words}: {shown}");
-            let recap = said(alone("is it real?"), &services).await;
+            let recap = said(typed("is it real?"), &services).await;
             assert!(recap.contains("High risk"), "{words}: {recap}");
         }
+    }
+
+    /// What someone (7) sends the bot themselves.
+    fn alone(id: i32, extra: Value) -> Message {
+        let mut message = json!({
+            "message_id": id, "date": 0,
+            "chat": {"id": 7, "type": "private", "first_name": "Sok"},
+            "from": {"id": 7, "is_bot": false, "first_name": "Sok"},
+        });
+        for (field, value) in extra.as_object().unwrap() {
+            message[field] = value.clone();
+        }
+        serde_json::from_value(message).unwrap()
+    }
+
+    fn typed(text: &str) -> Message {
+        alone(2, json!({"text": text}))
+    }
+
+    /// Longer than what someone types about a warning.
+    const LONG: &str = "Dear parents, the school picnic is on Friday at the river. Please bring water, a hat and some fruit to share with the others in the class.";
+
+    #[tokio::test]
+    async fn words_typed_after_a_warning_never_take_it_back() {
+        let remarks = [
+            "this one is really my cousin's shop",
+            "he only asked for $50",
+            "I know him, he is my brother and he needs it",
+            "ខ្ញុំស្គាល់គាត់ គាត់ជាបងប្រុសរបស់ខ្ញុំ",
+            "096 123 4567",
+            "but he is my friend",
+        ];
+        let from_guard = verdict::context(&[text::check(SCAM)], None, false).unwrap();
+        let from_guard = Arc::new(from_guard);
+        for guarded in [false, true] {
+            for words in remarks {
+                for (down, services) in finding_nothing() {
+                    match guarded {
+                        true => services.guard.remember(7, from_guard.clone()),
+                        false => drop(said(typed(SCAM), &services).await),
+                    }
+                    let shown = said(typed(words), &services).await;
+                    let down = down && words.chars().count() >= 20;
+                    assert_eq!(Gets::of(&shown, down), Gets::Unknown, "{words}: {shown}");
+                    let recap = said(typed("is it real?"), &services).await;
+                    assert!(recap.contains('🔴'), "{words}: {recap}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn what_people_send_to_be_checked_after_a_warning_is_checked_as_before() {
+        assert!(LONG.chars().count() > 120);
+        let remark = "The shop closes at nine tonight, see you there";
+        let link = "http://127.0.0.1:9/";
+        let origin = json!({"type": "hidden_user", "date": 0, "sender_user_name": "Dara"});
+        let card = json!({"phone_number": "+85596123456", "first_name": "Dara"});
+        for (extra, replaces) in [
+            (json!({"text": LONG}), true),
+            (json!({"text": remark, "forward_origin": origin}), true),
+            (
+                json!({"text": link, "entities": [{"type": "url", "offset": 0, "length": 19}]}),
+                true,
+            ),
+            (
+                json!({"photo": [{"file_id": "f", "file_unique_id": "p",
+                       "file_size": 8, "width": 9, "height": 9}], "caption": remark}),
+                true,
+            ),
+            (json!({"contact": card}), false),
+            (json!({"text": format!("/check {remark}")}), false),
+        ] {
+            let services = finding_nothing()[0].1.clone();
+            said(typed(SCAM), &services).await;
+            let shown = said(alone(2, extra.clone()), &services).await;
+            assert_eq!(Gets::of(&shown, false), Gets::NoSigns, "{extra}: {shown}");
+            let recap = said(typed("is it real?"), &services).await;
+            assert_eq!(recap.contains('⚪'), replaces, "{extra}: {recap}");
+        }
+        // Without a warning before it, too.
+        let services = finding_nothing()[0].1.clone();
+        for words in [LONG, remark] {
+            let shown = said(typed(words), &services).await;
+            assert_eq!(Gets::of(&shown, false), Gets::NoSigns, "{words}: {shown}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_albums_warning_is_remembered_too() {
+        let services = finding_nothing()[0].1.clone();
+        let (bot, _) = telegram(|method, body| match method {
+            "sendMessage" => ok(serde_json::to_value(typed("sent")).unwrap()),
+            _ => accepts(method, body),
+        })
+        .await;
+        for id in [1, 2] {
+            let photo = json!({"file_id": "f", "file_unique_id": id.to_string(), "file_size": 8,
+                               "width": 9, "height": 9});
+            let part = json!({"photo": [photo], "media_group_id": "g", "caption": SCAM});
+            let part = alone(id, part);
+            let _ = bot::handle(bot.clone(), part, bot::tests::me(), services.clone()).await;
+        }
+        while services.guard.context(7).is_none() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let shown = said(typed("he only asked for $50"), &services).await;
+        assert_eq!(Gets::of(&shown, false), Gets::Unknown, "{shown}");
+    }
+
+    #[tokio::test]
+    async fn thanks_questions_and_victims_are_answered_after_a_warning_too() {
+        for (words, intent) in ANSWERED.into_iter().chain([
+            ("I was scammed", Intent::AlreadyScammed),
+            ("can I pay him?", Intent::OtherQuestion),
+        ]) {
+            if intent::follow_up(words).is_some() {
+                continue;
+            }
+            let services = finding_nothing()[0].1.clone();
+            said(typed(SCAM), &services).await;
+            let shown = said(typed(words), &services).await;
+            assert!(is_answer(&shown, intent), "{words}: {shown}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_question_under_an_answer_is_about_that_answer() {
+        let services = finding_nothing()[0].1.clone();
+        // Here the bot's answers get the ids of the messages they answer.
+        said(alone(50, json!({"text": SCAM})), &services).await;
+        said(alone(51, json!({"text": LONG})), &services).await;
+        let ask = |id: i32| {
+            let mut answer = own_answers()[0].clone();
+            for (field, value) in [("message_id", json!(id)), ("date", json!(0))] {
+                answer[field] = value;
+            }
+            answer["chat"] = json!({"id": 7, "type": "private", "first_name": "Sok"});
+            alone(
+                60 + id,
+                json!({"text": "is it real?", "reply_to_message": answer}),
+            )
+        };
+        assert!(said(typed("is it real?"), &services).await.contains('⚪'));
+        assert!(said(ask(50), &services).await.contains('🔴'));
+        assert!(said(ask(51), &services).await.contains('⚪'));
+        // The recap is an answer about the same check.
+        assert!(said(ask(110), &services).await.contains('🔴'));
+        let unknown = said(ask(40), &services).await;
+        assert!(is_answer(&unknown, Intent::OtherQuestion), "{unknown}");
     }
 
     #[tokio::test]
@@ -1871,7 +2016,9 @@ pub mod tests {
         let services = Arc::new(bot::tests::services());
         english(&services);
         let context = Arc::new(verdict::context(&[text::check(SCAM)], None, true).unwrap());
-        services.guard.remember(7, context.clone());
+        services
+            .guard
+            .remember_answer(7, MessageId(1), context.clone());
         let private = json!({"id": 7, "type": "private", "first_name": "Sok"});
         let message = asked(&private, "is it real?", &own_answers()[0]);
         let _ = bot::handle(bot, message, bot::tests::me(), services).await;
