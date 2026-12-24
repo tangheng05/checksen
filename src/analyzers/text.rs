@@ -21,7 +21,6 @@ const NEVER_SHARE: &str =
     r"(?:កុំ|មិនត្រូវ|មិនដែល)(?:ប្រាប់|ផ្ញើ|ផ្តល់|ចែករំលែក)|\b(?:do not|don't|never) (?:share|give|send|tell)";
 const PIN_ON_A_MAP: &str =
     r"\b(?:location|map|drop(?:ped)?) pin\b|\bpin (?:the |your |my )?location|\bwi-?fi\b|វ៉ាយហ្វាយ";
-const CODE_OF_A_PLACE: &str = r"\b(?:slip|lockers?|gate|doors?|room|building|lift|elevator|ticket|parcel|package|order|booking|garage|alarm|guard|gym)\b|ទ្វារ|របង|បន្ទប់|កញ្ចប់|ឥវ៉ាន់|សំបុត្រ|ទូដាក់";
 // After an emoji, a greeting or a polite word, but not in quotes or after "they say:".
 const ASKS_FOR: &str = concat!(
     r#"(?:(?:^|[^\p{L}\p{M}\p{N}\s"'“”‘’«»:៖(])\s*(?:(?:hi|hello|hey|dear|good (?:morning|afternoon|evening)|sir|madam|mum|mom|customer|bro|sis|and|then|so) ){0,3}"#,
@@ -34,8 +33,13 @@ const ASKS_FOR_KM: &str = concat!(
 );
 // "Forward the code to us".
 const SENDS_ON: &str = r#"(?:^|[^\p{L}\p{M}\p{N}\s"'“”‘’«»:៖(]|\b(?:please|pls|kindly|must|to))\s*(?:please |pls |now |kindly )?(?:send|give|forward) (?:the |your |that |this )?(?:\w+ )?"#;
-const CODE_OF_AN_ACCOUNT: &str =
-    r"otp|one[- ]time (?:pin|password|code)|(?:verification|log-?in|sms|confirmation) code";
+const ONE_TIME_CODE: &str = r"otp|one[- ]time (?:pin|password|code)";
+// Hotels, bikes and doors have these too, so they count only beside `AN_ACCOUNT`.
+const OTHER_CODE: &str = r"pin|(?:verification|log-?in|sms|confirmation|security|\d[- ]digit) code";
+const AN_ACCOUNT: &str = concat!(
+    r"(?-u:\b)(?:bank|aba|acleda|wing|bakong|canadia|sathapana|prasac|true ?money|pi ?pay|wallet|accounts?|telegram|whatsapp|facebook)(?-u:\b)",
+    r"|គណនី|កុង|ធនាគារ|អេស៊ីលីដា|វីង|តេឡេក្រាម|ហ្វេសប៊ុក",
+);
 const NEWS_OR_WARNING: &str = r"ព័ត៌មាន៖|ក្រើនរំលឹក|ជនសង្ស័យ|ជនឆបោក|ជនខិលខូច|ជនរងគ្រោះ|ក្លែងបន្លំ|ការបន្លំ|បញ្ឆោត|សូមប្រយ័ត្ន|\bnews\b|\bwarns\b|\bnever (?:ask|charge)";
 // A warning or an article as a whole: it starts like one, or tells what police, banks or scammers say.
 const TELLS: &str = concat!(
@@ -319,12 +323,12 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 NEVER_SHARE,
                 &format!(
                     concat!(
-                        r"{ASKS_FOR}(?:{CODE_OF_AN_ACCOUNT})\b|{SENDS_ON}(?:{CODE_OF_AN_ACCOUNT})[^.!?\n]{{0,15}} to (?:us|me)\b",
-                        r"|{ASKS_FOR_KM}(?:លេខ)?(?:កូដ)?\s?(?:otp|ផ្ទៀងផ្ទាត់)[^.!?។\n]{{0,30}}មក",
+                        r"{ASKS_FOR}(?:{ONE_TIME_CODE})\b|{SENDS_ON}(?:{ONE_TIME_CODE})[^.!?\n]{{0,15}} to (?:us|me)\b",
+                        r"|{ASKS_FOR_KM}(?:លេខ)?(?:កូដ)?\s?otp[^.!?។\n]{{0,30}}មក",
                     ),
                     ASKS_FOR = ASKS_FOR,
                     SENDS_ON = SENDS_ON,
-                    CODE_OF_AN_ACCOUNT = CODE_OF_AN_ACCOUNT,
+                    ONE_TIME_CODE = ONE_TIME_CODE,
                     ASKS_FOR_KM = ASKS_FOR_KM,
                 ),
             ],
@@ -336,15 +340,20 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             &[
                 NEVER_SHARE,
                 &format!(
-                    r"{ASKS_FOR}(?:pin|\d[- ]digit code|security code)\b|{ASKS_FOR_KM}(?:(?:លេខ)?(?:កូដ)?\s?(?:pin|\d+ខ្ទង់)|លេខសម្ងាត់)[^.!?។\n]{{0,30}}មក"
+                    concat!(
+                        r"{ASKS_FOR}(?:{OTHER_CODE})\b|{SENDS_ON}(?:{OTHER_CODE})[^.!?\n]{{0,15}} to (?:us|me)\b",
+                        r"|{ASKS_FOR_KM}(?:(?:លេខ)?(?:កូដ)?\s?(?:pin|ផ្ទៀងផ្ទាត់|\d+ខ្ទង់)|លេខសម្ងាត់)[^.!?។\n]{{0,30}}មក",
+                    ),
+                    ASKS_FOR = ASKS_FOR,
+                    SENDS_ON = SENDS_ON,
+                    OTHER_CODE = OTHER_CODE,
+                    ASKS_FOR_KM = ASKS_FOR_KM,
                 ),
-                &format!(
-                    r"(?-u:\b){BANK}|\baccounts?\b|{BANK_KM}|ធនាគារ|\b(?:\d[- ]digit|security) code\b"
-                ),
+                AN_ACCOUNT,
             ],
             None,
         )
-        .unless_about(&format!("{PIN_ON_A_MAP}|{CODE_OF_A_PLACE}|{TELLS}")),
+        .unless_about(&format!("{PIN_ON_A_MAP}|{TELLS}")),
         Rule::new(
             Signal::UpfrontFee,
             &[
@@ -2977,14 +2986,14 @@ mod tests {
             (Signal::OtpRequest, "សូមផ្ញើលេខកូដ OTP មកខ្ញុំ។ កុំប្រាប់លេខកូដទៅអ្នកផ្សេង។"),
             (
                 Signal::OtpRequest,
-                "Please give me the verification code you just received. Do not share it with anyone else.",
+                "Please give me the verification code Telegram just sent you. Do not share it with anyone else.",
             ),
             (
                 Signal::OtpRequest,
-                "Hi dear! Tell me the 6-digit code. Never give it to other people.",
+                "Hi dear! Tell me the 6-digit code from your bank. Never give it to other people.",
             ),
             (Signal::OtpRequest, "ផ្ញើ OTP មកខ្ញុំឥឡូវ។ កុំប្រាប់អ្នកណា។"),
-            (Signal::OtpRequest, "សូមប្រាប់លេខកូដផ្ទៀងផ្ទាត់មកខ្ញុំ! កុំប្រាប់គេផ្សេង។"),
+            (Signal::OtpRequest, "សូមប្រាប់លេខកូដផ្ទៀងផ្ទាត់គណនីមកខ្ញុំ! កុំប្រាប់គេផ្សេង។"),
             (
                 Signal::ReturnTransfer,
                 "I sent you $300 by mistake, please send it back. Never charge fees.",
@@ -3059,12 +3068,15 @@ mod tests {
     fn never_share_excuses_only_codes_that_open_no_account() {
         for text in [
             "🔐 Send us the OTP now. Do not share it with anyone else.",
-            "Hello customer, please tell us the verification code. Never give it to other people.",
-            "Hi mum, please send me the login code you got. Don't tell anyone.",
+            "Hello, please give me the one-time code. Never tell others about it.",
+            "Hello customer, please tell us the verification code to keep your account. Never give it to other people.",
+            "Hi mum, please send me the login code Telegram sent you. Don't tell anyone.",
+            "Please send me the WhatsApp verification code. Don't tell anyone.",
+            "Your Facebook will be closed. Send us the 6-digit code. Do not give it to others.",
             "You need to send us the SMS code to keep your Wing. Don't share it with others.",
-            "Please reply with the security code. Never share it with anybody.",
+            "Please reply with the security code from your bank. Never share it with anybody.",
             "Your ABA account is locked. Send us your PIN to unlock. Never share your PIN with strangers.",
-            "សួស្តីបង សូមផ្ញើលេខកូដផ្ទៀងផ្ទាត់មកយើង។ កុំប្រាប់អ្នកដទៃ។",
+            "សួស្តីបង សូមផ្ញើលេខកូដផ្ទៀងផ្ទាត់តេឡេក្រាមមកយើង។ កុំប្រាប់អ្នកដទៃ។",
             "🔔 ផ្ញើ OTP មកយើងឥឡូវ។ កុំប្រាប់គេ។",
             "គណនី ABA របស់បងត្រូវបានចាក់សោ។ សូមផ្ញើលេខ PIN មកយើង។ កុំប្រាប់អ្នកដទៃ។",
         ] {
@@ -3075,6 +3087,12 @@ mod tests {
             "Please tell me the security code for the gate. Don't share it with the tenants.",
             "Hello! Send us the 6-digit code from your ticket at the door. Don't share it online.",
             "Tell the guard the pin for room 5. Don't tell others.",
+            "Hello, please send us your hotel confirmation code so we can prepare your stay. Never share it publicly.",
+            "Dara, please tell me the Netflix login code. Don't give it to your friends again.",
+            "Give me the 4-digit code of the bike lock. Never tell the other kids!",
+            "Can you tell me the pin for the printer? I'm following the guide. Don't tell the interns.",
+            "សូមប្រាប់លេខកូដ ៤ខ្ទង់របស់សោកង់មកខ្ញុំ។ កុំប្រាប់ប្អូន។",
+            "សូមផ្ញើលេខកូដផ្ទៀងផ្ទាត់ Netflix មកខ្ញុំផង។ កុំប្រាប់គេផ្សេង។",
             "Mum, never tell anyone the OTP, not even the bank. Love you.",
             "សូមប្រាប់លេខកូដទ្វារមកខ្ញុំផង។ កុំប្រាប់អ្នកជិតខាង។",
         ] {
