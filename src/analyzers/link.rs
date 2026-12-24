@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -111,6 +111,10 @@ const BAKONG_OFFICE: [&str; 3] = ["ធនាគារ", "ជំនួយ", "ផ�
 const GOVERNMENT_SERVICES: [&str; 4] = ["arrival", "evisa", "visa", "immigration"];
 
 const OFFICIAL_TELEGRAM_ACCOUNTS: [&str; 4] = ["telegram", "botfather", "telegramtips", "durov"];
+/// CheckSen's own bot and channel.
+const OWN_ACCOUNTS: [&str; 2] = ["checksen_bot", "checksenalerts"];
+/// This bot's name as Telegram gives it, which differs on a test bot.
+static OWN_BOT: OnceLock<String> = OnceLock::new();
 const SUPPORT_WORDS: [&str; 16] = [
     "support",
     "help",
@@ -770,6 +774,37 @@ pub fn is_official_telegram(username: &str) -> bool {
     OFFICIAL_TELEGRAM_ACCOUNTS.contains(&username.to_ascii_lowercase().as_str())
 }
 
+pub fn set_own_bot(username: &str) {
+    let _ = OWN_BOT.set(username.to_owned());
+}
+
+fn is_own(username: &str, bot: Option<&str>) -> bool {
+    let mut own = OWN_ACCOUNTS.into_iter().chain(bot);
+    own.any(|own| own.eq_ignore_ascii_case(username))
+}
+
+pub fn is_own_account(username: &str) -> bool {
+    is_own(username, OWN_BOT.get().map(String::as_str))
+}
+
+fn copies_checksen(username: &str, bot: Option<&str>) -> bool {
+    let plain: String = username
+        .chars()
+        .filter(|c| *c != '_')
+        .map(|c| match c {
+            '3' => 'e',
+            '5' => 's',
+            _ => c.to_ascii_lowercase(),
+        })
+        .collect();
+    plain.contains("checksen") && !is_own(username, bot)
+}
+
+/// Whether a Telegram username pretends to be this bot or its channel.
+pub fn is_copycat(username: &str) -> bool {
+    copies_checksen(username, OWN_BOT.get().map(String::as_str))
+}
+
 /// The brand a support-style Telegram username pretends to be, like @ABA_Support_KH.
 pub fn impersonated_brand(username: &str) -> Option<&'static str> {
     let lower = username.to_ascii_lowercase();
@@ -868,6 +903,8 @@ fn url_signals(url: &Url) -> Vec<Signal> {
                 && matches!(first, Some("proxy" | "socks"))
             {
                 signals.push(Signal::TelegramProxy);
+            } else if matches!(host, "t.me" | "telegram.me") && first.is_some_and(is_copycat) {
+                signals.push(Signal::ImpersonatedAccount("CheckSen"));
             }
         }
         _ => {}
@@ -1558,6 +1595,50 @@ mod tests {
         ] {
             assert_eq!(impersonated_brand(name), None, "{name}");
         }
+    }
+
+    #[test]
+    fn names_that_copy_checksen_are_impersonation() {
+        for name in [
+            "CheckSen_help_bot",
+            "checksen",
+            "Check_Sen_bot",
+            "CheckSenbot",
+            "CheckSen_b0t",
+            "Ch3ck53n_bot",
+            "my_checksen",
+            "CheckSenAlerts_kh",
+        ] {
+            assert!(copies_checksen(name, None), "{name}");
+            for link in [
+                format!("https://t.me/{name}?start=quiz"),
+                format!("https://telegram.me/{name}"),
+            ] {
+                let signals = url_signals(&Url::parse(&link).unwrap());
+                assert_eq!(signals, [Signal::ImpersonatedAccount("CheckSen")], "{link}");
+            }
+        }
+        for name in [
+            "CheckSen_bot",
+            "checksen_BOT",
+            "CheckSenAlerts",
+            "checksum_bot",
+            "sencheck",
+            "sokdara",
+        ] {
+            assert!(!copies_checksen(name, None), "{name}");
+            let link = Url::parse(&format!("https://t.me/{name}")).unwrap();
+            assert!(url_signals(&link).is_empty(), "{name}");
+        }
+        let other = Url::parse("https://example.com/CheckSen_help_bot").unwrap();
+        assert!(url_signals(&other).is_empty());
+        // The name Telegram gives this bot, when it isn't the usual one.
+        assert!(copies_checksen("CheckSen_test_bot", None));
+        assert!(!copies_checksen(
+            "CheckSen_test_bot",
+            Some("checksen_Test_bot")
+        ));
+        assert!(!copies_checksen("CheckSen_bot", Some("CheckSen_test_bot")));
     }
 
     #[test]

@@ -25,7 +25,7 @@ use std::time::Duration;
 use anyhow::Context;
 
 use checksen::analyzers::abusech::AbuseCh;
-use checksen::analyzers::link::LinkChecker;
+use checksen::analyzers::link::{self, LinkChecker};
 use checksen::analyzers::llm::anthropic::AnthropicClassifier;
 use checksen::analyzers::llm::gemini::GeminiClassifier;
 use checksen::analyzers::llm::{Classifier, Transcriber};
@@ -132,6 +132,7 @@ async fn main() -> anyhow::Result<()> {
         None => (Bot::new(token), 20),
     };
     let me = bot.get_me().await.context("could not reach Telegram")?;
+    link::set_own_bot(me.username());
     let inline = me.supports_inline_queries;
     if !inline {
         tracing::warn!("inline mode is off; no \"Warn my family\" button (see /setinline)");

@@ -182,6 +182,8 @@ impl Signal {
     pub fn weight(self) -> f32 {
         match self {
             Self::NotKhqr | Self::ModelUnavailable | Self::LockedDocument => 0.0,
+            // A bank's agent may use its name, but only a copycat uses the bot's.
+            Self::ImpersonatedAccount("CheckSen") => 0.5,
             Self::Urgency
             | Self::PasswordPage
             | Self::ImpersonatedAccount(_)

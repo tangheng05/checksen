@@ -10,9 +10,6 @@ use super::{link, sites, text};
 /// Enough for any real message; a message stuffed with numbers isn't a reason to hit the database harder.
 const MAX_INDICATORS: usize = 5;
 
-/// The bot's shared warnings name it, and nobody should report it for that.
-const OWN_USERNAME: &str = "checksen_bot";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IndicatorKind {
     KhqrAccount,
@@ -118,7 +115,8 @@ pub fn in_text(message: &str) -> Vec<Indicator> {
         });
     let usernames = text::telegram_usernames(message)
         .into_iter()
-        .filter(|name| name != OWN_USERNAME && !link::is_official_telegram(name))
+        // The bot's shared warnings name it, and nobody should report it for that.
+        .filter(|name| !link::is_own_account(name) && !link::is_official_telegram(name))
         .map(|name| Indicator {
             kind: IndicatorKind::TelegramUsername,
             value: name,

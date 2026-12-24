@@ -2,7 +2,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{Check, Signal, Subject};
+use super::{Check, Signal, Subject, link};
 use jobs::{
     AMOUNT, ASK_TO_PAY, BOT_INTERVIEW, EASY_MONEY, HIRED, HIRED_THEN_HAND_OVER, JOB_FEE, NO_FEE,
     PAY_TO_VERIFY, SCHOOL, UNIFORM_FEE, UNIFORM_GIVEN, WORK, books_through_bot, links_free_hosting,
@@ -590,8 +590,12 @@ static TELEGRAM_USERNAME: LazyLock<Regex> = LazyLock::new(|| {
 
 /// The Telegram usernames a message mentions, as `@name` or `t.me/name`, lowercased.
 pub fn telegram_usernames(text: &str) -> Vec<String> {
+    usernames(&Normalized::new(text))
+}
+
+fn usernames(text: &Normalized) -> Vec<String> {
     TELEGRAM_USERNAME
-        .captures_iter(&Normalized::new(text).spaced)
+        .captures_iter(&text.spaced)
         .filter_map(|captures| captures.get(1).or(captures.get(2)))
         .map(|name| name.as_str().to_owned())
         .collect()
@@ -634,10 +638,11 @@ pub fn check(text: &str) -> Check {
     if fake_hiring && !signals.contains(&Signal::FakeHiring) {
         signals.push(Signal::FakeHiring);
     }
-    let impersonated = TELEGRAM_USERNAME
-        .captures_iter(&normalized.spaced)
-        .filter_map(|captures| captures.get(1).or(captures.get(2)))
-        .find_map(|name| super::link::impersonated_brand(name.as_str()));
+    let names = usernames(&normalized);
+    let copycat = names.iter().any(|name| link::is_copycat(name));
+    let impersonated = copycat
+        .then_some("CheckSen")
+        .or_else(|| names.iter().find_map(|name| link::impersonated_brand(name)));
     if let Some(brand) = impersonated {
         signals.push(Signal::ImpersonatedAccount(brand));
     }
@@ -763,6 +768,29 @@ mod tests {
                 .contains(&Signal::ImpersonatedAccount("ACLEDA"))
         );
         assert!(signals("email me at aba_support@gmail.com").is_empty());
+    }
+
+    #[test]
+    fn a_copy_of_the_bot_is_noted_by_its_name_alone() {
+        let copy = Signal::ImpersonatedAccount("CheckSen");
+        for message in [
+            "t.me/CheckSen_help_bot",
+            "I got 4/5 in \"Scam or not?\". Can you beat me? t.me/CheckSen_help_bot?start=quiz",
+            "@CheckSenSupport_bot will check your account",
+            "ផ្ញើសារដែលសង្ស័យទៅ @Check_Sen_kh",
+        ] {
+            let check = check(message);
+            assert_eq!(check.signals, [copy], "{message}");
+            let level = crate::verdict::decide(&check);
+            assert_eq!(level, crate::verdict::Level::Suspicious, "{message}");
+        }
+        for message in [
+            "Check it first: t.me/CheckSen_bot",
+            "Tag @CheckSen_bot or follow @CheckSenAlerts",
+            "I like CheckSen, my friends call it checksen too",
+        ] {
+            assert!(signals(message).is_empty(), "{message}");
+        }
     }
 
     #[test]

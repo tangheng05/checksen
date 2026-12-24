@@ -161,6 +161,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_copy_of_the_bot_never_gets_no_signs() {
+        let services = bot::tests::services();
+        for words in [
+            "t.me/CheckSen_help_bot",
+            "I got 4/5. Can you beat me? t.me/CheckSen_help_bot?start=quiz",
+            "@CheckSenSupport_bot will check your account",
+        ] {
+            let checks = checks(words, &services).await;
+            let short = verdict::short(&checks, verdict::Lang::En).unwrap();
+            assert!(!short.title.contains("⚪"), "{words}: {}", short.title);
+        }
+        for own in [
+            "t.me/CheckSen_bot?start=quiz",
+            "Read the new warnings in @CheckSenAlerts every week",
+        ] {
+            let checks = checks(own, &services).await;
+            let short = verdict::short(&checks, verdict::Lang::En).unwrap();
+            assert!(short.title.contains("⚪"), "{own}: {}", short.title);
+        }
+    }
+
+    #[tokio::test]
     async fn text_is_checked_by_the_rules_and_fragments_are_skipped() {
         let services = bot::tests::services();
         let otp = checks("Send me the OTP code now", &services).await;
