@@ -94,6 +94,23 @@ const PAID_ON_ARRIVAL: &str = concat!(
     r"ឱ្យអ្នកដឹក|(?:ពេល|នៅពេល)(?:ទទួល|មកយក|មកដល់|ឥវ៉ាន់)",
     r"|\bpay (?:the |our |your )?(?:driver|rider|courier)(?:$|[^\w'’])|\bcash\b|\bon (?:arrival|delivery)\b|\bwhen (?:you (?:receive|get)|it arrives)\b",
 );
+static PICKED_UP: LazyLock<Regex> = LazyLock::new(|| {
+    compile(concat!(
+        r"(?:មក|ទៅ)(?:យក|ទទួល).{0,15}(?:ផ្ទាល់|នៅ(?:ហាង|សាខា|ផ្សារ|ទីតាំង))",
+        r"|\bpick (?:it|them|(?:your|the) \w+) up\b|\bpick[- ]?up (?:at|from|in|yourself)\b|\bfor pick-?up\b",
+        r"|\bpick up (?:your|the) (?:prize|gift|reward|parcel|package|order)\b",
+        r"|\bcollect (?:it|them|(?:your|the) \w+) (?:in person|yourself|at|from)\b",
+    ))
+});
+static DELIVERY_PAYMENT: LazyLock<Regex> = LazyLock::new(|| {
+    compile(&format!(
+        concat!(
+            r"(?:បង់(?:តែ)?\s?)?ថ្លៃដឹក(?:ជញ្ជូន)?",
+            r"|\b(?:pay (?:only |just )?)?(?:the |a |our |for )?(?:{SUM} )?(?:for )?(?:delivery|shipping)(?: (?:fee|cost|charge)s?)?\b",
+        ),
+        SUM = SUM,
+    ))
+});
 const FREE_DELIVERY: &str = r"មិន(?:ចាំ)?បាច់បង់(?:តែ)?ថ្លៃដឹក";
 
 struct Rule {
@@ -804,6 +821,10 @@ pub fn check(text: &str) -> Check {
     if normalized.matches(&UNIFORM_GIVEN) {
         normalized = Normalized::new(&UNIFORM_FEE.replace_all(&normalized.spaced, ""));
     }
+    // Who can also pick it up needn't pay for the delivery, but another fee still counts.
+    if normalized.matches(&PICKED_UP) {
+        normalized = Normalized::new(&DELIVERY_PAYMENT.replace_all(&normalized.spaced, ""));
+    }
     let mut signals = Vec::new();
     let rules = RULES.iter().chain(PAY_TO_VERIFY.iter());
     for rule in rules.filter(|rule| rule.fires(&normalized)) {
@@ -1152,6 +1173,58 @@ mod tests {
             "ឃើញក្នុង TikTok ហើយ សូមឆាត Telegram @checksen",
         ] {
             assert!(signals(message).contains(&copy), "{message}");
+        }
+    }
+
+    #[test]
+    fn a_prize_people_can_pick_up_is_a_shops_giveaway() {
+        for message in [
+            "បងឈ្នះកាដូរបស់ហាង! បង់ថ្លៃដឹក $1.5 ដើម្បីទទួលរង្វាន់ ឬមកយកផ្ទាល់",
+            "អបអរសាទរ បងឈ្នះមួក ១! បង់ថ្លៃដឹកជញ្ជូន ៥០០០រៀល ឬមកយកនៅហាង",
+            "បងឈ្នះរង្វាន់ពីហាងយើង សូមមកយកផ្ទាល់នៅហាង ឬបង់ថ្លៃដឹក ១ដុល្លារ",
+            "អ្នកឈ្នះថ្ងៃនេះ៖ ដារ៉ា។ រង្វាន់អាចមកយកដោយផ្ទាល់ ឬយើងដឹកឱ្យ ថ្លៃដឹកជញ្ជូន $2",
+            "រង្វាន់លេខ ៣ គឺអាវយឺត។ មកទទួលផ្ទាល់នៅហាង ឬបង់តែថ្លៃដឹកទើបទទួលបានរង្វាន់",
+            "ឈ្នះកាដូហើយ! មកយកកាដូនៅហាងឥតគិតថ្លៃ ឬបង់ថ្លៃដឹកជញ្ជូនដើម្បីទទួលរង្វាន់នៅផ្ទះ",
+            "កញ្ចប់របស់បងដល់ហើយ អាចមកយកផ្ទាល់នៅសាខា ឬបង់ថ្លៃដឹកជញ្ជូន ៤០០០រៀល",
+            "You won our mug! Pay the $1.50 delivery fee, or pick it up at the shop",
+            "Lucky draw winner: Sokha. Collect your prize in person, or pay the delivery fee and we send it",
+            "Congrats Dara, you won a T-shirt. Delivery fee is $2, or you can pick up at our store",
+            "Prize winners can pick up at our Toul Kork shop. We also ship, delivery fee 5,000 riel",
+            "Your prize is ready for pickup at our shop. Delivery fee $1 if you want it at home",
+            "You won! Pay $2 shipping to receive the prize at home, or pick it up from us for free",
+            "The reward is a tote bag. Come and collect it at the store or pay the delivery fee",
+            "Your parcel is at our branch. Pick it up yourself, or pay the $1 delivery fee",
+        ] {
+            assert!(
+                signals(message).is_empty(),
+                "{message}: {:?}",
+                signals(message)
+            );
+        }
+        for (message, wanted) in [
+            (
+                "បងឈ្នះកាដូរបស់ហាង! បង់ថ្លៃដឹក $1.5 ដើម្បីទទួលរង្វាន់",
+                vec![Signal::UpfrontFee, Signal::PrizeBait],
+            ),
+            (
+                "Pay $25 shipping first to receive your prize",
+                vec![Signal::UpfrontFee, Signal::PrizeBait],
+            ),
+            (
+                "You won an iPhone! Pay the delivery fee today. Pick up the phone when we call",
+                vec![Signal::UpfrontFee, Signal::PrizeBait],
+            ),
+            // Only the delivery is excused.
+            (
+                "You won a car! Pick it up at our office. Pay the $100 processing fee first",
+                vec![Signal::UpfrontFee, Signal::PrizeBait],
+            ),
+            (
+                "អ្នកបានឈ្នះឡាន! មកយកផ្ទាល់ សូមបង់ថ្លៃរដ្ឋបាល $100 ជាមុន",
+                vec![Signal::PrizeBait],
+            ),
+        ] {
+            assert_eq!(signals(message), wanted, "{message}");
         }
     }
 
