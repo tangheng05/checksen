@@ -198,7 +198,7 @@ impl Outcome {
                     .into_iter()
                     .chain(&checks)
                     .filter(|check| verdict::decide(check) == Level::HighRisk)
-                    .find_map(verdict::Scam::for_check);
+                    .find_map(|check| verdict::Scam::for_check(check, &checks));
                 let summary = lead.map(|lead| Summary {
                     level: verdict::decide(lead).name(),
                     subject: lead.subject.name(),

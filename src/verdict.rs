@@ -866,7 +866,7 @@ impl Scam {
     }
 
     /// The card that tells the same story as the check's warning.
-    fn matching(check: &Check) -> Option<Self> {
+    fn matching(check: &Check, all: &[Check]) -> Option<Self> {
         let category = scam_category(check)?;
         let headline = top_signal(check, decide(check));
         if headline == Some(Signal::FaceScan) {
@@ -875,13 +875,15 @@ impl Scam {
         let rule = headline
             .filter(|signal| rule_category(*signal).is_some())
             .or_else(|| leading_rule(check).map(|(signal, _)| signal));
-        match (rule, headline) {
+        let card = match (rule, headline) {
             (Some(rule), Some(Signal::Model { category, .. })) => {
                 Self::told_by_rule(rule).filter(|card| Self::told_by_model(category) == Some(*card))
             }
             (Some(rule), _) => Self::told_by_rule(rule),
             (None, _) => Self::told_by_model(category),
-        }
+        };
+        // Its story is about a link, so one must be there.
+        card.filter(|card| *card != Self::Links || all.iter().any(is_flagged_link))
     }
 
     fn told_by_rule(rule: Signal) -> Option<Self> {
@@ -906,9 +908,9 @@ impl Scam {
         }
     }
 
-    /// The card to warn others with after a check, when the guide has one that fits.
-    pub fn for_check(check: &Check) -> Option<Self> {
-        Self::matching(check).or_else(|| match check.subject {
+    /// The card to warn others with after one of the checks in `all`, when the guide has one that fits.
+    pub fn for_check(check: &Check, all: &[Check]) -> Option<Self> {
+        Self::matching(check, all).or_else(|| match check.subject {
             Subject::File(_) => Some(Self::Apps),
             Subject::Link(_) if check.signals.iter().any(spreads_malware) => Some(Self::Apps),
             Subject::Link(_) => Some(Self::Links),
@@ -964,6 +966,11 @@ impl Scam {
             last.get(lang)
         )
     }
+}
+
+fn is_flagged_link(check: &Check) -> bool {
+    matches!(check.subject, Subject::Link(_))
+        && check.signals.iter().any(|signal| signal.weight() > 0.0)
 }
 
 /// A link that downloads a program or is listed for malware.
@@ -1205,8 +1212,25 @@ fn leading_rule(check: &Check) -> Option<(Signal, ScamCategory)> {
     check
         .signals
         .iter()
+        .filter(|signal| !is_only_the_tax(check, **signal))
         .filter_map(|signal| Some((*signal, rule_category(*signal)?)))
         .max_by(|a, b| a.0.weight().total_cmp(&b.0.weight()))
+}
+
+/// "Pay the tax first" also sounds like an official, but the bait says which scam it is.
+fn is_only_the_tax(check: &Check, signal: Signal) -> bool {
+    let is_bait = |signal: &Signal| {
+        matches!(
+            signal,
+            Signal::PrizeBait
+                | Signal::LoanBait
+                | Signal::JobBait
+                | Signal::PayToVerifyForWork
+                | Signal::FakeHiring
+                | Signal::InvestmentBait
+        )
+    };
+    signal == Signal::AuthorityThreat && check.signals.iter().any(is_bait)
 }
 
 fn rule_category(signal: Signal) -> Option<ScamCategory> {
@@ -1423,7 +1447,7 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
     }
     if asked
         && !only_files
-        && let Some(scam) = Scam::matching(lead)
+        && let Some(scam) = Scam::matching(lead, checks)
     {
         let prefix = match level {
             Level::HighRisk => HOW_IT_WORKS,
@@ -1674,7 +1698,7 @@ fn top_signal(check: &Check, level: Level) -> Option<Signal> {
     let strongest = shown
         .iter()
         .copied()
-        .filter(|signal| signal.weight() > 0.0)
+        .filter(|signal| signal.weight() > 0.0 && !is_only_the_tax(check, *signal))
         .reduce(|best, signal| {
             if signal.weight() > best.weight() {
                 signal
@@ -3746,13 +3770,13 @@ mod tests {
                 real: FileKind::AndroidApp,
             }],
         };
-        assert_eq!(Scam::for_check(&apk), Some(Scam::Apps));
+        assert_eq!(card_for(&apk), Some(Scam::Apps));
 
         let lookalike = link_check(vec![Signal::Lookalike("ABA"), Signal::NewDomain]);
         assert_eq!(decide(&lookalike), Level::HighRisk);
-        assert_eq!(Scam::for_check(&lookalike), Some(Scam::Links));
+        assert_eq!(card_for(&lookalike), Some(Scam::Links));
         let phishing = link_check(vec![Signal::KnownBadSite(Threat::Phishing)]);
-        assert_eq!(Scam::for_check(&phishing), Some(Scam::Links));
+        assert_eq!(card_for(&phishing), Some(Scam::Links));
         for signal in [
             Signal::KnownMalwareLink,
             Signal::KnownBadSite(Threat::Malware),
@@ -3760,24 +3784,24 @@ mod tests {
             Signal::DownloadsProgram(FileKind::AndroidApp),
         ] {
             assert_eq!(
-                Scam::for_check(&link_check(vec![signal])),
+                card_for(&link_check(vec![signal])),
                 Some(Scam::Apps),
                 "{signal:?}"
             );
         }
 
         let otp = crate::analyzers::text::check("Send me the OTP code now");
-        assert_eq!(Scam::for_check(&otp), Some(Scam::Codes));
+        assert_eq!(card_for(&otp), Some(Scam::Codes));
         let loan = Check {
             subject: Subject::Text,
             signals: vec![Signal::LoanBait, Signal::UpfrontFee],
         };
-        assert_eq!(Scam::for_check(&loan), Some(Scam::Loans));
+        assert_eq!(card_for(&loan), Some(Scam::Loans));
 
         let edited = INDIVIDUAL_KHR_500.replace("5303116", "5303840");
         let edited = khqr::check(&edited);
         assert!(edited.signals.contains(&Signal::ChecksumInvalid));
-        assert_eq!(Scam::for_check(&edited), None);
+        assert_eq!(card_for(&edited), None);
     }
 
     #[test]
@@ -3953,6 +3977,10 @@ mod tests {
         escape(&format!("{prefix} {}", scam.card().how.get(lang)))
     }
 
+    fn card_for(check: &Check) -> Option<Scam> {
+        Scam::for_check(check, std::slice::from_ref(check))
+    }
+
     fn asked() -> About<'static> {
         About {
             asked: true,
@@ -4013,7 +4041,7 @@ mod tests {
             for signals in [vec![signal, Signal::Urgency], vec![signal, model]] {
                 let check = text_check(signals);
                 assert_eq!(scam_category(&check), Some(category), "{signal:?}");
-                assert_eq!(Scam::for_check(&check), card, "{signal:?}");
+                assert_eq!(card_for(&check), card, "{signal:?}");
                 for lang in [Lang::Km, Lang::En] {
                     let reply = render(std::slice::from_ref(&check), asked(), lang);
                     match card {
@@ -4027,11 +4055,11 @@ mod tests {
             }
         }
         let otp = text_check(vec![Signal::PayToVerify, Signal::OtpRequest]);
-        assert_eq!(Scam::for_check(&otp), Some(Scam::Codes));
+        assert_eq!(card_for(&otp), Some(Scam::Codes));
         let reply = render(&[otp], asked(), Lang::En);
         let how = how_line(Scam::Codes, Level::HighRisk, Lang::En);
         assert!(reply.contains(&how), "{reply}");
-        assert_eq!(Scam::for_check(&text_check(vec![model])), Some(Scam::Codes));
+        assert_eq!(card_for(&text_check(vec![model])), Some(Scam::Codes));
     }
 
     #[test]
@@ -4073,10 +4101,17 @@ mod tests {
             (vec![S::FaceScan, S::LoanBait], None),
             (vec![model(ScamCategory::Mule), S::Urgency], None),
             (vec![model(ScamCategory::Extortion), S::Urgency], None),
-            (vec![S::AccountThreat], Some(Scam::Links)),
+            (vec![S::AccountThreat], None),
+            (vec![model(ScamCategory::Account), S::Urgency], None),
+            (vec![S::AuthorityThreat, S::PrizeBait], Some(Scam::Prize)),
+            (vec![S::AuthorityThreat, S::ShopBait], Some(Scam::Officials)),
             (
-                vec![model(ScamCategory::Account), S::Urgency],
-                Some(Scam::Links),
+                vec![
+                    S::AuthorityThreat,
+                    S::PrizeBait,
+                    model(ScamCategory::Authority),
+                ],
+                None,
             ),
             (vec![S::UpfrontFee, S::LoanBait], Some(Scam::Loans)),
             (
@@ -4096,7 +4131,7 @@ mod tests {
         ];
         for (signals, card) in rows {
             let check = text_check(signals.clone());
-            assert_eq!(Scam::for_check(&check), card, "{signals:?}");
+            assert_eq!(card_for(&check), card, "{signals:?}");
             for lang in [Lang::Km, Lang::En] {
                 let reply = render(std::slice::from_ref(&check), asked(), lang);
                 match card {
@@ -4108,6 +4143,101 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_scam_that_asks_for_a_tax_is_not_told_as_a_police_call() {
+        use ScamCategory as C;
+        let police = [Lang::Km, Lang::En].map(|lang| reason(Signal::AuthorityThreat, lang));
+        for (message, category, card) in [
+            (
+                "Congratulations! You won a car in our lucky draw. Pay the tax first to receive your prize.",
+                C::Prize,
+                Scam::Prize,
+            ),
+            (
+                "You won $5,000! To claim your prize, pay the 5% tax to this account.",
+                C::Prize,
+                Scam::Prize,
+            ),
+            (
+                "អបអរសាទរ! អ្នកបានឈ្នះរង្វាន់រថយន្ត។ សូមបង់ពន្ធជាមុន ដើម្បីទទួលរង្វាន់។",
+                C::Prize,
+                Scam::Prize,
+            ),
+            (
+                "អ្នកបានឈ្នះរង្វាន់ $5000 សូមផ្ទេរថ្លៃពន្ធដារមកគណនីនេះជាមុន",
+                C::Prize,
+                Scam::Prize,
+            ),
+            (
+                "Guaranteed profit 20% a day. To withdraw, pay the tax first.",
+                C::Investment,
+                Scam::Investment,
+            ),
+            (
+                "Fast loan, no guarantor. Pay the processing fee and tax first, then we transfer the money.",
+                C::Loan,
+                Scam::Loans,
+            ),
+            (
+                "កម្ចីរហ័ស មិនត្រូវការអ្នកធានា។ បង់ថ្លៃសេវា និងពន្ធដារជាមុន យើងផ្ទេរលុយភ្លាម",
+                C::Loan,
+                Scam::Loans,
+            ),
+            (
+                "Work from home, earn $50 a day. Pay the $10 tax to start.",
+                C::Job,
+                Scam::Jobs,
+            ),
+        ] {
+            let checks = [crate::analyzers::text::check(message)];
+            assert_eq!(scam_category(&checks[0]), Some(category), "{message}");
+            assert_eq!(
+                Scam::for_check(&checks[0], &checks),
+                Some(card),
+                "{message}"
+            );
+            for lang in [Lang::Km, Lang::En] {
+                let reply = render(&checks, asked(), lang);
+                let how = how_line(card, decide(&checks[0]), lang);
+                assert!(reply.contains(&how), "{message}: {reply}");
+                let shown = reply.split(FOLD.0).next().unwrap();
+                assert!(
+                    !police.iter().any(|police| shown.contains(police)),
+                    "{shown}"
+                );
+            }
+        }
+        let police = text_check(vec![Signal::AuthorityThreat, Signal::Urgency]);
+        assert_eq!(scam_category(&police), Some(C::Authority));
+    }
+
+    #[test]
+    fn a_fake_link_is_only_told_with_a_flagged_link() {
+        for message in [
+            "Your ABA account is locked. Reply to this message to verify it.",
+            "គណនីរបស់អ្នកត្រូវបានបិទ សូមឆ្លើយតបសារនេះដើម្បីផ្ទៀងផ្ទាត់",
+        ] {
+            let text = || crate::analyzers::text::check(message);
+            assert!(text().signals.contains(&Signal::AccountThreat));
+            for (checks, card) in [
+                (vec![text()], None),
+                (vec![text(), link_check(vec![])], None),
+                (
+                    vec![text(), link_check(vec![Signal::Punycode])],
+                    Some(Scam::Links),
+                ),
+            ] {
+                assert_eq!(scam_category(&checks[0]), Some(ScamCategory::Account));
+                assert_eq!(Scam::for_check(&checks[0], &checks), card);
+                let reply = render(&checks, asked(), Lang::En);
+                assert_eq!(reply.contains("📖"), card.is_some(), "{reply}");
+            }
+        }
+        let page = [link_check(vec![Signal::AccountThreat])];
+        assert_eq!(Scam::for_check(&page[0], &page), Some(Scam::Links));
+        assert!(render(&page, asked(), Lang::En).contains("📖"));
     }
 
     #[test]
@@ -4124,7 +4254,7 @@ mod tests {
             for lang in [Lang::Km, Lang::En] {
                 let before = render(std::slice::from_ref(&check), About::default(), lang);
                 let after = render(std::slice::from_ref(&check), asked(), lang);
-                if Scam::matching(&check).is_none() {
+                if Scam::matching(&check, &[]).is_none() {
                     assert_eq!(after, before);
                     continue;
                 }
