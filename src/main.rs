@@ -9,6 +9,7 @@ mod guest;
 mod guide;
 mod inline;
 mod language;
+mod lines;
 mod panics;
 mod press;
 mod private;
@@ -248,12 +249,8 @@ fn dispatcher(
     services: Arc<bot::Services>,
 ) -> DispatcherBuilder<Bot, RequestError, DefaultKey> {
     let store = services.store.clone();
-    Dispatcher::builder(bot, handlers())
-        .dependencies(dptree::deps![services, store])
-        .default_handler(guest::log_unhandled)
-        // A chat's full queue would hold up every other chat.
-        .worker_queue_size(1024)
-        .error_handler(Arc::new(errors::log_unanswered))
+    let handlers = lines::in_order(handlers(), services.running.clone());
+    Dispatcher::builder(bot, handlers).dependencies(dptree::deps![services, store])
 }
 
 /// Every kind of update handled here must also be in `guest::ALLOWED_UPDATES`.
@@ -508,6 +505,8 @@ mod tests {
             {"update_id": 3, "message": sent(3, -5, document)},
             {"update_id": 4, "business_message": sent(4, 9, private)},
             {"update_id": 5, "guest_message": sent(5, 9, tag)},
+            // Waits for the file sent before it.
+            {"update_id": 6, "message": sent(6, 8, json!({"text": "/scams"}))},
         ]);
         let done = Arc::new(AtomicBool::new(false));
         let stopped = done.clone();
@@ -516,7 +515,7 @@ mod tests {
             "getWebhookInfo" => ok(json!({
                 "url": "", "has_custom_certificate": false, "pending_update_count": 0,
             })),
-            "getUpdates" if body["offset"] == 6 => ok(json!([])),
+            "getUpdates" if body["offset"] == 7 => ok(json!([])),
             "getUpdates" => ok(updates.clone()),
             "getBusinessConnection" => ok(json!({
                 "id": "c1", "user_chat_id": 71, "date": 0, "is_enabled": true,
@@ -555,7 +554,7 @@ mod tests {
             while !calls
                 .of("getUpdates")
                 .iter()
-                .any(|poll| poll["offset"] == 6)
+                .any(|poll| poll["offset"] == 7)
             {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
@@ -596,6 +595,9 @@ mod tests {
             assert_eq!(told, 1, "{chat}: {shown:?}");
         }
         assert_eq!(answered, 1);
+        let in_first = calls.of("sendMessage");
+        let last = in_first.iter().rfind(|body| body["chat_id"] == 8).unwrap();
+        assert!(last["reply_markup"].to_string().contains("g:"), "{last}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 8)]

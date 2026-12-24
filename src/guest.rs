@@ -466,6 +466,8 @@ pub mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::sync::mpsc::unbounded_channel;
 
+    use teloxide::dispatching::{DefaultKey, DispatcherBuilder};
+
     use super::*;
 
     /// Answers one tag the way `main` does.
@@ -781,13 +783,23 @@ pub mod tests {
         assert!(!log.contains("OTP"), "{log}");
     }
 
-    /// Runs these updates through the dispatcher `main` uses.
+    /// Runs these updates through the dispatcher `main` uses, until all are handled.
     pub async fn dispatch(bot: &Bot, services: &Arc<Services>, updates: Vec<Update>) {
+        feed(crate::dispatcher(bot.clone(), services.clone()), updates).await;
+        services.running.close();
+        services.running.wait().await;
+        services.running.reopen();
+    }
+
+    pub async fn feed(
+        dispatcher: DispatcherBuilder<Bot, RequestError, DefaultKey>,
+        updates: Vec<Update>,
+    ) {
         let updates = Fake {
             updates,
             ..Fake::default()
         };
-        crate::dispatcher(bot.clone(), services.clone())
+        dispatcher
             .build()
             .dispatch_with_listener(updates, Arc::new(log_poll_error))
             .await;
@@ -1130,7 +1142,7 @@ pub mod tests {
         let listener = listen(bot, services.alert_channel.clone(), guests).await;
         let mut dispatcher = crate::dispatcher(bot.clone(), services.clone()).build();
         let stop = dispatcher.shutdown_token();
-        let answering = answer_all(bot.clone(), bot::tests::me(), services, queue);
+        let answering = answer_all(bot.clone(), bot::tests::me(), services.clone(), queue);
         let running = async {
             tokio::join!(
                 dispatcher.dispatch_with_listener(listener, Arc::new(log_poll_error)),
@@ -1141,7 +1153,9 @@ pub mod tests {
                     }
                     stop.shutdown().unwrap().await;
                 }
-            )
+            );
+            services.running.close();
+            services.running.wait().await;
         };
         tokio::time::timeout(Duration::from_secs(20), running)
             .await
