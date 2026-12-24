@@ -77,8 +77,8 @@ static MONEY_SENT_BY_MISTAKE: LazyLock<String> = LazyLock::new(|| {
             r"|\b(?:the|my|our) {en}[\s,.!]{{1,3}}(?:(?:i|we) )?(?:just )?(?:sent|transferred|paid|wired)\b(?: (?:it|to|you|u))*{oops}",
             r"|\b(?:sent|transferred|paid|wired)(?: (?:you|the|some|my|our))* {en}.{{0,30}} to the wrong (?:account|number)\b",
             r"|\btransferred(?: \w+){{0,3}} to the wrong (?:account|number)\b.{{0,40}}{en}",
-            r"|(?:(?:ផ្ទេរ|វេរ)|ផ្ញើ\s?(?:លុយ|ប្រាក់|{sum})).{{0,20}}(?:ច្រឡំ|ច្រលំ|ខុស)|ផ្ញើ(?:ច្រឡំ|ច្រលំ|ខុស)\s?(?:លុយ|ប្រាក់|{sum})",
-            r"|(?:ច្រឡំ|ច្រលំ).{{0,10}}(?:ផ្ទេរ|វេរ|ផ្ញើ\s?(?:លុយ|ប្រាក់|{sum}))|(?:លុយ|ប្រាក់|{sum}).{{0,30}}(?:ច្រឡំ|ច្រលំ).{{0,30}}ចូលគណនី|(?:ច្រឡំ|ច្រលំ).{{0,30}}(?:លុយ|ប្រាក់|{sum}).{{0,30}}ចូលគណនី",
+            r"|\bwrong transfer\b|(?:ផ្ទេរ|វេរ|បាញ់|ផ្ញើ\s?(?:លុយ|ប្រាក់|{sum})).{{0,20}}(?:ច្រឡំ|ច្រលំ|ខុស)|ផ្ញើ(?:ច្រឡំ|ច្រលំ|ខុស)\s?(?:លុយ|ប្រាក់|{sum})",
+            r"|(?:ច្រឡំ|ច្រលំ).{{0,10}}(?:ផ្ទេរ|វេរ|បាញ់|ផ្ញើ\s?(?:លុយ|ប្រាក់|{sum}))|(?:លុយ|ប្រាក់|{sum}).{{0,30}}(?:ច្រឡំ|ច្រលំ).{{0,30}}ចូលគណនី|(?:ច្រឡំ|ច្រលំ).{{0,30}}(?:លុយ|ប្រាក់|{sum}).{{0,30}}ចូលគណនី",
         ),
         en = format_args!(r"(?:{SUM}|(?:money|cash|funds|payment|rent)\b)"),
         oops = r"\s(?:by mistake|by accident|accidentally|mistakenly|in error)\b",
@@ -488,7 +488,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                         r"(?:(?:send|transfer|pay|wire)(?: (?:me|us|it|that|this|all|of|the|my|full|amount|money|cash|{sum}))*,? back\b|{give_back})",
                         r"|(?:{start}|\band\s+)(?:(?:send|transfer)(?: (?:it|that|the money|me))? back\b|{give_back})",
                     ),
-                    back = r"(?:ផ្ទេរ|ផ្ញើ|វេរ)(?:លុយ|ប្រាក់)?(?:ត្រឡប់|មក).{0,30}វិញ",
+                    back = r"(?:ផ្ទេរ|ផ្ញើ|វេរ|បាញ់|ប្រគល់|បង្វិល)(?:លុយ|ប្រាក់)?(?:ត្រឡប់|មក).{0,30}វិញ",
                     sum = SUM,
                     start = start!(),
                     give_back = r"(?:return|refund) (?:it\b|that\b|me\b|(?:the|my) money\b|(?:the |my )?\$)",
@@ -1940,6 +1940,79 @@ mod tests {
             "🙏 ផ្ញើរូបថតមកខ្ញុំវិញផង ខ្ញុំលុបច្រឡំ",
             "1) Pay your bill at any Wing shop\n2) Keep the receipt",
             "The bank said 👉 please pay the loan by Friday or visit the branch",
+        ] {
+            let found = signals(text);
+            assert!(found.is_empty(), "{text}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn more_ways_to_say_sending_money_are_known() {
+        for (signal, text) in [
+            (Signal::ReturnTransfer, "ខ្ញុំបាញ់លុយច្រឡំចូលលេខបង សូមបងបាញ់ត្រឡប់មកវិញផង"),
+            (Signal::ReturnTransfer, "ខ្ញុំផ្ញើលុយខុសទៅបង $80 សូមប្រគល់មកវិញផង"),
+            (Signal::ReturnTransfer, "បាញ់ច្រឡំទៅគណនីបង $100 ជួយបង្វិលមកខ្ញុំវិញ"),
+            (
+                Signal::ReturnTransfer,
+                "Wrong transfer to your ABA, $90. Please return my money today.",
+            ),
+            (
+                Signal::ReturnTransfer,
+                "Wrong transfer, please return my money: 000 111 222",
+            ),
+            (Signal::ReturnTransfer, "បាញ់លុយច្រឡំចូលបង ជួយបាញ់មកវិញផង"),
+            (Signal::ReturnTransfer, "ខ្ញុំបាញ់លុយច្រឡំ ១០០$ សូមបងបាញ់មកវិញ"),
+            (Signal::ReturnTransfer, "ខ្ញុំវេរច្រឡំលេខ សូមបងបង្វិលលុយមកវិញផង"),
+            (Signal::ReturnTransfer, "ខ្ញុំវេរច្រឡំលេខ សូមបងប្រគល់លុយមកវិញផង"),
+            (
+                Signal::ReturnTransfer,
+                "Wrong transfer! 200$ went to your Wing. Kindly refund me, my child is in hospital.",
+            ),
+            (
+                Signal::PayToVerifyForWork,
+                "You must top up $50 to unlock your salary.",
+            ),
+            (
+                Signal::PayToVerifyForWork,
+                "ប្រាក់ចំណេញរបស់បងជាប់គាំង សូមបញ្ចូលទឹកប្រាក់ $100 ដើម្បីដកប្រាក់ខែ",
+            ),
+            (
+                Signal::PayToVerifyForWork,
+                "To unlock your salary you need to top up $100 first, then you can withdraw everything.",
+            ),
+            (
+                Signal::PayToVerifyForWork,
+                "ដើម្បីដកប្រាក់ខែ សូមដាក់ប្រាក់កក់ ១០០ដុល្លារជាមុនសិន",
+            ),
+        ] {
+            let found = signals(text);
+            assert!(found.contains(&signal), "{text}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn honest_messages_with_those_words_stay_silent() {
+        for text in [
+            "បងបាញ់លុយថ្លៃបាយមកខ្ញុំផង ៥ដុល្លារ",
+            "ខ្ញុំបាញ់លុយច្រឡំ ចាំធនាគារបង្វិលឱ្យ",
+            "បងបាញ់លុយច្រឡំចំនួន ល្ងាចនេះខ្ញុំបាញ់ទៅបងវិញ",
+            "ម៉ាក់បាញ់លុយថ្លៃសាលាហើយ កូនឆែកមើល",
+            "ខ្ញុំប្រគល់លុយថ្លៃផ្ទះឱ្យម្ចាស់ផ្ទះហើយ",
+            "សូមប្រគល់សោផ្ទះមកវិញ មុនថ្ងៃទី ៣០",
+            "ហាងនឹងបង្វិលលុយជូនបងវិញ ក្នុងរយៈពេល ៣ថ្ងៃ",
+            "អតិថិជនបាញ់លុយខុសចំនួន ហាងនឹងបង្វិលជូនវិញ",
+            "ខ្ញុំខ្ចីលុយបង $20 ស្អែកខ្ញុំប្រគល់ជូនវិញ",
+            "My transfer went to the wrong account. The bank will return my money in 3 days.",
+            "Wrong transfer? Call your bank first and they will help you.",
+            "You can top up $5 in the Smart app to get 10 GB of data.",
+            "Top up your Wing wallet at any shop, then pay your electricity bill.",
+            "I topped up $10 on my phone, now I can call you.",
+            "Your salary is in. You can withdraw it at any ATM.",
+            "The shop returned my money because the shirt was sold out.",
+            "Wrong order, please return my shoes, size 38. I paid $20.",
+            "I got a wrong transfer of $20 from someone. What should I do?",
+            "Pay $3 at the office for a new staff card if you lost yours.",
+            "បាញ់លុយឱ្យខ្ញុំវិញបន្តិចមក ដែលខ្ចីពីម្សិលមិញ",
         ] {
             let found = signals(text);
             assert!(found.is_empty(), "{text}: {found:?}");
