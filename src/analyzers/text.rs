@@ -990,6 +990,53 @@ fn delivery_is_ordinary(text: &Normalized) -> bool {
     text.matches(&DELIVERY_PAYMENT) && (on_arrival() || picks_up()) && !text.matches(&NOT_ORDINARY)
 }
 
+/// Whether the text asks the reader for a code, a loan, an app or a photo of their ID, or threatens
+/// them, in its own words.
+fn asks_the_reader(text: &Normalized) -> bool {
+    static NOT_TO: LazyLock<Regex> = LazyLock::new(|| {
+        compile(concat!(
+            r"(?:\b(?:do not|don['’]?t|never)\b|កុំ|មិនត្រូវ)[^.!?។\n,]*",
+            r"(?:,[^.!?។\n]*(?:\bor\b|ឬ)[^.!?។\n]*)?",
+        ))
+    });
+    static SPOKEN: LazyLock<Regex> = LazyLock::new(|| {
+        compile(r"(?:\b(?:says?|said|saying|writes?|wrote|asks?|asked|asking)\b|ថា)[^.!?។\n,]*")
+    });
+    static ASKS: LazyLock<Regex> = LazyLock::new(|| {
+        compile(&format!(
+            concat!(
+                r"{IMPERATIVE}(?:(?:send|give|tell|forward|provide|share|text)(?: (?:me|us|to me|to us))?|reply with)",
+                r" (?:the |your |that |this )?(?:\w+ ){{0,2}}?(?:otp|pin|passwords?|passcodes?|codes?|cvv)\b",
+                r"|{IMPERATIVE}(?:(?:install|download|open|get) (?:the |this |our )?(?:{REMOTE_APPS})|(?:install|download) (?:this|our)\b)",
+                r"|{IMPERATIVE}(?:send|take|upload)\b[^.!?\n]{{0,30}}\b(?:photo|picture|selfie)\b[^.!?\n]{{0,20}}\byour (?:\w+ )?(?:id|passport)\b",
+                r"|{IMPERATIVE}(?:(?:pay|transfer|wire) (?:me|us|our)\b|send (?:me|us) (?:the |some )?(?:{SUM}|money\b))",
+                r"|\bto (?:get|recover|claim|receive|unlock)\b[^.!?\n]{{0,50}}, ?(?:please )?(?:pay|transfer|wire|deposit|send)\b",
+                r"|{ASKS_FOR_KM}(?:លេខ)?(?:កូដ)?\s?(?:otp|pin|ផ្ទៀងផ្ទាត់|សម្ងាត់)",
+                r"|(?:^|[^ា\s៖:]\s*)សូម(?:ជួយ)?(?:បង|អ្នក|លោក)?(?:ដំឡើង|ទាញយក|ថតរូប|ផ្ញើរូប)[^។!?\n]{{0,20}}(?:{REMOTE_APPS}|អត្តសញ្ញាណប័ណ្ណ|របស់យើង)",
+            ),
+            IMPERATIVE = concat!(
+                r"(?:^|\n|[^\p{L}\p{M}\p{N}\s'’:៖])\s*(?:(?:please|now|just|kindly|first|then|so|and|mum|mom|dad|bro|sis) ){0,3}",
+                r"(?:(?:can|could|will|would) you (?:please )?)?",
+            ),
+            REMOTE_APPS = REMOTE_APPS,
+            SUM = SUM,
+            ASKS_FOR_KM = ASKS_FOR_KM,
+        ))
+    });
+    static THREATENS: LazyLock<Regex> = LazyLock::new(|| {
+        compile(concat!(
+            r"(?:^|[.!?\n])\s*(?:(?:you|your)\b[^.!?\n]*\b)?unless you\b",
+            r"|(?:ចាប់ខ្លួន|បិទគណនី|ប្តឹង)[^។!?\n]{0,15}បើ(?:អ្នក|បង)?មិន",
+        ))
+    });
+    static LOAN: LazyLock<Regex> = LazyLock::new(|| compile(&LEND_ME));
+    static NO_CALLS: LazyLock<Regex> = LazyLock::new(|| compile(DONT_CALL_ME));
+    let own = text.leaving_out(&SPOKEN);
+    text.leaving_out(&NOT_TO).matches(&ASKS)
+        || own.matches(&THREATENS)
+        || own.matches(&LOAN) && own.matches(&NO_CALLS)
+}
+
 /// Whether the writer tells others about a scam: what someone said, and a word that it's wrong.
 /// Not when the text also asks for something itself, as a scammer uses such words too.
 fn retells_a_scam(text: &Normalized) -> bool {
@@ -1009,7 +1056,7 @@ fn retells_a_scam(text: &Normalized) -> bool {
     });
     static IT_IS_WRONG: LazyLock<Regex> = LazyLock::new(|| {
         compile(concat!(
-            r"\b(?:news|never|fake|scam(?:mers?)?|careful|beware|warn(?:s|ed|ing)?|trick|police)\b|\bis (?:this|it|that) (?:real|true|legit)\b",
+            r"\b(?:news|never|fake|scam(?:mers?)?|be careful|beware|warn(?:s|ed|ing)?|trick|police (?:\w+ )?(?:arrested|caught))\b|\bis (?:this|it|that) (?:real|true|legit)\b",
             r"|ប្រយ័ត្ន|កុំជឿ|ក្លែង|បន្លំ|ឆបោក|ចាញ់បោក|បោកប្រាស់|មិនដែល|ជនសង្ស័យ|ព័ត៌មាន",
         ))
     });
@@ -1038,9 +1085,18 @@ fn retells_a_scam(text: &Normalized) -> bool {
         LazyLock::new(|| compile(&format!(r"{LINK}|{USERNAME}|\btg:")));
 
     let own = text.leaving_out(&QUOTED);
-    let called = own.matches(&CALLS_IT_A_SCAM);
-    let told = own.matches(&SOMEONE_SAID) && own.matches(&IT_IS_WRONG);
-    (called || told && !own.matches(&ASKS_ITSELF))
+    let told = || {
+        own.matches(&SOMEONE_SAID)
+            && own.matches(&IT_IS_WRONG)
+            && !own.matches(&ASKS_ITSELF)
+            && !asks_the_reader(&own)
+    };
+    let warns = match own.matches(&CALLS_IT_A_SCAM) {
+        // "It was a scam. To get your money back, send us your OTP."
+        true => !asks_the_reader(&own.after(&CALLS_IT_A_SCAM)),
+        false => told(),
+    };
+    warns
         && !own.matches(&DENIES_IT)
         && !own.matches(&CONTACT)
         && !indicators::names_bank_account(&own.spaced)
@@ -1205,6 +1261,18 @@ impl Normalized {
     /// Keeps what a group named `end` matched.
     fn leaving_out(&self, words: &Regex) -> Self {
         Self::of(words.replace_all(&self.spaced, "$end").into_owned())
+    }
+
+    /// What follows the first sentence with these words.
+    fn after(&self, words: &Regex) -> Self {
+        let rest = words.find(&self.spaced).and_then(|found| {
+            let mut sentences = SENTENCE.find_iter(&self.spaced);
+            sentences.find(|sentence| sentence.end() > found.start())
+        });
+        Self::of(
+            rest.map_or("", |sentence| &self.spaced[sentence.end()..])
+                .to_owned(),
+        )
     }
 
     /// The sentences that don't have these words.
@@ -3101,6 +3169,43 @@ mod tests {
             "បងឈ្នះរង្វាន់ ត្រូវបង់ថ្លៃសេវា ១០ដុល្លារជាមុន។ សូមប្រយ័ត្ន",
         ] {
             assert_ne!(signals(text), [], "{text}");
+        }
+    }
+
+    #[test]
+    fn a_story_that_asks_the_reader_for_something_is_no_warning() {
+        let missed: Vec<_> = [
+            "A man called from the bank and said your account has a problem. To stay careful, give us your OTP code now.",
+            "This is the police. We received a message that your account is linked to fake loans. You will be arrested unless you transfer the money in your account to the safe account.",
+            "I was told by the police not to talk. Lend me $300 please, don't call me, I was tricked by a scammer.",
+            "They said my account was hacked by a scammer, bro can you lend me $80 today, don't call me.",
+            "We received a message about a scam on your ABA. Download AnyDesk and open your bank app, we will fix it.",
+            "A person told us your loan is ready. Beware of others. Take a photo holding your ID for the loan.",
+            "It was a scam. To get your money back, send us your OTP.",
+            "That was a scam. Your prize is still here. To claim it, transfer a $30 processing fee first.",
+            "ខ្ញុំចាញ់បោកអស់លុយហើយម៉ាក់ សុំខ្ចី ២០០ដុល្លារសិន កុំតេមកខ្ញុំ",
+            "មានម្នាក់ប្រាប់ថាគណនីបងមានបញ្ហា ប្រយ័ត្នជនឆបោក។ សូមផ្តល់លេខកូដ OTP មកឥឡូវ។",
+            "មានគេរាយការណ៍ថាគណនី ABA បងក្លែងបន្លំ។ សូមដំឡើង AnyDesk ដើម្បីឱ្យធនាគារពិនិត្យគណនី។",
+            "នេះជាការបោកប្រាស់។ ដើម្បីយកលុយមកវិញ សូមផ្ញើលេខកូដ OTP មកយើង។",
+        ]
+        .into_iter()
+        .filter(|text| signals(text).is_empty())
+        .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
+        for text in [
+            "This is a scam. Never send them your code. Tell your parents too.",
+            "This is fake. Don't click, reply or send your OTP code.",
+            "That was a scam, mum. Please don't give them your OTP. Call me tonight.",
+            "It's a scam! They wanted me to send my OTP and I almost did. Tell me if you got the same message.",
+            "My friend was told she would be arrested unless she transferred all her money to a safe account. They never do that.",
+            "If you get a message from my number saying lend me $100 and don't call, it's a scam. I lost my phone.",
+            "They told her the loan was approved and she had to pay a processing fee first. Police arrested them later.",
+            "They told me to download AnyDesk and open my bank app for a refund. I didn't. Be careful!",
+            "មានគេប្រើឈ្មោះបងខ្ញុំ សុំខ្ចីលុយ ១០០ដុល្លារ ហើយថាកុំតេមក ព្រោះធនាគារជាប់ block។ កុំជឿ!",
+            "ពូខ្ញុំចាញ់បោកហើយ គេឱ្យដំឡើង AnyDesk ហើយយកលុយអស់ពីគណនី។ សូមប្រយ័ត្ន។",
+            "នេះជាការបោកប្រាស់។ កុំផ្ញើលេខកូដ OTP ឱ្យគេឱ្យសោះ។",
+        ] {
+            assert_eq!(signals(text), [], "{text}");
         }
     }
 
