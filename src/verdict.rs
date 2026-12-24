@@ -867,21 +867,34 @@ impl Scam {
         let rule = headline
             .filter(|signal| rule_category(*signal).is_some())
             .or_else(|| leading_rule(check).map(|(signal, _)| signal));
+        match (rule, headline) {
+            (Some(rule), Some(Signal::Model { category, .. })) => {
+                Self::told_by_rule(rule).filter(|card| Self::told_by_model(category) == Some(*card))
+            }
+            (Some(rule), _) => Self::told_by_rule(rule),
+            (None, _) => Self::told_by_model(category),
+        }
+    }
+
+    fn told_by_rule(rule: Signal) -> Option<Self> {
         match rule {
             // Their category's card tells a different story.
-            Some(
-                Signal::PayToVerify
-                | Signal::RemoteAccess
-                | Signal::AccountRental
-                | Signal::FakeDocument
-                | Signal::WrongTransfer
-                | Signal::PasteCommand
-                | Signal::Extortion,
-            ) => None,
-            Some(Signal::ReturnTransfer) => Some(Self::Shopping),
-            Some(signal) => rule_category(signal).and_then(Self::of),
-            None if matches!(category, ScamCategory::Mule | ScamCategory::Extortion) => None,
-            None => Self::of(category),
+            Signal::PayToVerify
+            | Signal::RemoteAccess
+            | Signal::AccountRental
+            | Signal::FakeDocument
+            | Signal::WrongTransfer
+            | Signal::PasteCommand
+            | Signal::Extortion => None,
+            Signal::ReturnTransfer => Some(Self::Shopping),
+            _ => rule_category(rule).and_then(Self::of),
+        }
+    }
+
+    fn told_by_model(category: ScamCategory) -> Option<Self> {
+        match category {
+            ScamCategory::Mule | ScamCategory::Extortion => None,
+            _ => Self::of(category),
         }
     }
 
@@ -1059,16 +1072,14 @@ fn unread(subject: &Subject) -> Option<Unread> {
 }
 
 pub fn decide(check: &Check) -> Level {
-    let score: f32 = check.signals.iter().map(|signal| signal.weight()).sum();
-    let uncited_model: f32 = check
-        .signals
-        .iter()
-        .filter(|signal| matches!(signal, Signal::Model { cited: false, .. }))
-        .map(|signal| signal.weight())
-        .sum();
-    if check.signals.iter().any(|signal| signal.is_hard()) || score - uncited_model > 0.8 {
+    let total = |guesses: bool| -> f32 {
+        let guess = |signal: &Signal| matches!(signal, Signal::Model { cited: false, .. });
+        let counted = check.signals.iter().filter(|&s| guesses || !guess(s));
+        counted.map(|signal| signal.weight()).sum()
+    };
+    if check.signals.iter().any(|signal| signal.is_hard()) || total(false) > 0.8 {
         Level::HighRisk
-    } else if score >= 0.4 {
+    } else if total(true) >= 0.4 {
         Level::Suspicious
     } else if matches!(check.subject, Subject::Unreadable) || unread(&check.subject).is_some() {
         Level::CantTell
@@ -3967,6 +3978,26 @@ mod tests {
     }
 
     #[test]
+    fn an_uncited_guess_never_makes_a_check_high_risk() {
+        let guess = Signal::Model {
+            category: ScamCategory::Account,
+            cited: false,
+        };
+        for signals in [
+            [Signal::BrandClaim("ABA"), Signal::PasswordPage],
+            [Signal::PasswordPage, Signal::BrandClaim("ABA")],
+            [Signal::LoanBait, Signal::JobBait],
+        ] {
+            for at in 0..=signals.len() {
+                let mut signals = signals.to_vec();
+                signals.insert(at, guess);
+                let check = text_check(signals.clone());
+                assert_eq!(decide(&check), Level::Suspicious, "{signals:?}");
+            }
+        }
+    }
+
+    #[test]
     fn the_story_follows_the_headline() {
         let model = |category| Signal::Model {
             category,
@@ -3996,6 +4027,14 @@ mod tests {
                 Some(Scam::Investment),
             ),
             (vec![S::PayBeforeMeeting, S::JobBait], Some(Scam::Jobs)),
+            // The model's headline and the rule under it must tell the same story.
+            (vec![S::LoanBait, model(ScamCategory::Prize)], None),
+            (vec![S::LoanBait, model(ScamCategory::OtherScam)], None),
+            (vec![S::DonationRequest, model(ScamCategory::Prize)], None),
+            (
+                vec![S::JobBait, model(ScamCategory::Recruitment)],
+                Some(Scam::Jobs),
+            ),
             (vec![S::PaymentRedirect, S::ShopBait], Some(Scam::Shopping)),
         ];
         for (signals, card) in rows {
