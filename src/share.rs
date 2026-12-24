@@ -34,17 +34,21 @@ pub fn add_button(
     };
     let button = InlineKeyboardButton::switch_inline_query(
         verdict::WARN_BUTTON.get(lang),
-        format!("{WARN}{scam:?}"),
+        format!("{WARN}{scam:?}:{}", lang.code()),
     );
     Some(keyboard.unwrap_or_default().append_row([button]))
 }
 
-/// A score and the language to share it in: `saved` when the button names none.
+/// What a button passes on and the language for it: `saved` when an older button names none.
+fn parts(passed: &str, saved: Lang) -> Option<(&str, Lang)> {
+    match passed.split_once(':') {
+        Some((what, code)) => Some((what, Lang::from_code(code)?)),
+        None => Some((passed, saved)),
+    }
+}
+
 fn quiz_score(query: &str, saved: Lang) -> Option<(usize, Lang)> {
-    let (score, lang) = match query.strip_prefix(QUIZ)?.split_once(':') {
-        Some((score, code)) => (score, Lang::from_code(code)?),
-        None => (query.strip_prefix(QUIZ)?, saved),
-    };
+    let (score, lang) = parts(query.strip_prefix(QUIZ)?, saved)?;
     let score = (0..=5).find(|known| known.to_string() == score)?;
     Some((score, lang))
 }
@@ -60,7 +64,7 @@ pub fn result(query: &str, lang: Lang) -> Option<InlineQueryResult> {
         );
         return Some(InlineQueryResult::Article(article));
     }
-    let name = query.strip_prefix(WARN)?;
+    let (name, lang) = parts(query.strip_prefix(WARN)?, lang)?;
     let scam = Scam::ALL
         .into_iter()
         .find(|scam| format!("{scam:?}") == name)?;
@@ -105,9 +109,10 @@ mod tests {
             assert_eq!(rows.len(), 2);
             assert_eq!(rows[0], rated.inline_keyboard[0]);
             assert_eq!(rows[1][0].text, label);
+            let query = format!("warn:Codes:{}", lang.code());
             assert_eq!(
                 rows[1][0].kind,
-                InlineKeyboardButtonKind::SwitchInlineQuery("warn:Codes".to_owned())
+                InlineKeyboardButtonKind::SwitchInlineQuery(query)
             );
             assert!(add_button(None, &high, lang).is_some());
         }
@@ -170,19 +175,37 @@ mod tests {
     #[test]
     fn a_warn_query_gives_that_warning_and_nothing_else_does() {
         for lang in [Lang::Km, Lang::En] {
+            let other = match lang {
+                Lang::Km => Lang::En,
+                Lang::En => Lang::Km,
+            };
             for scam in Scam::ALL {
-                let Some(InlineQueryResult::Article(article)) =
-                    result(&format!("warn:{scam:?}"), lang)
-                else {
-                    panic!("no article for {scam:?}");
-                };
-                let InputMessageContent::Text(content) = article.input_message_content else {
-                    panic!("not a text message");
-                };
-                assert_eq!(content.message_text, scam.warning(lang));
-                assert_eq!(content.parse_mode, None);
+                // The button's language wins; buttons sent before it was added have none.
+                for (query, saved) in [
+                    (format!("warn:{scam:?}:{}", lang.code()), other),
+                    (format!("warn:{scam:?}"), lang),
+                ] {
+                    let Some(InlineQueryResult::Article(article)) = result(&query, saved) else {
+                        panic!("no article for {query}");
+                    };
+                    assert_eq!(article.title, verdict::WARN_BUTTON.get(lang));
+                    let InputMessageContent::Text(content) = article.input_message_content else {
+                        panic!("not a text message");
+                    };
+                    assert_eq!(content.message_text, scam.warning(lang));
+                    assert_eq!(content.parse_mode, None);
+                }
             }
-            for query in ["warn:Nope", "warn:", "Codes", "warn:Codes my code is 1234"] {
+            for query in [
+                "warn:Nope",
+                "warn:",
+                "Codes",
+                "warn:Codes my code is 1234",
+                "warn:Codes:fr",
+                "warn:Codes:",
+                "warn:Codes:en:en",
+                "warn:Nope:en",
+            ] {
                 assert!(result(query, lang).is_none(), "{query}");
             }
         }

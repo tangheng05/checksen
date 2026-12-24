@@ -3077,7 +3077,7 @@ pub mod tests {
         let messages = [
             "Easy loan, no guarantor, no collateral. Message us on Telegram to borrow today.",
             "Congratulations! You won a prize in the ABA lucky draw. Click the link to claim it.",
-            "Your ABA account will be locked today. Verify now at the link below.",
+            "This is the police. You are in a drug case. Pay the fine today or you will be arrested.",
         ];
         let about = || verdict::About {
             asked: true,
@@ -3256,7 +3256,7 @@ pub mod tests {
             .inline_keyboard;
         assert_eq!(
             rows[0][0].kind,
-            InlineKeyboardButtonKind::SwitchInlineQuery("warn:Apps".to_owned())
+            InlineKeyboardButtonKind::SwitchInlineQuery("warn:Apps:en".to_owned())
         );
     }
 
