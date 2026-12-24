@@ -16,6 +16,7 @@ const LEFT_BEHIND: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Default)]
 pub struct Downloads {
+    local: bool,
     /// The folders files came from, and when each was last cleared.
     folders: Mutex<HashMap<PathBuf, Instant>>,
     /// A file that couldn't be deleted.
@@ -23,8 +24,20 @@ pub struct Downloads {
 }
 
 impl Downloads {
+    /// `local` when the bot uses a local Bot API server.
+    pub fn new(local: bool) -> Self {
+        Self {
+            local,
+            ..Self::default()
+        }
+    }
+
     /// Reads a file the server saved, and deletes it.
     pub async fn take(&self, path: &Path) -> io::Result<Vec<u8>> {
+        // Telegram's own servers never name a file on this one.
+        if !self.local {
+            return Err(io::Error::other("a path without a local Bot API server"));
+        }
         let bytes = tokio::fs::read(path).await;
         if !self.delete(path).await {
             tracing::warn!("could not delete a downloaded file");
@@ -83,18 +96,28 @@ impl Downloads {
         }
     }
 
-    /// Deletes files a stopped or failed check left in `folder`.
+    /// Deletes files a stopped or failed check left in `folder`, unless it holds the server's
+    /// own files.
     async fn clear(&self, folder: &Path) -> io::Result<()> {
         let mut entries = tokio::fs::read_dir(folder).await?;
-        let mut left = 0;
+        let mut old = Vec::new();
         while let Some(entry) = entries.next_entry().await? {
+            let path = entry.path();
+            if path.extension().is_some_and(|kind| kind == "binlog") {
+                return Ok(());
+            }
             // Neither of these follows a link.
             let (Ok(kind), Ok(metadata)) = (entry.file_type().await, entry.metadata().await) else {
                 continue;
             };
             let age = metadata.modified().ok().and_then(|at| at.elapsed().ok());
-            let old = age.is_some_and(|age| age > LEFT_BEHIND);
-            if kind.is_file() && old && !self.delete(&entry.path()).await {
+            if kind.is_file() && age.is_some_and(|age| age > LEFT_BEHIND) {
+                old.push(path);
+            }
+        }
+        let mut left = 0;
+        for path in old {
+            if !self.delete(&path).await {
                 left += 1;
             }
         }
@@ -163,7 +186,7 @@ mod tests {
             .status();
         assert!(made_old.unwrap().success());
 
-        let downloads = Downloads::default();
+        let downloads = Downloads::new(true);
         assert_eq!(downloads.take(&at("new")).await.unwrap(), b"private");
         assert!(!at("new").exists() && !at("left").exists());
         for kept in ["recent", "older/deep", "link"] {
@@ -186,7 +209,9 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn files_left_behind_are_deleted_every_hour_without_another_one() {
         let root = folder("timer");
-        let services = Arc::new(crate::bot::tests::services());
+        let mut services = crate::bot::tests::services();
+        services.downloads = Downloads::new(true);
+        let services = Arc::new(services);
         let clearing = tokio::spawn(keep_clear(services.clone()));
         for name in ["photos", "documents", "unseen"] {
             fs::create_dir(root.join(name)).unwrap();
@@ -213,11 +238,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn without_a_local_server_no_path_is_read_or_cleared() {
+        let root = folder("remote");
+        for name in ["file", "old"] {
+            save(&root.join(name), 61);
+        }
+        let downloads = Downloads::new(false);
+        let error = downloads.take(&root.join("file")).await.unwrap_err();
+        assert!(!error.to_string().contains("checksen-remote"), "{error}");
+        downloads.sweep_all().await;
+        assert!(root.join("file").exists() && root.join("old").exists());
+        assert!(downloads.deletes().await);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_servers_own_folder_is_never_cleared() {
+        let root = folder("server");
+        let own = ["db.sqlite", "td.binlog", "webhooks_db.binlog", "zzz.log"];
+        for name in own {
+            save(&root.join(name), 600);
+        }
+        save(&root.join("file"), 0);
+        let downloads = Downloads::new(true);
+        assert_eq!(
+            downloads.take(&root.join("file")).await.unwrap(),
+            b"private"
+        );
+        downloads.sweep_all().await;
+        assert!(!root.join("file").exists());
+        for name in own {
+            assert!(root.join(name).exists(), "{name}");
+        }
+        assert!(downloads.deletes().await);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
     async fn a_file_that_cannot_be_deleted_is_remembered_until_a_delete_works() {
         let root = folder("stuck");
         // A folder can't be deleted as a file.
         let stuck = root.join("secret-name");
-        let downloads = Downloads::default();
+        let downloads = Downloads::new(true);
         let log = Log::default();
         let logging = log.start();
         for freed_by_another in [true, false] {

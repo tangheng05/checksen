@@ -115,7 +115,9 @@ async fn main() -> anyhow::Result<()> {
     );
 
     let token = env_var("TELOXIDE_TOKEN").context("set TELOXIDE_TOKEN (see .env.example)")?;
-    let (bot, max_file_mb) = match env_var("TELEGRAM_API_URL") {
+    let api_url = env_var("TELEGRAM_API_URL");
+    let local_server = api_url.is_some();
+    let (bot, max_file_mb) = match api_url {
         Some(url) => {
             tracing::info!("using a local Bot API server; files up to 150 MB are checked");
             // It downloads the whole file before answering getFile, so allow more time.
@@ -174,7 +176,7 @@ async fn main() -> anyhow::Result<()> {
         listener,
         inline,
         owners: private::Owners::default(),
-        downloads: downloads::Downloads::default(),
+        downloads: downloads::Downloads::new(local_server),
     });
     tokio::spawn(downloads::keep_clear(services.clone()));
     tokio::spawn(stats::send_weekly_drafts(bot.clone(), services.clone()));

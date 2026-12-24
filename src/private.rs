@@ -254,6 +254,7 @@ mod tests {
 
     use super::*;
     use crate::bot::tests::{me, services, zipped};
+    use crate::downloads::Downloads;
     use crate::guest::tests::{Calls, Log, dispatch, ok, read, telegram};
     use crate::store::Store;
 
@@ -841,6 +842,7 @@ mod tests {
         .await;
         let mut services = services();
         services.max_file_bytes = 1024 * 1024;
+        services.downloads = Downloads::new(true);
         services.guard.language(OWNER, Some(Lang::En));
         services.owners.update(&connected("c1", true));
         let services = Arc::new(services);
@@ -1015,6 +1017,7 @@ mod tests {
         .await;
         let mut services = services();
         services.max_file_bytes = 1024 * 1024;
+        services.downloads = Downloads::new(true);
         services.owners.update(&connected("c1", true));
         let services = Arc::new(services);
         let photo = json!([{"file_id": "f", "file_unique_id": "u", "file_size": 8,

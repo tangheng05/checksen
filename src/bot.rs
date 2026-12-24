@@ -4209,7 +4209,8 @@ pub mod tests {
             ),
         ];
 
-        let (services, outside) = Outside::services();
+        let (mut services, outside) = Outside::services();
+        services.downloads = Downloads::new(true);
         for (kind, msg, album) in &messages {
             let progress = Progress::private(&bot, msg, Lang::En, 7);
             let (reply, _) = check(&bot, msg, album, Lang::En, &services, &progress).await;
