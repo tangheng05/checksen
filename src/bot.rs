@@ -315,23 +315,6 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
     let Some(target) = target(&msg, &me, command) else {
         return watch_protected(bot, msg, me, services).await;
     };
-    let opened = Arc::new(Opened::by_someone_asking(&bot, &msg, &services));
-    let (mut quiet, mut warning) = (None, None);
-    if services.protected.contains(msg.chat.id) && target.id != msg.id {
-        watch_protected(bot.clone(), msg.clone(), me.clone(), services.clone()).await?;
-        quiet = services.guard.group_check(target.chat.id.0, target.id.0);
-    } else if services.protected.contains(msg.chat.id) {
-        quiet = quiet_check(&bot, &msg, &me, &services, opened.clone()).await;
-        warning = quiet
-            .clone()
-            .filter(|reply| first_warning(reply, &msg, &services));
-        let answers_it = matches!(command, None | Some("check"));
-        let deletes = services.protected.deletes(msg.chat.id);
-        if let Some(reply) = warning.take_if(|reply| !answers_it || removes(reply, deletes)) {
-            warn_group(&bot, &msg, reply, &services).await;
-            return Ok(());
-        }
-    }
     if let Some(group) = target.media_group_id()
         && target.id == msg.id
         && (msg.photo().is_some() || msg.video().is_some())
@@ -340,9 +323,23 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         let key = (msg.chat.id, group.0.clone());
         if services.albums.add(key.clone(), msg.clone()).await {
             let running = services.running.clone();
-            running.spawn(answer_album(bot, key, quiet, warning, opened, services));
+            running.spawn(answer_album(bot, key, me, services));
         }
         return Ok(());
+    }
+    let opened = Arc::new(Opened::by_someone_asking(&bot, &msg, &services));
+    let (mut quiet, mut warning) = (None, None);
+    if services.protected.contains(msg.chat.id) && target.id != msg.id {
+        watch_protected(bot.clone(), msg.clone(), me.clone(), services.clone()).await?;
+        quiet = services.guard.group_check(target.chat.id.0, target.id.0);
+    } else if services.protected.contains(msg.chat.id) {
+        (quiet, warning) = group_check(&bot, &msg, &me, &services, opened.clone()).await;
+        let answers_it = matches!(command, None | Some("check"));
+        let deletes = services.protected.deletes(msg.chat.id);
+        if let Some(reply) = warning.take_if(|reply| !answers_it || removes(reply, deletes)) {
+            warn_group(&bot, &msg, reply, &services).await;
+            return Ok(());
+        }
     }
     let guard = &services.guard;
     let (sender, lang) = asker(guard, &msg, services.store.as_deref()).await;
@@ -430,7 +427,10 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         lang,
         added,
         quiet,
-        warning,
+        warnings: warning
+            .map(|reply| (msg.clone(), reply))
+            .into_iter()
+            .collect(),
         opened,
     };
     respond(&bot, target, &[], key, asked, &services).await
@@ -443,8 +443,8 @@ struct Asked {
     added: Option<Added>,
     /// What the group's own check found, which the answer is never weaker than.
     quiet: Option<Arc<Reply>>,
-    /// The same when the group should be warned, for when they are over the limit.
-    warning: Option<Arc<Reply>>,
+    /// What the group should be warned about, for when they are over the limit.
+    warnings: Vec<(Message, Arc<Reply>)>,
     opened: Arc<Opened>,
 }
 
@@ -479,15 +479,34 @@ async fn send_guide(bot: &Bot, to: &Message, lang: Lang) -> ResponseResult<()> {
 }
 
 /// Answers a whole album once, after its last part arrived.
-async fn answer_album(
-    bot: Bot,
-    key: (ChatId, String),
-    quiet: Option<Arc<Reply>>,
-    warning: Option<Arc<Reply>>,
-    opened: Arc<Opened>,
-    services: Arc<Services>,
-) {
-    let parts = services.albums.settled(&key).await;
+async fn answer_album(bot: Bot, key: (ChatId, String), me: Me, services: Arc<Services>) {
+    let mut parts = services.albums.settled(&key).await;
+    let Some(first) = parts.first() else {
+        return;
+    };
+    let opened = Arc::new(Opened::by_someone_asking(&bot, first, &services));
+    let mut quiet: Option<Arc<Reply>> = None;
+    let mut warnings = Vec::new();
+    if services.protected.contains(key.0) {
+        let check = |part| group_check(&bot, part, &me, &services, opened.clone());
+        let checked = join_all(parts.iter().map(check)).await;
+        let deletes = services.protected.deletes(key.0);
+        for (part, (found, warning)) in std::mem::take(&mut parts).into_iter().zip(checked) {
+            match warning {
+                Some(reply) if removes(&reply, deletes) => {
+                    warn_group(&bot, &part, reply, &services).await;
+                    continue;
+                }
+                Some(reply) => warnings.push((part.clone(), reply)),
+                None => {}
+            }
+            quiet = quiet
+                .into_iter()
+                .chain(found)
+                .max_by_key(|reply| severity(reply));
+            parts.push(part);
+        }
+    }
     let Some(lead) = parts
         .iter()
         .find(|part| part.caption().is_some())
@@ -502,7 +521,7 @@ async fn answer_album(
         lang,
         added: None,
         quiet,
-        warning,
+        warnings,
         opened,
     };
     let result = if parts.len() == 1 || parts.iter().all(|part| part.photo().is_none()) {
@@ -538,17 +557,15 @@ async fn respond(
 ) -> ResponseResult<()> {
     let Asked { sender, lang, .. } = asked;
     let guard = &services.guard;
-    match (guard.admit(sender), asked.warning) {
-        (Admission::Allowed, _) => {}
-        (_, Some(warning)) => {
-            warn_group(bot, target, warning, services).await;
-            return Ok(());
-        }
-        (Admission::LimitReached, None) => {
+    let admission = guard.admit(sender);
+    if admission != Admission::Allowed {
+        if admission == Admission::LimitReached && asked.warnings.is_empty() {
             send(answer(bot, target, verdict::RATE_LIMITED.get(lang))).await?;
-            return Ok(());
         }
-        (Admission::Silent, None) => return Ok(()),
+        for (part, warning) in asked.warnings {
+            warn_group(bot, &part, warning, services).await;
+        }
+        return Ok(());
     }
 
     let private = target.chat.is_private();
@@ -702,8 +719,8 @@ fn checkable(msg: &Message, max_file_bytes: u32) -> bool {
 }
 
 async fn watch(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
-    let reply = quiet_check(&bot, &msg, &me, &services, Arc::default()).await;
-    if let Some(reply) = reply.filter(|reply| first_warning(reply, &msg, &services)) {
+    let (_, warning) = group_check(&bot, &msg, &me, &services, Arc::default()).await;
+    if let Some(reply) = warning {
         warn_group(&bot, &msg, reply, &services).await;
     }
 }
@@ -734,9 +751,19 @@ async fn quiet_check(
     Some(reply)
 }
 
-/// Whether a protected group should be told about a message now, which happens once.
-fn first_warning(reply: &Reply, msg: &Message, services: &Services) -> bool {
-    worth_warning(reply) && services.guard.first_warning(msg.chat.id.0, msg.id.0)
+/// What the quiet check found, and the same again when the group should be told, which is once.
+async fn group_check(
+    bot: &Bot,
+    msg: &Message,
+    me: &Me,
+    services: &Services,
+    opened: Arc<Opened>,
+) -> (Option<Arc<Reply>>, Option<Arc<Reply>>) {
+    let quiet = quiet_check(bot, msg, me, services, opened).await;
+    let warning = quiet.clone().filter(|reply| {
+        worth_warning(reply) && services.guard.first_warning(msg.chat.id.0, msg.id.0)
+    });
+    (quiet, warning)
 }
 
 fn severity(reply: &Reply) -> u8 {
@@ -3673,7 +3700,7 @@ pub mod tests {
                 lang,
                 added: None,
                 quiet: None,
-                warning: None,
+                warnings: Vec::new(),
                 opened: Arc::default(),
             };
             let ask = || respond(&bot, &private, &[], key, asked(), &services);
@@ -5963,6 +5990,71 @@ pub mod tests {
             assert!(checked().await, "{care:?}");
             let _own = own.acquire().await.unwrap();
             assert!(!checked().await, "{care:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_warning_about_any_part_of_an_album_is_kept() {
+        use crate::guest::tests::{dispatch, ok, read, telegram};
+        let lunch = "Lunch at the river on Friday";
+        for (captions, used_up, deletes, warned) in [
+            ([None, Some(OTP), None], true, false, vec![2]),
+            ([Some(lunch), Some(OTP), None], true, false, vec![2]),
+            ([Some(OTP), None, Some(OTP)], true, false, vec![1, 3]),
+            ([Some(lunch), None, Some(OTP)], true, true, vec![3]),
+            ([Some(lunch), None, None], true, false, vec![]),
+            // One answer about the whole album, by its first caption.
+            ([Some(lunch), Some(OTP), None], false, false, vec![1]),
+        ] {
+            let services = services();
+            services.protected.set(ChatId(-5), true, Some(deletes));
+            while used_up && services.guard.admit(7) != Admission::Silent {}
+            let mut sent = serde_json::to_value(message("group", "sent", None)).unwrap();
+            sent["message_id"] = 900.into();
+            let (bot, calls) = telegram(move |method, _| match method {
+                "getMe" => ok(serde_json::to_value(me()).unwrap()),
+                "sendMessage" => ok(sent.clone()),
+                "deleteMessage" => ok(true.into()),
+                _ => serde_json::json!({"ok": false, "error_code": 400, "description": "x"}),
+            })
+            .await;
+            let parts = (1..).zip(captions).map(|(id, caption)| {
+                let mut part = serde_json::to_value(message("group", "x", Some(scam_message(true))));
+                let part = part.as_mut().unwrap();
+                part.as_object_mut().unwrap().remove("text");
+                part["message_id"] = id.into();
+                part["media_group_id"] = "g".into();
+                part["photo"] = serde_json::json!([{"file_id": "f", "file_unique_id": id.to_string(),
+                    "file_size": 8, "width": 9, "height": 9}]);
+                if let Some(caption) = caption {
+                    part["caption"] = caption.into();
+                }
+                read(&serde_json::json!({"update_id": id, "message": part}))
+            });
+            let parts = parts.collect();
+            let services = Arc::new(services);
+            dispatch(&bot, &services, parts).await;
+            services.running.close();
+            services.running.wait().await;
+            let mut told = calls.of("sendMessage");
+            told.retain(|body| body["text"].as_str().unwrap().contains('🔴'));
+            let told: Vec<_> = told
+                .iter()
+                .map(|body| body["reply_parameters"]["message_id"].as_i64().unwrap())
+                .collect();
+            assert_eq!(told, warned, "{captions:?}");
+            let deleted: Vec<_> = calls
+                .of("deleteMessage")
+                .iter()
+                .map(|body| body["message_id"].as_i64().unwrap())
+                // The status message.
+                .filter(|id| *id != 900)
+                .collect();
+            assert_eq!(
+                deleted,
+                if deletes { warned } else { vec![] },
+                "{captions:?}"
+            );
         }
     }
 
