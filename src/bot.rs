@@ -58,6 +58,8 @@ const MIN_TEXT_CHARS: usize = 20;
 const MAX_FRAGMENT_WORDS: usize = 4;
 const MAX_FRAGMENT_CHARS: usize = 40;
 const MAX_REMARK_CHARS: usize = 120;
+/// The longest command Telegram knows.
+const MAX_COMMAND_CHARS: usize = 32;
 const COMMANDS: [&str; 13] = [
     "start",
     "lang",
@@ -291,6 +293,19 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
     let Some(target) = target(&msg, &me, command) else {
         return watch_protected(bot, msg, me, services).await;
     };
+    let mut warning = None;
+    if services.protected.contains(msg.chat.id) {
+        warning = quiet_warning(&bot, &msg, &me, &services).await;
+        let about_it = target.id == msg.id;
+        let answers_it = about_it && matches!(command, None | Some("check"));
+        let deletes = services.protected.deletes(msg.chat.id);
+        if let Some(reply) = warning.take_if(|reply| !answers_it || removes(reply, deletes)) {
+            warn_group(&bot, &msg, reply, &services).await;
+            if about_it {
+                return Ok(());
+            }
+        }
+    }
     if let Some(group) = target.media_group_id()
         && target.id == msg.id
         && (msg.photo().is_some() || msg.video().is_some())
@@ -298,7 +313,7 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
     {
         let key = (msg.chat.id, group.0.clone());
         if services.albums.add(key.clone(), msg.clone()).await {
-            tokio::spawn(answer_album(bot, key, services));
+            tokio::spawn(answer_album(bot, key, warning, services));
         }
         return Ok(());
     }
@@ -329,7 +344,7 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
     }
 
     let own = own_answer(target, &me).or_else(|| fixed_reply(target));
-    let key = cache_key(guard, target, lang);
+    let key = cache_key(guard, target, lang, Care::Asked);
     let checks = own.is_none() && key.is_some();
     if !checks && !may_answer(&bot, target, (sender, lang), guard).await? {
         return Ok(());
@@ -383,8 +398,22 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
             plain: !mentions(&msg, &me),
             ..added
         });
-    let asker = (sender, lang);
-    respond(&bot, target, &[], key, asker, added, &services).await
+    let asked = Asked {
+        sender,
+        lang,
+        added,
+        warning,
+    };
+    respond(&bot, target, &[], key, asked, &services).await
+}
+
+/// Who asked for a check, and how.
+struct Asked {
+    sender: u64,
+    lang: Lang,
+    added: Option<Added>,
+    /// What the quiet check found in a protected group, for when they are over the limit.
+    warning: Option<Arc<Reply>>,
 }
 
 /// Whether an answer that checks nothing is within the limit; in a private chat, says once when not.
@@ -419,7 +448,12 @@ async fn send_guide(bot: &Bot, to: &Message, lang: Lang) -> ResponseResult<()> {
 }
 
 /// Answers a whole album once, after its last part arrived.
-async fn answer_album(bot: Bot, key: (ChatId, String), services: Arc<Services>) {
+async fn answer_album(
+    bot: Bot,
+    key: (ChatId, String),
+    warning: Option<Arc<Reply>>,
+    services: Arc<Services>,
+) {
     let parts = services.albums.settled(&key).await;
     let Some(lead) = parts
         .iter()
@@ -430,9 +464,15 @@ async fn answer_album(bot: Bot, key: (ChatId, String), services: Arc<Services>) 
     };
     let guard = &services.guard;
     let (sender, lang) = asker(guard, lead, services.store.as_deref()).await;
+    let asked = Asked {
+        sender,
+        lang,
+        added: None,
+        warning,
+    };
     let result = if parts.len() == 1 || parts.iter().all(|part| part.photo().is_none()) {
-        match cache_key(guard, lead, lang) {
-            Some(key) => respond(&bot, lead, &[], key, (sender, lang), None, &services).await,
+        match cache_key(guard, lead, lang, Care::Asked) {
+            Some(key) => respond(&bot, lead, &[], key, asked, &services).await,
             None => match may_answer(&bot, lead, (sender, lang), guard).await {
                 Ok(true) => answer(&bot, lead, verdict::CANT_LISTEN.get(lang))
                     .await
@@ -442,7 +482,7 @@ async fn answer_album(bot: Bot, key: (ChatId, String), services: Arc<Services>) 
         }
     } else {
         let key = album_key(guard, lead, &parts, lang);
-        respond(&bot, lead, &parts, key, (sender, lang), None, &services).await
+        respond(&bot, lead, &parts, key, asked, &services).await
     };
     if let Err(error) = result {
         tracing::warn!(
@@ -458,18 +498,22 @@ async fn respond(
     target: &Message,
     album: &[Message],
     key: u64,
-    (sender, lang): (u64, Lang),
-    added: Option<Added>,
+    asked: Asked,
     services: &Services,
 ) -> ResponseResult<()> {
+    let Asked { sender, lang, .. } = asked;
     let guard = &services.guard;
-    match guard.admit(sender) {
-        Admission::Allowed => {}
-        Admission::LimitReached => {
+    match (guard.admit(sender), asked.warning) {
+        (Admission::Allowed, _) => {}
+        (_, Some(warning)) => {
+            warn_group(bot, target, warning, services).await;
+            return Ok(());
+        }
+        (Admission::LimitReached, None) => {
             answer(bot, target, verdict::RATE_LIMITED.get(lang)).await?;
             return Ok(());
         }
-        Admission::Silent => return Ok(()),
+        (Admission::Silent, None) => return Ok(()),
     }
 
     let private = target.chat.is_private();
@@ -481,7 +525,7 @@ async fn respond(
 
     let progress = Progress::new(bot, target, lang)
         .asked_by(sender)
-        .adding(added);
+        .adding(asked.added);
     let reply = cached_or_checked(target, album, key, services, &progress).await;
 
     if let Some(summary) = &reply.summary {
@@ -546,7 +590,7 @@ pub async fn guest_reply(
     if let Some(text) = own_answer(target, me).or_else(|| fixed_reply(target)) {
         return fixed(text.get(lang));
     }
-    let Some(key) = cache_key(guard, target, lang) else {
+    let Some(key) = cache_key(guard, target, lang, Care::Asked) else {
         return fixed(unchecked(target, services.ai, lang));
     };
     let progress = Progress::silent(bot, target, lang)
@@ -616,32 +660,44 @@ fn checkable(msg: &Message, max_file_bytes: u32) -> bool {
         || attachment(msg).is_some_and(file_ok)
 }
 
-/// Nothing goes to the model and nothing is shown while it checks.
 async fn watch(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
-    let skipped = !quietly_checkable(&msg)
-        || sent_by_bot(&msg)
-        || own_page(&msg)
-        || from_alerts(&msg, &services)
-        || forwards_from(&msg, me.id);
+    if let Some(reply) = quiet_warning(&bot, &msg, &me, &services).await {
+        warn_group(&bot, &msg, reply, &services).await;
+    }
+}
+
+/// What a protected group should be told about a message, once. Nothing goes to the model and
+/// nothing is shown while it checks.
+async fn quiet_warning(
+    bot: &Bot,
+    msg: &Message,
+    me: &Me,
+    services: &Services,
+) -> Option<Arc<Reply>> {
+    let skipped = !quietly_checkable(msg)
+        || sent_by_bot(msg)
+        || own_page(msg)
+        || from_alerts(msg, services)
+        || forwards_from(msg, me.id);
     if skipped || !services.guard.admit_group(msg.chat.id.0) {
-        return;
+        return None;
     }
     let guard = &services.guard;
-    let lang = language(guard, sender_id(&msg), &msg);
-    let Some(key) = cache_key(guard, &msg, lang) else {
-        return;
-    };
+    let lang = language(guard, sender_id(msg), msg);
     // Quiet checks skip the model, so their replies mustn't mix with ordinary ones.
-    let key = guard.key(("quiet", key));
-    let progress = Progress::quiet(&bot, &msg, lang);
-    let reply = cached_or_checked(&msg, &[], key, &services, &progress).await;
-    let Some(summary) = reply.summary.as_ref().filter(|_| worth_warning(&reply)) else {
-        return;
-    };
-    if !guard.first_warning(msg.chat.id.0, msg.id.0) {
-        return;
+    let key = guard.key(("quiet", cache_key(guard, msg, lang, Care::Group)?));
+    let progress = Progress::quiet(bot, msg, lang);
+    let reply = cached_or_checked(msg, &[], key, services, &progress).await;
+    (worth_warning(&reply) && guard.first_warning(msg.chat.id.0, msg.id.0)).then_some(reply)
+}
+
+/// Warns a protected group about a message, and deletes it if it should.
+async fn warn_group(bot: &Bot, msg: &Message, reply: Arc<Reply>, services: &Services) {
+    let guard = &services.guard;
+    let lang = language(guard, sender_id(msg), msg);
+    if let Some(summary) = &reply.summary {
+        services.stats.count(summary);
     }
-    services.stats.count(summary);
     let keyboard = reports::keyboard(services.store.as_deref(), guard, &reply, lang);
     let deleted = removes(&reply, services.protected.deletes(msg.chat.id))
         && match bot.delete_message(msg.chat.id, msg.id).await {
@@ -659,6 +715,7 @@ async fn watch(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
         true => Arc::new(removed_note(&reply, lang)),
         false => reply,
     };
+    let progress = Progress::quiet(bot, msg, lang);
     if let Err(error) = progress.finish(&warning, keyboard).await {
         tracing::warn!(
             error = errors::telegram(&error),
@@ -682,7 +739,12 @@ pub async fn check_private(
     let guard = &services.guard;
     let from = msg.from.as_ref()?.id.0;
     // Who wrote it counts too, so the same words under a new name are checked again.
-    let key = guard.key(("private", from, writer(msg), cache_key(guard, msg, lang)?));
+    let key = guard.key((
+        "private",
+        from,
+        writer(msg),
+        cache_key(guard, msg, lang, Care::Private)?,
+    ));
     let progress = Progress::private(bot, msg, lang, owner);
     let reply = cached_or_checked(msg, &[], key, services, &progress).await;
     // No friend needs to send an app, but groups share them, so only this check minds one.
@@ -1097,16 +1159,26 @@ fn command_args(msg: &Message) -> Option<&str> {
     Some(args.trim()).filter(|args| !args.is_empty())
 }
 
-/// The text to check: a message's own, or what follows /check. Other commands have none.
-fn checked_text(msg: &Message) -> Option<&str> {
+/// The text to check: a message's own, or what follows /check. The bot's other commands have none
+/// for people who asked, but a quiet check reads what follows them, since a scam can start with one.
+fn checked_text(msg: &Message, care: Care) -> Option<&str> {
     let text = msg.text()?;
     let Some(command) = text.strip_prefix('/') else {
         return Some(text);
     };
-    let word = command.split_whitespace().next()?;
-    (word == "check" || word.starts_with("check@"))
-        .then(|| command_args(msg))
-        .flatten()
+    let word = command.split(char::is_whitespace).next()?;
+    let (name, bot) = word.split_once('@').unwrap_or((word, ""));
+    let args = command_args(msg);
+    if COMMANDS.contains(&name) {
+        return args.filter(|_| name == "check" || care != Care::Asked);
+    }
+    // Another bot's name isn't one the message asks anyone to write to.
+    if !bot.is_empty() {
+        return args;
+    }
+    let is_command = name.len() <= MAX_COMMAND_CHARS
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    (args.is_some() || !is_command).then_some(text)
 }
 
 fn mentions(msg: &Message, me: &Me) -> bool {
@@ -1258,7 +1330,7 @@ fn typed_words(msg: &Message, me: &Me) -> Option<Added> {
         return None;
     }
     // A command without anything to check adds nothing.
-    let text = checked_text(msg)?.to_lowercase();
+    let text = checked_text(msg, Care::Asked)?.to_lowercase();
     let words = text.replace(&me.mention().to_lowercase(), " ");
     let words = words.trim();
     let intent = intent::detect(words);
@@ -1388,7 +1460,7 @@ pub fn largest_photo(msg: &Message) -> Option<&PhotoSize> {
         .and_then(|sizes| sizes.iter().max_by_key(|size| size.width * size.height))
 }
 
-fn cache_key(guard: &Guard, msg: &Message, lang: Lang) -> Option<u64> {
+fn cache_key(guard: &Guard, msg: &Message, lang: Lang, care: Care) -> Option<u64> {
     let urls: Vec<String> = urls_in(msg).iter().map(Url::to_string).collect();
     let caption = (
         msg.caption().unwrap_or_default(),
@@ -1434,7 +1506,7 @@ fn cache_key(guard: &Guard, msg: &Message, lang: Lang) -> Option<u64> {
             urls,
         )));
     }
-    if let Some(message) = checked_text(msg) {
+    if let Some(message) = checked_text(msg, care) {
         return Some(guard.key((RULES_VERSION, lang, "text", message, urls, caption)));
     }
     // A video or GIF can't be watched, but its caption can be read.
@@ -1486,11 +1558,13 @@ async fn check(
         check_voice(bot, msg, &audio.file, media, lang, services, progress).await
     } else if let Some(contact) = msg.contact() {
         (check_contact(contact, lang, services).await, None)
-    } else if let Some(payload) = checked_text(msg).filter(|text| khqr::looks_like_khqr(text)) {
+    } else if let Some(payload) =
+        checked_text(msg, progress.care).filter(|text| khqr::looks_like_khqr(text))
+    {
         let checks = vec![khqr::check(payload)];
         let checks = reports::with_reports(checks, services.store.as_deref()).await;
         (Outcome::of(checks), None)
-    } else if let Some(message) = checked_text(msg) {
+    } else if let Some(message) = checked_text(msg, progress.care) {
         check_text(msg, message, lang, services, progress).await
     } else if msg.caption().is_some() {
         caption_or(msg, services, progress, Outcome::of(Vec::new())).await
@@ -1511,7 +1585,7 @@ async fn check(
     }
     // What a voice message said counts too, so a spoken "I'm from Wing" gets Wing's contact.
     let text = [
-        checked_text(msg).or(msg.caption()),
+        checked_text(msg, progress.care).or(msg.caption()),
         outcome.heard.as_deref(),
     ]
     .into_iter()
@@ -2623,6 +2697,8 @@ pub mod tests {
         serde_json::from_value(json).unwrap()
     }
 
+    const OTP: &str = "Send me the OTP code now";
+
     fn scam_message(from_bot: bool) -> serde_json::Value {
         serde_json::json!({
             "message_id": 1, "date": 0,
@@ -2668,7 +2744,7 @@ pub mod tests {
         assert!(fixed_reply(&silent).is_some());
         let captioned = forwarded_video(Some("គណនីរបស់អ្នកត្រូវបានផ្អាក សូមចុចប៊ូតុងខាងក្រោម"));
         assert!(fixed_reply(&captioned).is_none());
-        assert!(cache_key(&guard, &captioned, Lang::Km).is_some());
+        assert!(cache_key(&guard, &captioned, Lang::Km, Care::Asked).is_some());
     }
 
     fn shown_as(shown: &str, url: &str) -> Message {
@@ -2742,7 +2818,10 @@ pub mod tests {
                 let found = attachment(&video).expect(name);
                 assert_eq!(found.name, name);
                 assert!(fixed_reply(&video).is_none(), "{name}");
-                assert!(cache_key(&guard, &video, Lang::Km).is_some(), "{name}");
+                assert!(
+                    cache_key(&guard, &video, Lang::Km, Care::Asked).is_some(),
+                    "{name}"
+                );
             }
         }
         let real = sent_video("clip.mp4", "video/mp4", None);
@@ -2791,7 +2870,7 @@ pub mod tests {
         let guard = Guard::new();
         let short = voice_message("a", 30);
         assert!(fixed_reply(&short).is_none());
-        let key = |msg: &Message| cache_key(&guard, msg, Lang::Km);
+        let key = |msg: &Message| cache_key(&guard, msg, Lang::Km, Care::Asked);
         assert_eq!(key(&short), key(&voice_message("a", 30)));
         assert_ne!(key(&short), key(&voice_message("b", 30)));
         assert!(key(&short).is_some());
@@ -2855,6 +2934,108 @@ pub mod tests {
                 warned == 1,
                 "{channel}"
             );
+        }
+    }
+
+    /// The ways of writing `text` that ask the bot for something or look like a command.
+    fn addressed(text: &str) -> Vec<(&'static str, serde_json::Value)> {
+        use serde_json::json;
+        let tagged = format!("@CheckSen_bot {text}");
+        let mention = json!([{"type": "mention", "offset": 0, "length": 13}]);
+        let picnic = json!({"message_id": 1, "date": 0, "text": "See you at nine",
+            "chat": {"id": -5, "type": "group", "title": "Family"},
+            "from": {"id": 9, "is_bot": false, "first_name": "Bopha"}});
+        let photo = json!([{"file_id": "f", "file_unique_id": "p", "file_size": 8,
+                            "width": 9, "height": 9}]);
+        vec![
+            ("alone", json!({"text": text})),
+            ("tagged", json!({"text": tagged, "entities": mention})),
+            (
+                "in reply to the bot",
+                json!({"text": text, "reply_to_message": scam_message(true)}),
+            ),
+            (
+                "tagged in reply to another message",
+                json!({"text": tagged, "entities": mention, "reply_to_message": picnic}),
+            ),
+            (
+                "tagged in an album",
+                json!({"photo": photo, "media_group_id": "g", "caption": tagged,
+                       "caption_entities": mention}),
+            ),
+            ("check", json!({"text": format!("/check {text}")})),
+            ("help", json!({"text": format!("/help {text}")})),
+            (
+                "scams",
+                json!({"text": format!("/scams@CheckSen_bot {text}")}),
+            ),
+            (
+                "another bot",
+                json!({"text": format!("/roll@DiceBot {text}")}),
+            ),
+            ("an unknown command", json!({"text": format!("/x {text}")})),
+            ("a slash", json!({"text": format!("/ {text}")})),
+            ("a slash and a line", json!({"text": format!("/\n{text}")})),
+        ]
+    }
+
+    #[tokio::test]
+    async fn asking_the_bot_never_hides_a_scam_from_a_protected_group() {
+        use crate::guest::tests::{dispatch, ok, read, telegram};
+        let harmless = "See you all at the river on Friday";
+        for (text, deletes, used_up) in [
+            (OTP, true, false),
+            (OTP, true, true),
+            (OTP, false, false),
+            (OTP, false, true),
+            (harmless, true, false),
+        ] {
+            for (name, extra) in addressed(text) {
+                let name = format!("{name}, deletes: {deletes}, used up: {used_up}: {text}");
+                let mut msg = serde_json::to_value(message("group", "x", None)).unwrap();
+                msg.as_object_mut().unwrap().remove("text");
+                for (field, value) in extra.as_object().unwrap() {
+                    msg[field] = value.clone();
+                }
+                let sent = serde_json::to_value(message("group", "sent", None)).unwrap();
+                let (bot, calls) = telegram(move |method, _| match method {
+                    "getMe" => ok(serde_json::to_value(me()).unwrap()),
+                    "sendMessage" | "editMessageText" => ok(sent.clone()),
+                    "deleteMessage" => ok(true.into()),
+                    _ => serde_json::json!({"ok": false, "error_code": 400, "description": "x"}),
+                })
+                .await;
+                let services = services();
+                services.protected.set(ChatId(-5), true, Some(deletes));
+                if used_up {
+                    while services.guard.admit(7) != Admission::Silent {}
+                }
+                let update = serde_json::json!({"update_id": 1, "message": msg});
+                dispatch(&bot, &Arc::new(services), vec![read(&update)]).await;
+                // Quiet checks and albums go on after the dispatcher.
+                let wait = if name.contains("album") { 1700 } else { 150 };
+                tokio::time::sleep(Duration::from_millis(wait)).await;
+
+                let mut shown = calls.of("sendMessage");
+                shown.extend(calls.of("editMessageText"));
+                let verdicts = |mark: &str| {
+                    let marked = |body: &&serde_json::Value| {
+                        body["text"]
+                            .as_str()
+                            .is_some_and(|text| text.contains(mark))
+                    };
+                    shown.iter().filter(marked).count()
+                };
+                let scam = text == OTP;
+                assert_eq!(verdicts("🔴"), usize::from(scam), "{name}: {shown:?}");
+                let deleted = calls.of("deleteMessage").len();
+                assert_eq!(deleted, usize::from(scam && deletes), "{name}");
+                let about_another = name.contains("another message") && !used_up;
+                if scam {
+                    let answers = 1 + usize::from(about_another);
+                    assert_eq!(calls.of("sendMessage").len(), answers, "{name}: {shown:?}");
+                }
+            }
         }
     }
 
@@ -3009,7 +3190,7 @@ pub mod tests {
             for changed in [format!("{page} now"), format!("{page}\naba-verify.top")] {
                 let changed = message("private", &changed, None);
                 assert!(fixed_reply(&changed).is_none());
-                assert!(cache_key(&guard, &changed, Lang::En).is_some());
+                assert!(cache_key(&guard, &changed, Lang::En, Care::Asked).is_some());
             }
         }
     }
@@ -3129,15 +3310,21 @@ pub mod tests {
                 }
             })
             .await;
-            let key = cache_key(&services.guard, &private, Lang::En).unwrap();
+            let key = cache_key(&services.guard, &private, Lang::En, Care::Asked).unwrap();
             let lang = language(&services.guard, 7, &group);
             assert_eq!(
-                cache_key(&services.guard, &group, Lang::En),
+                cache_key(&services.guard, &group, Lang::En, Care::Asked),
                 Some(key),
                 "the same message"
             );
-            let key = cache_key(&services.guard, &private, lang).unwrap();
-            let ask = || respond(&bot, &private, &[], key, (7, lang), None, &services);
+            let key = cache_key(&services.guard, &private, lang, Care::Asked).unwrap();
+            let asked = || Asked {
+                sender: 7,
+                lang,
+                added: None,
+                warning: None,
+            };
+            let ask = || respond(&bot, &private, &[], key, asked(), &services);
             if quiet_first {
                 watch(bot.clone(), group.clone(), me(), services.clone()).await;
                 ask().await.unwrap();
@@ -3491,9 +3678,12 @@ pub mod tests {
     #[test]
     fn check_with_text_checks_that_text() {
         let guard = Guard::new();
-        let key = |msg: &Message| cache_key(&guard, msg, Lang::En);
+        let key = |msg: &Message| cache_key(&guard, msg, Lang::En, Care::Asked);
         let typed = message("private", "/check Send me the OTP code now", None);
-        assert_eq!(checked_text(&typed), Some("Send me the OTP code now"));
+        assert_eq!(
+            checked_text(&typed, Care::Asked),
+            Some("Send me the OTP code now")
+        );
         assert!(key(&typed).is_some());
         assert_eq!(
             key(&typed),
@@ -3508,13 +3698,34 @@ pub mod tests {
         );
         assert_eq!(target_id(&args_win), Some(2));
         assert_eq!(
-            checked_text(&message("group", "/check@CheckSen_bot  hi there", None)),
+            checked_text(
+                &message("group", "/check@CheckSen_bot  hi there", None),
+                Care::Asked
+            ),
             Some("hi there")
         );
         assert_eq!(
             command_args(&message("private", "/start report", None)),
             Some("report")
         );
+        let read =
+            |text: &str, care| checked_text(&message("group", text, None), care).map(str::to_owned);
+        for (text, asked, quiet) in [
+            ("/help me now", None, Some("me now")),
+            ("/check@CheckSen_bot me now", Some("me now"), Some("me now")),
+            ("/roll@DiceBot me now", Some("me now"), Some("me now")),
+            ("/send me now", Some("/send me now"), Some("/send me now")),
+            ("/ me now", Some("/ me now"), Some("/ me now")),
+            ("/ផ្ញើលេខកូដមក", Some("/ផ្ញើលេខកូដមក"), Some("/ផ្ញើលេខកូដមក")),
+            ("/roll", None, None),
+            ("/help", None, None),
+            ("/roll@DiceBot", None, None),
+        ] {
+            assert_eq!(read(text, Care::Asked).as_deref(), asked, "{text}");
+            for care in [Care::Group, Care::Private] {
+                assert_eq!(read(text, care).as_deref(), quiet, "{text}");
+            }
+        }
         assert_eq!(command_args(&message("private", "/start", None)), None);
     }
 
@@ -4786,7 +4997,7 @@ pub mod tests {
                 .await
                 .is_none()
         );
-        let key = cache_key(&services.guard, &text, Lang::En).unwrap();
+        let key = cache_key(&services.guard, &text, Lang::En, Care::Asked).unwrap();
         assert!(services.guard.cached(key).is_none());
         let mut renamed = serde_json::to_value(&text).unwrap();
         renamed["from"]["first_name"] = "ABA Bank Support".into();
@@ -5247,7 +5458,7 @@ pub mod tests {
                 .unwrap()
                 .extend(kind.as_object().unwrap().clone());
             let msg: Message = serde_json::from_value(json).unwrap();
-            assert_eq!(cache_key(&guard, &msg, Lang::En), None);
+            assert_eq!(cache_key(&guard, &msg, Lang::En, Care::Asked), None);
             assert_eq!(
                 unchecked(&msg, verdict::Ai::Off, Lang::En),
                 verdict::UNCHECKABLE.get(Lang::En)
@@ -5280,7 +5491,7 @@ pub mod tests {
         let short = audio_file("audio/mpeg", 90, 1_000_000, None);
         assert_eq!(listenable(short.audio().unwrap()), Some(AudioFormat::Mp3));
         assert!(fixed_reply(&short).is_none());
-        assert!(cache_key(&guard, &short, Lang::En).is_some());
+        assert!(cache_key(&guard, &short, Lang::En, Care::Asked).is_some());
         for unheard in [
             audio_file("audio/mpeg", 121, 1_000_000, None),
             audio_file("audio/mpeg", 60, MAX_VOICE_BYTES + 1, None),
@@ -5324,7 +5535,7 @@ pub mod tests {
         let guard = Guard::new();
         let card = contact_card("+85512345678");
         assert!(fixed_reply(&card).is_none());
-        let key = |msg: &Message| cache_key(&guard, msg, Lang::En);
+        let key = |msg: &Message| cache_key(&guard, msg, Lang::En, Care::Asked);
         assert!(key(&card).is_some());
         assert_eq!(key(&card), key(&contact_card("012 345 678")));
         assert_ne!(key(&card), key(&contact_card("+85512345679")));
@@ -5385,8 +5596,8 @@ pub mod tests {
         };
         let guard = Guard::new();
         assert_ne!(
-            cache_key(&guard, &forwarded(777_000), Lang::En),
-            cache_key(&guard, &forwarded(5), Lang::En)
+            cache_key(&guard, &forwarded(777_000), Lang::En, Care::Asked),
+            cache_key(&guard, &forwarded(5), Lang::En, Care::Asked)
         );
     }
 

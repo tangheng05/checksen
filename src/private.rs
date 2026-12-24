@@ -578,6 +578,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_slash_or_a_tag_never_hides_a_scam() {
+        for start in [
+            "/ ",
+            "/\n",
+            "/x ",
+            "/check ",
+            "/help ",
+            "/roll@DiceBot ",
+            "@CheckSen_bot ",
+        ] {
+            let (bot, calls, services) = watching().await;
+            let msg = message(json!({"text": format!("{start}{SCAM}")}));
+            check(bot, msg, me(), services).await;
+            assert_eq!(calls.of("sendMessage").len(), 1, "{start:?}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_message_is_warned_about_once_and_can_be_asked_about() {
         let (bot, calls, services) = watching().await;
         let context = || services.guard.context(OWNER);
