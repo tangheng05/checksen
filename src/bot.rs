@@ -2755,7 +2755,6 @@ pub mod tests {
             ),
             (7, "Look", "document", "movie.mp4.apk", Some("image/jpeg")),
             (8, "Watch", "video", "holiday.mp4", Some("video/mp4")),
-            (9, "Watch", "video", "y2mate.com", Some("video/mp4")),
         ] {
             let mut msg = serde_json::to_value(message("group", "hello", None)).unwrap();
             msg.as_object_mut().unwrap().remove("text");

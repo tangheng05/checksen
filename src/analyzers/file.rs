@@ -491,7 +491,7 @@ pub fn inspect(name: &str, mime: Option<&str>, content: Content, scans: Scans) -
         ) => Some(named),
         (Some(real), _) => Some(real),
         // Downloaders name videos after their site, like "y2mate.com".
-        (None, _) if bytes.is_none() && ends_in_com(name) && mime.is_some_and(is_media) => {
+        (None, _) if bytes.is_none() && named_after_a_site(name) && mime.is_some_and(is_media) => {
             mime.and_then(kind_from_mime).or(Some(FileKind::Audio))
         }
         (None, _) => {
@@ -619,9 +619,11 @@ pub fn inspect(name: &str, mime: Option<&str>, content: Content, scans: Scans) -
     }
 }
 
-fn ends_in_com(name: &str) -> bool {
-    let end = name.rsplit_once('.');
-    end.is_some_and(|(_, end)| end.trim().eq_ignore_ascii_case("com"))
+fn named_after_a_site(name: &str) -> bool {
+    let end = name.rsplit_once('.').map(|(_, end)| end.trim());
+    end.is_some_and(|end| end.eq_ignore_ascii_case("com"))
+        && decoy_extension(name).is_none()
+        && super::link::app_brand(name).is_none()
 }
 
 fn is_media(mime: &str) -> bool {
@@ -944,6 +946,10 @@ mod tests {
         }
         for (name, mime, content) in [
             ("invoice.pdf.com", "application/pdf", unread),
+            ("movie.mp4.com", "video/mp4", unread),
+            ("invoice.pdf.com", "video/mp4", unread),
+            ("photo.jpg.com", "audio/mpeg", unread),
+            ("ABA Mobile.com", "video/mp4", unread),
             ("y2mate.com", "image/jpeg", unread),
             ("y2mate.exe", "video/mp4", unread),
             ("y2mate.apk", "audio/mpeg", unread),
