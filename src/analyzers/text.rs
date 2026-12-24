@@ -549,7 +549,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             )),
         ),
         Rule::new(
-            Signal::UpfrontFee,
+            Signal::HiringFee,
             &[
                 HIRED,
                 WORK,
@@ -793,6 +793,10 @@ pub fn check(text: &str) -> Check {
     if fake_hiring && !signals.contains(&Signal::FakeHiring) {
         signals.push(Signal::FakeHiring);
     }
+    // One fee, told as the fake job it is.
+    if signals.contains(&Signal::HiringFee) {
+        signals.retain(|signal| *signal != Signal::UpfrontFee);
+    }
     let names = usernames(&normalized);
     let copycat = names.iter().any(|name| link::is_copycat(name));
     let impersonated = copycat
@@ -831,10 +835,11 @@ pub fn check_with_parts(message: &str, parts: &[&str]) -> Check {
     whole
 }
 
-/// Asking to pay to verify counts once, whether or not the rest of the message is about work.
+/// A fee, or paying to verify, counts once, whether or not the rest of the message is about work.
 fn same_ask(found: Signal, signal: Signal) -> bool {
     let to_verify = |signal| matches!(signal, Signal::PayToVerify | Signal::PayToVerifyForWork);
-    found == signal || (to_verify(found) && to_verify(signal))
+    let fee = |signal| matches!(signal, Signal::UpfrontFee | Signal::HiringFee);
+    found == signal || (to_verify(found) && to_verify(signal)) || (fee(found) && fee(signal))
 }
 
 pub(super) struct Normalized {
@@ -1965,10 +1970,10 @@ mod tests {
             ),
             (Signal::ReturnTransfer, "ខ្ញុំផ្ទេរលុយច្រឡំទៅបង 😭 ផ្ទេរមកវិញ"),
             (
-                Signal::UpfrontFee,
+                Signal::HiringFee,
                 "You passed the interview! 👉 Pay a $15 uniform fee now",
             ),
-            (Signal::UpfrontFee, "អ្នកជាប់សម្ភាសន៍ហើយ ✅ បង់ថ្លៃឯកសណ្ឋាន 15$"),
+            (Signal::HiringFee, "អ្នកជាប់សម្ភាសន៍ហើយ ✅ បង់ថ្លៃឯកសណ្ឋាន 15$"),
         ] {
             let found = signals(text);
             assert!(found.contains(&signal), "{text}: {found:?}");
@@ -2270,19 +2275,19 @@ mod tests {
                 "You are hired at Acme! Pay 10,000 riel to verify your salary account. Never pay anyone else.",
             ),
             (
-                Signal::UpfrontFee,
+                Signal::HiringFee,
                 "You passed the interview! Pay a $15 uniform fee before you start. Lunch is free.",
             ),
             (
-                Signal::UpfrontFee,
+                Signal::HiringFee,
                 "You passed the interview! Pay a $15 uniform fee before you start. Our school is next door.",
             ),
             (
-                Signal::UpfrontFee,
+                Signal::HiringFee,
                 "You passed the interview! Pay a $15 uniform fee before you start. The office is near the school.",
             ),
             (
-                Signal::UpfrontFee,
+                Signal::HiringFee,
                 "អ្នកជាប់សម្ភាសន៍ហើយ! សូមបង់ថ្លៃឯកសណ្ឋាន 15$ មុនចូលធ្វើការ។ អាហារថ្ងៃត្រង់ឥតគិតថ្លៃ។",
             ),
             (

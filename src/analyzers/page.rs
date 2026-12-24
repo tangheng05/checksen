@@ -8,9 +8,10 @@ use super::llm::{self, Classifier};
 use super::{Check, Signal, text};
 
 /// Rule signals that mean a page wants a code, password, money, ID papers or remote access.
-pub const ASKS: [Signal; 9] = [
+pub const ASKS: [Signal; 10] = [
     Signal::OtpRequest,
     Signal::UpfrontFee,
+    Signal::HiringFee,
     Signal::MoveMoneyOut,
     Signal::PaymentRedirect,
     Signal::PayBeforeMeeting,

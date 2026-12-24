@@ -1232,6 +1232,7 @@ fn is_only_the_tax(check: &Check, signal: Signal) -> bool {
                 | Signal::JobBait
                 | Signal::PayToVerifyForWork
                 | Signal::FakeHiring
+                | Signal::HiringFee
                 | Signal::InvestmentBait
         )
     };
@@ -1242,7 +1243,9 @@ fn rule_category(signal: Signal) -> Option<ScamCategory> {
     Some(match signal {
         Signal::OtpRequest => ScamCategory::Otp,
         Signal::LoanBait => ScamCategory::Loan,
-        Signal::JobBait | Signal::PayToVerifyForWork | Signal::FakeHiring => ScamCategory::Job,
+        Signal::JobBait | Signal::PayToVerifyForWork | Signal::FakeHiring | Signal::HiringFee => {
+            ScamCategory::Job
+        }
         Signal::PrizeBait => ScamCategory::Prize,
         Signal::AccountThreat => ScamCategory::Account,
         Signal::AuthorityThreat => ScamCategory::Authority,
@@ -2215,7 +2218,7 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "សារនេះមានការទាមទារលេខកូដ OTP ឬលេខសម្ងាត់។ ធនាគារ និងក្រុមហ៊ុនផ្លូវការ ដាច់ខាតមិនដែលសុំលេខទាំងនេះឡើយ។ សូមកុំប្រាប់ព័ត៌មាននេះទៅនរណាម្នាក់ឱ្យសោះ!",
             "This message asks for an OTP code or password. Real banks and companies never ask for these. Don't tell anyone.",
         ),
-        Signal::UpfrontFee => (
+        Signal::UpfrontFee | Signal::HiringFee => (
             "សារនេះឱ្យបង់លុយមុន ទើបទទួលបានកម្ចី ការងារ ឬរង្វាន់។",
             "This message asks you to pay first to get a loan, a job or a prize.",
         ),
@@ -3718,6 +3721,38 @@ mod tests {
                     assert!(text.contains(part), "{part}: {text}");
                 }
                 assert!(text.encode_utf16().count() <= MAX_MESSAGE_UTF16, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_fee_after_hiring_is_told_as_a_fake_job() {
+        use crate::analyzers::text::check;
+        for (text, category) in [
+            (
+                "You got the job! Pay a $15 uniform fee before you start",
+                ScamCategory::Job,
+            ),
+            (
+                "You got the job! Pay the $15 registration fee first to start work",
+                ScamCategory::Job,
+            ),
+            (
+                "អ្នកបានជាប់ការងារហើយ សូមបង់ថ្លៃកាតបុគ្គលិក ៥ដុល្លារ មុនចូលធ្វើការ",
+                ScamCategory::Job,
+            ),
+        ] {
+            let check = check(text);
+            assert_eq!(decide(&check), Level::Suspicious, "{text}");
+            assert_eq!(scam_category(&check), Some(category), "{text}");
+            assert_eq!(check.signals, [Signal::HiringFee], "{text}");
+            for lang in [Lang::Km, Lang::En] {
+                let card = Scam::of(category).unwrap();
+                let how = how_line(card, Level::Suspicious, lang);
+                let reply = render(std::slice::from_ref(&check), asked(), lang);
+                assert!(reply.contains(&how), "{reply}");
+                let fee = reason(Signal::UpfrontFee, lang);
+                assert_eq!(reply.matches(&fee).count(), 1, "{reply}");
             }
         }
     }

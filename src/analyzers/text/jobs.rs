@@ -483,7 +483,7 @@ mod tests {
 
     #[test]
     fn hired_then_papers_fee_bot_or_verification_is_caught() {
-        use Signal::{FakeHiring, PayToVerify, PayToVerifyForWork, UpfrontFee};
+        use Signal::{FakeHiring, HiringFee, PayToVerify, PayToVerifyForWork};
         let cases = [
             (
                 FakeHiring,
@@ -493,22 +493,19 @@ mod tests {
                 FakeHiring,
                 "We have approved you as our new waiter. Upload your ID card: acme-team.web.app",
             ),
+            (HiringFee, "អ្នកបានជាប់ការងារហើយ សូមបង់ថ្លៃកាតបុគ្គលិក ៥ដុល្លារ មុនចូលធ្វើការ"),
+            (HiringFee, "បងជាប់សម្ភាសន៍ហើយ មុនចូលធ្វើការ សូមផ្ទេរថ្លៃអាវ ១០ដុល្លារ"),
+            (HiringFee, "អ្នកត្រូវបានជ្រើសរើសជាបុគ្គលិក ថ្លៃចុះឈ្មោះ ២ម៉ឺនរៀល ត្រូវបង់ជាមុន"),
             (
-                UpfrontFee,
-                "អ្នកបានជាប់ការងារហើយ សូមបង់ថ្លៃកាតបុគ្គលិក ៥ដុល្លារ មុនចូលធ្វើការ",
-            ),
-            (UpfrontFee, "បងជាប់សម្ភាសន៍ហើយ មុនចូលធ្វើការ សូមផ្ទេរថ្លៃអាវ ១០ដុល្លារ"),
-            (UpfrontFee, "អ្នកត្រូវបានជ្រើសរើសជាបុគ្គលិក ថ្លៃចុះឈ្មោះ ២ម៉ឺនរៀល ត្រូវបង់ជាមុន"),
-            (
-                UpfrontFee,
+                HiringFee,
                 "You're hired! Pay the $5 staff card fee before you start.",
             ),
             (
-                UpfrontFee,
+                HiringFee,
                 "You have passed the interview. A $15 training fee is required first.",
             ),
             (
-                UpfrontFee,
+                HiringFee,
                 "Welcome to the team. Please send $3 for your employee file fee.",
             ),
             (PayToVerifyForWork, "ថ្លៃផ្ទៀងផ្ទាត់ ១០,០០០ រៀល សម្រាប់គណនីបើកប្រាក់ខែ"),
@@ -555,7 +552,10 @@ mod tests {
                 "To register, do your interview with @acme_hr_bot",
             ),
             (FakeHiring, "សូមសម្ភាសន៍ជាមួយ @acme_hr_bot ដើម្បីដាក់ពាក្យ"),
-            (UpfrontFee, "ការងារនៅហាង យើងជូនអាវ សូមបង់ថ្លៃចុះឈ្មោះ ១០ដុល្លារ ជាមុន"),
+            (
+                Signal::UpfrontFee,
+                "ការងារនៅហាង យើងជូនអាវ សូមបង់ថ្លៃចុះឈ្មោះ ១០ដុល្លារ ជាមុន",
+            ),
         ];
         let missed: Vec<_> = cases
             .into_iter()

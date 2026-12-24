@@ -82,6 +82,8 @@ pub enum Signal {
     ConfirmedScam(IndicatorKind),
     OtpRequest,
     UpfrontFee,
+    /// A fee asked of someone who was just told they got a job.
+    HiringFee,
     MoveMoneyOut,
     AccountRental,
     AuthorityThreat,
@@ -232,6 +234,7 @@ impl Signal {
             | Self::Reported(_)
             | Self::ReportedScam(..)
             | Self::UpfrontFee
+            | Self::HiringFee
             | Self::MoveMoneyOut
             | Self::AccountRental
             | Self::TelegramTakeover
@@ -271,9 +274,10 @@ impl Signal {
     }
 }
 
-const TEXT_RULE_SIGNALS: [(Signal, &str); 33] = [
+const TEXT_RULE_SIGNALS: [(Signal, &str); 34] = [
     (Signal::OtpRequest, "otp_request"),
     (Signal::UpfrontFee, "upfront_fee"),
+    (Signal::HiringFee, "hiring_fee"),
     (Signal::MoveMoneyOut, "move_money_out"),
     (Signal::AccountRental, "account_rental"),
     (Signal::AuthorityThreat, "authority_threat"),
