@@ -1156,6 +1156,7 @@ pub struct Added {
     about_own: &'static Text,
     /// Read without the bot's name in the text.
     intent: Option<Intent>,
+    details: bool,
 }
 
 pub fn added_to_own_words(msg: &Message, me: &Me) -> Option<Added> {
@@ -1165,26 +1166,36 @@ pub fn added_to_own_words(msg: &Message, me: &Me) -> Option<Added> {
         false => own_answer(replied, me)?,
     };
     let Some(text) = msg.text() else {
-        let intent = None;
-        return Some(Added { about_own, intent });
+        return Some(Added {
+            about_own,
+            intent: None,
+            details: true,
+        });
     };
     let mention = me.mention().to_lowercase();
     let words = text.to_lowercase().replace(&mention, " ");
     let intent = intent::detect(&words);
-    let adds = names_details(msg, &words)
+    let details = names_details(msg, &words);
+    let adds = details
         || !text::check(&words).signals.is_empty()
         || intent.is_some_and(needs_help)
         || (!too_short(&words) && intent.is_none());
-    adds.then_some(Added { about_own, intent })
+    adds.then_some(Added {
+        about_own,
+        intent,
+        details,
+    })
 }
 
 fn needs_help(intent: Intent) -> bool {
     matches!(intent, Intent::AlreadyScammed | Intent::OpenedFile)
 }
 
-/// Whether there is a link, phone number, username or amount to check, however short the text.
+/// Whether there is something to check however short the text. Thanks may name the amount saved.
 fn names_details(msg: &Message, text: &str) -> bool {
-    !urls_in(msg).is_empty() || !indicators::in_text(text).is_empty() || text::names_amount(text)
+    !urls_in(msg).is_empty()
+        || !indicators::in_text(text).is_empty()
+        || (text::names_amount(text) && !intent::starts_with_thanks(text))
 }
 
 fn fixed_reply(msg: &Message) -> Option<&'static Text> {
@@ -1586,9 +1597,9 @@ async fn check_text(
         || checks
             .iter()
             .any(|check| verdict::decide(check) != Level::NoKnownSignals);
-    let nothing_new = progress.added.filter(|_| {
-        checks.iter().all(|check| check.signals.is_empty()) && !names_details(msg, message)
-    });
+    let mut signals = checks.iter().flat_map(|check| &check.signals);
+    let no_signs = signals.all(|signal| *signal == Signal::ModelUnavailable);
+    let nothing_new = progress.added.filter(|added| no_signs && !added.details);
     let verdict = Outcome::of(checks).reporting(reportable);
     let cacheable = verdict.cacheable;
     if let Some(added) = nothing_new
@@ -3557,7 +3568,7 @@ pub mod tests {
         }
     }
 
-    fn judging(services: &mut Services, works: bool) -> Arc<Judges> {
+    pub fn judging(services: &mut Services, works: bool) -> Arc<Judges> {
         judging_after(Duration::ZERO, services, works)
     }
 

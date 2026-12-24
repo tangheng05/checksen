@@ -54,6 +54,8 @@ static THANKS: LazyLock<Regex> = LazyLock::new(|| {
         r"^(?:thanks?(?: you)?(?: so much| a lot)?|thank u|thx|ty|tq|ok(?:ay)?(?: thanks?)?|okie|got it|អរគុណ(?:ច្រើន)?|ok អរគុណ|អូខេ|បាទ|ចាស|យល់ហើយ)(?:\s*(?:bot|bro|បង|ណា|បាទ|ចាស))?$",
     )
 });
+static THANKS_FIRST: LazyLock<Regex> =
+    LazyLock::new(|| compile(r"^\W*(?:(?:many )?thanks?\b|thank u\b|thx\b|អរគុណ)"));
 static VICTIM: LazyLock<Regex> = LazyLock::new(|| {
     compile(concat!(
         r"ខ្ញុំ.{0,30}(?:ត្រូវ(?:គេ|បាន)?បោក|ចាញ់បោក|បាត់(?:លុយ|ប្រាក់))",
@@ -124,6 +126,10 @@ pub fn follow_up(text: &str) -> Option<FollowUp> {
         }
         _ => None,
     }
+}
+
+pub fn starts_with_thanks(text: &str) -> bool {
+    THANKS_FIRST.is_match(&Normalized::new(text).spaced)
 }
 
 /// What rules alone can tell about why the person sent this.

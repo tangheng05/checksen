@@ -448,6 +448,7 @@ pub mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use crate::guard::ModelCall;
     use checksen::analyzers::intent::Intent;
     use checksen::analyzers::llm::{Media, Transcriber};
     use checksen::analyzers::text;
@@ -1226,7 +1227,7 @@ pub mod tests {
     }
 
     /// What someone may type when they reply to the bot's own answer with a tag.
-    const NEW_WORDS: [(&str, Gets); 24] = [
+    const NEW_WORDS: [(&str, Gets); 30] = [
         ("Send me the OTP code now", Gets::Verdict),
         ("សូមផ្ញើលេខកូដ OTP មកខ្ញុំ", Gets::Verdict),
         (
@@ -1249,6 +1250,18 @@ pub mod tests {
             Gets::Fixed,
         ),
         ("អរគុណច្រើនណាស់ ខ្ញុំនិងម៉ាក់សប្បាយចិត្តដែលបានសួរមុន", Gets::Fixed),
+        (
+            "Thank you CheckSen, you saved my mother from losing her money!",
+            Gets::Fixed,
+        ),
+        (
+            "This one is really my cousin's shop, not a scam",
+            Gets::Fixed,
+        ),
+        ("អរគុណច្រើនណាស់បងសម្រាប់ការជួយពិនិត្យសារនេះឱ្យម្តាយខ្ញុំ", Gets::Fixed),
+        ("Thanks! I almost paid $50, you saved me", Gets::Fixed),
+        ("អរគុណបង ខ្ញុំជិតផ្ទេរ ៥០ដុល្លារហើយ", Gets::Fixed),
+        ("Thanks! And what about 096 123 4567", Gets::Verdict),
         ("is it real?", Gets::Fixed),
         ("ពិតទេ?", Gets::Fixed),
         ("thank you so much", Gets::Fixed),
@@ -1300,28 +1313,41 @@ pub mod tests {
         }
     }
 
+    /// Without AI, with one that fails, and with its daily calls used up.
+    fn without_an_answer_from_ai() -> [Arc<Services>; 3] {
+        [None, Some(false), Some(true)].map(|works| {
+            let mut services = bot::tests::services();
+            english(&services);
+            if let Some(works) = works {
+                bot::tests::judging(&mut services, works);
+                while works && services.guard.allow_model_call(ModelCall::Text, 7) {}
+            }
+            Arc::new(services)
+        })
+    }
+
     #[tokio::test]
     async fn new_words_in_a_tagged_reply_to_the_bots_answer_are_checked() {
         let warning = json!({"text": verdict::Scam::Codes.warning(Lang::En)});
         for (words, gets) in NEW_WORDS {
             for replied in own_answers().into_iter().chain([warning.clone()]) {
-                let services = Arc::new(bot::tests::services());
-                english(&services);
-                let mut extra = tag(&format!("@CheckSen_bot {words}"));
-                extra["reply_to_message"] = tag_on(replied)["reply_to_message"].clone();
-                let content = answer_to(extra, &services).await;
-                let shown = content["message_text"].as_str().unwrap();
-                assert_eq!(Gets::of(shown), gets, "{words}");
+                for services in without_an_answer_from_ai() {
+                    let mut extra = tag(&format!("@CheckSen_bot {words}"));
+                    extra["reply_to_message"] = tag_on(replied.clone())["reply_to_message"].clone();
+                    let content = answer_to(extra, &services).await;
+                    let shown = content["message_text"].as_str().unwrap();
+                    assert_eq!(Gets::of(shown), gets, "{words}");
+                }
             }
             for own in own_answers() {
-                let (bot, calls) = telegram(accepts).await;
-                let services = Arc::new(bot::tests::services());
-                english(&services);
-                let group = json!({"id": -5, "type": "group", "title": "Family"});
-                let message = asked(&group, &format!("@CheckSen_bot {words}"), &own);
-                let _ = bot::handle(bot, message, bot::tests::me(), services).await;
-                let shown = calls.of("sendMessage")[0]["text"].clone();
-                assert_eq!(Gets::of(shown.as_str().unwrap()), gets, "{words}");
+                for services in without_an_answer_from_ai() {
+                    let (bot, calls) = telegram(accepts).await;
+                    let group = json!({"id": -5, "type": "group", "title": "Family"});
+                    let message = asked(&group, &format!("@CheckSen_bot {words}"), &own);
+                    let _ = bot::handle(bot, message, bot::tests::me(), services).await;
+                    let shown = calls.of("sendMessage")[0]["text"].clone();
+                    assert_eq!(Gets::of(shown.as_str().unwrap()), gets, "{words}");
+                }
             }
         }
     }
