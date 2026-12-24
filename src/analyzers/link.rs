@@ -6,7 +6,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use regex::Regex;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
-use reqwest::header::{ACCEPT, CONTENT_DISPOSITION, CONTENT_TYPE, LOCATION};
+use reqwest::header::{ACCEPT, CONTENT_DISPOSITION, CONTENT_ENCODING, CONTENT_TYPE, LOCATION};
 use reqwest::{Client, Url, redirect};
 use serde_json::Value;
 use tokio::sync::OnceCell;
@@ -618,6 +618,14 @@ impl Outside {
         if status.is_redirection() || !(content_type.is_empty() || content_type.contains("html")) {
             return (nothing, None);
         }
+        let compressed = response
+            .headers()
+            .get_all(CONTENT_ENCODING)
+            .iter()
+            .any(|value| !value.is_empty() && !value.as_bytes().eq_ignore_ascii_case(b"identity"));
+        if compressed {
+            return (nothing, None);
+        }
         let mut body = Vec::new();
         let whole = loop {
             match timeout_at(deadline, response.chunk()).await {
@@ -629,8 +637,10 @@ impl Outside {
                 break false;
             }
         };
-        // Compressed, or in an encoding other than UTF-8.
-        if body.contains(&0) {
+        // UTF-16 is full of zero bytes; browsers look past a stray one.
+        let size = body.len();
+        body.retain(|byte| *byte != 0);
+        if (size - body.len()) * 10 > size {
             return (nothing, None);
         }
         let html = String::from_utf8_lossy(&body);
@@ -1184,8 +1194,13 @@ fn is_public(ip: IpAddr) -> bool {
             if let Some(v4) = ip.to_ipv4() {
                 return is_public_v4(v4);
             }
-            let [first, second, ..] = ip.segments();
-            if first == 0x64 && second == 0xff9b {
+            let [first, second, third, ..] = ip.segments();
+            let translated = matches!(ip.segments(), [0, 0, 0, 0, 0xffff, 0, ..]);
+            // A network picks where in 64:ff9b:1::/48 the IPv4 address goes.
+            if (first, second, third) == (0x64, 0xff9b, 1) {
+                return false;
+            }
+            if translated || (first == 0x64 && second == 0xff9b) {
                 let [.., a, b, c, d] = ip.octets();
                 return is_public_v4(Ipv4Addr::new(a, b, c, d));
             }
@@ -1495,6 +1510,12 @@ mod tests {
             "fc00::1",
             "::ffff:127.0.0.1",
             "64:ff9b::a00:1",
+            "::ffff:0:7f00:1",
+            "::ffff:0:192.168.1.1",
+            "64:ff9b:1::7f00:1",
+            "64:ff9b:1:a00:0:100::",
+            "64:ff9b:1:a00:1:808:808:808",
+            "64:ff9b:1:ffff:ffff:ffff:808:808",
             "2002:7f00:1::1",
             "2002:808:808::1",
             "2001::1",
@@ -1511,6 +1532,8 @@ mod tests {
             "8.8.8.8",
             "1.1.1.1",
             "192.0.1.1",
+            "64:ff9b::808:808",
+            "::ffff:0:808:808",
             "2606:4700:4700::1111",
             "2001:4860:4860::8888",
         ] {
