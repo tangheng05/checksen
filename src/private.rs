@@ -124,7 +124,8 @@ pub async fn on_connection(
 
 /// Checks a new or edited message off the update queue, so a slow file scan holds up nothing.
 pub async fn watch(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> ResponseResult<()> {
-    tokio::spawn(check(bot, msg, me, services));
+    let running = services.running.clone();
+    running.spawn(check(bot, msg, me, services));
     Ok(())
 }
 

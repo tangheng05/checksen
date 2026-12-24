@@ -37,7 +37,11 @@ use checksen::verdict;
 use teloxide::RequestError;
 use teloxide::dispatching::{DefaultKey, DispatcherBuilder, UpdateHandler};
 use teloxide::prelude::*;
-use teloxide::types::{BotCommand, BotCommandScope, Recipient};
+use teloxide::types::{BotCommand, BotCommandScope, Me, Recipient};
+use tokio::signal::unix::{SignalKind, signal};
+use tokio_util::task::TaskTracker;
+
+const STOP_LIMIT: Duration = Duration::from_secs(20);
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -180,25 +184,63 @@ async fn main() -> anyhow::Result<()> {
         inline,
         owners: private::Owners::default(),
         downloads: downloads::Downloads::new(local_server),
+        running: TaskTracker::new(),
     });
     tokio::spawn(downloads::keep_clear(services.clone()));
     tokio::spawn(stats::send_weekly_drafts(bot.clone(), services.clone()));
 
-    let (guests, queue) = tokio::sync::mpsc::unbounded_channel();
-    let answering = tokio::spawn(guest::answer_all(bot.clone(), me, services.clone(), queue));
-    let listener = guest::listen(&bot, guests).await;
-
-    dispatcher(bot, services)
-        .enable_ctrlc_handler()
-        .build()
-        .dispatch_with_listener(listener, Arc::new(guest::log_poll_error))
-        .await;
-    guest::finish(answering, Duration::from_secs(20)).await;
+    let stopped = stop_signal()?;
+    run(bot, me, services, stopped, STOP_LIMIT).await;
     // Counts not yet saved would be lost on a restart.
     if let Some(store) = &store {
         stats.flush(store).await;
     }
     Ok(())
+}
+
+/// Answers updates until `stopped`, and then finishes the checks already running, but not for
+/// longer than `limit`.
+async fn run(
+    bot: Bot,
+    me: Me,
+    services: Arc<bot::Services>,
+    stopped: impl Future<Output = ()>,
+    limit: Duration,
+) {
+    let (guests, queue) = tokio::sync::mpsc::unbounded_channel();
+    let answering = tokio::spawn(guest::answer_all(bot.clone(), me, services.clone(), queue));
+    let listener = guest::listen(&bot, guests).await;
+    let mut dispatcher = dispatcher(bot, services.clone()).build();
+    let stop = dispatcher.shutdown_token();
+    let work = async {
+        dispatcher
+            .dispatch_with_listener(listener, Arc::new(guest::log_poll_error))
+            .await;
+        services.running.close();
+        tokio::join!(guest::finish(answering, limit), services.running.wait());
+    };
+    tokio::pin!(work);
+    tokio::select! {
+        biased;
+        () = &mut work => return,
+        () = stopped => tracing::info!("stopping"),
+    }
+    // An error means that no update was taken yet.
+    if stop.shutdown().map(drop).is_ok() && tokio::time::timeout(limit, work).await.is_err() {
+        tracing::warn!("stopped before every check was finished");
+    }
+}
+
+/// Ctrl+C, or the SIGTERM a restart sends.
+fn stop_signal() -> std::io::Result<impl Future<Output = ()>> {
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    Ok(async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+    })
 }
 
 fn dispatcher(
@@ -420,7 +462,121 @@ async fn purge_old(store: Arc<store::Store>) {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
+    use crate::bot::tests::{me, services};
+    use crate::guest::tests::{Calls, ok, telegram};
+
+    /// Hands out one check of each kind, whose files take `wait`, and stops once they are taken.
+    async fn stopped_during_checks(wait: Duration, limit: Duration) -> Calls {
+        let sent = |id: i64, chat: i64, extra: Value| {
+            let kind = if chat < 0 { "group" } else { "private" };
+            let mut message = json!({
+                "message_id": id, "date": 0,
+                "chat": {"id": chat, "type": kind, "title": "Family", "first_name": "Dara"},
+                "from": {"id": 8, "is_bot": false, "first_name": "Dara"},
+            });
+            for (field, value) in extra.as_object().unwrap() {
+                message[field] = value.clone();
+            }
+            message
+        };
+        let scam = "Send me the OTP code now";
+        let file = json!({"file_id": "f", "file_unique_id": "u", "file_size": 8, "width": 9,
+                          "height": 9, "file_name": "photos.zip"});
+        let document = json!({"document": file, "caption": scam});
+        let photo = json!({"photo": [file], "caption": scam, "media_group_id": "g"});
+        let mut private = document.clone();
+        private["business_connection_id"] = "c1".into();
+        let mut tag = json!({"text": "@CheckSen_bot", "guest_query_id": "q"});
+        tag["reply_to_message"] = sent(4, 9, document.clone());
+        let updates = json!([
+            {"update_id": 1, "message": sent(1, 8, document.clone())},
+            {"update_id": 2, "message": sent(2, 81, photo)},
+            {"update_id": 3, "message": sent(3, -5, document)},
+            {"update_id": 4, "business_message": sent(4, 9, private)},
+            {"update_id": 5, "guest_message": sent(5, 9, tag)},
+        ]);
+        let (bot, calls) = telegram(move |method, body| match method {
+            "getMe" => ok(serde_json::to_value(me()).unwrap()),
+            "getWebhookInfo" => ok(json!({
+                "url": "", "has_custom_certificate": false, "pending_update_count": 0,
+            })),
+            "getUpdates" if body["offset"] == 6 => ok(json!([])),
+            "getUpdates" => ok(updates.clone()),
+            "getBusinessConnection" => ok(json!({
+                "id": "c1", "user_chat_id": 71, "date": 0, "is_enabled": true,
+                "user": {"id": 7, "is_bot": false, "first_name": "Sok"},
+            })),
+            "getFile" => {
+                tokio::task::block_in_place(|| std::thread::sleep(wait));
+                ok(
+                    json!({"file_id": "f", "file_unique_id": "u", "file_size": 8,
+                          "file_path": "files/1"}),
+                )
+            }
+            "sendMessage" | "editMessageText" => ok(sent(
+                9,
+                body["chat_id"].as_i64().unwrap(),
+                json!({"text": "sent"}),
+            )),
+            "answerGuestQuery" => ok(json!({"inline_message_id": "i"})),
+            _ => json!({"ok": false, "error_code": 400, "description": "Bad Request"}),
+        })
+        .await;
+        let services = bot::Services {
+            max_file_bytes: 1024 * 1024,
+            small_files: tokio::sync::Semaphore::new(8),
+            ..services()
+        };
+        services.protected.set(ChatId(-5), true, Some(false));
+        let taken = async {
+            while !calls
+                .of("getUpdates")
+                .iter()
+                .any(|poll| poll["offset"] == 6)
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        run(bot, me(), Arc::new(services), taken, limit).await;
+        calls
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    async fn checks_already_running_are_finished_before_stopping() {
+        let calls = stopped_during_checks(Duration::from_millis(700), STOP_LIMIT).await;
+        let mut shown = calls.of("sendMessage");
+        shown.extend(calls.of("editMessageText"));
+        shown.retain(|body| body["text"].as_str().unwrap().contains('🔴'));
+        for chat in [8, 81, -5, 71] {
+            let told = shown.iter().filter(|body| body["chat_id"] == chat).count();
+            assert_eq!(told, 1, "{chat}: {shown:?}");
+        }
+        assert_eq!(calls.of("answerGuestQuery").len(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    async fn a_check_that_takes_too_long_does_not_hold_up_stopping() {
+        let started = std::time::Instant::now();
+        let calls = stopped_during_checks(Duration::from_secs(3), Duration::from_millis(100)).await;
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(calls.of("answerGuestQuery").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_restart_stops_the_bot_like_ctrl_c() {
+        for name in ["INT", "TERM"] {
+            let stopped = stop_signal().unwrap();
+            let kill = std::process::Command::new("kill")
+                .args([format!("-{name}"), std::process::id().to_string()])
+                .status();
+            assert!(kill.unwrap().success());
+            let waiting = tokio::time::timeout(Duration::from_secs(5), stopped).await;
+            assert!(waiting.is_ok(), "{name}");
+        }
+    }
 
     #[test]
     fn a_typo_in_a_privacy_setting_stops_the_bot() {

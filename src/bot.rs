@@ -11,6 +11,7 @@ use teloxide::types::{
     Recipient, ReplyParameters, Voice,
 };
 use tokio::sync::Mutex;
+use tokio_util::task::TaskTracker;
 use url::Url;
 
 use checksen::analyzers::abusech::AbuseCh;
@@ -112,6 +113,8 @@ pub struct Services {
     pub inline: bool,
     pub owners: Owners,
     pub downloads: Downloads,
+    /// Checks off the update queue, which are finished before stopping.
+    pub running: TaskTracker,
 }
 
 enum Body {
@@ -313,7 +316,8 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
     {
         let key = (msg.chat.id, group.0.clone());
         if services.albums.add(key.clone(), msg.clone()).await {
-            tokio::spawn(answer_album(bot, key, warning, services));
+            let running = services.running.clone();
+            running.spawn(answer_album(bot, key, warning, services));
         }
         return Ok(());
     }
@@ -630,7 +634,8 @@ pub async fn watch_protected(
     services: Arc<Services>,
 ) -> ResponseResult<()> {
     if services.protected.contains(msg.chat.id) {
-        tokio::spawn(watch(bot, msg, me, services));
+        let running = services.running.clone();
+        running.spawn(watch(bot, msg, me, services));
     }
     Ok(())
 }
@@ -3839,6 +3844,7 @@ pub mod tests {
             inline: false,
             owners: Owners::default(),
             downloads: Downloads::default(),
+            running: TaskTracker::new(),
         }
     }
 
@@ -5187,6 +5193,7 @@ pub mod tests {
             inline: _,
             owners: _,
             downloads: _,
+            running: _,
         } = services;
     }
 
