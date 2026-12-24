@@ -130,30 +130,79 @@ static MONEY_SENT_BY_MISTAKE: LazyLock<String> = LazyLock::new(|| {
 });
 static MONEY: LazyLock<String> = LazyLock::new(|| {
     format!(
-        r"{SUM}|\b\d[\d,]{{2,}}\b|\b(?:money|cash|funds|payment|rent|salary|wages?|savings|tuition|fees?|transfer(?:red)?|wired)\b|លុយ|ប្រាក់|ផ្ទេរ|វេរ|បាញ់"
+        r"{SUM}|\b\d[\d,]{{2,}}\b|\b(?:money|cash|funds|payment|rent|salary|wages?|savings|tuition|fees?|pay|paid|transfer(?:red)?|wired)\b|លុយ|ប្រាក់|ផ្ទេរ|វេរ|បាញ់"
     )
 });
 const PAYS_DELIVERY_FOR_PRIZE: &str = r"បង់(?:តែ)?ថ្លៃដឹក.{0,30}(?:ដើម្បី|ទើប(?:អាច)?)ទទួល(?:បាន)?រង្វាន់";
-const WORK_AT_HOME: &str = r"(?:ធ្វើការ|ការងារ)(?:ធ្វើ)?(?:នៅ|ពី)ផ្ទះ|ធ្វើពីផ្ទះ|\bwork(?:ing)? from home\b";
+const WORK_AT_HOME: &str =
+    r"(?:ធ្វើការ|ការងារ)(?:ធ្វើ)?(?:នៅ|ពី)ផ្ទះ|ធ្វើពីផ្ទះ|\bwork(?:ing)? (?:from|at) home\b";
 const DATA_ENTRY: &str = r"\bdata[- ]entry\b";
-const DELIVERY_FEE: &str = r"ថ្លៃដឹកជញ្ជូន|\bdelivery fee";
-const PAID_ON_ARRIVAL: &str = concat!(
-    r"ឱ្យអ្នកដឹក|(?:ពេល|នៅពេល)(?:ទទួល|មកយក|មកដល់|ឥវ៉ាន់)",
-    r"|\bpay (?:the |our |your )?(?:driver|rider|courier)(?:$|[^\w'’])|\bcash\b|\bon (?:arrival|delivery)\b|\bwhen (?:you (?:receive|get)|it arrives)\b",
+const WAGE_SOON: &str = concat!(
+    r"(?:\$|\d|\b(?:usd|dollars?|riels?|paid|pay|salary|wages?)\b|៛|ដុល្លារ|រៀល|លុយ|ប្រាក់)[^.!?។\n]{0,15}",
+    r"(?:\b(?:hourly|daily|weekly|(?:every|per|an?|each) (?:hour|day|week))\b|/ ?(?:hr|hour|day|week)\b|(?:រាល់|ប្រចាំ|(?:ក្នុង)?មួយ)\s?(?:ម៉ោង|ថ្ងៃ|សប្តាហ៍))",
+    r"|\b(?:hourly|daily|weekly|every (?:hour|day|week)) (?:\$|\d|pay|payment|payout|wages?|salary|cash)",
 );
+const ON_CHAT: &str = r"(?-u:\b)(?:telegram|whatsapp)(?-u:\b)|តេឡេក្រាម|t\.me/";
+const NO_SKILL: &str =
+    r"មិន(?:ត្រូវការ|(?:ចាំ)?បាច់មាន)(?:បទពិសោធន៍|ជំនាញ)|មិន(?:ចាំ)?បាច់ចេះ|\bno (?:experience|skills?)\b";
+const OFFER: &str = r"កម្ចី|ការងារ|រង្វាន់|\b(?:loan|job|prize|reward|won|winner|winnings|claim)\b";
+const LINK: &str = concat!(
+    r"https?://|(?-u:\b)www\.|[a-z0-9-]+\.[a-z]{2,}/",
+    r"|[a-z0-9-]+\.(?:com|net|org|info|biz|top|xyz|kh|app|shop|store|site|online|club|vip|link|live|cc|io|co|icu|example)(?-u:\b)",
+);
+const USERNAME: &str = r"(?:^|[^\w@.])@[a-z]\w{3,}";
+const CHAT_ONLY: &str = r"\b(?:telegram|whatsapp) only\b|\bonly (?:on|by|via|through) (?:telegram|whatsapp)\b|(?:telegram|តេឡេក្រាម|whatsapp)\s?តែ(?:ប៉ុណ្ណោះ|មួយ)";
+/// With any of these, paying a driver or picking something up is no longer ordinary.
+static NOT_ORDINARY: LazyLock<Regex> = LazyLock::new(|| {
+    compile(&format!(
+        concat!(
+            r"{LINK}|{USERNAME}|{CHAT_ONLY}|(?-u:\b)(?:{BANK}|accounts?\b)|{BANK_KM}",
+            r"|\b(?:held|stuck|on hold|seized)\b|ឃាត់ទុក|ជាប់(?:គយ|នៅ)",
+            r"|(?:\bno|\bnot|\bcannot|n['’]?t) (?:\w+ ){{0,2}}cash\b|\bcash (?:\w+ )?(?:is|are)?(?: not|n['’]t)\b|\b(?:arrival|delivery) is(?: not|n['’]t)\b|មិន\S{{0,12}}(?:សាច់ប្រាក់|លុយសុទ្ធ)",
+            r"|\b(?:police|arrest\w*|jail|court)\b|ប៉ូលិស|នគរបាល|ចាប់ខ្លួន|តុលាការ",
+            r"|\b(?:after|once) (?:you(?:['’]ve| have)? )?(?:pay|paid|paying|payment|the payment)\b|(?:ក្រោយ|បន្ទាប់)(?:ពី|ពេល)?(?:បាន)?បង់",
+        ),
+        LINK = LINK,
+        USERNAME = USERNAME,
+        CHAT_ONLY = CHAT_ONLY,
+        BANK = BANK,
+        BANK_KM = BANK_KM,
+    ))
+});
+static PAID_ON_ARRIVAL: LazyLock<Regex> = LazyLock::new(|| {
+    compile(concat!(
+        r"ឱ្យអ្នកដឹក|(?:ពេល|នៅពេល)(?:ទទួល|មកយក|មកដល់|ឥវ៉ាន់)|\bcash\b|\bon (?:arrival|delivery)\b|\bwhen it arrives\b",
+        r"|\bpay (?:the |our |your )?(?:driver|rider|courier)(?:$|[^\w'’])",
+        r"|\bwhen you (?:receive|get)(?: (?:it|them|(?:the|your) (?:parcel|package|order|items?|goods))\b|\s*(?:[.,!?\n]|$))",
+    ))
+});
+static PAID_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
+    compile(
+        r"\b(?:pay|fee)\b[^.!?\n]{0,40}\b(?:first|now|in advance|upfront|online|immediately|to release)\b|ជាមុន|មុនសិន|ពេលទទួល(?:បាន)?សារ",
+    )
+});
+/// Someone else picking it up, which gives the reader no way around the fee.
+static THEY_PICK_UP: LazyLock<Regex> = LazyLock::new(|| {
+    compile(concat!(
+        r"\b(?:we|they|he|she|i|couriers?|drivers?|riders?|agents?|staff|team|shippers?|man|manager|colleague)(?:['’]ll)?",
+        r"(?: (?:will|can|could|would|must|is|are|to|going|come|comes|go|goes|and|then|also))* (?:pick(?:s|ing)?|collects?|collecting|fetch(?:es)?|gets?)\b[^.!?\n]{0,60}",
+        r"|(?:យើង(?:ខ្ញុំ)?|អ្នកដឹក(?:ជញ្ជូន)?|អ្នករត់ឥវ៉ាន់|បុគ្គលិក|ភ្នាក់ងារ|ក្រុមការងារ|គាត់)(?:របស់យើង|យើង)?(?:ខ្ញុំ|នឹង|អាច|កំពុង|ត្រូវ|\s)*(?:មក|ទៅ)(?:យក|ទទួល)[^។!?\n]{0,30}",
+    ))
+});
 static PICKED_UP: LazyLock<Regex> = LazyLock::new(|| {
     compile(concat!(
-        r"(?:មក|ទៅ)(?:យក|ទទួល).{0,15}(?:ផ្ទាល់|នៅ(?:ហាង|សាខា|ផ្សារ|ទីតាំង))",
+        r"(?:មក|ទៅ)(?:យក|ទទួល).{0,20}(?:ផ្ទាល់|ខ្លួនឯង|នៅ(?:ហាង|សាខា|ផ្សារ|ទីតាំង))",
         r"|\bpick (?:it|them|(?:your|the) \w+) up\b|\bpick[- ]?up (?:at|from|in|yourself)\b|\bfor pick-?up\b",
         r"|\bpick up (?:your|the) (?:prize|gift|reward|parcel|package|order)\b",
-        r"|\bcollect (?:it|them|(?:your|the) \w+) (?:in person|yourself|at|from)\b",
+        r"|\b(?:collect|get|fetch) (?:(?:it|them|(?:your|the) \w+) )?(?:in person|yourself)\b|\bcollect (?:(?:it|them|(?:your|the) \w+) )?(?:at|from)\b",
+        r"|\bcome to (?:the|our) (?:\w+ )?(?:shop|store|branch)\b",
     ))
 });
 static DELIVERY_PAYMENT: LazyLock<Regex> = LazyLock::new(|| {
     compile(&format!(
         concat!(
             r"(?:បង់(?:តែ)?\s?)?ថ្លៃដឹក(?:ជញ្ជូន)?",
-            r"|\b(?:pay (?:only |just )?)?(?:the |a |our |for )?(?:{SUM} )?(?:for )?(?:delivery|shipping)(?: (?:fee|cost|charge)s?)?\b",
+            r"|\b(?:pay (?:only |just )?)?(?:the |a |our |for )?(?:small |extra )?(?:{SUM} )?(?:for )?(?:delivery|shipping)(?: (?:fee|cost|charge)s?)?\b",
         ),
         SUM = SUM,
     ))
@@ -273,17 +322,11 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         Rule::new(
             Signal::UpfrontFee,
             &[
-                r"កម្ចី|ការងារ|រង្វាន់|\b(?:loan|job|prize|reward|won|winner|winnings|claim)\b",
-                DELIVERY_FEE,
+                &format!(r"{OFFER}|កញ្ចប់|ឥវ៉ាន់|\b(?:parcel|package)\b"),
+                r"ថ្លៃដឹកជញ្ជូន|\bdelivery fee",
             ],
             Some(NEWS_OR_WARNING),
         ),
-        Rule::new(
-            Signal::UpfrontFee,
-            &[r"កញ្ចប់|ឥវ៉ាន់|\b(?:parcel|package)\b", DELIVERY_FEE],
-            Some(NEWS_OR_WARNING),
-        )
-        .unless_about(PAID_ON_ARRIVAL),
         Rule::new(
             Signal::UpfrontFee,
             &[PAYS_DELIVERY_FOR_PRIZE],
@@ -489,7 +532,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             &[
                 &format!("{WORK_AT_HOME}|{DATA_ENTRY}"),
                 &format!(
-                    r"{EASY_MONEY}|{JOB_FEE}|{ASK_TO_PAY}|ចំណូល|រកលុយ|រកប្រាក់|រកបាន|មិនត្រូវការបទពិសោធន៍|\bearn\b|\bno experience\b"
+                    r"{EASY_MONEY}|{JOB_FEE}|{ASK_TO_PAY}|ចំណូល|រកលុយ|រកប្រាក់|រកបាន|{NO_SKILL}|\bearn\b"
                 ),
             ],
             Some(NEWS_OR_WARNING),
@@ -497,6 +540,16 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         Rule::new(
             Signal::JobBait,
             &[WORK_AT_HOME, DATA_ENTRY],
+            Some(NEWS_OR_WARNING),
+        ),
+        Rule::new(
+            Signal::JobBait,
+            &[
+                &format!("{WORK_AT_HOME}|{DATA_ENTRY}"),
+                &format!("{WAGE_SOON}|{CHAT_ONLY}"),
+                &format!("{ON_CHAT}|{USERNAME}"),
+                &MONEY,
+            ],
             Some(NEWS_OR_WARNING),
         ),
         Rule::new(
@@ -879,14 +932,23 @@ pub fn asks_for_money(text: &str) -> bool {
     Normalized::new(text).leaving_out(&MONEY_OFF).matches(&ASKS)
 }
 
+/// Whether a parcel is paid for when it comes, or the reader can also pick it up.
+fn delivery_is_ordinary(text: &Normalized) -> bool {
+    static AN_OFFER: LazyLock<Regex> = LazyLock::new(|| compile(OFFER));
+    let on_arrival = || {
+        text.matches(&PAID_ON_ARRIVAL) && !text.matches(&PAID_BEFORE) && !text.matches(&AN_OFFER)
+    };
+    let picks_up = || text.leaving_out(&THEY_PICK_UP).matches(&PICKED_UP);
+    text.matches(&DELIVERY_PAYMENT) && (on_arrival() || picks_up()) && !text.matches(&NOT_ORDINARY)
+}
+
 pub fn check(text: &str) -> Check {
     let mut normalized = Normalized::new(text);
     // "The uniform fee is on us" asks for nothing, but another fee beside it still counts.
     if normalized.matches(&UNIFORM_GIVEN) {
         normalized = normalized.leaving_out(&UNIFORM_FEE);
     }
-    // Who can also pick it up needn't pay for the delivery, but another fee still counts.
-    if normalized.matches(&PICKED_UP) {
+    if delivery_is_ordinary(&normalized) {
         normalized = normalized.leaving_out(&DELIVERY_PAYMENT);
     }
     let mut signals = Vec::new();
@@ -1354,6 +1416,50 @@ mod tests {
             ),
         ] {
             assert_eq!(signals(message), wanted, "{message}");
+        }
+    }
+
+    #[test]
+    fn an_ordinary_delivery_or_job_hides_nothing_else() {
+        let missed: Vec<_> = [
+            "Your parcel arrived but the driver takes no cash. Pay the delivery fee by ABA 000 333 444.",
+            "Your package is stuck at the border. Pay the delivery fee, cash or bank, today.",
+            "Parcel for you! Pay the $3 delivery fee now at kh-post.example/pay and get it when it arrives tomorrow.",
+            "You have a parcel. Pay the delivery fee on delivery or the police will come to your house.",
+            "Your parcel is on hold until the delivery fee is paid. Message @kh_courier, pay when you receive the code.",
+            "Your parcel is waiting. Pay the delivery fee now, you get it when it arrives.",
+            "You won a TV! Pay the $25 delivery fee to our Wing account, or pick it up at the shop.",
+            "You won a fridge! Pay the $18 delivery fee first and our courier will collect it from the shop for you.",
+            "You won a phone! The agent goes to pick up at our store. Please pay the delivery fee $8.",
+            "You won an iPhone! Pay the $15 delivery fee, or pick it up at the shop after you pay the insurance.",
+            "កញ្ចប់មកដល់ហើយ សូមបង់ថ្លៃដឹកជញ្ជូន ២ដុល្លារ អ្នកដឹកមិនទទួលសាច់ប្រាក់ទេ បង់ពេលទទួល",
+            "កញ្ចប់បងត្រូវបានឃាត់ទុក ថ្លៃដឹកជញ្ជូន ៥ដុល្លារ បង់ពេលទទួល",
+            "បងឈ្នះទូរស័ព្ទ! អ្នកដឹកនឹងមកយកនៅហាងឱ្យបង បង់ថ្លៃដឹក $១០ ដើម្បីទទួលរង្វាន់",
+            "Work from home, $15 per hour, message me on WhatsApp to start",
+            "Data entry online, paid every week $250, Telegram @data_job_kh",
+            "Work from home, $1,500 a month, no skills needed",
+            "Data entry, $900 a month, Telegram only",
+            "ការងារធ្វើនៅផ្ទះ បើកលុយរាល់សប្តាហ៍ ២០០ដុល្លារ សូមទាក់ទង Telegram",
+            "ធ្វើការនៅផ្ទះ មិនបាច់ចេះអ្វីទេ ប្រាក់ខែ ១០០០ដុល្លារ",
+        ]
+        .into_iter()
+        .filter(|text| signals(text).is_empty())
+        .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
+        for text in [
+            "Your parcel is on the van. Delivery fee 6,000 riel, please have cash ready for the driver.",
+            "Package from mum arrives at 5. Pay the rider $1 delivery fee when it arrives, I'll pay you back.",
+            "Your prize is waiting at our shop. Collect it yourself or pay the $1 delivery fee.",
+            "You won the raffle! Pay $2 delivery or come to the shop to get your prize.",
+            "We pack your prize today. You can collect it from the store, or pay a small delivery fee of $1. You won!",
+            "បងឈ្នះកាបូប ១! មកយកខ្លួនឯង ឬបង់ថ្លៃដឹក ៥០០០រៀល ដើម្បីទទួលរង្វាន់",
+            "បុគ្គលិកហាងនឹងវេចខ្ចប់រង្វាន់ បងមកយកនៅហាងបាន ឬបង់ថ្លៃដឹក ១ដុល្លារ ដើម្បីទទួលរង្វាន់",
+            "I am working from home, the plumber comes at 3. Message me on Telegram when he is there.",
+            "ខ្ញុំធ្វើការពីផ្ទះថ្ងៃនេះ បើមានការបន្ទាន់ ឆាតមកតេឡេក្រាម",
+        ] {
+            let found = signals(text);
+            let urgent = |signal: &Signal| *signal == Signal::Urgency;
+            assert!(found.iter().all(urgent), "{text}: {found:?}");
         }
     }
 
