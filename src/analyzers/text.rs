@@ -602,6 +602,19 @@ pub fn names_amount(text: &str) -> bool {
     Normalized::new(text).matches(&AMOUNTS)
 }
 
+pub fn asks_for_money(text: &str) -> bool {
+    static ASKS: LazyLock<Regex> = LazyLock::new(|| {
+        compile(&format!(
+            concat!(
+                r"{0}|\b(?:send|give|pay|transfer|lend) (?:me|us) (?:(?:the|some|your) )?(?:money\b|{1})",
+                r"|(?:ផ្ញើ|ផ្ទេរ|វេរ|បាញ់)(?:លុយ|ប្រាក់|\s?(?:{1}))\s?មក(?:អូន|ខ្ញុំ|បង|យើង)?\s?(?:ផង|សិន|$)",
+            ),
+            ASK_TO_PAY, AMOUNT
+        ))
+    });
+    Normalized::new(text).matches(&ASKS)
+}
+
 pub fn check(text: &str) -> Check {
     let mut normalized = Normalized::new(text);
     // "The uniform fee is on us" asks for nothing, but another fee beside it still counts.
@@ -688,6 +701,28 @@ mod tests {
 
     fn signals(text: &str) -> Vec<Signal> {
         check(text).signals
+    }
+
+    #[test]
+    fn asking_for_money_is_told_from_mentioning_it() {
+        for text in [
+            "Thanks for your order, now pay $50",
+            "Thanks dear, send me $50",
+            "Thanks! Please pay the fee",
+            "អរគុណបង សូមផ្ញើ ៥០ដុល្លារមកអូន",
+            "អរគុណបង ផ្ញើលុយមកអូនផង",
+        ] {
+            assert!(asks_for_money(text), "{text}");
+        }
+        for text in [
+            "Thanks! I almost paid $50, you saved me",
+            "Thanks! He told me to send $50",
+            "Thanks, he never got my money",
+            "អរគុណបង ខ្ញុំជិតផ្ទេរ ៥០ដុល្លារហើយ",
+            "អរគុណបង គេផ្ញើលុយមកវិញហើយ",
+        ] {
+            assert!(!asks_for_money(text), "{text}");
+        }
     }
 
     #[test]

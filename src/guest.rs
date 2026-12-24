@@ -1227,20 +1227,28 @@ pub mod tests {
     }
 
     /// What someone may type when they reply to the bot's own answer with a tag.
-    const NEW_WORDS: [(&str, Gets); 44] = [
+    const NEW_WORDS: [(&str, Gets); 52] = [
         ("Send me the OTP code now", Gets::Verdict),
         ("សូមផ្ញើលេខកូដ OTP មកខ្ញុំ", Gets::Verdict),
         (
             "My cousin got this one: can you send me the OTP code?",
             Gets::Verdict,
         ),
-        ("096 123 4567", Gets::Verdict),
-        ("ok 096 123 4567", Gets::Verdict),
-        ("០៩៦ ១២៣ ៤៥៦៧", Gets::Verdict),
-        ("@sok_helper_kh", Gets::Verdict),
-        ("t.me/sok_helper_kh", Gets::Verdict),
-        ("send $500", Gets::Verdict),
-        ("៥០០ដុល្លារ", Gets::Verdict),
+        ("096 123 4567", Gets::NoSigns),
+        ("ok 096 123 4567", Gets::NoSigns),
+        ("០៩៦ ១២៣ ៤៥៦៧", Gets::NoSigns),
+        ("@sok_helper_kh", Gets::NoSigns),
+        ("t.me/sok_helper_kh", Gets::NoSigns),
+        ("send $500", Gets::Unknown),
+        ("៥០០ដុល្លារ", Gets::Unknown),
+        ("He only asked me for $50, that is not much", Gets::Unknown),
+        ("គាត់សុំតែ ៥០ដុល្លារទេ មិនច្រើនទេបង", Gets::Unknown),
+        ("He is my brother, call him right now", Gets::Unknown),
+        ("Thanks for your order, now pay $50", Gets::Unknown),
+        ("Thanks dear, send me $50", Gets::Unknown),
+        ("អរគុណបង សូមផ្ញើ ៥០ដុល្លារមកអូន", Gets::Unknown),
+        ("អរគុណបង ផ្ញើលុយមកអូនផង", Gets::Unknown),
+        ("Thanks! He told me to send $50", Gets::Fixed),
         (
             "They also wrote that the shop closes at nine tonight",
             Gets::Unknown,
@@ -1261,7 +1269,7 @@ pub mod tests {
         ("អរគុណច្រើនណាស់បងសម្រាប់ការជួយពិនិត្យសារនេះឱ្យម្តាយខ្ញុំ", Gets::Unknown),
         ("Thanks! I almost paid $50, you saved me", Gets::Fixed),
         ("អរគុណបង ខ្ញុំជិតផ្ទេរ ៥០ដុល្លារហើយ", Gets::Fixed),
-        ("Thanks! And what about 096 123 4567", Gets::Verdict),
+        ("Thanks! And what about 096 123 4567", Gets::NoSigns),
         ("is it real?", Gets::Fixed),
         ("ពិតទេ?", Gets::Fixed),
         ("thank you so much", Gets::Fixed),
@@ -1286,7 +1294,7 @@ pub mod tests {
         ),
         (
             "Thank you for your order. You get a refund of $200, please answer this message to receive it today",
-            Gets::Verdict,
+            Gets::Unknown,
         ),
         (
             "Thank you for your order. Please answer this message to receive your gift today",
@@ -1321,8 +1329,10 @@ pub mod tests {
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Gets {
-        /// A check of the new words.
+        /// A warning.
         Verdict,
+        /// That there are no signs, which only a new link, number or username may get.
+        NoSigns,
         /// The bot's fixed text about its own words.
         Fixed,
         /// That words alone say nothing, and maybe that the AI wasn't asked.
@@ -1364,8 +1374,11 @@ pub mod tests {
                 }
                 _ if is(verdict::OPENED_FILE) || is(verdict::OPENED_ASK) => Self::OpenedHelp,
                 _ => {
-                    assert!(answer.contains("<b>"), "{answer}");
-                    Self::Verdict
+                    assert!(answer.starts_with("<b>"), "{answer}");
+                    match answer.starts_with("<b>⚪") {
+                        true => Self::NoSigns,
+                        false => Self::Verdict,
+                    }
                 }
             }
         }

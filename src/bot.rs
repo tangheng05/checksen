@@ -1152,6 +1152,7 @@ pub fn own_answer(msg: &Message, me: &Me) -> Option<&'static Text> {
 pub struct Added {
     /// Read without the bot's name in the text.
     intent: Option<Intent>,
+    /// A link, phone number or username, which gets a verdict even with no signs.
     details: bool,
 }
 
@@ -1171,13 +1172,16 @@ pub fn added_to_own_words(msg: &Message, me: &Me) -> Option<Added> {
     let words = text.replace(&me.mention().to_lowercase(), " ");
     let words = words.trim();
     let intent = intent::detect(words);
+    let thanks = short_thanks(words);
     let about_bot = match intent {
-        None => short_thanks(words) || !words.contains(char::is_alphanumeric),
+        None => thanks || !words.contains(char::is_alphanumeric),
         Some(Intent::OtherQuestion) => is_remark(words) && intent::follow_up(words).is_some(),
         Some(_) => is_remark(words),
     };
     let details = names_details(msg, words);
     let adds = details
+        // Thanks may name the amount saved.
+        || (text::names_amount(words) && !thanks)
         || !text::check(words).signals.is_empty()
         || intent.is_some_and(needs_help)
         || !about_bot;
@@ -1188,15 +1192,12 @@ fn needs_help(intent: Intent) -> bool {
     matches!(intent, Intent::AlreadyScammed | Intent::OpenedFile)
 }
 
-/// Whether there is something to check however short the text. Thanks may name the amount saved.
 fn names_details(msg: &Message, text: &str) -> bool {
-    !urls_in(msg).is_empty()
-        || !indicators::in_text(text).is_empty()
-        || (text::names_amount(text) && !short_thanks(text))
+    !urls_in(msg).is_empty() || !indicators::in_text(text).is_empty()
 }
 
 fn short_thanks(text: &str) -> bool {
-    is_remark(text) && intent::starts_with_thanks(text)
+    is_remark(text) && intent::starts_with_thanks(text) && !text::asks_for_money(text)
 }
 
 /// Short enough to be about the bot's answer. Anything longer may be a stranger's message.
@@ -1603,14 +1604,13 @@ async fn check_text(
         || checks
             .iter()
             .any(|check| verdict::decide(check) != Level::NoKnownSignals);
-    let mut signals = checks.iter().flat_map(|check| &check.signals);
-    let ai_is_down = signals
-        .clone()
-        .any(|signal| *signal == Signal::ModelUnavailable);
-    let no_signs = signals.all(|signal| *signal == Signal::ModelUnavailable);
+    let ai_is_down = checks
+        .iter()
+        .any(|check| check.signals.contains(&Signal::ModelUnavailable));
+    // "No scam signs" under the bot's warning would read as taking it back.
     let nothing_new = progress
         .added
-        .is_some_and(|added| no_signs && !added.details);
+        .is_some_and(|added| !flagged && !added.details);
     let verdict = Outcome::of(checks).reporting(reportable);
     let cacheable = verdict.cacheable;
     if nothing_new && !needs_help(intent) {
