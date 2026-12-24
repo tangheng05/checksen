@@ -89,7 +89,7 @@ const QR_TRANSCRIBE_BUDGET: Duration = Duration::from_secs(7);
 const LISTEN_BUDGET: Duration = Duration::from_secs(45);
 const TYPING_EVERY: Duration = Duration::from_secs(4);
 /// How long an answer waits when Telegram asks the bot to slow down.
-const MAX_WAIT: Duration = Duration::from_secs(30);
+pub const MAX_WAIT: Duration = Duration::from_secs(30);
 /// Telegram sends an album's parts within a moment of each other, with no sign of which is last.
 const ALBUM_WAIT: Duration = Duration::from_millis(1500);
 

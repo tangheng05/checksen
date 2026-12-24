@@ -9,6 +9,7 @@ use std::time::Duration;
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
 use moka::sync::Cache;
+use teloxide::RequestError;
 use teloxide::prelude::*;
 use teloxide::types::{
     BusinessConnection, BusinessConnectionId, Me, MessageId, MessageKind, ParseMode,
@@ -43,12 +44,13 @@ impl From<&BusinessConnection> for Owner {
 }
 
 /// Connections heard of in the last hour; Telegram is asked about the others.
+#[derive(Clone)]
 pub struct Owners {
     connections: Cache<BusinessConnectionId, Owner>,
     /// The connection each owner turned on last, which ends the ones before it.
     latest: Cache<UserId, BusinessConnectionId>,
     /// Questions to Telegram that every message of the same connection waits for.
-    asking: Cache<BusinessConnectionId, Shared<BoxFuture<'static, Option<BusinessConnection>>>>,
+    asking: Cache<BusinessConnectionId, Shared<BoxFuture<'static, ()>>>,
     /// Whether each owner was last told that it's on, held while telling them.
     told: Cache<UserId, Arc<Mutex<Option<bool>>>>,
 }
@@ -240,23 +242,41 @@ async fn warn(
 /// The owner of a connection that is on.
 async fn owner(bot: &Bot, id: &BusinessConnectionId, owners: &Owners) -> Option<Owner> {
     if owners.get(id).is_none() {
-        let ask = || look_up(bot.clone(), id.clone()).boxed().shared();
-        let found = owners.asking.get_with(id.clone(), ask).await;
-        if let Some(connection) = found {
-            owners.found(&connection);
-        }
-        owners.asking.invalidate(id);
+        let ask = || {
+            let asking = look_up(bot.clone(), id.clone(), owners.clone());
+            asking.boxed().shared()
+        };
+        owners.asking.get_with(id.clone(), ask).await;
     }
     owners.get(id).filter(|owner| owner.is_enabled)
 }
 
-async fn look_up(bot: Bot, id: BusinessConnectionId) -> Option<BusinessConnection> {
-    let found = bot::send(bot.get_business_connection(id)).await;
-    if let Err(error) = &found {
-        let error = errors::telegram(error);
-        tracing::debug!(error, "could not look up a private chat connection");
+/// Asks Telegram about a connection, up to three times when it asks the bot to slow down, since
+/// many messages can be waiting for the answer.
+async fn look_up(bot: Bot, id: BusinessConnectionId, owners: Owners) {
+    let request = bot.get_business_connection(id.clone());
+    let mut found = request.clone().await;
+    let mut left = bot::MAX_WAIT;
+    for _ in 0..2 {
+        let Err(RequestError::RetryAfter(wait)) = &found else {
+            break;
+        };
+        let Some(rest) = left.checked_sub(wait.duration()) else {
+            break;
+        };
+        left = rest;
+        tokio::time::sleep(wait.duration()).await;
+        found = request.clone().await;
     }
-    found.ok()
+    match found {
+        Ok(connection) => owners.found(&connection),
+        Err(error) => {
+            let error = errors::telegram(&error);
+            tracing::debug!(error, "could not look up a private chat connection");
+        }
+    }
+    // Later messages ask again.
+    owners.asking.invalidate(&id);
 }
 
 async fn language(owner: Owner, services: &Services) -> Lang {
@@ -634,26 +654,44 @@ mod tests {
 
     #[tokio::test]
     async fn an_unknown_connection_is_asked_about_again_after_a_wait() {
-        let refused = std::sync::atomic::AtomicBool::new(false);
-        let (bot, calls) = telegram(move |method, body| match method {
-            "getBusinessConnection" if !refused.swap(true, std::sync::atomic::Ordering::SeqCst) => {
-                busy(1)
+        for (refusals, asked, warned) in [
+            (vec![busy(1)], 2, true),
+            (vec![busy(1), busy(1)], 3, true),
+            (vec![busy(1), busy(1), busy(1)], 3, false),
+            // Together over the 30 seconds.
+            (vec![busy(1), busy(30)], 2, false),
+        ] {
+            let left = std::sync::Mutex::new(refusals.into_iter());
+            let (bot, calls) = telegram(move |method, body| {
+                let refusal = match method {
+                    "getBusinessConnection" => left.lock().unwrap().next(),
+                    _ => None,
+                };
+                refusal.unwrap_or_else(|| answers(method, body))
+            })
+            .await;
+            let services = Arc::new(services());
+            let says = |id: i32| {
+                let msg = message(json!({"text": SCAM, "message_id": id}));
+                check(bot.clone(), msg, me(), services.clone())
+            };
+            let burst = futures::future::join_all((100..300).map(says));
+            let in_time = tokio::time::timeout(Duration::from_secs(10), burst).await;
+            assert!(in_time.is_ok(), "{asked} questions");
+            // One question for all of them.
+            assert_eq!(calls.of("getBusinessConnection").len(), asked);
+            // The most in an hour.
+            assert_eq!(calls.of("sendMessage").len(), if warned { 3 } else { 0 });
+            if !warned {
+                says(300).await;
+                assert_eq!(calls.of("getBusinessConnection").len(), asked + 1);
+                assert_eq!(
+                    calls.of("sendMessage").len(),
+                    1,
+                    "a later message asks again"
+                );
             }
-            _ => answers(method, body),
-        })
-        .await;
-        let services = Arc::new(services());
-        let burst = (40..60).map(|id| {
-            let msg = message(json!({"text": SCAM, "message_id": id}));
-            check(bot.clone(), msg, me(), services.clone())
-        });
-        futures::future::join_all(burst).await;
-        assert_eq!(
-            calls.of("getBusinessConnection").len(),
-            2,
-            "one asks for all"
-        );
-        assert_eq!(calls.of("sendMessage").len(), 3, "the most in an hour");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
