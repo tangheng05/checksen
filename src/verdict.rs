@@ -885,6 +885,10 @@ impl Scam {
         let rule = headline
             .filter(|signal| rule_category(*signal).is_some())
             .or_else(|| leading_rule(check).map(|(signal, _)| signal));
+        // The headline is about a fee then, and the official's story isn't.
+        if rule == Some(Signal::AuthorityThreat) && check.signals.contains(&Signal::UpfrontFee) {
+            return None;
+        }
         let card = match (rule, headline) {
             (Some(rule), Some(Signal::Model { category, .. })) => {
                 Self::told_by_rule(rule).filter(|card| Self::told_by_model(category) == Some(*card))
@@ -4191,6 +4195,14 @@ mod tests {
                 Some(Scam::Jobs),
             ),
             (vec![S::PaymentRedirect, S::ShopBait], Some(Scam::Shopping)),
+            // The headline is about the fee, not about an official.
+            (vec![S::AuthorityThreat, S::UpfrontFee], None),
+            (vec![S::UpfrontFee, S::AuthorityThreat, S::Urgency], None),
+            (vec![S::AuthorityThreat], Some(Scam::Officials)),
+            (
+                vec![S::AuthorityThreat, S::UpfrontFee, S::PrizeBait],
+                Some(Scam::Prize),
+            ),
         ];
         for (signals, card) in rows {
             let check = text_check(signals.clone());
