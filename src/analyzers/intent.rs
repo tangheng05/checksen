@@ -60,14 +60,38 @@ static VICTIM: LazyLock<Regex> = LazyLock::new(|| {
     compile(concat!(
         r"ខ្ញុំ.{0,30}(?:ត្រូវ(?:គេ|បាន)?បោក|ចាញ់បោក|បាត់(?:លុយ|ប្រាក់))",
         r"|ខ្ញុំ(?:បាន)?(?:ផ្ញើ|ប្រាប់|ឱ្យ|វាយ|បញ្ចូល)(?:លេខ)?(?:កូដ|otp|pin|លេខសម្ងាត់)",
-        r"|ខ្ញុំ(?:បាន)?(?:ផ្ទេរ|បង់)(?:លុយ|ប្រាក់).{0,40}(?:ហើយ|រួច)",
         r"|(?:គណនី|telegram|facebook|fb).{0,20}(?:hack|ហែក|ត្រូវគេលួច)",
         r"|\b(?:i|we)\b.{0,15}\b(?:got|been|was|were|am|get) (?:scammed|hacked|cheated|tricked|robbed)\b",
         r"|\blost (?:all )?(?:my |the )?money\b|\bmy (?:\w+ )?account (?:was|got|has been|is) hacked",
         r"|\bi (?:already |just |accidentally )?(?:gave|sent|shared|told|entered|typed) (?:them |him |her |it |the |my )*(?:otp|code|pin|password)",
-        r"|\bi (?:already |just )?(?:paid|transferred|sent (?:(?:the|them|him|her|my|some) ){0,2}money)\b.{0,60}\b(?:scam|fake|now what|what (?:do|should|can) i do|help)",
     ))
 });
+const PAYER: &str = r"\b(?:i|we|my (?:mom|mum|mother|dad|father|parents|wife|husband|brother|sister|son|daughter|aunt|uncle|cousin|friend|grandma|grandpa))(?:['’]ve| have| has)?(?: already| just)?";
+const AMOUNT: &str = r"(?:\$ ?\d[\d.,]*k?|\d[\d.,]*k? ?(?:\$|៛|usd|dollars?|riels?))";
+const PAYER_KM: &str =
+    r"(?:(?:ម៉ាក់|ប៉ា|ម្តាយ|ឪពុក|បង|បងប្រុស|បងស្រី|ប្អូន|ប្អូនប្រុស|ប្អូនស្រី|ប្តី|ប្រពន្ធ|កូន|យាយ|តា|មីង|ពូ|មិត្ត)?ខ្ញុំ)";
+const PAID_KM: &str = r"(?:បាន|ទើបតែ|ទើប)?(?:ផ្ញើ|ផ្ទេរ|បង់|បាញ់|វេរ|ឱ្យ)(?:(?:លុយ|ប្រាក់)(?:\d[\d.,]*)?(?:\$|៛|ដុល្លារ?|រៀល)?|\$?\d[\d.,]*(?:\$|៛|ដុល្លារ?|រៀល))";
+
+/// Says that money was sent and nothing else, asks what to do now, or calls it a scam. Anything
+/// more, like what it was for, is usually an ordinary payment.
+static PAID: LazyLock<Regex> = LazyLock::new(|| {
+    compile(&format!(
+        concat!(
+            r"^\W*(?:(?:oh no|so|but|and|sorry|help|please help)\W+)?{payer} (?:paid(?: (?:him|her|them|it))?(?: (?:the |my )?(?:money|{amount}))?|(?:sent|transferred|gave|wired)(?: (?:him|her|them))? (?:the |my |some |all (?:the |my )?)?(?:money|{amount})(?: to (?:him|her|them))?)(?: (?:already|now|today|yesterday|last night|this morning))*\W*$",
+            r"|{payer} (?:paid|transferred|wired|(?:sent|gave) (?:(?:the|them|him|her|my|some|all) ){{0,3}}(?:money|{amount})).{{0,60}}\b(?:scam|fake|now what|what now|what to do|what (?:do|should|can) (?:i|we|he|she|they) do|help)",
+            r"|^\W*{payer_km}{paid_km}(?:(?:ទៅ)?(?:ឱ្យ)?(?:គេ|វា|គាត់))?(?:បាត់|អស់|រួច)*(?:ហើយ|រួច)\W*$",
+            r"|(?:^\W*|{payer_km}){paid_km}.{{0,40}}(?:ហើយ|រួច).{{0,30}}(?:ធ្វើ(?:ម៉េច|ដូចម្តេច|យ៉ាងម៉េច|យ៉ាងណា)|បោក|ជួយផង|ជួយខ្ញុំ)",
+        ),
+        payer = PAYER,
+        amount = AMOUNT,
+        payer_km = PAYER_KM,
+        paid_km = PAID_KM,
+    ))
+});
+static TRANSFERRED: LazyLock<Regex> =
+    LazyLock::new(|| compile(r"ខ្ញុំ(?:បាន)?(?:ផ្ទេរ|បង់)(?:លុយ|ប្រាក់).{0,40}(?:ហើយ|រួច)"));
+static EVERYDAY_BILL: LazyLock<Regex> =
+    LazyLock::new(|| compile(r"ថ្លៃ(?:ផ្ទះ|បន្ទប់|ឈ្នួល|ទឹក|ភ្លើង|បាយ|ម្ហូប|អាហារ|កាហ្វេ|សាលា|រៀន|សាំង|អ៊ីនធឺណិត)"));
 static OPENED: LazyLock<Regex> = LazyLock::new(|| {
     compile(concat!(
         r"(?:^|ខ្ញុំ)(?:បាន|ទើបតែ|ច្រលំ)?\s*(?:ចុច\s*)?(?:បើក|ដំឡើង|ទាញយក|ដោនឡូត|download|install|open|click)",
@@ -144,7 +168,9 @@ pub fn detect(text: &str) -> Option<Intent> {
     if THANKS.is_match(bare) {
         return Some(Intent::Thanks);
     }
-    if normalized.matches(&VICTIM) && !normalized.matches(&MISTAKEN_TRANSFER) {
+    let paid = normalized.matches(&PAID)
+        || normalized.matches(&TRANSFERRED) && !normalized.matches(&EVERYDAY_BILL);
+    if (paid || normalized.matches(&VICTIM)) && !normalized.matches(&MISTAKEN_TRANSFER) {
         return Some(Intent::AlreadyScammed);
     }
     if normalized.matches(&OPENED) {
@@ -222,6 +248,64 @@ mod tests {
             detect("Sorry, I transferred money to your account by mistake, please send it back"),
             Some(Intent::AlreadyScammed)
         );
+    }
+
+    #[test]
+    fn people_who_already_paid_are_recognised() {
+        for text in [
+            "I already sent him the money, what now",
+            "I already sent the money",
+            "I paid him already",
+            "I already paid, what should I do?",
+            "I’ve already paid them $50 😭",
+            "Oh no, I just sent her the money!!",
+            "I gave him my code",
+            "I told them the code already",
+            "my mom already transferred $200 to him",
+            "My mom sent him 200 dollars yesterday. What should she do?",
+            "I sent them the money for the parcel and it was a scam",
+            "I already sent him the money for lunch, what should I do?",
+            "ខ្ញុំផ្ញើលុយឱ្យគេហើយ",
+            "ខ្ញុំ ផ្ញើ លុយ ឲ្យ គេ ហើយ!",
+            "ខ្ញុំផ្ទេរលុយហើយ",
+            "ខ្ញុំបានបង់លុយឱ្យគេរួចហើយ ធ្វើម៉េច",
+            "ខ្ញុំឱ្យលេខកូដគេហើយ",
+            "ខ្ញុំបាញ់លុយឱ្យគេបាត់ហើយ",
+            "ខ្ញុំផ្ញើ ២០០$ ទៅគេហើយ",
+            "ម៉ាក់ខ្ញុំផ្ទេរលុយឱ្យគេហើយ",
+            "ផ្ញើលុយហើយ ធ្វើម៉េច",
+            "ខ្ញុំបង់លុយថ្លៃសេវាឱ្យគេហើយ",
+            "ខ្ញុំផ្ញើលុយថ្លៃផ្ទះឱ្យគេហើយ ឥឡូវធ្វើម៉េច?",
+            "ខ្ញុំផ្ទេរលុយថ្លៃបន្ទប់ឱ្យគេហើយ តែគេបោកខ្ញុំ",
+        ] {
+            assert_eq!(detect(text), Some(Intent::AlreadyScammed), "{text}");
+        }
+        for text in [
+            "I already sent him the money for lunch",
+            "I already sent my sister the money",
+            "I already sent you the money",
+            "I already paid the rent",
+            "I paid him back already",
+            "We already paid for dinner, see you at 7",
+            "I haven't sent him the money",
+            "I will pay him tomorrow, he already sent the bag",
+            "Did you get it? I already sent the money, please check",
+            "My brother already paid me",
+            "My friend sent me $20 yesterday",
+            "He said he already sent the money",
+            "I already sent him the money to the wrong account",
+            "ខ្ញុំផ្ញើលុយថ្លៃផ្ទះឱ្យគេហើយ",
+            "ខ្ញុំផ្ទេរលុយថ្លៃផ្ទះឱ្យគេហើយ",
+            "ខ្ញុំបង់លុយថ្លៃភ្លើងរួចហើយ",
+            "ខ្ញុំផ្ញើលុយថ្លៃបាយឱ្យបងហើយ",
+            "ខ្ញុំផ្ញើលុយឱ្យម៉ាក់ហើយ",
+            "ខ្ញុំមិនទាន់ផ្ញើលុយឱ្យគេទេ",
+            "គេផ្ញើលុយឱ្យខ្ញុំហើយ",
+            "ម៉ាក់ផ្ញើលុយឱ្យខ្ញុំហើយ",
+            "ផ្ញើលុយហើយ សូមពិនិត្យ",
+        ] {
+            assert_ne!(detect(text), Some(Intent::AlreadyScammed), "{text}");
+        }
     }
 
     #[test]

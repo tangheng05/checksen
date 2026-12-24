@@ -1689,6 +1689,8 @@ pub mod tests {
     async fn thanks_questions_and_victims_are_answered_after_a_warning_too() {
         for (words, intent) in ANSWERED.into_iter().chain([
             ("I was scammed", Intent::AlreadyScammed),
+            ("I paid him already", Intent::AlreadyScammed),
+            ("ផ្ញើលុយហើយ ធ្វើម៉េច", Intent::AlreadyScammed),
             ("can I pay him?", Intent::OtherQuestion),
         ]) {
             if intent::follow_up(words).is_some() {
