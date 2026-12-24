@@ -463,6 +463,8 @@ async fn purge_old(store: Arc<store::Store>) {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use serde_json::{Value, json};
 
     use super::*;
@@ -470,7 +472,8 @@ mod tests {
     use crate::guest::tests::{Calls, ok, telegram};
 
     /// Hands out one check of each kind, whose files take `wait`, and stops once they are taken.
-    async fn stopped_during_checks(wait: Duration, limit: Duration) -> Calls {
+    /// Returns how long stopping took, too.
+    async fn stopped_during_checks(wait: Duration, limit: Duration) -> (Calls, Duration) {
         let sent = |id: i64, chat: i64, extra: Value| {
             let kind = if chat < 0 { "group" } else { "private" };
             let mut message = json!({
@@ -533,6 +536,7 @@ mod tests {
             ..services()
         };
         services.protected.set(ChatId(-5), true, Some(false));
+        let mut stopping = Instant::now();
         let taken = async {
             while !calls
                 .of("getUpdates")
@@ -541,14 +545,15 @@ mod tests {
             {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
+            stopping = Instant::now();
         };
         run(bot, me(), Arc::new(services), taken, limit).await;
-        calls
+        (calls, stopping.elapsed())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
     async fn checks_already_running_are_finished_before_stopping() {
-        let calls = stopped_during_checks(Duration::from_millis(700), STOP_LIMIT).await;
+        let (calls, _) = stopped_during_checks(Duration::from_millis(700), STOP_LIMIT).await;
         let mut shown = calls.of("sendMessage");
         shown.extend(calls.of("editMessageText"));
         shown.retain(|body| body["text"].as_str().unwrap().contains('🔴'));
@@ -561,9 +566,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
     async fn a_check_that_takes_too_long_does_not_hold_up_stopping() {
-        let started = std::time::Instant::now();
-        let calls = stopped_during_checks(Duration::from_secs(3), Duration::from_millis(100)).await;
-        assert!(started.elapsed() < Duration::from_secs(2));
+        let limit = Duration::from_millis(100);
+        let (calls, took) = stopped_during_checks(Duration::from_secs(3), limit).await;
+        assert!(took < Duration::from_secs(2), "{took:?}");
         assert!(calls.of("answerGuestQuery").is_empty());
     }
 

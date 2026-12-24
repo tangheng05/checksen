@@ -56,6 +56,7 @@ pub mod tests {
 
     use crate::admin::Admins;
     use crate::bot;
+    use crate::guard::Summary;
     use crate::guest::tests::{Calls, dispatch, ok, read, telegram};
     use crate::store::{Decision, Queue, Store};
 
@@ -421,5 +422,51 @@ pub mod tests {
         assert_eq!(shown.len(), 10 + 1 + 1);
         assert_eq!(shown[10]["text"], verdict::RATE_LIMITED.get(Lang::Km));
         assert!(shown[11]["text"].as_str().unwrap().contains("High risk"));
+    }
+
+    #[tokio::test]
+    async fn sharing_after_forget_says_the_button_expired() {
+        let Some(services) = with_store().await else {
+            return;
+        };
+        let store = services.store.as_deref().unwrap();
+        let user = u64::from(std::process::id()) + 5_000_000_000;
+        let summary = Summary {
+            level: "high_risk",
+            subject: "text",
+            category: "",
+            signals: Vec::new(),
+        };
+        let rated = async || {
+            let id = store.record_feedback(user, false, &summary).await.unwrap();
+            store.share_callback(true, id.unwrap())
+        };
+        // A second tap that arrives late still shared it.
+        let shared = rated().await;
+        let forgotten = rated().await;
+        for (data, forget, reply) in [
+            (&shared, false, &verdict::SHARED),
+            (&shared, false, &verdict::SHARED),
+            (&forgotten, true, &verdict::FEEDBACK_EXPIRED),
+        ] {
+            if forget {
+                store.forget(user).await.unwrap();
+            }
+            let chat = json!({"id": 7, "type": "private", "first_name": "Sok"});
+            let original = json!({"message_id": 49, "date": 1, "text": "hi", "chat": chat});
+            let tap = json!({"update_id": 1, "callback_query": {
+                "id": "1", "chat_instance": "i", "data": data,
+                "from": {"id": user, "is_bot": false, "first_name": "Sok"},
+                "message": {
+                    "message_id": 50, "date": 1, "text": "Share it?", "chat": chat,
+                    "reply_to_message": original,
+                    "reply_markup": {"inline_keyboard": [[{"text": "a", "callback_data": data}]]},
+                },
+            }});
+            let (bot, calls) = telegram(accepts).await;
+            dispatch(&bot, &services, vec![read(&tap)]).await;
+            let said = calls.of("editMessageText");
+            assert_eq!(said[0]["text"], reply.get(Lang::En), "forget: {forget}");
+        }
     }
 }

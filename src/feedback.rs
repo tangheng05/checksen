@@ -119,14 +119,16 @@ async fn answer_share(
         match message.reply_to_message().and_then(shareable) {
             Some((text, photo)) => {
                 match store.share(feedback, query.from.id.0, text, photo).await {
-                    Ok(()) => &verdict::SHARED,
+                    Ok(true) => &verdict::SHARED,
+                    Ok(false) => &verdict::FEEDBACK_EXPIRED,
                     Err(error) => {
                         tracing::warn!(%error, "could not save a shared message");
                         &verdict::SHARE_FAILED
                     }
                 }
             }
-            None => &verdict::SHARE_FAILED,
+            // The message was deleted.
+            None => &verdict::FEEDBACK_EXPIRED,
         }
     };
     bot.edit_message_text(message.chat.id, message.id, reply.get(lang))

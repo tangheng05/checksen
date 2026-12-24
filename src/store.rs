@@ -490,18 +490,19 @@ impl Store {
         Ok(Some(id))
     }
 
-    /// Keeps a message its sender chose to share, against their own 👎. Repeats are ignored.
+    /// Keeps a message its sender chose to share, against their own 👎. Repeats change
+    /// nothing. Returns whether it is kept: after /forget there is no 👎 left.
     pub async fn share(
         &self,
         feedback: i64,
         user_id: u64,
         text: Option<&str>,
         photo_file_id: Option<&str>,
-    ) -> anyhow::Result<()> {
-        sqlx::query(
+    ) -> anyhow::Result<bool> {
+        let kept = sqlx::query(
             "INSERT INTO shared (feedback_id, text, photo_file_id)
              SELECT id, $3, $4 FROM feedback WHERE id = $1 AND reporter_hash = $2
-             ON CONFLICT (feedback_id) DO NOTHING",
+             ON CONFLICT (feedback_id) DO UPDATE SET feedback_id = excluded.feedback_id",
         )
         .bind(feedback)
         .bind(self.reporter_hash(user_id))
@@ -509,7 +510,7 @@ impl Store {
         .bind(photo_file_id)
         .execute(&self.pool)
         .await?;
-        Ok(())
+        Ok(kept.rows_affected() > 0)
     }
 
     /// The unlabelled shared message `skipped` places down the queue, oldest first.
