@@ -2617,6 +2617,7 @@ pub mod tests {
         watch(bot.clone(), small, me(), services.clone()).await;
         assert_eq!(calls.methods(), ["getFile"]);
         msg["document"]["file_size"] = (60 * 1024 * 1024).into();
+        msg["document"]["file_unique_id"] = "big".into();
         let big = serde_json::from_value(msg).unwrap();
         watch(bot, big, me(), services).await;
         assert_eq!(calls.methods(), ["getFile"]);
