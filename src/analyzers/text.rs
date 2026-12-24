@@ -3236,7 +3236,7 @@ mod tests {
         assert!(missed.is_empty(), "{missed:#?}");
         for text in [
             "This is a scam. Never send them your code. Tell your parents too.",
-            "This is fake. Don't click, reply or send your OTP code.",
+            "This is fake. Don't click, send your OTP code or pay.",
             "That was a scam, mum. Please don't give them your OTP. Call me tonight.",
             "It's a scam! They wanted me to send my OTP and I almost did. Tell me if you got the same message.",
             "My friend was told she would be arrested unless she transferred all her money to a safe account. They never do that.",
@@ -3248,6 +3248,31 @@ mod tests {
             "នេះជាការបោកប្រាស់។ កុំផ្ញើលេខកូដ OTP ឱ្យគេឱ្យសោះ។",
         ] {
             assert_eq!(signals(text), [], "{text}");
+        }
+    }
+
+    #[test]
+    fn a_warning_that_says_where_to_go_or_pay_still_counts() {
+        for story in [
+            "Someone told my aunt she won $500 but must pay a processing fee first. Never miss it",
+            "This is a scam, they said. She won $500 but must pay a processing fee first",
+            "មានគេប្រាប់អូនថាឈ្នះរង្វាន់ ត្រូវបង់ថ្លៃសេវា ១០ដុល្លារជាមុន ប្រយ័ត្នខកខាន",
+        ] {
+            assert_eq!(signals(story), [], "{story}");
+            for more in [
+                "gift-kh.example/pay",
+                "@win_gift_kh",
+                "tg:resolve",
+                "ABA 000 111 222",
+            ] {
+                let text = format!("{story}. {more}");
+                assert!(signals(&text).contains(&Signal::UpfrontFee), "{text}");
+            }
+            // Quoted, it is only what the scammer wrote.
+            let text = format!("{story}. \"@win_gift_kh, ABA 000 111 222\"");
+            assert!(!signals(&text).contains(&Signal::UpfrontFee), "{text}");
+            let text = format!("{story}. photo.jpg.apk");
+            assert_eq!(signals(&text), [Signal::MalwareFile], "{text}");
         }
     }
 
