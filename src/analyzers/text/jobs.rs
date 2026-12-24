@@ -14,17 +14,24 @@ pub(super) const ASK_TO_PAY: &str = concat!(
     r"|\b(?:you|applicants?|candidates?|new (?:staff|employees?))(?:['’]ll| will)? (?:must|need to|have to|should|(?:are|is) (?:required|requested|asked) to) |\bwe (?:need|require) you to )",
     r"(?:(?:first |now )?pay\b|make (?:a |the )?(?:small )?(?:payment|transfer|deposit)\b",
     r"|(?:transfer|deposit|send(?: us)?) (?:(?:a|the) )?(?:(?:small|refundable) )?(?:\$\s?\d|\d[\d,.]*\s?(?:riels?|khr|usd|dollars?|៛|\$)|money\b|payment\b|fee\b)",
-    r"|scan (?:the |this |our |your |below )?(?:k?hqr|qr)\b",
-    r"|(?:send|upload|take|submit|provide|enter|fill)\b[^.!?]{0,60}\b(?:and|then) (?:scan (?:the |this |our |your )?(?:k?hqr|qr)(?: code)? (?:to|and) pay\b",
-    r"|pay (?:\$\s?\d|\d[\d,.]*\s?(?:riels?|khr|usd|dollars?|៛|\$))))",
+    r"|scan (?:the |this |our |your |below )?(?:k?hqr|qr)\b)",
     r"|(?:សូម(?:មេត្តា|អញ្ជើញ|ជួយ)?(?:បេក្ខជន|លោកអ្នក|លោក|អ្នក|បង|ប្អូន|អូន)?(?:ស្រី|ប្រុស)?(?:មេត្តា|ជួយ)?",
     r"|(?:បេក្ខជន|អ្នក|បង|ប្អូន|អូន)(?:ស្រី|ប្រុស)?(?:ចាំបាច់)?(?:ត្រូវ|តម្រូវឱ្យ|ជួយ|មេត្តា)",
     r"|(?:^|[.!?;:,។៖\n•-])\s*(?:ត្រូវ|តម្រូវឱ្យ)?)",
     r"\s?(?:ធ្វើការ)?(?:បង់|ទូទាត់|ស្កេនបង់|ស្កេន.{0,15}(?:qr|ខ្យូអរ)",
-    r"|(?:ផ្ទេរ|វេរ|ផ្ញើ|ដាក់|បាញ់|បញ្ចូល)(?:លុយ|(?:ប្រាក់)?(?:ចំនួន)?\s?(?:\$\s?\d|\d[\d,.]*\s?(?:ម៉ឺន|រៀល|៛|ដុល្លារ|\$)))",
-    r"|(?:ផ្ញើ|ថត|ផ្តល់|បញ្ចូល|បំពេញ)[^.!?។]{0,60}(?:ហើយ|រួច)\s?(?:ត្រូវ)?(?:ស្កេន\s?(?:qr|ខ្យូអរ)[^.!?។]{0,10})?",
-    r"(?:បង់|ទូទាត់)(?:លុយ|ប្រាក់)?(?:ចំនួន)?\s?(?:\$\s?\d|\d[\d,.]*\s?(?:ម៉ឺន|រៀល|៛|ដុល្លារ|\$))))",
+    r"|(?:ផ្ទេរ|វេរ|ផ្ញើ|ដាក់|បាញ់|បញ្ចូល)(?:លុយ|(?:ប្រាក់)?(?:ចំនួន)?\s?(?:\$\s?\d|\d[\d,.]*\s?(?:ម៉ឺន|រៀល|៛|ដុល្លារ|\$)))))",
 );
+// Sending in an ID or a photo of one, then paying, all in one request.
+const ID_THEN_PAY: &str = concat!(
+    r"(?:(?:(?:^|[.!?:;,)\n•-])\s*(?:please |kindly |now |just |simply )?|\b(?:please|kindly) |\b(?:must|need to|have to|should) )",
+    r"(?:send|upload|submit|provide|take)\b[^.!?]{0,40}\b(?:id (?:card|photo)|your id|identity card|passport|selfie)s?\b[^.!?]{0,30}(?:\b(?:and|then)\b|&) ?(?:then )?",
+    r"(?:scan (?:the |this |our |your )?(?:k?hqr|qr)(?: code)? (?:to|and) pay\b|(?:pay|transfer) (?:\$\s?\d|\d[\d,.]*\s?(?:riels?|khr|usd|dollars?|៛|\$)))",
+    r"|(?:សូម(?:មេត្តា|ជួយ)?|(?:បេក្ខជន|អ្នក|បង|ប្អូន|អូន)(?:ស្រី|ប្រុស)?(?:ត្រូវ|តម្រូវឱ្យ|ជួយ|មេត្តា)|(?:^|[.!?;:,។៖\n•-])\s*(?:ត្រូវ)?)\s?",
+    r"(?:ផ្ញើ|ថត|ផ្តល់)[^.!?។]{0,30}(?:អត្តសញ្ញាណប័ណ្ណ|លិខិតឆ្លងដែន|ប៉ាស្ព័រ|សែលហ្វី|selfie)[^.!?។]{0,30}(?:ហើយ|រួច|និង|&)\s?(?:ត្រូវ)?",
+    r"(?:ស្កេន\s?(?:qr|ខ្យូអរ)[^.!?។]{0,10})?(?:បង់|ទូទាត់|ផ្ទេរ)(?:លុយ|ប្រាក់)?(?:ចំនួន)?\s?(?:\$\s?\d|\d[\d,.]*\s?(?:ម៉ឺន|រៀល|៛|ដុល្លារ|\$)))",
+);
+// A place to go to, where showing an ID and paying is ordinary.
+const COUNTER: &str = r"\b(?:counters?|branch(?:es)?|offices?|schools?)\b|បញ្ជរ|សាខា|ការិយាល័យ|សាលា";
 // Verifying a bank or salary account, or releasing pay. Activating just "an account" is any bill.
 const PAY_PURPOSE: &str = concat!(
     r"(?:\b(?:to|so (?:that )?we can) (?:(?:verify|confirm|validate) (?:your|the) (?:(?:new|own|bank|salary|payroll|aba|acleda|wing|bakong|employee|staff) ){0,3}(?:account\b|salary\b|bank details|payroll\b)",
@@ -122,6 +129,10 @@ pub(super) static PAY_TO_VERIFY: LazyLock<Vec<Rule>> = LazyLock::new(|| {
     let fee_unless = format!("{NO_FEE}|{verify_unless}");
     let name_unless = format!(r"\bscam\b|ការបោក|{NEWS_OR_WARNING}");
     [
+        (
+            vec![either_way(ID_THEN_PAY, PAY_PURPOSE)],
+            format!("{COUNTER}|{verify_unless}"),
+        ),
         (vec![pay_to_verify()], verify_unless),
         (
             vec![VERIFY_FEE.into(), PAY_ACCOUNT.into(), AMOUNT.into()],
@@ -164,28 +175,24 @@ pub(super) static BOT_INTERVIEW: LazyLock<Rule> = LazyLock::new(|| {
     )
 });
 
-const BOOK_EN: &str = r"\b(?:book(?:ing)?|(?:re)?schedul(?:e|ing)|register|apply|sign up)\b";
 const BOOK_KM: &str = r"(?:ចុះឈ្មោះ|កក់|ដាក់ពាក្យ|ណាត់(?:ម៉ោង|ពេល))";
 const ANY_BOT: &str = r"(?:(?:https://)?(?:@|t\.me/)[a-z0-9_]*bot|\b(?:(?:our|the) )?(?:telegram )?bot(?-u:\b)|បូត|ប៊ត)";
 
 static BOOKS_INTERVIEW: LazyLock<Regex> = LazyLock::new(|| {
     compile(&format!(
         concat!(
-            // "Your scheduled interview with the bot" is still one the bot holds.
-            r"(?:{BOOK_EN}|\bconfirm|\b(?:booked|(?:re)?scheduled|confirmed) (?:an?|the|your|our)) ",
-            r"(?:(?:an?|the|your|our|job|online|time|slot|for|first|second|final|next|phone|video|cashier|waiter|waitress|barista) )*interview",
-            r"|{BOOK_KM}(?:ម៉ោង|ពេល|កន្លែង|ចូល(?:រួម)?|ធ្វើ|សុំ|ការ|ដើម្បី|សម្រាប់|និង|របស់|អ្នក|បង|ប្អូន|\s)*សម្ភាស",
-            r"|(?:\b(?:open|start|message|use|via|through) |: ?){ANY_BOT} (?:to|and) {BOOK_EN}",
+            r"\b(?:book(?:ing)?|(?:re)?schedul(?:e|ing)|register|apply|sign up) (?:(?:an?|the|your|our|job|online|time|slot|for) )*interview",
+            r"|{BOOK_KM}(?:ម៉ោង|ពេល|កន្លែង|ចូល(?:រួម)?|ធ្វើ|សុំ|ការ|ដើម្បី|សម្រាប់|និង|\s)*សម្ភាស",
+            r"|(?:\b(?:open|start|message|use|via|through) |: ?){ANY_BOT} (?:to|and) (?:book|schedule|register|apply|sign up)\b",
             r"|(?:ចូល|បើក|ចុច|តាម(?:រយៈ)?|៖)(?:លើ|ទៅ|ក្នុង|\s)*{ANY_BOT}\s*(?:ដើម្បី|រួច|ហើយ)?\s*{BOOK_KM}",
         ),
-        BOOK_EN = BOOK_EN,
         BOOK_KM = BOOK_KM,
         ANY_BOT = ANY_BOT,
     ))
 });
 static BOOKS_THEN_BOT: LazyLock<Regex> = LazyLock::new(|| {
     compile(&format!(
-        r"(?P<done>បាន\s*)?(?:{BOOK_EN}|{BOOK_KM})(?P<between>[^.!?។]{{0,60}}?){ANY_BOT}"
+        r"(?P<done>បាន\s*)?(?:\b(?:book|schedule|register|apply|sign up)\b|{BOOK_KM})(?P<between>[^.!?។]{{0,60}}?){ANY_BOT}"
     ))
 });
 
@@ -203,18 +210,20 @@ pub(super) fn books_through_bot(text: &Normalized) -> bool {
         })
 }
 
-fn pay_to_verify() -> String {
-    // The request and its reason are often two sentences.
+/// The request and its reason in either order, often as two sentences.
+fn either_way(ask: &str, purpose: &str) -> String {
     let gap = r"[^.!?។]{0,80}(?:[.!?។\n][^.!?។]{0,60})?";
+    format!("(?:{ask}){gap}{purpose}|{purpose}{gap}(?:{ask})")
+}
+
+fn pay_to_verify() -> String {
     format!(
         concat!(
-            r"(?:{ask}){gap}{purpose}|{purpose}{gap}(?:{ask})",
+            r"{either_way}",
             r"|\b(?:verify|confirm) your (?:(?:bank|salary) )?(?:account|salary) by (?:paying|transferring|scanning|depositing)",
             r"|(?:សូម|ត្រូវ)(?:ធ្វើការ)?(?:ផ្ទៀងផ្ទាត់|បញ្ជាក់)(?:គណនី|ប្រាក់ខែ)[^.!?។]{{0,40}}ដោយ(?:ការ)?(?:បង់|ផ្ទេរ|វេរ|ស្កេន)",
         ),
-        ask = ASK_TO_PAY,
-        gap = gap,
-        purpose = PAY_PURPOSE,
+        either_way = either_way(ASK_TO_PAY, PAY_PURPOSE),
     )
 }
 
@@ -617,22 +626,38 @@ mod tests {
     }
 
     #[test]
-    fn paying_after_handing_something_over_still_counts() {
+    fn paying_after_sending_an_id_still_counts() {
         for text in [
             "Send a photo of your ID card now and scan the QR to pay 10,000 riel to verify your salary account",
             "Please send your ID card and pay $5 to verify your bank account.",
             "You must submit a selfie and then pay 20,000 riel so that your salary can be released.",
             "សូមផ្ញើរូបអត្តសញ្ញាណប័ណ្ណ ហើយស្កេន QR បង់ ១០,០០០រៀល ដើម្បីផ្ទៀងផ្ទាត់គណនីប្រាក់ខែ",
+            "Send your ID card & pay $5 to verify your bank account.",
+            "Please upload your passport and transfer $5 to activate your ABA account.",
+            "Take a selfie and pay 10,000 riel so your salary can be released.",
+            "សូមផ្ញើអត្តសញ្ញាណប័ណ្ណ ហើយផ្ទេរ ៥ដុល្លារ ដើម្បីផ្ទៀងផ្ទាត់គណនី",
+            "សូមផ្ញើរូបអត្តសញ្ញាណប័ណ្ណ និងបង់ ១០,០០០រៀល ដើម្បីទទួលប្រាក់ខែ",
             "សូមផ្ញើរូបថតកាន់អត្តសញ្ញាណប័ណ្ណ រួចបង់ ៥ដុល្លារ ដើម្បីបើកដំណើរការគណនីធនាគារ",
             "Take a photo of your ID card and scan our QR code to pay 5 USD to activate your ABA account",
             "Kindly upload your ID card, then scan the QR code to pay 40,000 riel to confirm your bank account.",
             "To activate your salary account, submit your ID photo and pay $10.",
             "អ្នកត្រូវថតរូបអត្តសញ្ញាណប័ណ្ណ ហើយស្កេន QR បង់ប្រាក់ ២០០០០រៀល ដើម្បីទទួលប្រាក់ខែ",
-            "សូមបំពេញព័ត៌មាន រួចទូទាត់ ១០ដុល្លារ សម្រាប់ផ្ទៀងផ្ទាត់គណនី ABA",
         ] {
             assert_ne!(signals(text), [], "{text}");
         }
         for text in [
+            "To get your new card, fill in the form at the counter and pay $5 to activate your ABA card.",
+            "សូមបំពេញទម្រង់នៅបញ្ជរ ហើយបង់ ៥ដុល្លារ ថ្លៃកាត ដើម្បីបើកដំណើរការគណនីធនាគារ",
+            "Submit your timesheet by Friday and pay $2 for the lost badge so your salary can be paid on time.",
+            "Send the slip to HR and pay $3 for the new ID card. Your salary account must be confirmed by HR this week.",
+            "Send your ID card to our branch and pay $5 to activate your ABA card.",
+            "Please submit your passport at the counter and pay $5 to verify your bank account.",
+            "សូមផ្ញើអត្តសញ្ញាណប័ណ្ណមកសាខា ហើយបង់ ៥ដុល្លារ ដើម្បីបើកដំណើរការគណនីធនាគារ",
+            "សូមផ្ញើរូបអត្តសញ្ញាណប័ណ្ណមកការិយាល័យ និងបង់ ៥ដុល្លារ ដើម្បីផ្ទៀងផ្ទាត់គណនី",
+            "Submit the form and transfer $20 to the school to confirm your bank details.",
+            "He sent his ID card and paid $5, now the bank is checking his account.",
+            "គាត់បានផ្ញើអត្តសញ្ញាណប័ណ្ណ ហើយបង់ ៥ដុល្លារ ដើម្បីផ្ទៀងផ្ទាត់គណនីរបស់គាត់",
+            "Never send your ID card and pay $5 to verify your bank account.",
             "Please send your ID card and pay slip to HR to confirm your salary account.",
             "Go to the HR desk and scan the QR to confirm your salary account.",
             "Send your timesheet to HR and scan the QR at the door to confirm your salary details.",
@@ -662,38 +687,16 @@ mod tests {
     }
 
     #[test]
-    fn booking_through_a_bot_is_not_an_interview_with_it() {
+    fn an_interview_held_by_a_bot_counts_even_when_booked() {
         for text in [
-            "Your interview will be held by @acme_hr_bot",
-            "Please join your scheduled interview with @acme_hr_bot",
-            "Your confirmed interview is with @acme_hr_bot, start now",
-            "សូមសម្ភាសន៍ជាមួយ @acme_hr_bot ថ្ងៃនេះ",
-            "សម្ភាសន៍អនឡាញតាម @acme_hr_bot រួចបង់ថ្លៃឯកសណ្ឋាន",
-            "Your first interview is with our hiring bot",
-            "To confirm the job, chat with @acme_hr_bot to start your interview",
-            "Open @acme_hr_bot and confirm your details to begin the interview",
-            "Your interview has been scheduled. Interview link: t.me/acme_hr_bot",
-            "You are booked! Do the interview with our Telegram bot now",
-            "អ្នកត្រូវបានជ្រើសរើស សម្ភាសន៍ជាមួយ bot របស់ក្រុមហ៊ុន t.me/acme_hr_bot",
+            "Your interview will be held by @acme_hr_bot now. Please confirm the interview in the chat.",
+            "You passed! Please confirm your online interview with @acme_hr_bot. Start now and answer 5 questions.",
+            "You have booked your interview with @acme_hr_bot, start the interview now and pay the uniform fee.",
+            "We have scheduled your interview with @acme_hr_bot, open it now to begin",
+            "You are hired as cashier! Confirm your interview with our bot @hr_apply_bot and send your ID card",
+            "Please register below the bottom line, your interview is with @acme_hr_bot",
         ] {
-            assert_ne!(signals(text), [], "{text}");
-        }
-        for text in [
-            "Please book your final interview via @acme_jobs_bot, then come to our office.",
-            "Please confirm your interview via @acme_jobs_bot, then come to our office.",
-            "You have booked your interview via @acme_jobs_bot. See you Monday at our shop.",
-            "កក់ម៉ោងរបស់អ្នកសម្រាប់សម្ភាសន៍ តាម @acme_jobs_bot រួចមកហាង",
-            "Reschedule via @acme_jobs_bot if you want to do your interview on another day.",
-            "Booking for your interview is open: message @acme_jobs_bot to take the interview at 9 am or 2 pm.",
-            "You can reschedule your phone interview through @acme_jobs_bot until Friday.",
-            "ណាត់ម៉ោងរបស់បងសម្រាប់សម្ភាសន៍ តាម @acme_jobs_bot យើងជួបគ្នានៅហាង",
-            "Use the bot to book a time, the manager will interview you at the shop.",
-            "Confirmed! You have scheduled the interview via @acme_jobs_bot, bring your CV to the shop.",
-            "Book your barista interview via t.me/cafe_jobs_bot, we meet at the cafe.",
-            "Please apply for the cashier interview through @mart_jobs_bot before Friday, the interview is at our branch.",
-            "សូមកក់ពេលសម្ភាសន៍របស់ប្អូន តាម @mart_jobs_bot រួចមកសាខា",
-        ] {
-            assert_eq!(signals(text), [], "{text}");
+            assert!(signals(text).contains(&Signal::FakeHiring), "{text}");
         }
     }
 

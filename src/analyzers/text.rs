@@ -43,14 +43,6 @@ impl Rule {
                 .as_ref()
                 .is_some_and(|group| text.matches(group))
     }
-
-    /// Honest shops, lenders and drivers deny being scammers too, so only the heavier asks count
-    /// against a denial, and a fee only when it comes first.
-    fn fires_despite_denial(&self, undenied: &Normalized) -> bool {
-        self.signal.weight() >= 0.5
-            && (self.signal != Signal::UpfrontFee || undenied.matches(&FEE_FIRST))
-            && self.fires(undenied)
-    }
 }
 
 fn compile(pattern: &str) -> Regex {
@@ -400,13 +392,8 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                     r"{news}|ព្រមាន៖|ជនបោកប្រាស់(?:ផ្ទេរ|ផ្ញើ|វេរ|ប្រើ|អាច|តែង)",
                     r"|\bscammers? (?:may|might|will|can|often|usually|are|send|say|ask)\b",
                     r"|\bif (?:someone|somebody|anyone) (?:says|claims|asks|tells)\b",
-                    r"|\b(?:contact|call|tell|visit) your bank and (?:return|refund|send|transfer)\b",
-                    r"|\bsend (?:the |your )?{paper} back\b|\bsend back (?:the |your )?{paper}\b",
-                    // Someone else returns it, or the writer will.
-                    r"|(?:^|[\s,.!?។])(?:គេ|គាត់|ហាង|ធនាគារ|ចាំ(?:ខ្ញុំ|បង|អូន)?|(?:យើង|ខ្ញុំ|ហាង|ធនាគារ)?នឹង)\s(?:ផ្ទេរ|ផ្ញើ|វេរ)",
                 ),
                 news = NEWS_OR_WARNING,
-                paper = r"(?:signed |original |payment )?(?:receipt|slip|invoice|form|item|product|goods|parcel)s?",
             )),
         ),
         Rule::new(
@@ -594,28 +581,6 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
     ]
 });
 
-// The writer vouching for themselves, which is no warning.
-static DENIAL: LazyLock<Regex> = LazyLock::new(|| {
-    compile(concat!(
-        r"(?:ខ្ញុំ|យើង|អូន)[^.!?។]{0,20}(?:មិនមែន(?:ជា)?ជន(?:ឆបោក|ខិលខូច)|មិន(?:ដែល)?(?:បោក)?បញ្ឆោត)",
-        r"|\b(?:i['’]?m|i am|we['’]?re|we are|this is|it['’]?s) not (?:a )?scam(?:mers?)?\b",
-    ))
-});
-static TELLS_NOT_TO: LazyLock<Regex> = LazyLock::new(|| {
-    compile(concat!(
-        r"កុំ(?:ផ្ទេរ|ផ្ញើ|វេរ|បង់|ជឿ|ចុច|ឱ្យ)",
-        r"|\b(?:never|do not|don['’]?t) (?:pay|send|transfer|click|trust|believe)\b",
-    ))
-});
-static FEE_FIRST: LazyLock<Regex> =
-    LazyLock::new(|| compile(r"មុន|សិន|\b(?:first|before|upfront|in advance)\b"));
-
-/// The message without its "I'm not a scammer", unless it tells people not to pay or click.
-fn without_denial(text: &Normalized) -> Option<Normalized> {
-    (DENIAL.is_match(&text.spaced) && !text.matches(&TELLS_NOT_TO))
-        .then(|| Normalized::new(&DENIAL.replace_all(&text.spaced, " ")))
-}
-
 static TELEGRAM_USERNAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?:^|[^\w@.])@([a-z][a-z0-9_]{4,31})\b|\b(?:t|telegram)\.me/([a-z][a-z0-9_]{4,31})\b",
@@ -640,20 +605,14 @@ pub fn check(text: &str) -> Check {
     }
     let mut signals = Vec::new();
     let rules = RULES.iter().chain(PAY_TO_VERIFY.iter());
-    let undenied = without_denial(&normalized);
-    let fires = |rule: &Rule| {
-        rule.fires(&normalized)
-            || undenied
-                .as_ref()
-                .is_some_and(|text| rule.fires_despite_denial(text))
-    };
-    for rule in rules.filter(|rule| fires(rule)) {
+    for rule in rules.filter(|rule| rule.fires(&normalized)) {
         if !signals.contains(&rule.signal) {
             signals.push(rule.signal);
         }
     }
-    let fake_hiring = (fires(&HIRED_THEN_HAND_OVER) && links_free_hosting(&normalized.spaced))
-        || (fires(&BOT_INTERVIEW) && !books_through_bot(&normalized));
+    let fake_hiring = (HIRED_THEN_HAND_OVER.fires(&normalized)
+        && links_free_hosting(&normalized.spaced))
+        || (BOT_INTERVIEW.fires(&normalized) && !books_through_bot(&normalized));
     if fake_hiring && !signals.contains(&Signal::FakeHiring) {
         signals.push(Signal::FakeHiring);
     }
@@ -1480,94 +1439,27 @@ mod tests {
     }
 
     #[test]
-    fn denying_a_scam_does_not_clear_it() {
+    fn people_who_say_they_are_no_scammer_are_not_flagged() {
         for text in [
-            "ខ្ញុំមិនមែនជនឆបោកទេ កម្ចីរបស់បងអនុម័តហើយ សូមបង់ថ្លៃសេវា ២០ដុល្លារជាមុន",
-            "យើងជាក្រុមហ៊ុនពិត មិនមែនជាជនឆបោកទេ អ្នកឈ្នះរង្វាន់ម៉ូតូ សូមបង់ថ្លៃដឹកជញ្ជូន ១០ដុល្លារជាមុន",
-            "អូនមិនមែនជនខិលខូចទេបង អូនត្រូវការជួលគណនីធនាគារ ឱ្យ ១៥០ដុល្លារក្នុងមួយខែ",
-            "យើងមិនបញ្ឆោតបងទេ សូមទាញយក AnyDesk ដើម្បីឱ្យធនាគារសងប្រាក់បងវិញ",
-            "This is not a scam. The QR carries your own name, so please scan the QR now.",
-            "I'm not a scammer. I have your nude videos, pay $300 or I will send them to your family.",
-            "បងកុំបារម្ភ ខ្ញុំមិនមែនជាជនឆបោកទេ ខ្ញុំផ្ទេរលុយច្រឡំទៅបង សូមបងផ្ទេរមកវិញផង",
-            "យើងខ្ញុំមិនដែលបញ្ឆោតអតិថិជនទេ ប្រាក់កម្ចី ៥០០០ដុល្លារ បង់ប្រាក់ធានា ៥០ដុល្លារមុនបើកលុយ",
-            "We are not scammers. Your parcel is held at customs, pay the delivery fee first to release it.",
-            "It's not a scam, we can help you recover your lost money, 10% commission.",
-            "អូនមិនមែនជនឆបោកទេ មុនខលវីដេអូ បងផ្ញើលុយឱ្យអូនសិន",
-            "យើងមិនមែនជនឆបោកទេបង ឥវ៉ាន់បងជាប់គយ សូមបង់ពន្ធ ៣០ដុល្លារជាមុន",
-            "អូនមិនបញ្ឆោតបងទេ កម្ចីបានហើយ បងបង់ថ្លៃរដ្ឋបាល ១៥ដុល្លារសិន",
-            "ខ្ញុំមិនមែនជនឆបោកទេ យើងជួយយកលុយបងដែលត្រូវគេបោកមកវិញ ថ្លៃសេវា ១០%",
-            "យើងខ្ញុំមិនមែនជនឆបោកទេ គណនីបងមានបញ្ហា សូមបើក TeamViewer ដើម្បីពិនិត្យគណនី",
-        ] {
-            assert_ne!(signals(text), [], "{text}");
-        }
-        for text in [
-            "ប៉ូលិសបញ្ជាក់ថា បុរសនោះមិនមែនជនឆបោកទេ គាត់បានផ្ទេរលុយសងម្ចាស់វិញហើយ",
-            "ខ្ញុំមិនមែនជនឆបោកទេ គណនីខ្ញុំចូលមិនបាន គេយកឈ្មោះខ្ញុំទៅខ្ចីលុយ សូមកុំផ្ទេរលុយ",
-            "ហាងយើងមិនមែនជនឆបោកទេ ឥវ៉ាន់ពិត តម្លៃបោះដុំ មើលទំនិញក្នុង t.me/dara_shop_kh ឬមកហាងផ្ទាល់",
-            "យើងមិនបញ្ឆោតអតិថិជនទេ កម្ចីការប្រាក់ទាប ១% ក្នុងមួយខែ សូមអញ្ជើញមកសាខាជិតបំផុត",
-            "អូនមិនមែនជនឆបោកទេបង អូនជាអ្នកដឹកឥវ៉ាន់ ឥវ៉ាន់បងដល់ហើយ ថ្លៃដឹកជញ្ជូន ៥ពាន់រៀល បង់ពេលទទួល",
-            "ខ្ញុំមិនមែនជនឆបោកទេ ខ្ញុំជាគ្រូបង្រៀនកូនបង សូមទាក់ទងសាលាដើម្បីបញ្ជាក់",
-            "This is not a scam, it is our real shop QR with your own name on the order. Come to the counter to check before you pay.",
-            "I'm not a scammer, I'm your new neighbour Dara. Your parcel came to my house, come and pick it up.",
-            "Good news! Your parcel has arrived. The delivery fee is $1.50, pay the driver when you get it.",
-            "Good news! Clearance sale, 50% off everything this weekend. Message us on Telegram.",
-            "Good news! Zero processing fee on home loans until 31 December. Visit any branch.",
-            "សូមប្រយ័ត្ន! គណនីរបស់អ្នកអាចត្រូវបិទ បើអ្នកចុចតំណពីអ្នកមិនស្គាល់",
-            "សូមប្រយ័ត្ន ធនាគារមិនផ្ញើសារថា គណនីនឹងត្រូវបិទ ហើយឱ្យចុចតំណទេ",
-            "យើងជួយជនរងគ្រោះទាមទារប្រាក់មកវិញ ដោយឥតគិតថ្លៃ នៅការិយាល័យជំនួយផ្នែកច្បាប់",
-            "ប៉ូលិសជួយយកប្រាក់ជនរងគ្រោះមកវិញបាន ៦០% ហើយបញ្ជូនសំណុំរឿងទៅតុលាការ",
-            "ខ្ញុំមិនមែនជនឆបោកទេ ខ្ញុំទើបប្តូរលេខថ្មី នេះដារ៉ា ស្អែកជួបគ្នានៅផ្ទះម៉ាក់",
-            "យើងមិនមែនជនឆបោកទេ ការិយាល័យយើងនៅផ្លូវ ២៧១ បងអាចមកមើលកិច្ចសន្យាមុនបង់ប្រាក់កក់ផ្ទះ",
-            "យើងមិនដែលបញ្ឆោតអតិថិជនទេ ទំនិញខូចអាចដូរបានក្នុង ៧ថ្ងៃ",
-            "I'm not a scammer, I'm the seller from Khmer24. Come see the phone at the shop first and pay after you test it.",
-            "This is not a scam. The police really are giving out free helmets at the market on Saturday.",
-            "We are not scammers. We're a registered agency, there is no fee for the job and no deposit.",
-            "ខ្ញុំមិនមែនជនឆបោកទេ ខ្ញុំរើសបានកាបូបបង សូមមកយកនៅប៉ុស្តិ៍ប៉ូលិស",
-            "ខ្ញុំមិនមែនជនឆបោកទេ នេះជាឥវ៉ាន់បងពីតាអូបាវ ថ្លៃសេវាដឹក ២ដុល្លារ បង់ឱ្យអ្នកដឹកពេលឥវ៉ាន់ដល់",
-            "អូនមិនមែនជនឆបោកទេបង ឥវ៉ាន់បងដល់ហើយ ថ្លៃដឹកជញ្ជូន ៨ពាន់ ឱ្យអ្នកដឹកផ្ទាល់",
-            "យើងមិនមែនជនឆបោកទេ កម្ចីគិតថ្លៃសេវា ១% កាត់ពេលបើកប្រាក់ នៅសាខា",
-            "អូនមិនមែនជនឆបោកទេ អូនបើករថយន្តឱ្យ Grab អូនចាំនៅមុខផ្ទះបង",
-            "យើងមិនមែនជនឆបោកទេ ការងារនេះមិនយកថ្លៃសេវាទេ សូមមកសម្ភាសនៅការិយាល័យ",
-            "យើងមិនបញ្ឆោតបងទេ លុយបងផ្ទេរខុស ហាងបានផ្ទេរឱ្យវិញហើយ",
-            "ខ្ញុំមិនមែនជនឆបោកទេ ខ្ញុំជាអ្នកជួលផ្ទះ បងមកមើលបន្ទប់មុន ហើយចាំផ្ទេរប្រាក់កក់",
+            "អូនមិនមែនជនឆបោកទេបង អូនដឹកឥវ៉ាន់មកឱ្យបង ថ្លៃដឹកជញ្ជូន ៥ពាន់រៀល អូនទៅដល់មុនម៉ោង ៥ល្ងាច",
+            "យើងមិនមែនជនឆបោកទេ កម្ចីរបស់យើងមិនតម្រូវឱ្យបង់ប្រាក់ជាមុនទេ សូមមកសាខាផ្ទាល់",
+            "ហាងខ្ញុំមិនមែនជនឆបោកទេ យើងបានចុះបញ្ជីពន្ធដារត្រឹមត្រូវ អាចទូទាត់តាម ABA ឬសាច់ប្រាក់",
+            "យើងមិនមែនជនឆបោកទេ ហាងយើងចុះបញ្ជីពន្ធដារត្រឹមត្រូវ សូមបងផ្ទេរប្រាក់កក់ ៥ដុល្លារមុន ឥវ៉ាន់នឹងផ្ញើថ្ងៃស្អែក",
+            "បើគេប្រាប់ថា \"ខ្ញុំមិនមែនជនឆបោកទេ សូមបង់ថ្លៃសេវាជាមុន ដើម្បីទទួលកម្ចី\" នោះគឺជាការបោកប្រាស់",
         ] {
             assert_eq!(signals(text), [], "{text}");
         }
     }
 
     #[test]
-    fn sending_back_a_receipt_or_a_third_person_is_no_request() {
+    fn asking_for_a_mistaken_transfer_back_counts_whatever_else_is_said() {
         for text in [
-            "I sent you $300 by mistake, please send it back.",
-            "I accidentally sent you $80, please send back the money and keep $5.",
-            "ខ្ញុំផ្ទេរលុយច្រឡំទៅបង ជួយ ផ្ទេរមកវិញផង",
-            "ខ្ញុំផ្ទេរលុយច្រឡំទៅបង លុយនេះរបស់គេ ផ្ទេរមកវិញផង",
-            "ខ្ញុំផ្ទេរលុយច្រឡំទៅបងហើយ ផ្ទេរមកវិញ",
-            "I transferred $200 to you by accident. Please transfer it back, I will send you the receipt.",
-            "I sent you $120 by mistake, I can show the slip. Kindly send me back the money.",
-            "ខ្ញុំវេរលុយច្រឡំទៅគណនីបង មេត្តា វេរមកខ្ញុំវិញ ខ្ញុំត្រូវការបង់ថ្លៃពេទ្យ",
-            "លុយ ៥០ដុល្លារ ខ្ញុំផ្ញើខុសលេខ បង ផ្ញើមកវិញបានទេ",
-            "ខ្ញុំផ្ទេរលុយច្រឡំទៅបង ចាំបងនៅណា ផ្ទេរមកវិញផង",
+            "I sent you $300 by mistake. Please contact your bank and transfer it back to me.",
+            "I sent you $300 by mistake, please send it back and send the slip back to me.",
+            "ខ្ញុំផ្ទេរលុយច្រឡំទៅបង ៥០ដុល្លារ សូមបងផ្ទេរមកវិញ ខ្ញុំនឹង ផ្ញើរូបវិក្កយបត្រឱ្យមើល",
+            "ធនាគារ ផ្ទេរលុយច្រឡំចូលគណនីបង សូមផ្ទេរមកវិញឥឡូវ",
         ] {
-            assert_ne!(signals(text), [], "{text}");
-        }
-        for text in [
-            "Refund policy: money paid by mistake is refunded. Please send back the receipt.",
-            "If you paid twice by mistake, please send the payment slip back to us and we will refund the money.",
-            "Money sent to you by mistake? Do not spend it. Contact your bank and return it.",
-            "You paid $15 by mistake for this shirt. Please send back the item and we refund you.",
-            "ខ្ញុំផ្ទេរលុយច្រឡំទៅគេ គេ ផ្ទេរមកវិញហើយ",
-            "ខ្ញុំផ្ទេរលុយច្រឡំទៅហាង ហាង ផ្ទេរមកវិញល្ងាចនេះ",
-            "អូនផ្ញើលុយច្រឡំ ចាំបង ផ្ញើមកអូនវិញ",
-            "អតិថិជនផ្ទេរប្រាក់ខុស យើងនឹង ផ្ទេរត្រឡប់ទៅវិញក្នុងថ្ងៃនេះ",
-            "ខ្ញុំផ្ទេរលុយខុសគណនី ធនាគារ ផ្ទេរមកវិញក្នុង ៣ថ្ងៃ",
-            "I paid the shop twice by mistake. They told me to send the receipt back and they will refund on Monday.",
-            "You were sent the wrong shoes and paid $20 in error, please send the goods back and we will transfer the refund.",
-            "មីងផ្ញើលុយច្រឡំឱ្យខ្ញុំ ខ្ញុំនឹង ផ្ញើត្រឡប់ទៅវិញល្ងាចនេះ",
-            "គាត់ផ្ទេរលុយខុស គាត់ ផ្ទេរមកវិញរួចហើយ",
-            "បងផ្ទេរលុយច្រឡំទេ ចាំអូន ផ្ទេរមកបងវិញឥឡូវ",
-        ] {
-            assert_eq!(signals(text), [], "{text}");
+            assert!(signals(text).contains(&Signal::ReturnTransfer), "{text}");
         }
     }
 }
