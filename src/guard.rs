@@ -7,6 +7,8 @@ use anyhow::Context as _;
 use moka::sync::Cache;
 use teloxide::types::MessageId;
 use tokio::time::Instant;
+use tokio_util::task::TaskTracker;
+use tokio_util::task::task_tracker::TaskTrackerToken;
 
 use checksen::analyzers::indicators::Indicator;
 use checksen::verdict::{Context, Lang, Scam};
@@ -43,6 +45,8 @@ const LANGUAGE_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const REPORT_BUTTON_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const CONTEXT_TTL: Duration = Duration::from_secs(30 * 60);
 const JUST_WARNED: Duration = Duration::from_secs(10 * 60);
+/// It started before the check of the person who waits for it, so little of it is left.
+const RUNNING_CHECK_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Default)]
 pub struct Reply {
@@ -145,6 +149,8 @@ pub struct Guard {
     guest_queries: Cache<u64, ()>,
     contexts: Cache<u64, Arc<Context>>,
     just_warned: Cache<u64, Instant>,
+    /// The checks of each protected group's message or album that are still running.
+    running: Cache<u64, TaskTracker>,
 }
 
 impl Guard {
@@ -196,6 +202,10 @@ impl Guard {
                 .time_to_live(CONTEXT_TTL)
                 .build(),
             just_warned: Cache::builder()
+                .max_capacity(100_000)
+                .time_to_live(CONTEXT_TTL)
+                .build(),
+            running: Cache::builder()
                 .max_capacity(100_000)
                 .time_to_live(CONTEXT_TTL)
                 .build(),
@@ -279,6 +289,29 @@ impl Guard {
     /// Keeps what a protected group's own check of a message found, for someone who asks about it.
     pub fn remember_group_check(&self, chat: i64, message: i32, reply: Arc<Reply>) {
         self.store(self.key(("group check", chat, message)), reply);
+    }
+
+    /// Held while a protected group's own check of something runs; also let go by a panic.
+    pub fn running(&self, about: impl Hash) -> TaskTrackerToken {
+        let running = self.running.get_with(self.key(about), || {
+            let running = TaskTracker::new();
+            running.close();
+            running
+        });
+        running.token()
+    }
+
+    pub fn is_running(&self, about: impl Hash) -> bool {
+        let running = self.running.get(&self.key(about));
+        running.is_some_and(|running| !running.is_empty())
+    }
+
+    /// Waits until the group's own check of something is done, but not for long.
+    pub async fn until_done(&self, about: impl Hash) {
+        if let Some(running) = self.running.get(&self.key(about)) {
+            // An error means that it took too long.
+            let _ = tokio::time::timeout(RUNNING_CHECK_WAIT, running.wait()).await;
+        }
     }
 
     pub fn group_check(&self, chat: i64, message: i32) -> Option<Arc<Reply>> {
@@ -539,6 +572,30 @@ mod tests {
         assert!(!guard.first_warning(-100, 5));
         assert!(guard.first_warning(-100, 6));
         assert!(guard.first_warning(-200, 5));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_running_check_is_waited_for_until_it_ends_fails_or_takes_too_long() {
+        let guard = Guard::new();
+        let waited = async || {
+            let start = Instant::now();
+            guard.until_done(1).await;
+            start.elapsed().as_secs()
+        };
+        assert_eq!(waited().await, 0, "nothing runs");
+        for (takes, panics, wait) in [(3, false, 3), (3, true, 3), (60, false, 10)] {
+            let (checking, other) = (guard.running(1), guard.running(2));
+            let check = tokio::spawn(async move {
+                let _checking = checking;
+                tokio::time::sleep(Duration::from_secs(takes)).await;
+                assert!(!panics);
+            });
+            assert!(guard.is_running(1));
+            assert_eq!(waited().await, wait, "{takes} s, panics: {panics}");
+            assert_eq!(check.await.is_err(), panics);
+            assert!(!guard.is_running(1) && guard.is_running(2));
+            drop(other);
+        }
     }
 
     #[tokio::test(start_paused = true)]

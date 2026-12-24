@@ -181,10 +181,7 @@ async fn check(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
         return;
     };
     // An album arrives as separate messages.
-    let about = match msg.media_group_id() {
-        Some(album) => (msg.chat.id, Some(album), None),
-        None => (msg.chat.id, None, Some(msg.id)),
-    };
+    let about = bot::sent_as(&msg);
     let level = reply.summary.as_ref().map(|summary| summary.level);
     let kind = match level == Some(Level::HighRisk.name()) {
         true => Warning::HighRisk,

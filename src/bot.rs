@@ -10,11 +10,12 @@ use teloxide::prelude::*;
 use teloxide::requests::Output;
 use teloxide::types::{
     Audio, Chat, ChatAction, Contact, FileId, FileMeta, InlineKeyboardButton,
-    InlineKeyboardButtonKind, InlineKeyboardMarkup, Me, MessageEntityKind, MessageId,
+    InlineKeyboardButtonKind, InlineKeyboardMarkup, Me, MediaGroupId, MessageEntityKind, MessageId,
     MessageOrigin, ParseMode, PhotoSize, Recipient, ReplyParameters, Voice,
 };
 use tokio::sync::{Mutex, OnceCell};
 use tokio_util::task::TaskTracker;
+use tokio_util::task::task_tracker::TaskTrackerToken;
 use url::Url;
 
 use checksen::analyzers::abusech::AbuseCh;
@@ -321,9 +322,10 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         && attachment(&msg).is_none()
     {
         let key = (msg.chat.id, group.0.clone());
+        let checking = services.guard.running(sent_as(&msg));
         if services.albums.add(key.clone(), msg.clone()).await {
             let running = services.running.clone();
-            running.spawn(answer_album(bot, key, me, services));
+            running.spawn(answer_album(bot, key, me, services, checking));
         }
         return Ok(());
     }
@@ -331,7 +333,6 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
     let (mut quiet, mut warning) = (None, None);
     if services.protected.contains(msg.chat.id) && target.id != msg.id {
         watch_protected(bot.clone(), msg.clone(), me.clone(), services.clone()).await?;
-        quiet = services.guard.group_check(target.chat.id.0, target.id.0);
     } else if services.protected.contains(msg.chat.id) {
         (quiet, warning) = group_check(&bot, &msg, &me, &services, opened.clone()).await;
         let answers_it = matches!(command, None | Some("check"));
@@ -433,7 +434,26 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
             .collect(),
         opened,
     };
-    respond(&bot, target, &[], key, asked, &services).await
+    let protected = services.protected.contains(target.chat.id);
+    if !protected || !guard.is_running(sent_as(target)) {
+        return respond(&bot, target, &[], key, asked, &services).await;
+    }
+    // Off the queue, so the group's next messages don't wait for that check too.
+    let (target, running) = (target.clone(), services.running.clone());
+    running.spawn(async move {
+        if let Err(error) = respond(&bot, &target, &[], key, asked, &services).await {
+            errors::log_unanswered(error).await;
+        }
+    });
+    Ok(())
+}
+
+/// What is checked as one: a message, or the album it's part of.
+pub fn sent_as(msg: &Message) -> (ChatId, Option<&MediaGroupId>, Option<MessageId>) {
+    match msg.media_group_id() {
+        Some(album) => (msg.chat.id, Some(album), None),
+        None => (msg.chat.id, None, Some(msg.id)),
+    }
 }
 
 /// Who asked for a check, and how.
@@ -479,7 +499,13 @@ async fn send_guide(bot: &Bot, to: &Message, lang: Lang) -> ResponseResult<()> {
 }
 
 /// Answers a whole album once, after its last part arrived.
-async fn answer_album(bot: Bot, key: (ChatId, String), me: Me, services: Arc<Services>) {
+async fn answer_album(
+    bot: Bot,
+    key: (ChatId, String),
+    me: Me,
+    services: Arc<Services>,
+    checking: TaskTrackerToken,
+) {
     let mut parts = services.albums.settled(&key).await;
     let Some(first) = parts.first() else {
         return;
@@ -507,6 +533,7 @@ async fn answer_album(bot: Bot, key: (ChatId, String), me: Me, services: Arc<Ser
             parts.push(part);
         }
     }
+    drop(checking);
     let Some(lead) = parts
         .iter()
         .find(|part| part.caption().is_some())
@@ -579,11 +606,19 @@ async fn respond(
         .asked_by(sender)
         .adding(asked.added)
         .opening(asked.opened);
-    let reply = cached_or_checked(target, album, key, services, &progress).await;
-    let reply = asked
-        .quiet
-        .filter(|quiet| severity(quiet) > severity(&reply))
-        .unwrap_or(reply);
+    let mut reply = cached_or_checked(target, album, key, services, &progress).await;
+    let mut quiet = asked.quiet;
+    if services.protected.contains(target.chat.id) && severity(&reply) < 2 {
+        guard.until_done(sent_as(target)).await;
+        let found = guard.group_check(target.chat.id.0, target.id.0);
+        quiet = quiet
+            .into_iter()
+            .chain(found)
+            .max_by_key(|reply| severity(reply));
+    }
+    if let Some(quiet) = quiet.filter(|quiet| severity(quiet) > severity(&reply)) {
+        reply = quiet;
+    }
 
     if let Some(summary) = &reply.summary {
         services.stats.count(summary);
@@ -718,10 +753,20 @@ fn checkable(msg: &Message, max_file_bytes: u32) -> bool {
         || attachment(msg).is_some_and(file_ok)
 }
 
-async fn watch(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
-    let (_, warning) = group_check(&bot, &msg, &me, &services, Arc::default()).await;
-    if let Some(reply) = warning {
-        warn_group(&bot, &msg, reply, &services).await;
+fn watch(
+    bot: Bot,
+    msg: Message,
+    me: Me,
+    services: Arc<Services>,
+) -> impl Future<Output = ()> + Send {
+    // Already now, since the group's next message may ask about this one.
+    let checking = services.guard.running(sent_as(&msg));
+    async move {
+        let (_, warning) = group_check(&bot, &msg, &me, &services, Arc::default()).await;
+        drop(checking);
+        if let Some(reply) = warning {
+            warn_group(&bot, &msg, reply, &services).await;
+        }
     }
 }
 
@@ -3275,6 +3320,128 @@ pub mod tests {
             }
         })
         .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn asking_about_a_message_still_being_checked_never_gets_a_weaker_answer() {
+        use crate::guest::tests::{dispatch, feed, ok, read, telegram};
+        for (asks, album) in [
+            ("@CheckSen_bot", false),
+            ("/check", false),
+            ("/check", true),
+        ] {
+            // The first visit takes 1.5 s and ends at a fake bank, the others at once.
+            let visits = Arc::new(AtomicUsize::new(0));
+            let seen = visits.clone();
+            let (services, site) = answering_each(move |before, port| {
+                let to = format!("{HTML}Location: http://ababank-login.example:{port}/\r\n");
+                seen.fetch_add(1, Ordering::SeqCst);
+                match before {
+                    0 => vec![(1500, http("302 Found", &to, b""))],
+                    _ => vec![(0, http("200 OK", HTML, b"<h1>Our garden</h1>"))],
+                }
+            })
+            .await;
+            services.protected.set(ChatId(-5), true, Some(false));
+            services.guard.language(7, Some(Lang::En));
+            let link = site.url("go.example");
+            let mut sent = serde_json::to_value(message("group", &link, None)).unwrap();
+            sent["message_id"] = 1.into();
+            let marks = serde_json::json!([{"type": "url", "offset": 0, "length": link.len()}]);
+            sent["entities"] = marks.clone();
+            if album {
+                // Sent to the bot, so it's checked with the rest of the album.
+                sent.as_object_mut().unwrap().remove("text");
+                sent["caption"] = link.into();
+                sent["caption_entities"] = marks;
+                sent["media_group_id"] = "g".into();
+                sent["photo"] = serde_json::json!([{"file_id": "f", "file_unique_id": "p",
+                    "file_size": 8, "width": 9, "height": 9}]);
+                sent["reply_to_message"] =
+                    serde_json::to_value(message("group", "hi", None)).unwrap();
+                sent["reply_to_message"]["from"] = serde_json::to_value(me().user).unwrap();
+            }
+            let mut asking = serde_json::to_value(message("group", asks, None)).unwrap();
+            asking["message_id"] = 3.into();
+            asking["entities"] =
+                serde_json::json!([{"type": "mention", "offset": 0, "length": asks.len()}]);
+            asking["reply_to_message"] = sent.clone();
+            let shown = serde_json::to_value(message("group", "sent", None)).unwrap();
+            let (bot, calls) = telegram(move |method, _| match method {
+                "getMe" => ok(serde_json::to_value(me()).unwrap()),
+                "sendMessage" | "editMessageText" => ok(shown.clone()),
+                _ => serde_json::json!({"ok": false, "error_code": 400, "description": "x"}),
+            })
+            .await;
+            let services = Arc::new(services);
+            let update = |message| read(&serde_json::json!({"update_id": 1, "message": message}));
+            let dispatcher = crate::dispatcher(bot.clone(), services.clone());
+            feed(dispatcher, vec![update(sent)]).await;
+            while visits.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            dispatch(&bot, &services, vec![update(asking)]).await;
+            let shown = [calls.of("sendMessage"), calls.of("editMessageText")].concat();
+            let verdicts: Vec<_> = shown
+                .iter()
+                .map(|body| body["text"].as_str().unwrap())
+                .filter(|text| text.contains(['⚪', '🟠', '🔴']))
+                .collect();
+            assert!(verdicts.len() >= 2, "{asks}, album: {album}: {shown:?}");
+            assert!(
+                verdicts.iter().all(|text| text.contains('🟠')),
+                "{asks}, album: {album}: {verdicts:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn waiting_for_a_running_check_holds_up_no_other_message() {
+        use crate::guest::tests::{dispatch, ok, read, telegram};
+        let services = Arc::new(Services {
+            max_file_bytes: 1024,
+            ..services()
+        });
+        services.protected.set(ChatId(-5), true, Some(false));
+        services.guard.language(7, Some(Lang::En));
+        let mut file = serde_json::to_value(message("group", "x", None)).unwrap();
+        file.as_object_mut().unwrap().remove("text");
+        file["document"] = serde_json::json!({"file_id": "f", "file_unique_id": "u",
+            "file_size": 8, "file_name": "notes.pdf"});
+        let mut asking = serde_json::to_value(message("group", "/check", None)).unwrap();
+        let help = serde_json::to_value(message("group", "/help", None)).unwrap();
+        file["message_id"] = 1.into();
+        asking["reply_to_message"] = file.clone();
+        let shown = help.clone();
+        let (bot, calls) = telegram(move |method, _| match method {
+            "getMe" => ok(serde_json::to_value(me()).unwrap()),
+            "sendMessage" | "editMessageText" => ok(shown.clone()),
+            _ => serde_json::json!({"ok": false, "error_code": 400, "description": "x"}),
+        })
+        .await;
+        let shows = |mark: &str| {
+            let shown = [calls.of("sendMessage"), calls.of("editMessageText")].concat();
+            shown
+                .iter()
+                .any(|body| body["text"].as_str().unwrap().contains(mark))
+        };
+        let place = services.quiet_files.acquire().await.unwrap();
+        let updates = [file, asking, help]
+            .map(|message| read(&serde_json::json!({"update_id": 1, "message": message})));
+        let helped = async {
+            while !shows("/protect") {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let answered = shows("<blockquote");
+            drop(place);
+            answered
+        };
+        let all = async { tokio::join!(helped, dispatch(&bot, &services, updates.into())) };
+        let all = tokio::time::timeout(Duration::from_secs(60), all).await;
+        let (answered, ()) = all.expect("everything answered");
+        assert!(!answered, "waits for the group's own check");
+        assert!(shows("<blockquote"), "answered after it");
     }
 
     #[tokio::test(flavor = "multi_thread")]
