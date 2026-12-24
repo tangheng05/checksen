@@ -115,9 +115,10 @@ pub(super) const SCHOOL: &str =
 
 pub(super) const EASY_MONEY: &str = concat!(
     r"\b(?:per|a|each) (?:day|task|hour)\b|/ ?(?:day|task|hour)\b|\bdaily (?:pay|income)|\bhigh (?:pay|salary|income)",
-    r"|\blik(?:e and|ing)\b|\blikes\b|\bfollow|\btyping\b|\bwatch(?:ing)? videos|\bfrom home\b",
-    r"|ក្នុងមួយថ្ងៃ|ប្រាក់ខែខ្ពស់|ចំណូលខ្ពស់|ចុចឡាយ|ចុចតែ|វាយអក្សរ|មើលវីដេអូ|ធ្វើនៅផ្ទះ|ពីផ្ទះ|ងាយស្រួលរកលុយ",
+    r"|\blik(?:e and|ing)\b|\blikes\b|\bfollow (?:and|us|our|pages?)\b|\bwatch(?:ing)? videos",
+    r"|ក្នុងមួយថ្ងៃ|ប្រាក់ខែខ្ពស់|ចំណូលខ្ពស់|ចុចឡាយ|ចុចតែ|មើលវីដេអូ|ងាយស្រួលរកលុយ",
 );
+pub(super) const AT_HOME: &str = r"\bfollow|\btyping\b|\bfrom home\b|វាយអក្សរ|ធ្វើនៅផ្ទះ|ពីផ្ទះ";
 
 pub(super) const WORK: &str = r"ការងារ|ប្រាក់ខែ|បៀវត្ស|បុគ្គលិក|ធ្វើការ|សម្ភាស|\b(?:job|salary|payroll|employ\w*|hir(?:e|ed|ing)|applicant|interview|position)\b";
 

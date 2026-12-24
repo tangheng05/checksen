@@ -4,9 +4,9 @@ use regex::{Captures, Regex};
 
 use super::{Check, Signal, Subject, link};
 use jobs::{
-    AMOUNT, ASK_TO_PAY, BOT_INTERVIEW, EASY_MONEY, HIRED, HIRED_THEN_HAND_OVER, JOB_FEE, NO_FEE,
-    PAY_TO_VERIFY, SCHOOL, UNIFORM_FEE, UNIFORM_GIVEN, WORK, books_through_bot, links_free_hosting,
-    start,
+    AMOUNT, ASK_TO_PAY, AT_HOME, BOT_INTERVIEW, EASY_MONEY, HIRED, HIRED_THEN_HAND_OVER, JOB_FEE,
+    NO_FEE, PAY_TO_VERIFY, SCHOOL, UNIFORM_FEE, UNIFORM_GIVEN, WORK, books_through_bot,
+    links_free_hosting, start,
 };
 
 mod jobs;
@@ -86,6 +86,13 @@ static MONEY_SENT_BY_MISTAKE: LazyLock<String> = LazyLock::new(|| {
     )
 });
 const PAYS_DELIVERY_FOR_PRIZE: &str = r"បង់(?:តែ)?ថ្លៃដឹក.{0,30}(?:ដើម្បី|ទើប(?:អាច)?)ទទួល(?:បាន)?រង្វាន់";
+const WORK_AT_HOME: &str = r"(?:ធ្វើការ|ការងារ)(?:ធ្វើ)?(?:នៅ|ពី)ផ្ទះ|ធ្វើពីផ្ទះ|\bwork(?:ing)? from home\b";
+const DATA_ENTRY: &str = r"\bdata[- ]entry\b";
+const DELIVERY_FEE: &str = r"ថ្លៃដឹកជញ្ជូន|\bdelivery fee";
+const PAID_ON_ARRIVAL: &str = concat!(
+    r"ឱ្យអ្នកដឹក|(?:ពេល|នៅពេល)(?:ទទួល|មកយក|មកដល់|ឥវ៉ាន់)",
+    r"|\bpay (?:the |our |your )?(?:driver|rider|courier)(?:$|[^\w'’])|\bcash\b|\bon (?:arrival|delivery)\b|\bwhen (?:you (?:receive|get)|it arrives)\b",
+);
 const FREE_DELIVERY: &str = r"មិន(?:ចាំ)?បាច់បង់(?:តែ)?ថ្លៃដឹក";
 
 struct Rule {
@@ -173,15 +180,29 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 ),
                 concat!(
                     r"បង់.{0,30}មុន(?:សិន|ពេល(?:បើក|ទទួល))|ជាមុន|ថ្លៃសេវា|ថ្លៃរដ្ឋបាល|ថ្លៃពិនិត្យ|ថ្លៃដំណើរការ|ថ្លៃឯកសណ្ឋាន|ថ្លៃរត់(?:ការ)?ឯកសារ|ថ្លៃបណ្តុះបណ្តាល",
-                    r"|ថ្លៃដឹកជញ្ជូន|បង់ពន្ធ|ប្រាក់កក់|ប្រាក់ធានា|ដាក់ប្រាក់|ចំណាយ(?:ប្រាក់)?.{0,20}ដើម្បី(?:ទទួល|បើក)",
+                    r"|បង់ពន្ធ|ប្រាក់កក់|ប្រាក់ធានា|ដាក់ប្រាក់|ចំណាយ(?:ប្រាក់)?.{0,20}ដើម្បី(?:ទទួល|បើក)",
                     r"|បង់.{0,30}ដើម្បី(?:ស្នើ)?(?:យក|បើក|ដក)(?:ប្រាក់)?រង្វាន់",
-                    r"|\b(?:processing|admin|administration|registration|insurance|delivery|redelivery|activation|unlock|commission|service|paperwork|document) fee",
+                    r"|\b(?:processing|admin|administration|registration|insurance|redelivery|activation|unlock|commission|service|paperwork|document) fee",
                     r"|\bpay\b.{0,40}\b(?:first (?:to|before)|to (?:claim|receive|release|unlock))\b|\bfirst pay|\bupfront\b",
                     r"|\btransfer the fee|\b(?:pay|send|make|transfer)\b.{0,20}\bdeposit\b|\bdeposit (?:of|fee)\b",
                 ),
             ],
             Some(NEWS_OR_WARNING),
         ),
+        Rule::new(
+            Signal::UpfrontFee,
+            &[
+                r"កម្ចី|ការងារ|រង្វាន់|\b(?:loan|job|prize|reward|won|winner|winnings|claim)\b",
+                DELIVERY_FEE,
+            ],
+            Some(NEWS_OR_WARNING),
+        ),
+        Rule::new(
+            Signal::UpfrontFee,
+            &[r"កញ្ចប់|ឥវ៉ាន់|\b(?:parcel|package)\b", DELIVERY_FEE],
+            Some(NEWS_OR_WARNING),
+        )
+        .unless_about(PAID_ON_ARRIVAL),
         Rule::new(
             Signal::UpfrontFee,
             &[PAYS_DELIVERY_FOR_PRIZE],
@@ -364,9 +385,9 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         Rule::new(
             Signal::JobBait,
             &[concat!(
-                r"ចុចឡាយ|ចុចតែ|ការងារងាយស្រួល|ធ្វើការនៅផ្ទះ|ធ្វើពីផ្ទះ|វាយអក្សរ.{0,60}(?:ប្រាក់ខែ|រកបាន|\$|ដុល្លារ)|ភារកិច្ច.{0,20}(?:រកលុយ|កម្រៃ)",
+                r"ចុចឡាយ|ចុចតែ|ការងារងាយស្រួល|វាយអក្សរ.{0,60}(?:ប្រាក់ខែ|រកបាន|\$|ដុល្លារ)|ភារកិច្ច.{0,20}(?:រកលុយ|កម្រៃ)",
                 r"|រកបាន.{0,20}ក្នុងមួយថ្ងៃ|(?:រកលុយ|រកប្រាក់|ទទួលបាន(?:ទឹក)?(?:ប្រាក់|លុយ)).{0,15}(?:គ្រាន់តែ|ត្រឹមតែ)(?:មើលវីដេអូ|ចុច|វាយអក្សរ)",
-                r"|\b(?:like and follow|follow and like|typing job|data entry|work from home|per task)\b",
+                r"|\b(?:like and follow|follow and like|typing job|per task)\b",
                 r"|\bearn \$?\d+ (?:per|a) (?:task|day|hour)|\b(?:earn|get paid|make money)\b.{0,30}\bwatch(?:ing)? videos|មើលវីដេអូ.{0,20}(?:រកលុយ|ទទួលបានលុយ)",
             )],
             Some(NEWS_OR_WARNING),
@@ -374,7 +395,26 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         // Ordinary shops hire students with no experience too.
         Rule::new(
             Signal::JobBait,
-            &[r"មិនត្រូវការបទពិសោធន៍|\bno experience needed\b", EASY_MONEY],
+            &[
+                r"មិនត្រូវការបទពិសោធន៍|\bno experience needed\b",
+                &format!("{EASY_MONEY}|{AT_HOME}"),
+            ],
+            Some(NEWS_OR_WARNING),
+        ),
+        // People work from home, and offices need typists, but an ad for both at once is a lure.
+        Rule::new(
+            Signal::JobBait,
+            &[
+                &format!("{WORK_AT_HOME}|{DATA_ENTRY}"),
+                &format!(
+                    r"{EASY_MONEY}|{JOB_FEE}|{ASK_TO_PAY}|ចំណូល|រកលុយ|រកប្រាក់|រកបាន|មិនត្រូវការបទពិសោធន៍|\bearn\b|\bno experience\b"
+                ),
+            ],
+            Some(NEWS_OR_WARNING),
+        ),
+        Rule::new(
+            Signal::JobBait,
+            &[WORK_AT_HOME, DATA_ENTRY],
             Some(NEWS_OR_WARNING),
         ),
         Rule::new(
@@ -2016,6 +2056,75 @@ mod tests {
         ] {
             let found = signals(text);
             assert!(found.is_empty(), "{text}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn paying_the_driver_and_working_from_home_are_ordinary() {
+        for text in [
+            "Your parcel has arrived. The delivery fee is $1.50, please pay the driver.",
+            "ឥវ៉ាន់បងមកដល់ហើយ ថ្លៃដឹកជញ្ជូន $1.5 បង់ឱ្យអ្នកដឹក។",
+            "កញ្ចប់របស់បងនឹងដល់ស្អែក ថ្លៃដឹកជញ្ជូន ៦០០០ រៀល បង់ពេលទទួល",
+            "Your package will arrive at 3 PM. Delivery fee $2, pay on arrival.",
+            "Parcel for Dara is here. Delivery fee 5,000 riel, pay when you receive it.",
+            "Hi, I'm the driver with your package. The delivery fee is $1, cash is fine.",
+            "ឥវ៉ាន់ដល់ហើយបង ថ្លៃដឹកជញ្ជូន ២ដុល្លារ ឱ្យអ្នកដឹកផ្ទាល់",
+            "កញ្ចប់ឥវ៉ាន់មកដល់សាខាហើយ ថ្លៃដឹកជញ្ជូនបង់ពេលមកយក",
+            "I work from home on Mondays, so come any time.",
+            "ធ្វើការនៅផ្ទះថ្ងៃសុក្រ ប្រជុំតាម Zoom ម៉ោង ៩",
+            "We need a data entry clerk, $250 a month, office in BKK1, Monday to Friday.",
+            "Can I work from home tomorrow? My son is sick.",
+            "My sister does data entry at a hospital.",
+            "ម៉ាក់ធ្វើការនៅផ្ទះ កុំទាន់មកលេង",
+            "Work from home policy: two days a week, ask your manager first.",
+            "The parcel costs $20 and the delivery fee is $1.50. Pay cash on delivery.",
+            "Work from home as a translator, paid per page at the end of every month. We'll send a short test.",
+            "ការងារធ្វើពីផ្ទះបាន ប្រាក់ខែ ២៥០ដុល្លារ សម្ភាសន៍នៅការិយាល័យ",
+            "Work from home day tomorrow, the office is closed for the holiday.",
+            "I work from home on Fridays, call me on Zoom.",
+            "Data entry clerk needed at our Toul Kork office, $230 a month, Monday to Friday.",
+            "ខ្ញុំធ្វើការនៅផ្ទះថ្ងៃនេះ ព្រោះកូនឈឺ",
+            "Work from home as a Khmer-English translator, paid per page at the end of every month. We'll send a short test.",
+            "ហាងត្រូវការអ្នកលក់អនឡាញ ធ្វើការពីផ្ទះបាន ប្រាក់ខែ ១៥០ដុល្លារ បូកកម្រៃជើងសារ បើកលុយរាល់ចុងខែ",
+        ] {
+            let found = signals(text);
+            assert!(found.is_empty(), "{text}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn a_lure_or_a_fee_beside_them_still_counts() {
+        for (signal, text) in [
+            (
+                Signal::JobBait,
+                "Work from home, earn $50 per day, no experience. Message us on Telegram.",
+            ),
+            (
+                Signal::JobBait,
+                "Data entry from home! $30 per hour, just typing. Join our Telegram now.",
+            ),
+            (Signal::JobBait, "ធ្វើការនៅផ្ទះ ចំណូល ៥០ដុល្លារក្នុងមួយថ្ងៃ ឆាតមក Telegram"),
+            (
+                Signal::JobBait,
+                "Work from home job. Pay a $20 registration fee first.",
+            ),
+            (Signal::JobBait, "ការងារធ្វើនៅផ្ទះ ចុចឡាយវីដេអូ ងាយស្រួលរកលុយ"),
+            (
+                Signal::UpfrontFee,
+                "Your parcel is held at customs. Pay the delivery fee first to release it.",
+            ),
+            (Signal::UpfrontFee, "កញ្ចប់របស់អ្នកជាប់គយ សូមបង់ថ្លៃដឹកជញ្ជូនជាមុន តាមតំណនេះ"),
+            (
+                Signal::UpfrontFee,
+                "You won an iPhone! Pay the $10 delivery fee to the driver's ABA account first.",
+            ),
+            (
+                Signal::UpfrontFee,
+                "Your parcel is waiting. Pay the driver's delivery fee now at post-kh.example/pay",
+            ),
+        ] {
+            let found = signals(text);
+            assert!(found.contains(&signal), "{text}: {found:?}");
         }
     }
 
