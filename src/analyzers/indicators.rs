@@ -133,6 +133,19 @@ pub fn in_text(message: &str) -> Vec<Indicator> {
     found
 }
 
+/// Whether a message gives an account at a bank, like "ABA 000 111 222".
+pub fn names_bank_account(message: &str) -> bool {
+    static ACCOUNT: LazyLock<Regex> = LazyLock::new(|| {
+        let bank = r"(?:(?-u:\b)(?:aba|acleda|wing|canadia|sathapana|vattanac|hattha|prasac|chip ?mong|truemoney)(?: ?bank)?(?-u:\b)|អេប៊ីអេ|អេស៊ីលីដា|វីង|កាណាឌីយ៉ា|ស្ថាបនា|ប្រាសាក់)";
+        let number = r"(?-u:\b)\d(?:[ .-]?\d){8,15}(?-u:\b)";
+        Regex::new(&format!(
+            r"{bank}[^\d]{{0,30}}{number}|{number}[^\d]{{0,15}}{bank}"
+        ))
+        .expect("valid regex")
+    });
+    ACCOUNT.is_match(&text::Normalized::new(message).spaced)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,6 +165,32 @@ mod tests {
         assert!(values("Order #2024 costs 15,000 riel").is_empty());
         assert_eq!(values("តេ012345678ឥឡូវ"), ["85512345678"]);
         assert!(values("ref 1012345678 or 0123456789012").is_empty());
+    }
+
+    #[test]
+    fn a_banks_name_with_an_account_number_is_an_account() {
+        for message in [
+            "send it back to ABA 000 111 222",
+            "ABA account number: 000111222",
+            "Pay to 000-111-222 (ABA)",
+            "ACLEDA 0001 2345 6789 12",
+            "គណនីABA៖ ០០០ ១១១ ២២២",
+            "ផ្ញើមកអេស៊ីលីដា 000111222 វិញ",
+            "Wing\n000 111 222",
+        ] {
+            assert!(names_bank_account(message), "{message}");
+        }
+        for message in [
+            "ABA",
+            "Order 000 111 222",
+            "ABA branch on street 271, open until 5",
+            "ABA gave me 15,000,000 riel",
+            "Baba sent 000 111 222",
+            "I paid with ABA. The parcel number is on the box and it is long: 000 111 222",
+            "ABA 0001112223334445556667778",
+        ] {
+            assert!(!names_bank_account(message), "{message}");
+        }
     }
 
     #[test]

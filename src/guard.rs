@@ -46,6 +46,8 @@ pub struct Reply {
     pub account: Option<String>,
     /// Phone numbers, usernames and sites in the message that can be reported as a scam.
     pub reportable: Vec<Indicator>,
+    /// The message names a bank account, which is never stored or offered for reporting.
+    pub bank_account: bool,
     /// Verdicts use Telegram HTML; fixed answers are plain text.
     pub html: bool,
     /// What a verdict found, kept with 👍/👎 feedback; fixed answers have none.

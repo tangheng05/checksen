@@ -234,6 +234,7 @@ impl Outcome {
                     text,
                     account,
                     reportable: self.reportable,
+                    bank_account: false,
                     html: true,
                     summary,
                     scam,
@@ -671,7 +672,7 @@ fn worth_warning(reply: &Reply) -> bool {
     let Some(summary) = &reply.summary else {
         return false;
     };
-    let contact = !reply.reportable.is_empty() || reply.account.is_some();
+    let contact = !reply.reportable.is_empty() || reply.account.is_some() || reply.bank_account;
     summary.level == Level::HighRisk.name()
         || (summary.level == Level::Suspicious.name() && contact)
 }
@@ -1465,7 +1466,13 @@ async fn check(
         heard: None,
         asked: progress.care == Care::Asked,
     };
-    outcome.finish(about, lang)
+    let bank_account = about.official.is_none() && indicators::names_bank_account(text);
+    let (reply, cacheable) = outcome.finish(about, lang);
+    let reply = Reply {
+        bank_account,
+        ..reply
+    };
+    (reply, cacheable)
 }
 
 /// Marks the check of a link whose visible text is the address of another site.
@@ -3977,6 +3984,29 @@ pub mod tests {
         assert_eq!(signals, ["TelegramLogin", "PayToVerify"]);
         assert!(reply.text.contains("Jonh Smith"), "{}", reply.text);
         assert_eq!(reads.asked.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn a_bank_account_to_pay_is_warned_about_but_never_reportable() {
+        let services = services();
+        let bot = Bot::new("0:test");
+        for (text, warned) in [
+            ("I sent you $300 by mistake, please send it back", false),
+            (
+                "I sent you $300 by mistake, please send it back to ABA 000 111 222",
+                true,
+            ),
+            ("ខ្ញុំផ្ញើលុយច្រឡំទៅបង ៣០០ដុល្លារ សូមបងផ្ញើមកវិញ អេប៊ីអេ ០០០ ១១១ ២២២", true),
+            ("Lunch was $12, you can pay me at ABA 000 111 222", false),
+        ] {
+            let msg = message("private", text, None);
+            let guard = check_private(&bot, &msg, 70, Lang::En, &services).await;
+            assert_eq!(guard.is_some(), warned, "{text}");
+            let progress = Progress::quiet(&bot, &msg, Lang::En);
+            let (reply, _) = check(&bot, &msg, &[], Lang::En, &services, &progress).await;
+            assert_eq!(worth_warning(&reply), warned, "{text}");
+            assert!(reply.reportable.is_empty(), "{text}");
+        }
     }
 
     #[tokio::test]
