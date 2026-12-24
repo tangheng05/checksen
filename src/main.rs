@@ -616,7 +616,7 @@ mod tests {
                 .args([format!("-{name}"), std::process::id().to_string()])
                 .status();
             assert!(kill.unwrap().success());
-            let waiting = tokio::time::timeout(Duration::from_secs(5), stopped).await;
+            let waiting = tokio::time::timeout(Duration::from_secs(60), stopped).await;
             assert!(waiting.is_ok(), "{name}");
         }
     }

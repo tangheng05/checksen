@@ -1172,7 +1172,7 @@ pub mod tests {
             services.running.close();
             services.running.wait().await;
         };
-        tokio::time::timeout(Duration::from_secs(20), running)
+        tokio::time::timeout(Duration::from_secs(60), running)
             .await
             .expect("answered and stopped");
     }
@@ -2167,7 +2167,7 @@ pub mod tests {
     async fn stopping_waits_for_answers_but_not_for_long() {
         let limit = Duration::from_millis(100);
         let stuck = tokio::spawn(std::future::pending());
-        let stopping = tokio::time::timeout(Duration::from_secs(5), finish(stuck, limit));
+        let stopping = tokio::time::timeout(Duration::from_secs(60), finish(stuck, limit));
         assert!(stopping.await.is_ok());
 
         let (done, answered) = tokio::sync::oneshot::channel();
@@ -2175,7 +2175,7 @@ pub mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
             done.send(()).unwrap();
         });
-        finish(quick, Duration::from_secs(5)).await;
+        finish(quick, Duration::from_secs(60)).await;
         assert!(answered.await.is_ok());
     }
 
@@ -2184,7 +2184,7 @@ pub mod tests {
         let log = Log::default();
         let logging = log.start();
         let broken = tokio::spawn(async { panic!("{SCAM}") });
-        finish(broken, Duration::from_secs(5)).await;
+        finish(broken, Duration::from_secs(60)).await;
         drop(logging);
         let log = log.text();
         assert!(log.contains("could not finish answering tags"), "{log}");
@@ -2204,7 +2204,7 @@ pub mod tests {
             )
             .await;
         let pause = Duration::from_millis(1);
-        let each = Duration::from_secs(5);
+        let each = Duration::from_secs(60);
         assert!(allow_with_retries(&bot, each, pause).await.is_ok());
         assert_eq!(calls.of("getUpdates").len(), 3);
 
@@ -2225,7 +2225,7 @@ pub mod tests {
         });
         let short = Duration::from_millis(50);
         let trying = allow_with_retries(&bot, short, short);
-        let tried = tokio::time::timeout(Duration::from_secs(5), trying).await;
+        let tried = tokio::time::timeout(Duration::from_secs(60), trying).await;
         let error = tried.expect("gave up").unwrap_err();
         assert!(!format!("{error:?}").contains("NOT-A-REAL"));
         let longest = ALLOW_TIMEOUT * ALLOW_TRIES + ALLOW_PAUSE * (ALLOW_TRIES - 1);

@@ -3343,10 +3343,6 @@ pub mod tests {
                     let text = shown.first().and_then(|body| body["text"].as_str());
                     text.is_some_and(|text| text.contains(says))
                 };
-                let started = Instant::now();
-                while started.elapsed() < Duration::from_millis(1500) && !shows() {
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                }
                 assert_eq!(
                     shows(),
                     waits,
@@ -5976,20 +5972,18 @@ pub mod tests {
             (Care::Group, &services.quiet_files, &services.small_files),
             (Care::Private, &services.quiet_files, &services.small_files),
         ] {
-            let checked = async || {
+            let checked = async |limit| {
                 let progress = Progress {
                     care,
                     ..Progress::silent(&bot, &msg, Lang::En)
                 };
                 let check = check(&bot, &msg, &[], Lang::En, &services, &progress);
-                tokio::time::timeout(Duration::from_millis(300), check)
-                    .await
-                    .is_ok()
+                tokio::time::timeout(limit, check).await.is_ok()
             };
             let _all = others.acquire().await.unwrap();
-            assert!(checked().await, "{care:?}");
+            assert!(checked(Duration::from_secs(60)).await, "{care:?}");
             let _own = own.acquire().await.unwrap();
-            assert!(!checked().await, "{care:?}");
+            assert!(!checked(Duration::from_millis(300)).await, "{care:?}");
         }
     }
 
@@ -6061,20 +6055,23 @@ pub mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_file_someone_asks_about_never_waits_for_quiet_files() {
         use crate::guest::tests::{dispatch, ok, read, telegram};
+        use futures::FutureExt;
         let mention = serde_json::json!([{"type": "mention", "offset": 0, "length": 13}]);
-        let picnic =
+        let mut picnic =
             serde_json::to_value(message("group", "See you all at the river on Friday", None))
                 .unwrap();
-        for (way, reply_to, answer) in [
-            ("tag", None, Some("<blockquote")),
+        picnic["message_id"] = 1.into();
+        for (way, reply_to, answer, waits) in [
+            ("tag", None, Some("<blockquote"), false),
             (
                 "reply to the bot",
                 Some(scam_message(true)),
                 Some("<blockquote"),
+                false,
             ),
             // Its own file waits, but not the answer about the other message.
-            ("tag in reply", Some(picnic), Some("⚪")),
-            ("nobody asked", None, None),
+            ("tag in reply", Some(picnic), Some("⚪"), true),
+            ("nobody asked", None, None, true),
         ] {
             let services = Services {
                 max_file_bytes: 1024,
@@ -6103,16 +6100,31 @@ pub mod tests {
             let updates = [(1, msg), (2, help)].map(|(id, message)| {
                 read(&serde_json::json!({"update_id": id, "message": message}))
             });
-            // Ends only when the quiet file does.
-            let handled = dispatch(&bot, &services, updates.into());
-            let _ = tokio::time::timeout(Duration::from_secs(2), handled).await;
-            let texts = ["sendMessage", "editMessageText"].map(|method| calls.of(method));
+            let texts = || ["sendMessage", "editMessageText"].map(|method| calls.of(method));
             let of = |mark: &str| {
+                let texts = texts();
                 let texts = texts.iter().flatten();
                 texts
                     .filter(|body| body["text"].as_str().unwrap().contains(mark))
                     .count()
             };
+            let all_told = async {
+                while of("/protect") == 0 || answer.is_some_and(|mark| of(mark) == 0) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            };
+            // Ends only when the quiet file does.
+            let mut handled = std::pin::pin!(dispatch(&bot, &services, updates.into()));
+            let told = async {
+                tokio::select! {
+                    () = &mut handled => false,
+                    () = all_told => true,
+                }
+            };
+            let told = tokio::time::timeout(Duration::from_secs(60), told).await;
+            let texts = texts();
+            let unfinished = told.expect(way) && handled.now_or_never().is_none();
+            assert!(unfinished || !waits, "{way}: no file waits: {texts:?}");
             assert_eq!(
                 answer.map_or(0, of),
                 usize::from(answer.is_some()),

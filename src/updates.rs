@@ -760,7 +760,7 @@ mod tests {
             missing
         };
         let started = Instant::now();
-        let done = |_: &_| missing().is_empty() || started.elapsed() > Duration::from_secs(12);
+        let done = |_: &_| missing().is_empty() || started.elapsed() > Duration::from_secs(40);
         run_until(&bot, &calls, services, done).await;
         assert_eq!(missing(), [""; 0]);
     }

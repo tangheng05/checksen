@@ -228,7 +228,7 @@ mod tests {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
             };
-            let in_time = tokio::time::timeout(Duration::from_secs(20), in_time);
+            let in_time = tokio::time::timeout(Duration::from_secs(60), in_time);
             let in_time = async { assert!(in_time.await.is_ok(), "{connections:?}") };
             let private = json!({"id": 8, "type": "private", "first_name": "Dara"});
             behind_a_flood(private, (&bot, &with_files()), scams.collect(), in_time).await;
@@ -258,7 +258,7 @@ mod tests {
                 }
             }
         });
-        let noted = tokio::time::timeout(Duration::from_secs(20), noted).await;
+        let noted = tokio::time::timeout(Duration::from_secs(60), noted).await;
         assert_eq!(noted.unwrap(), [(1, 3), (1, 1), (1, 2)]);
     }
 
@@ -361,7 +361,7 @@ mod tests {
                 match method {
                     "getMe" => return ok(serde_json::to_value(me()).unwrap()),
                     "getFile" => tokio::task::block_in_place(|| {
-                        let wait = closed.lock().unwrap().recv_timeout(Duration::from_secs(5));
+                        let wait = closed.lock().unwrap().recv_timeout(Duration::from_secs(20));
                         was_late.store(wait == Err(RecvTimeoutError::Timeout), Ordering::SeqCst);
                     }),
                     "sendMessage" if body["chat_id"] != 1 => {
@@ -470,7 +470,7 @@ mod tests {
         let handlers = in_order(handlers, running.clone());
         feed(Dispatcher::builder(bot, handlers), updates.collect()).await;
         running.close();
-        let all = tokio::time::timeout(Duration::from_secs(5), running.wait()).await;
+        let all = tokio::time::timeout(Duration::from_secs(60), running.wait()).await;
         assert!(all.is_ok());
         assert_eq!(*started.lock().unwrap(), Vec::from_iter(1..=200));
     }

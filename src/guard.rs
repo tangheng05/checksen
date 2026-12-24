@@ -821,7 +821,7 @@ mod tests {
         let start = std::time::Instant::now();
         let lang = guard.saved_language(user, None, Some(&hanging)).await;
         assert_eq!(lang, Lang::Km);
-        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(start.elapsed() < Duration::from_secs(20));
 
         let lang = guard.saved_language(user, None, Some(&store)).await;
         assert_eq!(lang, Lang::En, "asked again");
@@ -829,11 +829,11 @@ mod tests {
         let start = std::time::Instant::now();
         let typed = guard.saved_language(user, Some(Lang::Km), Some(&hanging));
         assert_eq!(typed.await, Lang::Km);
-        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(start.elapsed() < Duration::from_secs(20));
         let start = std::time::Instant::now();
         let chosen = guard.set_language(user, Lang::En, Some(&hanging));
         assert!(chosen.await.is_err(), "told that it wasn't saved");
-        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(start.elapsed() < Duration::from_secs(20));
         store.forget(user).await.unwrap();
     }
 

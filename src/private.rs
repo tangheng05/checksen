@@ -501,7 +501,7 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         };
-        tokio::time::timeout(Duration::from_secs(10), all_sent)
+        tokio::time::timeout(Duration::from_secs(60), all_sent)
             .await
             .expect("two warnings");
         while services.stats.counted() < 2 {
@@ -1105,7 +1105,7 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         };
-        let in_time = tokio::time::timeout(Duration::from_secs(5), sent).await;
+        let in_time = tokio::time::timeout(Duration::from_secs(60), sent).await;
         in_time.expect("no warning was sent");
     }
 

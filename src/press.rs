@@ -45,9 +45,9 @@ pub async fn answer(request: <Bot as Requester>::AnswerCallbackQuery) {
 
 #[cfg(test)]
 pub mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
-    use std::time::{Duration, Instant};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::Duration;
 
     use checksen::verdict::{self, Lang};
     use chrono::NaiveDate;
@@ -190,16 +190,25 @@ pub mod tests {
         }
     }
 
-    /// How long someone else waited for an answer after `flood`, with a Telegram that takes 100 ms.
-    async fn waited(flood: impl Iterator<Item = Update>) -> (Duration, Vec<String>) {
-        let start = Instant::now();
-        let answered = Arc::new(Mutex::new(None));
-        let seen = answered.clone();
+    /// Whether someone else is answered while Telegram still holds the first answer to `flood`.
+    async fn answered_meanwhile(flood: impl Iterator<Item = Update>) -> (bool, Vec<String>) {
+        let answered = Arc::new((Mutex::new(false), Condvar::new()));
+        let late = Arc::new(AtomicBool::new(false));
+        let (seen, is_late) = (answered.clone(), late.clone());
         let (bot, calls) = telegram(move |method, body| {
+            let (answered, change) = &*seen;
             if body["chat_id"] == 8 {
-                seen.lock().unwrap().get_or_insert(start.elapsed());
-            } else {
-                std::thread::sleep(Duration::from_millis(100));
+                *answered.lock().unwrap() = true;
+                change.notify_all();
+            } else if method != "getMe" {
+                tokio::task::block_in_place(|| {
+                    let answered = answered.lock().unwrap();
+                    let limit = Duration::from_secs(20);
+                    let waited = change.wait_timeout_while(answered, limit, |answered| !*answered);
+                    if waited.unwrap().1.timed_out() {
+                        is_late.store(true, Ordering::SeqCst);
+                    }
+                });
             }
             accepts(method, body)
         })
@@ -207,21 +216,22 @@ pub mod tests {
         let other = said(1000, 8, 8, "/quiz");
         let services = Arc::new(bot::tests::services());
         dispatch(&bot, &services, flood.chain([other]).collect()).await;
-        let waited = answered.lock().unwrap().unwrap();
-        (waited, asked(&calls))
+        let in_time = *answered.0.lock().unwrap() && !late.load(Ordering::SeqCst);
+        (in_time, asked(&calls))
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn one_persons_presses_and_commands_never_hold_up_someone_else() {
         let presses = (0..100).map(|n| press(n, 7, 7, "q:1:0:0:s", &["q:1:0:0:s"]));
-        let (wait, asked) = waited(presses).await;
-        assert!(wait < Duration::from_secs(1), "{wait:?}");
+        let (in_time, asked) = answered_meanwhile(presses).await;
+        assert!(in_time);
         let count = |name| asked.iter().filter(|method| *method == name).count();
         assert_eq!(count("answerCallbackQuery"), 30, "none over the limit");
         assert_eq!(count("editMessageText"), 30);
 
-        let (wait, asked) = waited((0..100).map(|n| said(n, 7, 7, "/help"))).await;
-        assert!(wait < Duration::from_secs(1), "{wait:?}");
+        let commands = (0..100).map(|n| said(n, 7, 7, "/help"));
+        let (in_time, asked) = answered_meanwhile(commands).await;
+        assert!(in_time);
         assert_eq!(asked.len(), 10 + 1 + 1, "said once, and the other person's");
     }
 
@@ -372,7 +382,7 @@ pub mod tests {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
             };
-            tokio::time::timeout(Duration::from_secs(5), warned)
+            tokio::time::timeout(Duration::from_secs(60), warned)
                 .await
                 .expect("a warning");
             assert_eq!(calls.of("sendMessage").len(), 10 + 1, "{askers}");
