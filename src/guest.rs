@@ -449,6 +449,8 @@ pub mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use crate::guard::ModelCall;
+    use crate::store::{REPORT_THRESHOLD, Store};
+    use checksen::analyzers::indicators;
     use checksen::analyzers::intent::Intent;
     use checksen::analyzers::llm::{Media, ScamCategory, Transcriber};
     use checksen::analyzers::text;
@@ -1227,18 +1229,17 @@ pub mod tests {
     }
 
     /// What someone may type when they reply to the bot's own answer with a tag.
-    const NEW_WORDS: [(&str, Gets); 57] = [
+    const NEW_WORDS: [(&str, Gets); 62] = [
         ("Send me the OTP code now", Gets::Verdict),
         ("សូមផ្ញើលេខកូដ OTP មកខ្ញុំ", Gets::Verdict),
         (
             "My cousin got this one: can you send me the OTP code?",
             Gets::Verdict,
         ),
-        ("096 123 4567", Gets::NoSigns),
-        ("ok 096 123 4567", Gets::NoSigns),
-        ("០៩៦ ១២៣ ៤៥៦៧", Gets::NoSigns),
-        ("@sok_helper_kh", Gets::NoSigns),
-        ("t.me/sok_helper_kh", Gets::NoSigns),
+        ("096 123 4567", Gets::Unknown),
+        ("ok 096 123 4567", Gets::Unknown),
+        ("០៩៦ ១២៣ ៤៥៦៧", Gets::Unknown),
+        ("@sok_helper_kh", Gets::Unknown),
         ("send $500", Gets::Unknown),
         ("៥០០ដុល្លារ", Gets::Unknown),
         ("He only asked me for $50, that is not much", Gets::Unknown),
@@ -1269,7 +1270,7 @@ pub mod tests {
         ("អរគុណច្រើនណាស់បងសម្រាប់ការជួយពិនិត្យសារនេះឱ្យម្តាយខ្ញុំ", Gets::Unknown),
         ("Thanks! I almost paid $50, you saved me", Gets::Fixed),
         ("អរគុណបង ខ្ញុំជិតផ្ទេរ ៥០ដុល្លារហើយ", Gets::Fixed),
-        ("Thanks! And what about 096 123 4567", Gets::NoSigns),
+        ("Thanks! And what about 096 123 4567", Gets::Unknown),
         ("is it real?", Gets::Fixed),
         ("ពិតទេ?", Gets::Fixed),
         ("thank you so much", Gets::Fixed),
@@ -1333,13 +1334,22 @@ pub mod tests {
             Gets::Unknown,
         ),
         ("អរគុណ", Gets::Fixed),
+        ("@dara_family don't worry, he is my brother", Gets::Unknown),
+        (
+            "Don't worry mom, 012 345 678 is my uncle's number",
+            Gets::Unknown,
+        ),
+        ("អរគុណបង សូមផ្ទេរប្រាក់", Gets::Unknown),
+        ("អរគុណបង បង់ ៥០ដុល្លារសិន", Gets::Unknown),
+        ("អរគុណបង ផ្ញើលុយមកលេខនេះ", Gets::Unknown),
+        ("Thanks, wire $50 now", Gets::Unknown),
     ];
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Gets {
         /// A warning.
         Verdict,
-        /// That there are no signs, which only a new link, number or username may get.
+        /// That there are no signs, which only a new link may get.
         NoSigns,
         /// The bot's fixed text about its own words.
         Fixed,
@@ -1526,6 +1536,99 @@ pub mod tests {
                     "{shown}"
                 );
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_link_under_the_bots_answer_can_get_no_signs() {
+        let link = "http://127.0.0.1:9/";
+        for chat in both_chats() {
+            let message = asked(&chat, link, &own_answers()[0]);
+            let mut message = serde_json::to_value(message).unwrap();
+            message["entities"] = json!([{"type": "url", "offset": 0, "length": link.len()}]);
+            let services = finding_nothing()[0].1.clone();
+            let shown = said(serde_json::from_value(message).unwrap(), &services).await;
+            assert_eq!(Gets::of(&shown, false), Gets::NoSigns, "{shown}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_number_or_name_under_a_warning_keeps_it_the_last_result() {
+        let private = both_chats()[0].clone();
+        let alone = |text: &str| {
+            let mut message = serde_json::to_value(asked(&private, text, &json!({}))).unwrap();
+            message.as_object_mut().unwrap().remove("reply_to_message");
+            serde_json::from_value::<Message>(message).unwrap()
+        };
+        for words in [
+            "096 123 4567",
+            "@sok_helper_kh",
+            "@dara_family don't worry, he is my brother",
+            "Don't worry mom, 012 345 678 is my uncle's number",
+        ] {
+            let services = finding_nothing()[0].1.clone();
+            let warned = said(alone(SCAM), &services).await;
+            assert_eq!(Gets::of(&warned, false), Gets::Verdict);
+            let shown = said(asked(&private, words, &own_answers()[0]), &services).await;
+            assert_eq!(Gets::of(&shown, false), Gets::Unknown, "{words}: {shown}");
+            let recap = said(alone("is it real?"), &services).await;
+            assert!(recap.contains("High risk"), "{words}: {recap}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_ai_never_picks_the_fixed_answer_to_new_words() {
+        for intent in [Intent::Thanks, Intent::OtherQuestion] {
+            for chat in both_chats() {
+                let mut services = bot::tests::services();
+                english(&services);
+                bot::tests::taking_for(intent, &mut services);
+                let words = "He only asked me for $50, that is not much";
+                let message = asked(&chat, words, &own_answers()[0]);
+                let shown = said(message, &Arc::new(services)).await;
+                assert_eq!(Gets::of(&shown, false), Gets::Unknown, "{shown}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reported_number_under_the_bots_answer_still_warns() {
+        let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+            return;
+        };
+        let store = Store::connect(&url, "test-secret-that-is-at-least-32-bytes")
+            .await
+            .unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_micros() as u64;
+        let number = format!("096 {} {}", 100 + now % 900, 1000 + now / 900 % 9000);
+        let found = indicators::in_text(&number);
+        assert_eq!(found.len(), 1, "{number}");
+        let reporters = now..now + REPORT_THRESHOLD as u64;
+        for reporter in reporters.clone() {
+            store.report_all(&found, reporter).await.unwrap();
+        }
+        let mut services = bot::tests::services();
+        services.store = Some(Arc::new(store));
+        english(&services);
+        let services = Arc::new(services);
+        for chat in both_chats() {
+            for words in [number.clone(), format!("@CheckSen_bot {number}")] {
+                let message = asked(&chat, &words, &own_answers()[0]);
+                let shown = said(message, &services).await;
+                assert_eq!(Gets::of(&shown, false), Gets::Verdict, "{words}: {shown}");
+            }
+        }
+        for reporter in reporters {
+            services
+                .store
+                .as_ref()
+                .unwrap()
+                .forget(reporter)
+                .await
+                .unwrap();
         }
     }
 

@@ -1186,8 +1186,6 @@ pub struct Added {
     plain: bool,
     /// Read without the bot's name in the text.
     intent: Option<Intent>,
-    /// A link, phone number or username, which gets a verdict even with no signs.
-    details: bool,
 }
 
 fn replies_to_own_words(msg: &Message, me: &Me) -> bool {
@@ -1212,16 +1210,12 @@ fn typed_under_own_words(msg: &Message, me: &Me) -> Option<Added> {
     let words = text.replace(&me.mention().to_lowercase(), " ");
     let words = words.trim();
     let intent = intent::detect(words);
-    let thanks = short_thanks(words);
     let about_bot = match intent {
-        None => thanks || !words.contains(char::is_alphanumeric),
+        None => short_thanks(words) || !words.contains(char::is_alphanumeric),
         Some(Intent::OtherQuestion) => is_remark(words) && intent::follow_up(words).is_some(),
         Some(_) => is_remark(words),
     };
-    let details = names_details(msg, words);
-    let new = details
-        // Thanks may name the amount saved.
-        || (text::names_amount(words) && !thanks)
+    let new = names_details(msg, words)
         || !text::check(words).signals.is_empty()
         || intent.is_some_and(needs_help)
         || !about_bot;
@@ -1229,7 +1223,6 @@ fn typed_under_own_words(msg: &Message, me: &Me) -> Option<Added> {
         new,
         plain: false,
         intent,
-        details,
     })
 }
 
@@ -1646,7 +1639,9 @@ async fn check_text(
         progress.model(CLASSIFIER_BUDGET),
     )
     .await;
-    let intent = intent::decide(rules, reading.intent, message, forwarded);
+    // Under the bot's own words, a wrong guess by the AI would answer a stranger's message.
+    let guess = reading.intent.filter(|_| progress.added.is_none());
+    let intent = intent::decide(rules, guess, message, forwarded);
     let flagged = has_links
         || checks
             .iter()
@@ -1655,15 +1650,13 @@ async fn check_text(
         .iter()
         .any(|check| check.signals.contains(&Signal::ModelUnavailable));
     // "No scam signs" under the bot's warning would read as taking it back.
-    let no_signs = progress
-        .added
-        .filter(|added| !flagged && !added.details && !needs_help(intent));
+    let no_signs = progress.added.filter(|_| !flagged && !needs_help(intent));
     let verdict = Outcome::of(checks).reporting(reportable);
     let cacheable = verdict.cacheable;
     if let Some(added) = no_signs {
         let intent = match intent {
             // With nothing new and no question, it is thanks or an emoji.
-            Intent::Check if !added.new => rules.unwrap_or(Intent::Thanks),
+            Intent::Check if !added.new => Intent::Thanks,
             intent => intent,
         };
         let text = match verdict::answer(intent, lang, services.ai) {
@@ -3653,8 +3646,13 @@ pub mod tests {
 
     /// Finds nothing, but takes every text for a message to check.
     pub fn wanting_a_check(services: &mut Services) {
+        taking_for(Intent::Check, services);
+    }
+
+    /// Finds nothing, but says why every text was sent.
+    pub fn taking_for(intent: Intent, services: &mut Services) {
         let judges = Judges {
-            intent: Some(Intent::Check),
+            intent: Some(intent),
             ..judges(ScamCategory::None, true)
         };
         judged_by(services, judges);

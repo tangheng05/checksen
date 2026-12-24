@@ -645,19 +645,19 @@ fn usernames(text: &Normalized) -> Vec<String> {
         .collect()
 }
 
-pub fn names_amount(text: &str) -> bool {
-    static AMOUNTS: LazyLock<Regex> = LazyLock::new(|| compile(AMOUNT));
-    Normalized::new(text).matches(&AMOUNTS)
-}
-
 pub fn asks_for_money(text: &str) -> bool {
     static ASKS: LazyLock<Regex> = LazyLock::new(|| {
+        let send = "(?:ផ្ញើ|ផ្ទេរ|វេរ|បាញ់|បង់)";
+        let sum = format!(r"\s?(?:{AMOUNT})[\d,.]*");
         compile(&format!(
             concat!(
-                r"{0}|\b(?:send|give|pay|transfer|lend) (?:me|us) (?:(?:the|some|your) )?(?:money\b|{1})",
-                r"|(?:ផ្ញើ|ផ្ទេរ|វេរ|បាញ់)(?:លុយ|ប្រាក់|\s?(?:{1}))\s?មក(?:អូន|ខ្ញុំ|បង|យើង)?\s?(?:ផង|សិន|$)",
+                r"{0}|\b(?:send|give|pay|transfer|lend|wire) (?:me|us) (?:(?:the|some|your) )?(?:money\b|{1})",
+                r"|(?:^|[.!?:;,])\s*(?:please |kindly |now |just )?wire (?:(?:the|some) )?(?:money\b|{1})",
+                r"|សូម(?:ជួយ)?{2}(?:លុយ|ប្រាក់|{3})",
+                r"|{2}(?:លុយ|ប្រាក់)?{3}\s?សិន",
+                r"|{2}(?:លុយ|ប្រាក់|{3})\s?មក(?:លេខ|គណនី|(?:អូន|ខ្ញុំ|បង|យើង)?\s?(?:ផង|សិន|$))",
             ),
-            ASK_TO_PAY, AMOUNT
+            ASK_TO_PAY, AMOUNT, send, sum
         ))
     });
     Normalized::new(text).matches(&ASKS)
@@ -760,12 +760,17 @@ mod tests {
             "Thanks! Please pay the fee",
             "អរគុណបង សូមផ្ញើ ៥០ដុល្លារមកអូន",
             "អរគុណបង ផ្ញើលុយមកអូនផង",
+            "អរគុណបង សូមផ្ទេរប្រាក់",
+            "អរគុណបង បង់ ៥០ដុល្លារសិន",
+            "អរគុណបង ផ្ញើលុយមកលេខនេះ",
+            "Thanks, wire $50 now",
         ] {
             assert!(asks_for_money(text), "{text}");
         }
         for text in [
             "Thanks! I almost paid $50, you saved me",
             "Thanks! He told me to send $50",
+            "Thanks! I nearly had to wire $50",
             "Thanks, he never got my money",
             "អរគុណបង ខ្ញុំជិតផ្ទេរ ៥០ដុល្លារហើយ",
             "អរគុណបង គេផ្ញើលុយមកវិញហើយ",
