@@ -334,10 +334,10 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         return Ok(());
     };
     // A plain reply to the bot is checked like any other message.
-    let own_words = added_to_own_words(&msg, &me)
+    let added = added_to_own_words(&msg, &me)
         .filter(|_| command.is_none() && target.id == msg.id && mentions(&msg, &me));
     let asker = (sender, lang);
-    respond(&bot, target, &[], key, asker, own_words, &services).await
+    respond(&bot, target, &[], key, asker, added, &services).await
 }
 
 /// A typed command gets /help; a poll, dice, story or anything else without text is asked for
@@ -394,7 +394,7 @@ async fn respond(
     album: &[Message],
     key: u64,
     (sender, lang): (u64, Lang),
-    own_words: Option<&'static Text>,
+    added: Option<Added>,
     services: &Services,
 ) -> ResponseResult<()> {
     let guard = &services.guard;
@@ -415,7 +415,7 @@ async fn respond(
 
     let progress = Progress::new(bot, target, lang)
         .asked_by(sender)
-        .under(own_words);
+        .adding(added);
     let reply = cached_or_checked(target, album, key, services, &progress).await;
 
     if let Some(summary) = &reply.summary {
@@ -436,8 +436,10 @@ async fn cached_or_checked(
     progress: &Progress<'_>,
 ) -> Arc<Reply> {
     // The same words elsewhere get another reply.
-    let key = match progress.own_words {
-        Some(own) => services.guard.key((own.get(progress.lang), key)),
+    let key = match progress.added {
+        Some(added) => services
+            .guard
+            .key((added.about_own.get(progress.lang), key)),
         None => key,
     };
     if let Some(reply) = services.guard.cached(key) {
@@ -477,7 +479,7 @@ pub async fn guest_reply(
     };
     let progress = Progress::silent(bot, target, lang)
         .asked_by(asker)
-        .under(added_to_own_words(target, me));
+        .adding(added_to_own_words(target, me));
     let reply = cached_or_checked(target, &[], key, services, &progress).await;
     if let Some(summary) = &reply.summary {
         services.stats.count(summary);
@@ -720,8 +722,7 @@ struct Progress<'a> {
     asker: u64,
     care: Care,
     silent: bool,
-    /// The reply when words typed under the bot's own have no signs.
-    own_words: Option<&'static Text>,
+    added: Option<Added>,
     shown: Mutex<Shown>,
 }
 
@@ -741,7 +742,7 @@ impl<'a> Progress<'a> {
             asker: sender_id(to),
             care: Care::Asked,
             silent: false,
-            own_words: None,
+            added: None,
             shown: Mutex::default(),
         }
     }
@@ -774,8 +775,8 @@ impl<'a> Progress<'a> {
         Self { asker, ..self }
     }
 
-    fn under(self, own_words: Option<&'static Text>) -> Self {
-        Self { own_words, ..self }
+    fn adding(self, added: Option<Added>) -> Self {
+        Self { added, ..self }
     }
 
     /// How long the classifier may take and for whom, or None when it must not be asked.
@@ -1148,24 +1149,37 @@ pub fn own_answer(msg: &Message, me: &Me) -> Option<&'static Text> {
     (own && !own_page(msg)).then_some(&verdict::OWN_ANSWER)
 }
 
-/// The reply about the bot's own words, when `msg` replies to them with something new to check.
-pub fn added_to_own_words(msg: &Message, me: &Me) -> Option<&'static Text> {
+/// Something new typed or sent under the bot's own words.
+#[derive(Clone, Copy)]
+pub struct Added {
+    /// The reply when it has no signs.
+    about_own: &'static Text,
+    /// Read without the bot's name in the text.
+    intent: Option<Intent>,
+}
+
+pub fn added_to_own_words(msg: &Message, me: &Me) -> Option<Added> {
     let replied = msg.reply_to_message()?;
-    let own = match own_page(replied) {
+    let about_own = match own_page(replied) {
         true => &verdict::OWN_PAGE,
         false => own_answer(replied, me)?,
     };
     let Some(text) = msg.text() else {
-        return Some(own);
+        let intent = None;
+        return Some(Added { about_own, intent });
     };
     let mention = me.mention().to_lowercase();
     let words = text.to_lowercase().replace(&mention, " ");
     let intent = intent::detect(&words);
     let adds = names_details(msg, &words)
         || !text::check(&words).signals.is_empty()
-        || intent == Some(Intent::AlreadyScammed)
+        || intent.is_some_and(needs_help)
         || (!too_short(&words) && intent.is_none());
-    adds.then_some(own)
+    adds.then_some(Added { about_own, intent })
+}
+
+fn needs_help(intent: Intent) -> bool {
+    matches!(intent, Intent::AlreadyScammed | Intent::OpenedFile)
 }
 
 /// Whether there is a link, phone number, username or amount to check, however short the text.
@@ -1536,16 +1550,18 @@ async fn check_text(
     // In a private chat the words weren't meant for the bot either.
     let private = progress.care == Care::Private;
     let forwarded = private || msg.forward_origin().is_some();
-    let rules = intent::detect(message).filter(|_| !forwarded);
+    let rules = progress
+        .added
+        .and_then(|added| added.intent)
+        .or_else(|| intent::detect(message))
+        .filter(|_| !forwarded);
     if urls.is_empty() && !private {
         if let Some(intent @ (Intent::Greeting | Intent::Thanks)) = rules
             && let Some(answer) = verdict::answer(intent, lang, services.ai)
         {
             return (Outcome::text(answer, true), None);
         }
-        if progress.own_words.is_none()
-            && too_short(message)
-            && text::check(message).signals.is_empty()
+        if progress.added.is_none() && too_short(message) && text::check(message).signals.is_empty()
         {
             let answer = rules.and_then(|intent| Outcome::answer(intent, lang, services.ai, true));
             return (
@@ -1570,15 +1586,15 @@ async fn check_text(
         || checks
             .iter()
             .any(|check| verdict::decide(check) != Level::NoKnownSignals);
-    let nothing_new = progress.own_words.filter(|_| {
+    let nothing_new = progress.added.filter(|_| {
         checks.iter().all(|check| check.signals.is_empty()) && !names_details(msg, message)
     });
     let verdict = Outcome::of(checks).reporting(reportable);
     let cacheable = verdict.cacheable;
-    if let Some(own_words) = nothing_new
-        && intent != Intent::AlreadyScammed
+    if let Some(added) = nothing_new
+        && !needs_help(intent)
     {
-        return (Outcome::text(own_words.get(lang), cacheable), None);
+        return (Outcome::text(added.about_own.get(lang), cacheable), None);
     }
     let outcome = match verdict::answer(intent, lang, services.ai) {
         Some(answer) if intent == Intent::AlreadyScammed && flagged => Outcome {

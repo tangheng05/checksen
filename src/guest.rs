@@ -1226,7 +1226,7 @@ pub mod tests {
     }
 
     /// What someone may type when they reply to the bot's own answer with a tag.
-    const NEW_WORDS: [(&str, Gets); 20] = [
+    const NEW_WORDS: [(&str, Gets); 24] = [
         ("Send me the OTP code now", Gets::Verdict),
         ("សូមផ្ញើលេខកូដ OTP មកខ្ញុំ", Gets::Verdict),
         (
@@ -1259,6 +1259,10 @@ pub mod tests {
         ),
         ("ខ្ញុំបានផ្ទេរលុយឱ្យគេហើយ ធ្វើម៉េចទៅ?", Gets::Help),
         ("I was scammed", Gets::Help),
+        ("I already opened the file", Gets::OpenedHelp),
+        ("I installed it", Gets::OpenedHelp),
+        ("ខ្ញុំបានបើកវាហើយ", Gets::OpenedHelp),
+        ("បើកហើយ ធ្វើម៉េចបង?", Gets::OpenedHelp),
     ];
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1269,6 +1273,8 @@ pub mod tests {
         Fixed,
         /// What to do after being scammed.
         Help,
+        /// What to do after opening a file, or the question which device it was.
+        OpenedHelp,
     }
 
     impl Gets {
@@ -1285,6 +1291,7 @@ pub mod tests {
             match answer {
                 _ if is(verdict::OWN_ANSWER) || is(verdict::OWN_PAGE) => Self::Fixed,
                 _ if helps(answer) => Self::Help,
+                _ if is(verdict::OPENED_FILE) || is(verdict::OPENED_ASK) => Self::OpenedHelp,
                 _ => {
                     assert!(answer.contains("<b>"), "{answer}");
                     Self::Verdict
