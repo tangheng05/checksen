@@ -4289,6 +4289,34 @@ mod tests {
     }
 
     #[test]
+    fn every_bait_tells_which_scam_the_tax_belongs_to() {
+        use ScamCategory as C;
+        for (bait, category) in [
+            (Signal::PrizeBait, C::Prize),
+            (Signal::LoanBait, C::Loan),
+            (Signal::JobBait, C::Job),
+            (Signal::PayToVerifyForWork, C::Job),
+            (Signal::FakeHiring, C::Job),
+            (Signal::HiringFee, C::Job),
+            (Signal::InvestmentBait, C::Investment),
+        ] {
+            for signals in [
+                vec![bait, Signal::AuthorityThreat],
+                vec![Signal::AuthorityThreat, bait],
+            ] {
+                let check = text_check(signals);
+                assert!(is_only_the_tax(&check, Signal::AuthorityThreat), "{bait:?}");
+                assert!(!is_only_the_tax(&check, bait), "{bait:?}");
+                assert_eq!(scam_category(&check), Some(category), "{bait:?}");
+                assert_eq!(top_signal(&check, decide(&check)), Some(bait));
+                assert_eq!(card_for(&check), Scam::of(category), "{bait:?}");
+            }
+        }
+        let police = text_check(vec![Signal::AuthorityThreat, Signal::UpfrontFee]);
+        assert!(!is_only_the_tax(&police, Signal::AuthorityThreat));
+    }
+
+    #[test]
     fn a_fake_link_is_only_told_with_a_flagged_link() {
         for message in [
             "Your ABA account is locked. Reply to this message to verify it.",

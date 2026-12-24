@@ -52,7 +52,7 @@ pub mod tests {
     use checksen::verdict::{self, Lang};
     use chrono::NaiveDate;
     use serde_json::{Value, json};
-    use teloxide::types::{ChatId, Update, UserId};
+    use teloxide::types::{ChatId, Update, UpdateKind, UserId};
 
     use crate::admin::Admins;
     use crate::bot;
@@ -237,6 +237,109 @@ pub mod tests {
             dispatch(&bot, &services, presses.collect()).await;
             assert_eq!(calls.of("answerCallbackQuery").len(), answered);
         }
+    }
+
+    #[tokio::test]
+    async fn every_reviewers_button_is_without_a_limit_only_for_reviewers() {
+        let Some(services) = with_store().await else {
+            return;
+        };
+        let store = services.store.as_ref().unwrap();
+        let queues = [Queue::Contacts, Queue::Shared];
+        let mut reviews: Vec<String> = queues
+            .iter()
+            .flat_map(|&queue| {
+                [
+                    Decision::Scam,
+                    Decision::NotScam,
+                    Decision::Delete,
+                    Decision::Skip,
+                ]
+                .map(|decision| store.review_callback(queue, decision, 1, 0))
+            })
+            .collect();
+        reviews.push(store.post_callback(long_ago()));
+        let over = |user: u64, data: &str| {
+            let update = press(1, user as i64, user, data, &[]);
+            let UpdateKind::CallbackQuery(query) = update.kind else {
+                panic!("not a press");
+            };
+            super::is_over_limit(query, services.clone())
+        };
+        for data in &reviews {
+            assert!((0..40).all(|_| !over(7, data)), "{data}");
+        }
+        // Their other buttons are limited like everyone's, and so are these for anyone else.
+        assert_eq!((0..40).filter(|_| over(7, "q:1:0:0:s")).count(), 10);
+        for (user, data) in (100..).zip(&reviews) {
+            assert_eq!((0..40).filter(|_| over(user, data)).count(), 10, "{data}");
+        }
+    }
+
+    /// Something other than text that gets a fixed answer, sent by one person in their own chat.
+    fn sent(id: i64, content: Value) -> Update {
+        let mut message = json!({
+            "message_id": id, "date": 1,
+            "chat": {"id": 7, "type": "private", "first_name": "Sok"},
+            "from": {"id": 7, "is_bot": false, "first_name": "Sok"},
+        });
+        let fields = message.as_object_mut().unwrap();
+        fields.extend(content.as_object().unwrap().clone());
+        read(&json!({"update_id": id, "message": message}))
+    }
+
+    #[tokio::test]
+    async fn stickers_places_and_the_bots_own_answers_share_the_fixed_limit() {
+        let own = json!({
+            "text": "🔴 High risk",
+            "forward_origin": {"type": "user", "date": 0, "sender_user":
+                {"id": 99, "is_bot": true, "first_name": "CheckSen"}},
+        });
+        let sticker = json!({"sticker": {
+            "file_id": "s", "file_unique_id": "s", "file_size": 9, "width": 512, "height": 512,
+            "type": "regular", "is_animated": false, "is_video": false,
+        }});
+        let place = json!({"location": {"latitude": 11.5, "longitude": 104.9}});
+        for (kind, content) in [("own", own), ("sticker", sticker), ("place", place)] {
+            let services = Arc::new(bot::tests::services());
+            let (bot, calls) = telegram(accepts).await;
+            let flood = (0..40).map(|n| sent(n, content.clone()));
+            dispatch(&bot, &services, flood.collect()).await;
+            let shown = calls.of("sendMessage");
+            assert_eq!(shown.len(), 10 + 1, "{kind}");
+            assert_eq!(shown[10]["text"], verdict::RATE_LIMITED.get(Lang::Km));
+            // What was used up counts for commands too.
+            dispatch(&bot, &services, vec![said(100, 7, 7, "/help")]).await;
+            assert_eq!(calls.of("sendMessage").len(), 10 + 1, "{kind}");
+        }
+    }
+
+    #[tokio::test]
+    async fn albums_that_cannot_be_checked_share_the_fixed_limit() {
+        let services = Arc::new(bot::tests::services());
+        let (bot, calls) = telegram(accepts).await;
+        let parts = (0..80).map(|n| {
+            let video = json!({
+                "media_group_id": format!("album {}", n / 2),
+                "video": {"file_id": "v", "file_unique_id": "v", "file_size": 9,
+                    "width": 9, "height": 9, "duration": 9, "mime_type": "video/mp4"},
+            });
+            sent(n, video)
+        });
+        dispatch(&bot, &services, parts.collect()).await;
+        let all = async {
+            while calls.of("sendMessage").len() < 10 + 1 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        let answered = tokio::time::timeout(Duration::from_secs(20), all).await;
+        answered.expect("the answers and the limit");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let shown = calls.of("sendMessage");
+        let of = |text| shown.iter().filter(|sent| sent["text"] == text).count();
+        assert_eq!(of(verdict::CANT_LISTEN.get(Lang::Km)), 10);
+        assert_eq!(of(verdict::RATE_LIMITED.get(Lang::Km)), 1);
+        assert_eq!(shown.len(), 10 + 1);
     }
 
     #[tokio::test]

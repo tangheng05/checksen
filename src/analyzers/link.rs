@@ -1736,6 +1736,20 @@ mod tests {
     }
 
     #[test]
+    fn the_name_telegram_gives_the_bot_is_its_own() {
+        let name = "CheckSen_staging_bot";
+        assert!(is_copycat(name) && !is_own_account(name));
+        set_own_bot(name);
+        assert!(!is_copycat(name) && is_own_account("checksen_STAGING_bot"));
+        assert_eq!(copied_brand(name), None);
+        let link = Url::parse(&format!("https://t.me/{name}")).unwrap();
+        assert!(url_signals(&link).is_empty());
+        // The usual names stay its own, and other copies stay copies.
+        assert!(!is_copycat("CheckSen_bot") && !is_copycat("CheckSenAlerts"));
+        assert!(is_copycat("CheckSen_help_bot"));
+    }
+
+    #[test]
     fn unknown_domain_age_is_never_new() {
         assert!(!is_new_domain(None));
         assert!(is_new_domain(Some(3)));
