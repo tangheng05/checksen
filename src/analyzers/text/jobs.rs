@@ -33,11 +33,17 @@ const ID_THEN_PAY: &str = concat!(
     r"(?:ស្កេន\s?(?:qr|ខ្យូអរ)[^.!?។]{0,10})?(?:បង់|ទូទាត់|ផ្ទេរ)(?:លុយ|ប្រាក់)?(?:ចំនួន)?\s?(?:\$\s?\d[\d,.]*|\d[\d,.]*\s?(?:ម៉ឺន\s?)?(?:រៀល|៛|ដុល្លារ|\$)))",
     r"(?:\s?(?:now|today|first|ឥឡូវ(?:នេះ)?|ថ្ងៃនេះ|ជាមុន|សិន))?",
 );
-// Paying a person, at a place or for a card is ordinary, and so is talk about scammers.
+// Only a salary: people activate bank cards and accounts at shops with their ID.
+const SALARY_PURPOSE: &str = concat!(
+    r"(?:\b(?:to|so (?:that )?we can) (?:(?:verify|confirm|validate|activate|link) (?:your|the) (?:(?:new|own|bank|employee|staff) ){0,2}|(?:receive|get|release|unlock) your (?:first )?)(?:salary|payroll)\b",
+    r"|\bso (?:that )?your salary can be (?:paid|released|sent|transferred)",
+    r"|(?:ផ្ទៀងផ្ទាត់|បញ្ជាក់|បើកដំណើរការ|ភ្ជាប់|ទទួល(?:បាន)?|បើក|ដក)(?:ព័ត៌មាន)?(?:គណនី|ប្រព័ន្ធ)?(?:ទទួល|បើក)?(?:ប្រាក់ខែ|(?:ប្រាក់)?បៀវត្ស))",
+);
+// Paying at a place or for a paper is ordinary, and so is talk about scammers.
 const ID_THEN_PAY_UNLESS: &str = concat!(
-    r"\b(?:counters?|branch(?:es)?|offices?|schools?|tellers?|cashiers?|agents?|badges?|new (?:id )?card)\b|\bat (?:the|any|your|our) [^.!?]{0,20}\b(?:bank|shop)\b",
-    r"|បញ្ជរ|សាខា|ការិយាល័យ|សាលា|ភ្នាក់ងារ|នៅធនាគារ|ថ្លៃកាត|ជនបោកប្រាស់",
-    r"|\bfake\b[^.!?]{0,30}\bsays?\b|\bscammers? (?:\w+ )?(?:says?|said|tells?|told|asks?|asked|sends?|sent)\b",
+    r"\b(?:counters?|branch(?:es)?|offices?|schools?|tellers?|agents?)\b|\bat (?:the|any|your|our) [^.!?]{0,20}\b(?:bank|shop)\b|\bsalary (?:card|slip|letter|certificate)s?\b",
+    r"|បញ្ជរ|សាខា|ការិយាល័យ|សាលា|ភ្នាក់ងារ|នៅធនាគារ|ជនបោកប្រាស់",
+    r"|\b(?:do not|don['’]?t) (?:have|need) to\b|\bfake\b[^.!?]{0,30}\bsays?\b|\bscammers? (?:\w+ )?(?:says?|said|tells?|told|asks?|asked|sends?|sent)\b",
 );
 // Verifying a bank or salary account, or releasing pay. Activating just "an account" is any bill.
 const PAY_PURPOSE: &str = concat!(
@@ -140,7 +146,7 @@ pub(super) static PAY_TO_VERIFY: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         (
             // Anything between the amount and the reason names what is really paid for.
             vec![format!(
-                r"(?:{ID_THEN_PAY})[\s,]*(?:ដើម្បី|សម្រាប់)?\s?{PAY_PURPOSE}|{PAY_PURPOSE}[^.!?។]{{0,40}}(?:{ID_THEN_PAY})\s*(?:[.!?។\n]|$)"
+                r"(?:{ID_THEN_PAY})[\s,]*(?:ដើម្បី|សម្រាប់)?\s?{SALARY_PURPOSE}|{SALARY_PURPOSE}[^.!?។]{{0,40}}(?:{ID_THEN_PAY})\s*(?:[.!?។\n]|$)"
             )],
             format!("{ID_THEN_PAY_UNLESS}|{verify_unless}"),
         ),
@@ -635,20 +641,13 @@ mod tests {
     }
 
     #[test]
-    fn paying_after_sending_an_id_still_counts() {
+    fn paying_for_a_salary_after_sending_an_id_counts() {
         for text in [
             "Send a photo of your ID card now and scan the QR to pay 10,000 riel to verify your salary account",
-            "Please send your ID card and pay $5 to verify your bank account.",
             "You must submit a selfie and then pay 20,000 riel so that your salary can be released.",
             "សូមផ្ញើរូបអត្តសញ្ញាណប័ណ្ណ ហើយស្កេន QR បង់ ១០,០០០រៀល ដើម្បីផ្ទៀងផ្ទាត់គណនីប្រាក់ខែ",
-            "Send your ID card & pay $5 to verify your bank account.",
-            "Please upload your passport and transfer $5 to activate your ABA account.",
             "Take a selfie and pay 10,000 riel so your salary can be released.",
-            "សូមផ្ញើអត្តសញ្ញាណប័ណ្ណ ហើយផ្ទេរ ៥ដុល្លារ ដើម្បីផ្ទៀងផ្ទាត់គណនី",
             "សូមផ្ញើរូបអត្តសញ្ញាណប័ណ្ណ និងបង់ ១០,០០០រៀល ដើម្បីទទួលប្រាក់ខែ",
-            "សូមផ្ញើរូបថតកាន់អត្តសញ្ញាណប័ណ្ណ រួចបង់ ៥ដុល្លារ ដើម្បីបើកដំណើរការគណនីធនាគារ",
-            "Take a photo of your ID card and scan our QR code to pay 5 USD to activate your ABA account",
-            "Kindly upload your ID card, then scan the QR code to pay 40,000 riel to confirm your bank account.",
             "To activate your salary account, submit your ID photo and pay $10.",
             "អ្នកត្រូវថតរូបអត្តសញ្ញាណប័ណ្ណ ហើយស្កេន QR បង់ប្រាក់ ២០០០០រៀល ដើម្បីទទួលប្រាក់ខែ",
             "Upload your ID card and then pay $5 to activate your payroll account",
@@ -656,12 +655,9 @@ mod tests {
             "Upload a selfie with your ID and transfer $10 to activate your salary account today",
             "ផ្ញើរូបអត្តសញ្ញាណប័ណ្ណ ហើយបង់ 20000 រៀល ដើម្បីផ្ទៀងផ្ទាត់គណនីប្រាក់ខែ",
             "ថតអត្តសញ្ញាណប័ណ្ណមក និងបង់ ១ម៉ឺនរៀល ដើម្បីផ្ទៀងផ្ទាត់គណនីទទួលប្រាក់ខែ",
-            "Please submit your passport & pay $5 now to verify your bank account.",
-            "Send your ID card, then transfer 20,000 riel first so we can verify your bank account.",
-            "សូមផ្ញើរូបអត្តសញ្ញាណប័ណ្ណ ហើយផ្ទេរ ១០ដុល្លារ ឥឡូវនេះ ដើម្បីបើកដំណើរការគណនីធនាគារ",
             "To receive your first salary, upload your ID card and transfer $10 today.",
-            "Take a clear photo of your passport and pay 5 USD to confirm your bank account.",
             "ដើម្បីទទួលប្រាក់ខែ សូមផ្ញើអត្តសញ្ញាណប័ណ្ណ ហើយបង់ ៥ដុល្លារ",
+            "សូមផ្ញើអត្តសញ្ញាណប័ណ្ណ ហើយបង់ ៥ដុល្លារ ដើម្បីទទួលប្រាក់បៀវត្ស",
         ] {
             assert_ne!(signals(text), [], "{text}");
         }
@@ -709,6 +705,51 @@ mod tests {
     #[test]
     fn an_id_and_a_payment_for_something_else_are_ordinary() {
         for text in [
+            "You don't have to send your ID card and pay $5 to receive your salary. Nobody at our company asks that.",
+            "Please submit your ID card at the counter and pay $5 to activate your salary account.",
+            "Please submit your ID card to our branch and pay $5 to activate your salary account.",
+            "Please submit your ID card at the head office and pay $5 to activate your salary account.",
+            "Please submit your ID card to the school and pay $5 to activate your salary account.",
+            "Please submit your ID card to the teller and pay $5 to activate your salary account.",
+            "Please submit your ID card to the ACLEDA agent and pay $5 to activate your salary account.",
+            "Please submit your ID card at the bank and pay $5 to activate your salary account.",
+            "Please submit your ID card at any Wing shop and pay $5 to activate your salary account.",
+            "សូមផ្ញើអត្តសញ្ញាណប័ណ្ណនៅបញ្ជរ ហើយបង់ ៥ដុល្លារ ដើម្បីបើកដំណើរការគណនីប្រាក់ខែ",
+            "សូមផ្ញើអត្តសញ្ញាណប័ណ្ណមកសាខា ហើយបង់ ៥ដុល្លារ ដើម្បីបើកដំណើរការគណនីប្រាក់ខែ",
+            "សូមផ្ញើអត្តសញ្ញាណប័ណ្ណមកការិយាល័យ ហើយបង់ ៥ដុល្លារ ដើម្បីបើកដំណើរការគណនីប្រាក់ខែ",
+            "សូមផ្ញើអត្តសញ្ញាណប័ណ្ណមកសាលា ហើយបង់ ៥ដុល្លារ ដើម្បីបើកដំណើរការគណនីប្រាក់ខែ",
+            "សូមផ្ញើអត្តសញ្ញាណប័ណ្ណទៅភ្នាក់ងារ ហើយបង់ ៥ដុល្លារ ដើម្បីបើកដំណើរការគណនីប្រាក់ខែ",
+            "សូមផ្ញើអត្តសញ្ញាណប័ណ្ណនៅធនាគារ ហើយបង់ ៥ដុល្លារ ដើម្បីបើកដំណើរការគណនីប្រាក់ខែ",
+            "Scammers say: send your ID card and pay $5 to verify your salary account.",
+            "Please send your ID card and pay $20 for the uniform. Your salary will be paid on the 28th.",
+            "HR needs your ID photo and $5 for the health check before we can start your salary.",
+            "Send me a photo of your passport and transfer $30 for the visa, I'll take it from your salary later.",
+            "សូមផ្ញើអត្តសញ្ញាណប័ណ្ណ ហើយបង់ ១០ដុល្លារ សម្រាប់អាវ ប្រាក់ខែបើកចុងខែ",
+            "សូមផ្ញើលិខិតឆ្លងដែនមក HR ហើយបង់ថ្លៃទិដ្ឋាការ ៣០ដុល្លារ យើងកាត់ពីប្រាក់ខែ",
+            "To receive your salary by bank transfer, send your ID card to HR. Then pay the $2 parking fee.",
+            "Upload your ID card and pay $15 to register for the payroll course.",
+            "Please provide your ID card and pay $50 to get a loan against your salary.",
+            "ដើម្បីទទួលប្រាក់ខែតាមធនាគារ សូមផ្ញើអត្តសញ្ញាណប័ណ្ណមក HR។ ថ្លៃអាហារខែនេះ ២០ដុល្លារ",
+            "Send your ID card and pay $5 to replace the lost key, or it comes out of your salary.",
+            "To confirm your salary, HR will call you. Send your ID card and pay $3 to join the staff trip.",
+            "To get your salary letter, send your ID card and pay $1 for the stamp.",
+            "សូមផ្ញើអត្តសញ្ញាណប័ណ្ណ ហើយបង់ ៣ដុល្លារ ដើម្បីធ្វើកាតបុគ្គលិកថ្មី",
+            "Submit your ID card and pay $5 to get your salary certificate for the visa.",
+            "Please upload your ID card and pay $10 to verify your account on the ride app.",
+            "សូមផ្ញើអត្តសញ្ញាណប័ណ្ណ ហើយបង់ ១ដុល្លារ ដើម្បីផ្ទៀងផ្ទាត់គណនីប្រឡងអនឡាញ",
+            "Take a photo of your ID card and pay $5 to activate your Wing account at the Wing outlet near you.",
+            "Send your ID card and pay $5 to activate your ABA card, then collect it from our staff downtown.",
+            "Send your ID card and transfer $200 to confirm your account manager appointment.",
+            "Please send your ID card and pay $3 to receive your salary card from HR.",
+            "Submit your ID card and pay $2 to get your salary slip printed.",
+            "Send your passport and pay $180 to extend your work permit so your salary can be paid without delay.",
+            "Upload your ID card and pay $10 to join the gym. Staff get a discount from their salary.",
+            "សូមផ្ញើអត្តសញ្ញាណប័ណ្ណ ហើយបង់ ១០ដុល្លារ ដើម្បីចូលរៀនវគ្គគណនេយ្យប្រាក់ខែ",
+            "I sent my ID card and paid $5 to receive my salary, is that right?",
+            "Did they really tell you to send your ID card and pay $5 to verify your salary account?",
+            "Kindly send your ID photo and pay 2,000 riel for the copy, HR will confirm your salary account next week.",
+            "Take a photo of your ID card and pay $1 to the driver, your salary will be paid on Friday.",
+            "សូមថតអត្តសញ្ញាណប័ណ្ណ ហើយបង់ ៥ដុល្លារ ដើម្បីធ្វើកាតបុគ្គលិក ប្រាក់ខែបើកថ្ងៃ ២៨",
             "Please send your ID card and pay $30 for the course so we can confirm your account on the learning site.",
             "To confirm your bank details, submit your ID card and pay $5 to Dara at reception.",
             "Send your passport copy and transfer $150 to the travel company. They will send the ticket tonight.",
