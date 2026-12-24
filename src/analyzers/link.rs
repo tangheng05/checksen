@@ -822,11 +822,34 @@ fn copies_checksen(username: &str, bot: Option<&str>) -> bool {
             _ => c.to_ascii_lowercase(),
         })
         .collect();
-    plain.contains("checksen") && !is_own(username, bot)
+    (plain.contains("checksen") || plain.contains("cheksen")) && !is_own(username, bot)
+}
+
+/// The account a Telegram link opens, like t.me/NAME, t.me/s/NAME or NAME.t.me.
+fn telegram_name(url: &Url) -> Option<&str> {
+    let host = url.host_str()?;
+    if let Some(name) = host.strip_suffix(".t.me") {
+        return Some(name);
+    }
+    if !matches!(host, "t.me" | "telegram.me" | "telegram.dog") {
+        return None;
+    }
+    let mut parts = url.path_segments()?;
+    parts.next().and_then(|first| match first {
+        "s" => parts.next(),
+        name => Some(name),
+    })
+}
+
+/// Whom a Telegram username pretends to be: this bot, or a brand's support.
+pub fn copied_brand(username: &str) -> Option<&'static str> {
+    is_copycat(username)
+        .then_some("CheckSen")
+        .or_else(|| impersonated_brand(username))
 }
 
 /// Whether a Telegram username pretends to be this bot or its channel.
-pub fn is_copycat(username: &str) -> bool {
+fn is_copycat(username: &str) -> bool {
     copies_checksen(username, OWN_BOT.get().map(String::as_str))
 }
 
@@ -910,7 +933,7 @@ pub fn office_brand(name: &str) -> Option<&'static str> {
 const TELEGRAM_LOGIN: &str = "https://t.me/login?token";
 
 /// What the address itself gives away, before anything is looked up.
-fn url_signals(url: &Url) -> Vec<Signal> {
+pub(super) fn url_signals(url: &Url) -> Vec<Signal> {
     let mut signals = Vec::new();
     // Browsers drop what's before the "@", so "ababank.com@evil.example" opens evil.example.
     if url.username().contains('.') {
@@ -933,8 +956,8 @@ fn url_signals(url: &Url) -> Vec<Signal> {
                 && matches!(first, Some("proxy" | "socks"))
             {
                 signals.push(Signal::TelegramProxy);
-            } else if matches!(host, "t.me" | "telegram.me") && first.is_some_and(is_copycat) {
-                signals.push(Signal::ImpersonatedAccount("CheckSen"));
+            } else if let Some(brand) = telegram_name(url).and_then(copied_brand) {
+                signals.push(Signal::ImpersonatedAccount(brand));
             }
         }
         _ => {}
@@ -1033,13 +1056,19 @@ fn is_new_domain(age_days: Option<i64>) -> bool {
     age_days.is_some_and(|days| days < NEW_DOMAIN_DAYS)
 }
 
-/// Telegram's own links for adding a proxy do the same as their t.me form.
-fn telegram_proxy(link: &str) -> Option<Url> {
+/// Telegram's own links for adding a proxy or opening an account do the same as their t.me form.
+fn telegram_link(link: &str) -> Option<Url> {
     let link = link
         .strip_prefix("tg://")
-        .or_else(|| link.strip_prefix("tg:"))
-        .filter(|link| link.starts_with("proxy?") || link.starts_with("socks?"))?;
-    Url::parse(&format!("https://t.me/{link}")).ok()
+        .or_else(|| link.strip_prefix("tg:"))?;
+    if link.starts_with("proxy?") || link.starts_with("socks?") {
+        return Url::parse(&format!("https://t.me/{link}")).ok();
+    }
+    let (_, query) = link.split_once('?').filter(|(to, _)| *to == "resolve")?;
+    let (_, name) =
+        url::form_urlencoded::parse(query.as_bytes()).find(|(key, _)| key == "domain")?;
+    let is_name = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    (is_name && !name.is_empty()).then(|| Url::parse(&format!("https://t.me/{name}")).ok())?
 }
 
 /// Where a redirect into the Telegram app leads. The code of a login is left out, so it can't
@@ -1047,14 +1076,14 @@ fn telegram_proxy(link: &str) -> Option<Url> {
 fn telegram_redirect(to: &Url) -> Option<Url> {
     match khqr::is_telegram_login(to.as_str()) {
         true => Url::parse(TELEGRAM_LOGIN).ok(),
-        false => telegram_proxy(to.as_str()),
+        false => telegram_link(to.as_str()),
     }
 }
 
 pub fn parse_http_url(text: &str) -> Option<Url> {
     let text = text.trim();
-    if let Some(proxy) = telegram_proxy(text) {
-        return Some(proxy);
+    if let Some(link) = telegram_link(text) {
+        return Some(link);
     }
     Url::parse(text)
         .ok()
@@ -1670,6 +1699,8 @@ mod tests {
             "CheckSen_b0t",
             "Ch3ck53n_bot",
             "my_checksen",
+            "cheksen",
+            "Cheksen_bot",
             "CheckSenAlerts_kh",
         ] {
             assert!(copies_checksen(name, None), "{name}");

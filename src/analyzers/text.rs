@@ -774,13 +774,16 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
 });
 
 static TELEGRAM_USERNAME: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?:^|[^\w@.])@([a-z][a-z0-9_]{4,31})\b|\b(?:t|telegram)\.me/([a-z][a-z0-9_]{4,31})\b",
-    )
+    Regex::new(concat!(
+        r"(?:^|[^\w@.])@([a-z][a-z0-9_]{4,31})\b",
+        r"|(?-u:\b)(?:t\.me|telegram\.me|telegram\.dog)/(?:s/)?([a-z][a-z0-9_]{4,31})(?-u:\b)",
+        r"|(?:^|[^a-z0-9_@.-])([a-z][a-z0-9_]{4,31})\.t\.me(?-u:\b)",
+        r"|(?-u:\b)tg:(?://)?resolve/?\?(?:[^\s#]*&)?domain=([a-z][a-z0-9_]{4,31})(?-u:\b)",
+    ))
     .expect("valid regex")
 });
 
-/// The Telegram usernames a message mentions, as `@name` or `t.me/name`, lowercased.
+/// The Telegram usernames a message mentions, as `@name` or in a link, lowercased.
 pub fn telegram_usernames(text: &str) -> Vec<String> {
     usernames(&Normalized::new(text))
 }
@@ -788,7 +791,7 @@ pub fn telegram_usernames(text: &str) -> Vec<String> {
 fn usernames(text: &Normalized) -> Vec<String> {
     TELEGRAM_USERNAME
         .captures_iter(&text.spaced)
-        .filter_map(|captures| captures.get(1).or(captures.get(2)))
+        .filter_map(|captures| captures.iter().skip(1).flatten().next())
         .filter(|name| !is_on_another_app(text, name.range()))
         .map(|name| name.as_str().to_owned())
         .collect()
@@ -866,10 +869,10 @@ pub fn check(text: &str) -> Check {
         signals.retain(|signal| *signal != Signal::UpfrontFee);
     }
     let names = usernames(&normalized);
-    let copycat = names.iter().any(|name| link::is_copycat(name));
-    let impersonated = copycat
-        .then_some("CheckSen")
-        .or_else(|| names.iter().find_map(|name| link::impersonated_brand(name)));
+    let copied = || names.iter().filter_map(|name| link::copied_brand(name));
+    let impersonated = copied()
+        .find(|brand| *brand == "CheckSen")
+        .or_else(|| copied().next());
     if let Some(brand) = impersonated {
         signals.push(Signal::ImpersonatedAccount(brand));
     }
@@ -1138,6 +1141,59 @@ mod tests {
                 .contains(&Signal::ImpersonatedAccount("ACLEDA"))
         );
         assert!(signals("email me at aba_support@gmail.com").is_empty());
+    }
+
+    #[test]
+    fn names_are_read_from_every_kind_of_telegram_link() {
+        for (name, brand) in [
+            ("CheckSen_help_bot", Some("CheckSen")),
+            ("ABA_Support_KH", Some("ABA")),
+            ("acleda_help", Some("ACLEDA")),
+            ("CheckSen_bot", None),
+            ("CheckSenAlerts", None),
+            ("sokdara", None),
+        ] {
+            for link in [
+                format!("t.me/{name}"),
+                format!("https://t.me/s/{name}"),
+                format!("https://t.me/{name}/12"),
+                format!("https://{name}.t.me"),
+                format!("{name}.t.me/12"),
+                format!("https://telegram.me/{name}?start=x"),
+                format!("https://telegram.dog/{name}"),
+                format!("tg://resolve?domain={name}"),
+                format!("tg:resolve?start=x&domain={name}"),
+            ] {
+                let expected: Vec<Signal> =
+                    brand.map(Signal::ImpersonatedAccount).into_iter().collect();
+                assert_eq!(telegram_usernames(&link), [name.to_lowercase()], "{link}");
+                assert_eq!(signals(&format!("See {link} now")), expected, "{link}");
+                assert_eq!(signals(&format!("ចូល {link}")), expected, "{link}");
+                let url = link::parse_http_url(&link)
+                    .or_else(|| link::parse_http_url(&format!("https://{link}")))
+                    .unwrap();
+                assert_eq!(link::url_signals(&url), expected, "{link}");
+            }
+        }
+        for honest in [
+            "https://t.me/s/ababank",
+            "Join t.me/+AbCdEfGhIjK",
+            "https://t.me/c/1234567890/12",
+            "https://t.me/addstickers/ABA_support_pack",
+            "https://t.me/share/url?url=https://example.com/aba_support",
+            "https://example.com/s/ABA_Support_KH",
+            "https://aba-support.example.com",
+            "Our shop: sokdara-support.t.media",
+            "tg://resolve?phone=85512345678",
+            "tg://settings",
+            "I bought it at not.me/aba_support",
+        ] {
+            assert!(signals(honest).is_empty(), "{honest}");
+        }
+        assert_eq!(
+            signals("Ask @Cheksen_bot"),
+            [Signal::ImpersonatedAccount("CheckSen")]
+        );
     }
 
     #[test]
