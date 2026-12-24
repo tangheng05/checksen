@@ -888,6 +888,16 @@ mod tests {
         }
     }
 
+    async fn until_one_is_sent(calls: &Calls) {
+        let sent = async {
+            while calls.of("sendMessage").is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let in_time = tokio::time::timeout(Duration::from_secs(5), sent).await;
+        in_time.expect("no warning was sent");
+    }
+
     #[tokio::test]
     async fn a_smaller_warning_told_to_wait_never_follows_a_bigger_one() {
         let (bot, calls, services) = refusing(vec![busy(2)]).await;
@@ -897,9 +907,7 @@ mod tests {
             check(bot.clone(), msg, me(), services.clone())
         };
         let while_waiting = async {
-            while calls.of("sendMessage").is_empty() {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
+            until_one_is_sent(&calls).await;
             edit(SCAM).await;
         };
         tokio::join!(edit(DECOY), while_waiting);
@@ -914,9 +922,7 @@ mod tests {
         let msg = message(json!({"text": SCAM}));
         let checking = check(bot, msg, me(), services.clone());
         let off = async {
-            while calls.of("sendMessage").is_empty() {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
+            until_one_is_sent(&calls).await;
             services.owners.update(&connected("c1", false));
         };
         tokio::join!(checking, off);
