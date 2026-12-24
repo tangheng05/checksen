@@ -721,6 +721,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn someone_is_never_told_it_is_on_after_turning_it_off() {
+        let (bot, calls) = telegram(answers).await;
+        let services = Arc::new(services());
+        services.guard.language(OWNER, Some(Lang::En));
+        let told = services.owners.told.get_with(UserId(OWNER), Arc::default);
+        let telling = told.lock().await;
+        let change = |on| on_connection(bot.clone(), connected("c1", on), services.clone());
+        let turned_on = tokio::spawn(change(true));
+        while !services.owners.is_on(UserId(OWNER)) {
+            tokio::task::yield_now().await;
+        }
+        let turned_off = tokio::spawn(change(false));
+        while services.owners.is_on(UserId(OWNER)) {
+            tokio::task::yield_now().await;
+        }
+        drop(telling);
+        for change in [turned_on, turned_off] {
+            change.await.unwrap().unwrap();
+        }
+        assert_eq!(warnings(&calls), [verdict::GUARD_OFF.get(Lang::En)]);
+    }
+
+    #[tokio::test]
     async fn turning_it_off_during_a_check_stops_the_warning() {
         let running: Arc<OnceLock<Arc<Services>>> = Arc::default();
         let seen = running.clone();

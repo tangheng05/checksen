@@ -479,8 +479,8 @@ mod tests {
     use crate::guest::tests::{Calls, ok, telegram};
 
     /// Hands out one check of each kind, whose files take `wait`, and stops once they are taken.
-    /// Returns how long stopping took, too.
-    async fn stopped_during_checks(wait: Duration, limit: Duration) -> (Calls, Duration) {
+    /// Returns how many tags were answered by then, and how long stopping took, too.
+    async fn stopped_during_checks(wait: Duration, limit: Duration) -> (Calls, usize, Duration) {
         let sent = |id: i64, chat: i64, extra: Value| {
             let kind = if chat < 0 { "group" } else { "private" };
             let mut message = json!({
@@ -562,8 +562,11 @@ mod tests {
             stopping = Instant::now();
         };
         run(bot, me(), Arc::new(services), taken, limit).await;
+        let took = stopping.elapsed();
+        // Before the files are let go, which lets the tag be answered after all.
+        let answered = calls.of("answerGuestQuery").len();
         done.store(true, Ordering::SeqCst);
-        (calls, stopping.elapsed())
+        (calls, answered, took)
     }
 
     #[tokio::test]
@@ -583,7 +586,8 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
     async fn checks_already_running_are_finished_before_stopping() {
-        let (calls, _) = stopped_during_checks(Duration::from_millis(700), STOP_LIMIT).await;
+        let (calls, answered, _) =
+            stopped_during_checks(Duration::from_millis(700), STOP_LIMIT).await;
         let mut shown = calls.of("sendMessage");
         shown.extend(calls.of("editMessageText"));
         shown.retain(|body| body["text"].as_str().unwrap().contains('🔴'));
@@ -591,15 +595,15 @@ mod tests {
             let told = shown.iter().filter(|body| body["chat_id"] == chat).count();
             assert_eq!(told, 1, "{chat}: {shown:?}");
         }
-        assert_eq!(calls.of("answerGuestQuery").len(), 1);
+        assert_eq!(answered, 1);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
     async fn a_check_that_takes_too_long_does_not_hold_up_stopping() {
         let limit = Duration::from_millis(100);
-        let (calls, took) = stopped_during_checks(Duration::from_secs(60), limit).await;
+        let (_, answered, took) = stopped_during_checks(Duration::from_secs(60), limit).await;
         assert!(took < Duration::from_secs(20), "{took:?}");
-        assert!(calls.of("answerGuestQuery").is_empty());
+        assert_eq!(answered, 0);
     }
 
     #[tokio::test]

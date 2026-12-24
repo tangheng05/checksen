@@ -459,12 +459,13 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
 
+    use checksen::analyzers::intent::Intent;
     use checksen::verdict::{Lang, Scam};
     use teloxide::types::{ChatId, UserId};
 
     use super::*;
     use crate::bot::Services;
-    use crate::bot::tests::{me, services};
+    use crate::bot::tests::{me, services, taking_for};
     use crate::guest::tests::{Log, ok, run_until, telegram};
 
     const SCAM: &str = "Send me the OTP code now";
@@ -983,6 +984,32 @@ mod tests {
             assert_eq!(told.len(), 1, "{own} {quoted}: {told:?}");
             assert!(told[0].contains(shown), "{own} {quoted}: {told:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_guess_about_quoted_words_is_not_taken_for_the_person_who_quotes_them() {
+        for guess in [
+            Intent::AlreadyScammed,
+            Intent::AsksPrivacy,
+            Intent::Greeting,
+        ] {
+            let mut services = services();
+            taking_for(guess, &mut services);
+            services.guard.language(7, Some(Lang::En));
+            let quote = quote("Look at what they wrote to me", "I lost my phone on Friday");
+            let told = answers(7, vec![quote], services).await;
+            assert!(told.last().unwrap().contains('⚪'), "{guess:?}: {told:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn words_quoted_after_a_warning_are_a_new_message_to_check() {
+        let services = services();
+        services.guard.language(7, Some(Lang::En));
+        let quote = quote("he wrote this too", "The picnic is on Friday at the river");
+        let told = answers(7, vec![json!({"text": SCAM}), quote], services).await;
+        assert_eq!(told.len(), 2, "{told:?}");
+        assert!(told[0].contains('🔴') && told[1].contains('⚪'), "{told:?}");
     }
 
     #[tokio::test]
