@@ -35,6 +35,7 @@ const PAGE_CALLS_PER_DAY: u32 = 1_000;
 const FILE_LOOKUPS_PER_DAY: u32 = 450;
 /// One person gets at most a tenth of a day's budget.
 const SHARES_PER_BUDGET: u32 = 10;
+const LANGUAGE_BUDGET: Duration = Duration::from_secs(2);
 const LANGUAGE_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const REPORT_BUTTON_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const CONTEXT_TTL: Duration = Duration::from_secs(30 * 60);
@@ -425,10 +426,17 @@ impl Guard {
         if let Some(lang) = known {
             return lang;
         }
-        let saved = store.language(sender).await.unwrap_or_else(|error| {
-            tracing::warn!(%error, "could not read a saved language");
-            None
-        });
+        let saved = match tokio::time::timeout(LANGUAGE_BUDGET, store.language(sender)).await {
+            Ok(Ok(saved)) => saved,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "could not read a saved language");
+                return Lang::Km;
+            }
+            Err(_) => {
+                tracing::warn!("reading a saved language took too long");
+                return Lang::Km;
+            }
+        };
         // Remembered even when nothing was saved, so the next message doesn't ask again.
         let lang = saved.unwrap_or(Lang::Km);
         self.languages.insert(key, lang);
@@ -688,6 +696,59 @@ mod tests {
             .saved_language(user, Some(Lang::Km), Some(&store))
             .await;
         assert_eq!(store.language(user).await.unwrap(), Some(Lang::Km));
+        store.forget(user).await.unwrap();
+    }
+
+    /// Passes bytes on to the database until `hangs` is set, and then stays silent.
+    async fn hanging_database(url: &str, hangs: tokio::sync::watch::Receiver<bool>) -> String {
+        let mut url = url::Url::parse(url).unwrap();
+        let database = (url.host_str().unwrap().to_owned(), url.port().unwrap());
+        let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = proxy.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut near, _)) = proxy.accept().await {
+                let (mut hangs, database) = (hangs.clone(), database.clone());
+                tokio::spawn(async move {
+                    let mut far = tokio::net::TcpStream::connect(database).await.unwrap();
+                    let hung = async { hangs.wait_for(|hangs| *hangs).await.is_ok() };
+                    tokio::select! {
+                        _ = tokio::io::copy_bidirectional(&mut near, &mut far) => return,
+                        _ = hung => {}
+                    }
+                    std::future::pending::<()>().await;
+                });
+            }
+        });
+        url.set_host(Some("127.0.0.1")).unwrap();
+        url.set_port(Some(port)).unwrap();
+        url.to_string()
+    }
+
+    #[tokio::test]
+    async fn a_hanging_database_costs_little_and_is_asked_again() {
+        let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+            return;
+        };
+        let secret = "test-secret-that-is-at-least-32-bytes";
+        let (hang, hangs) = tokio::sync::watch::channel(false);
+        let proxied = hanging_database(&url, hangs).await;
+        let hanging = Store::connect(&proxied, secret).await.unwrap();
+        let store = Store::connect(&url, secret).await.unwrap();
+        let user = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos() as u64;
+        store.save_language(user, Lang::En).await.unwrap();
+
+        hang.send_replace(true);
+        let guard = Guard::new();
+        let start = std::time::Instant::now();
+        let lang = guard.saved_language(user, None, Some(&hanging)).await;
+        assert_eq!(lang, Lang::Km);
+        assert!(start.elapsed() < Duration::from_secs(5));
+
+        let lang = guard.saved_language(user, None, Some(&store)).await;
+        assert_eq!(lang, Lang::En, "asked again");
         store.forget(user).await.unwrap();
     }
 
