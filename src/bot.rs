@@ -496,13 +496,23 @@ pub async fn watch_protected(
     Ok(())
 }
 
-/// Whether a message nobody asked about has something to check that isn't too big.
-pub fn quietly_checkable(msg: &Message) -> bool {
+/// Whether a protected group's message has something to check that isn't too big.
+fn quietly_checkable(msg: &Message) -> bool {
+    checkable(msg, QUIET_MAX_FILE_BYTES)
+}
+
+/// Whether a private chat's message has something to check. A big file is judged by its name and
+/// type, without fetching it.
+pub fn privately_checkable(msg: &Message) -> bool {
+    checkable(msg, u32::MAX)
+}
+
+fn checkable(msg: &Message, max_file_bytes: u32) -> bool {
     let file_ok = |found: Attachment| {
         let media = found
             .mime
             .is_some_and(|mime| mime.starts_with("video/") || mime.starts_with("audio/"));
-        found.file.size <= QUIET_MAX_FILE_BYTES && (!media || found.disguised())
+        found.file.size <= max_file_bytes && (!media || found.disguised())
     };
     msg.text().is_some()
         || msg.caption().is_some()
@@ -571,7 +581,7 @@ pub async fn check_private(
     lang: Lang,
     services: &Services,
 ) -> Option<Arc<Reply>> {
-    if !quietly_checkable(msg) {
+    if !privately_checkable(msg) {
         return None;
     }
     let guard = &services.guard;
@@ -785,6 +795,14 @@ impl<'a> Progress<'a> {
         match self.care {
             Care::Asked | Care::Group => clamav,
             Care::Private => clamav.filter(|clamav| clamav.on_this_server()),
+        }
+    }
+
+    /// The biggest file to fetch.
+    fn max_file_bytes(&self, services: &Services) -> u32 {
+        match self.care {
+            Care::Asked | Care::Group => services.max_file_bytes,
+            Care::Private => services.max_file_bytes.min(QUIET_MAX_FILE_BYTES),
         }
     }
 
@@ -1672,7 +1690,8 @@ async fn check_file(
     progress: &Progress<'_>,
 ) -> (Outcome, Option<MessageKind>) {
     let Attachment { file, name, mime } = *found;
-    let turn = if file.size > services.max_file_bytes {
+    let max_bytes = progress.max_file_bytes(services);
+    let turn = if file.size > max_bytes {
         None
     } else {
         let big = file.size >= BIG_FILE_BYTES;
@@ -1687,14 +1706,14 @@ async fn check_file(
         };
         turns.acquire().await.ok()
     };
-    let bytes = if file.size <= services.max_file_bytes {
+    let bytes = if file.size <= max_bytes {
         progress.step(Step::Download).await;
         download(bot, &file.id, services, progress)
             .await
             .map_err(|error| tracing::warn!(error = errors::any(&error), "file download failed"))
             .map_err(|()| Unread::DownloadFailed)
     } else {
-        Err(Unread::TooBig(services.max_file_bytes / (1024 * 1024)))
+        Err(Unread::TooBig(max_bytes / (1024 * 1024)))
     };
 
     // Screenshots and KHQR codes are often sent uncompressed, as files.
@@ -2593,8 +2612,13 @@ pub mod tests {
         msg.as_object_mut().unwrap().remove("text");
         msg["document"] = serde_json::json!({"file_id": "f", "file_unique_id": "a",
             "file_size": 8, "file_name": "Wedding invitation.apk"});
-        let msg = serde_json::from_value(msg).unwrap();
-        watch(bot, msg, me(), Arc::new(services)).await;
+        let services = Arc::new(services);
+        let small = serde_json::from_value(msg.clone()).unwrap();
+        watch(bot.clone(), small, me(), services.clone()).await;
+        assert_eq!(calls.methods(), ["getFile"]);
+        msg["document"]["file_size"] = (60 * 1024 * 1024).into();
+        let big = serde_json::from_value(msg).unwrap();
+        watch(bot, big, me(), services).await;
         assert_eq!(calls.methods(), ["getFile"]);
     }
 

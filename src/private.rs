@@ -136,7 +136,7 @@ async fn check(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
     let own = bot::own_page(&msg)
         || bot::own_answer(&msg, &me).is_some()
         || bot::from_alerts(&msg, &services);
-    if own || bot::sent_by_bot(&msg) || !bot::quietly_checkable(&msg) {
+    if own || bot::sent_by_bot(&msg) || !bot::privately_checkable(&msg) {
         return;
     }
     let Some(owner) = owner(&bot, id, &services.owners).await else {
@@ -783,6 +783,44 @@ mod tests {
             assert!(text.contains("🟠 Suspicious"), "{text}");
         }
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_big_file_is_judged_by_its_name_and_type_without_fetching_it() {
+        let (bot, calls) = telegram(answers).await;
+        let mut services = services();
+        services.max_file_bytes = 150 * 1024 * 1024;
+        services.guard.language(OWNER, Some(Lang::En));
+        services.owners.update(&connected("c1", true));
+        let services = Arc::new(services);
+        let android = "application/vnd.android.package-archive";
+        for (id, field, name, mime, caption, warned) in [
+            (1, "document", "Wedding invitation.apk", None, None, 1),
+            (2, "document", "", Some(android), None, 2),
+            (3, "video", "", Some("video/mp4"), None, 2),
+            (4, "document", "Wedding.mp4", Some("video/mp4"), None, 2),
+            (5, "document", "Menu.pdf", Some("application/pdf"), None, 2),
+            (6, "document", "Menu.pdf", None, Some("See you at 6"), 2),
+        ] {
+            let mut file = json!({"file_id": "f", "file_unique_id": id.to_string(),
+                "file_size": 60 * 1024 * 1024, "file_name": name,
+                "width": 1, "height": 1, "duration": 3});
+            if let Some(mime) = mime {
+                file["mime_type"] = mime.into();
+            }
+            let mut msg = sent(json!({"message_id": id}));
+            msg[field] = file;
+            if let Some(caption) = caption {
+                msg["caption"] = caption.into();
+            }
+            let msg = serde_json::from_value(msg).unwrap();
+            check(bot.clone(), msg, me(), services.clone()).await;
+            assert_eq!(warnings(&calls).len(), warned, "{id}");
+        }
+        for text in warnings(&calls) {
+            assert!(text.contains("🟠 Suspicious"), "{text}");
+        }
+        assert!(calls.of("getFile").is_empty());
     }
 
     #[tokio::test]
