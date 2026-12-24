@@ -40,6 +40,18 @@ const AN_ACCOUNT: &str = concat!(
     r"(?-u:\b)(?:bank|aba|acleda|wing|bakong|canadia|sathapana|prasac|true ?money|pi ?pay|wallet|accounts?|telegram|whatsapp|facebook)(?-u:\b)",
     r"|គណនី|កុង|ធនាគារ|អេស៊ីលីដា|វីង|តេឡេក្រាម|ហ្វេសប៊ុក",
 );
+const CODE_JUST_SENT: &str = concat!(
+    r"\bcode\b[^.!?\n]{0,30}\byou(?:['’]ve| have)? (?:just (?:now )?(?:received|got|get)\b|(?:received|got)(?: (?:by|on|via|now|just now|today|to|and|so)\b|\s*(?:[.,;!?\n]|$)))",
+    r"|\bcode\b[^.!?\n]{0,20}\b(?:i|we)(?:['’]ve| have)? (?:\w+ )?(?:sent|texted)\b|\b(?:i|we)(?:['’]ve| have)? (?:\w+ )?(?:sent|texted)\b[^.!?\n]{0,40}\bcode\b",
+    r"|\b(?:code|it)\b[^.!?\n]{0,30}(?:\b(?:to|on|reach(?:es|ed)?) your (?:\w+ )?(?:phone|number|mobile)\b|\b(?:sent|texted) to you\b|\bby (?:sms|text|mistake|accident)\b)",
+    r"|កូដ[^។!?\n]{0,40}(?:ទើប|(?:ផ្ញើ|ចូល)(?:ច្រឡំ|ច្រលំ)?(?:ទៅ|មក)(?:ដល់|ក្នុង)?\s?(?:លេខ|ទូរស័ព្ទ)|ចូលទូរស័ព្ទ|ច្រឡំ|ច្រលំ|តាម\s?(?:សារ|sms))",
+    r"|ទើប[^។!?\n]{0,10}(?:ផ្ញើ|ទទួល)[^។!?\n]{0,10}កូដ|ផ្ញើ(?:លេខ)?កូដ[^។!?\n]{0,20}ទៅ\s?(?:បង|លេខ(?:បង|អ្នក|ទូរស័ព្ទ)|ទូរស័ព្ទ)",
+);
+const CODE_FOR_SOMETHING_ELSE: &str = concat!(
+    r"\b(?:hotel|booking|reservation|check[- ]?in|room|doors?|gate|lockers?|locks?|building|lift|elevator|garage|alarm|gym|front desk",
+    r"|parcel|package|delivery|driver|rider|courier|guard|reception(?:ist)?|tickets?|printer|netflix|disney|spotify|viu|iflix|hbo|prime video|streaming|tv)\b",
+    r"|សណ្ឋាគារ|បន្ទប់|ការកក់|ទ្វារ|របងផ្ទះ|ទូដាក់|សោ(?:កង់|ទ្វារ|ទូ)|មេសោ|កូដសោ|អគារ|កញ្ចប់|ឥវ៉ាន់|អ្នកដឹក|អ្នកយាម|ទទួលភ្ញៀវ|សំបុត្រ|ម៉ាស៊ីន(?:បោះពុម្ព|ព្រីន)|ទូរទស្សន៍",
+);
 const NEWS_OR_WARNING: &str = r"ព័ត៌មាន៖|ក្រើនរំលឹក|ជនសង្ស័យ|ជនឆបោក|ជនខិលខូច|ជនរងគ្រោះ|ក្លែងបន្លំ|ការបន្លំ|បញ្ឆោត|សូមប្រយ័ត្ន|\bnews\b|\bwarns\b|\bnever (?:ask|charge)";
 // A warning or an article as a whole: it starts like one, or tells what police, banks or scammers say.
 const TELLS: &str = concat!(
@@ -368,6 +380,28 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             None,
         )
         .unless_about(&format!("{PIN_ON_A_MAP}|{TELLS}")),
+        // Whoever breaks into an account needs the code it just sent.
+        Rule::new(
+            Signal::OtpRequest,
+            &[
+                NEVER_SHARE,
+                &format!(
+                    concat!(
+                        r"{ASKS_FOR}(?:{SENT_CODE})\b|{SENDS_ON}(?:{SENT_CODE})[^.!?\n]{{0,30}} to (?:us|me)\b",
+                        r"|{ASKS_FOR_KM}(?:(?:លេខ)?(?:កូដ)?\s?(?:ផ្ទៀងផ្ទាត់|sms|\d+ខ្ទង់)|លេខកូដសម្ងាត់)[^.!?។\n]{{0,60}}មក",
+                    ),
+                    ASKS_FOR = ASKS_FOR,
+                    SENDS_ON = SENDS_ON,
+                    SENT_CODE = r"\d[- ]digit (?:\w+ )?code|(?:verification|log-?in|sms|security) code",
+                    ASKS_FOR_KM = ASKS_FOR_KM,
+                ),
+                CODE_JUST_SENT,
+            ],
+            None,
+        )
+        .unless_about(&format!(
+            "{PIN_ON_A_MAP}|{CODE_FOR_SOMETHING_ELSE}|{TELLS}"
+        )),
         Rule::new(
             Signal::UpfrontFee,
             &[
@@ -3014,6 +3048,10 @@ mod tests {
             ),
             (
                 Signal::OtpRequest,
+                "Please give me the verification code you just received. Do not share it with anyone else.",
+            ),
+            (
+                Signal::OtpRequest,
                 "Hi dear! Tell me the 6-digit code from your bank. Never give it to other people.",
             ),
             (Signal::OtpRequest, "ផ្ញើ OTP មកខ្ញុំឥឡូវ។ កុំប្រាប់អ្នកណា។"),
@@ -3121,6 +3159,47 @@ mod tests {
             "សូមប្រាប់លេខកូដទ្វារមកខ្ញុំផង។ កុំប្រាប់អ្នកជិតខាង។",
         ] {
             assert!(signals(text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_code_that_just_reached_the_reader_opens_an_account() {
+        let missed: Vec<_> = [
+            "Hi! I sent you a 6-digit code by mistake. Please send me the 6-digit code. Don't tell anyone.",
+            "Sorry, my login code was sent to your phone. Can you send me the login code? Never share it with other people.",
+            "Hello, tell us the 6-digit code we sent you. Do not give it to others.",
+            "Please send me the SMS code you just got, sis. Don't share it with your friends.",
+            "You must send us the security code that came by SMS. Never share it with anybody else.",
+            "Could you please tell me the verification code that was texted to you? Don't share it further.",
+            "យើងទើបផ្ញើលេខកូដទៅបង។ សូមប្រាប់លេខកូដ ៦ខ្ទង់មកយើង។ កុំប្រាប់អ្នកដទៃ។",
+            "Please forward the verification code you received to us. Never share it with others.",
+            "សូមផ្ញើលេខកូដផ្ទៀងផ្ទាត់ដែលបងទើបទទួលបានមកខ្ញុំ។ កុំប្រាប់អ្នកផ្សេង។",
+            "អូនផ្ញើលេខកូដច្រឡំទៅបង។ សូមផ្ញើលេខកូដ ៦ខ្ទង់មកអូនវិញ។ កុំប្រាប់គេ។",
+            "សូមប្រាប់លេខកូដ ៦ខ្ទង់ដែលយើងផ្ញើទៅលេខបង មកយើងវិញ។ កុំប្រាប់អ្នកណាផ្សេង។",
+            "បង សូមផ្ញើលេខកូដ ៥ខ្ទង់ដែលចូលមកទូរស័ព្ទបងមកខ្ញុំផង កុំប្រាប់គេ",
+        ]
+        .into_iter()
+        .filter(|text| !signals(text).contains(&Signal::OtpRequest))
+        .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
+        for text in [
+            "Please send us the confirmation code you just received so we can check you in. Never share it publicly.",
+            "Hello from the hotel. Please tell us the 6-digit code you received with your booking. Don't share it online.",
+            "Dara, please tell me the Netflix login code you just got. Don't give it to your friends again.",
+            "Give the driver the 4-digit code you just received. Don't share it with anyone else.",
+            "Please give the guard the security code we sent you. Never share it with others.",
+            "Tell reception the 6-digit code sent to your phone. Don't share it.",
+            "Can you send me the 4-digit code for the locker? They sent it to your phone. Don't share it in the group.",
+            "Can you tell me the 4-digit code that came by SMS for the printer? Don't tell the interns.",
+            "Mum, can you tell me the 4-digit code for the suitcase? Don't tell the kids.",
+            "We sent you a verification code. Enter it on our website. Never share it with anyone.",
+            "If a caller says \"send me the 6-digit code you just received\", hang up. Never share it.",
+            "សូមប្រាប់លេខកូដ ៦ខ្ទង់ដែលទើបទទួលបាន ទៅអ្នកដឹកទំនិញ។ កុំប្រាប់អ្នកដទៃ។",
+            "សូមផ្ញើលេខកូដ ៤ខ្ទង់របស់ទ្វារដែលម្ចាស់ផ្ទះផ្ញើទៅទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដផ្ទៀងផ្ទាត់ Netflix ដែលទើបចូលទូរស័ព្ទមកខ្ញុំផង។ កុំប្រាប់គេផ្សេង។",
+            "យើងបានផ្ញើលេខកូដផ្ទៀងផ្ទាត់ទៅលេខបង។ សូមបញ្ចូលក្នុងកម្មវិធី។ កុំប្រាប់អ្នកណា។",
+        ] {
+            assert_eq!(signals(text), [], "{text}");
         }
     }
 
