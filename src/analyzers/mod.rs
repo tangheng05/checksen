@@ -29,13 +29,13 @@ use link::{LinkChecker, LinkInfo};
 use llm::ScamCategory;
 use page::PageText;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Check {
     pub subject: Subject,
     pub signals: Vec<Signal>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Subject {
     Unreadable,
     Text,
@@ -336,17 +336,6 @@ pub async fn check_packed_qr(payload: &str, links: &LinkChecker) -> Check {
     match link::parse_http_url(payload) {
         Some(url) => links.check_without_visiting(url).await,
         None => khqr::check(payload),
-    }
-}
-
-pub async fn check_qr_payload(
-    payload: &str,
-    links: &LinkChecker,
-    read: bool,
-) -> (Check, Option<PageText>) {
-    match link::parse_http_url(payload) {
-        Some(url) => check_link(url, links, read).await,
-        None => (khqr::check(payload), None),
     }
 }
 

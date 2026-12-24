@@ -52,6 +52,7 @@ fn compile(pattern: &str) -> Regex {
 
 /// What a page that asks for something says, for the model to judge once. Never kept, and without
 /// `Debug` so it can't be logged.
+#[derive(Clone)]
 pub struct PageText {
     text: String,
     /// The asks its words show, the only signals the model can cite for a page.

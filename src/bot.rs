@@ -13,7 +13,7 @@ use teloxide::types::{
     InlineKeyboardMarkup, Me, MessageEntityKind, MessageId, MessageOrigin, ParseMode, PhotoSize,
     Recipient, ReplyParameters, Voice,
 };
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OnceCell};
 use tokio_util::task::TaskTracker;
 use url::Url;
 
@@ -315,10 +315,17 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
     let Some(target) = target(&msg, &me, command) else {
         return watch_protected(bot, msg, me, services).await;
     };
-    let mut warning = None;
+    let about_it = target.id == msg.id;
+    let opened = Arc::new(Opened::by_someone_asking(&bot, &msg, &services));
+    let (mut quiet, mut warning) = (None, None);
     if services.protected.contains(msg.chat.id) {
-        warning = quiet_warning(&bot, &msg, &me, &services).await;
-        let about_it = target.id == msg.id;
+        quiet = quiet_check(&bot, &msg, &me, &services, opened.clone()).await;
+        warning = quiet
+            .clone()
+            .filter(|reply| first_warning(reply, &msg, &services));
+        if !about_it {
+            quiet = services.guard.group_check(target.chat.id.0, target.id.0);
+        }
         let answers_it = about_it && matches!(command, None | Some("check"));
         let deletes = services.protected.deletes(msg.chat.id);
         if let Some(reply) = warning.take_if(|reply| !answers_it || removes(reply, deletes)) {
@@ -336,7 +343,7 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         let key = (msg.chat.id, group.0.clone());
         if services.albums.add(key.clone(), msg.clone()).await {
             let running = services.running.clone();
-            running.spawn(answer_album(bot, key, warning, services));
+            running.spawn(answer_album(bot, key, quiet, warning, opened, services));
         }
         return Ok(());
     }
@@ -425,7 +432,9 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         sender,
         lang,
         added,
+        quiet,
         warning,
+        opened,
     };
     respond(&bot, target, &[], key, asked, &services).await
 }
@@ -435,8 +444,11 @@ struct Asked {
     sender: u64,
     lang: Lang,
     added: Option<Added>,
-    /// What the quiet check found in a protected group, for when they are over the limit.
+    /// What the group's own check found, which the answer is never weaker than.
+    quiet: Option<Arc<Reply>>,
+    /// The same when the group should be warned, for when they are over the limit.
     warning: Option<Arc<Reply>>,
+    opened: Arc<Opened>,
 }
 
 /// Whether an answer that checks nothing is within the limit; in a private chat, says once when not.
@@ -473,7 +485,9 @@ async fn send_guide(bot: &Bot, to: &Message, lang: Lang) -> ResponseResult<()> {
 async fn answer_album(
     bot: Bot,
     key: (ChatId, String),
+    quiet: Option<Arc<Reply>>,
     warning: Option<Arc<Reply>>,
+    opened: Arc<Opened>,
     services: Arc<Services>,
 ) {
     let parts = services.albums.settled(&key).await;
@@ -490,7 +504,9 @@ async fn answer_album(
         sender,
         lang,
         added: None,
+        quiet,
         warning,
+        opened,
     };
     let result = if parts.len() == 1 || parts.iter().all(|part| part.photo().is_none()) {
         match cache_key(guard, lead, lang, Care::Asked) {
@@ -547,8 +563,13 @@ async fn respond(
 
     let progress = Progress::new(bot, target, lang)
         .asked_by(sender)
-        .adding(asked.added);
+        .adding(asked.added)
+        .opening(asked.opened);
     let reply = cached_or_checked(target, album, key, services, &progress).await;
+    let reply = asked
+        .quiet
+        .filter(|quiet| severity(quiet) > severity(&reply))
+        .unwrap_or(reply);
 
     if let Some(summary) = &reply.summary {
         services.stats.count(summary);
@@ -684,18 +705,19 @@ fn checkable(msg: &Message, max_file_bytes: u32) -> bool {
 }
 
 async fn watch(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
-    if let Some(reply) = quiet_warning(&bot, &msg, &me, &services).await {
+    let reply = quiet_check(&bot, &msg, &me, &services, Arc::default()).await;
+    if let Some(reply) = reply.filter(|reply| first_warning(reply, &msg, &services)) {
         warn_group(&bot, &msg, reply, &services).await;
     }
 }
 
-/// What a protected group should be told about a message, once. Nothing goes to the model and
-/// nothing is shown while it checks.
-async fn quiet_warning(
+/// Checks a message in a protected group. Nothing goes to the model and nothing is shown.
+async fn quiet_check(
     bot: &Bot,
     msg: &Message,
     me: &Me,
     services: &Services,
+    opened: Arc<Opened>,
 ) -> Option<Arc<Reply>> {
     let skipped = !quietly_checkable(msg)
         || sent_by_bot(msg)
@@ -709,9 +731,24 @@ async fn quiet_warning(
     let lang = language(guard, sender_id(msg), msg);
     // Quiet checks skip the model, so their replies mustn't mix with ordinary ones.
     let key = guard.key(("quiet", cache_key(guard, msg, lang, Care::Group)?));
-    let progress = Progress::quiet(bot, msg, lang);
+    let progress = Progress::quiet(bot, msg, lang).opening(opened);
     let reply = cached_or_checked(msg, &[], key, services, &progress).await;
-    (worth_warning(&reply) && guard.first_warning(msg.chat.id.0, msg.id.0)).then_some(reply)
+    guard.remember_group_check(msg.chat.id.0, msg.id.0, reply.clone());
+    Some(reply)
+}
+
+/// Whether a protected group should be told about a message now, which happens once.
+fn first_warning(reply: &Reply, msg: &Message, services: &Services) -> bool {
+    worth_warning(reply) && services.guard.first_warning(msg.chat.id.0, msg.id.0)
+}
+
+fn severity(reply: &Reply) -> u8 {
+    let level = reply.summary.as_ref().map(|summary| summary.level);
+    match level {
+        Some(level) if level == Level::HighRisk.name() => 2,
+        Some(level) if level == Level::Suspicious.name() => 1,
+        _ => 0,
+    }
 }
 
 /// Warns a protected group about a message, and deletes it if it should.
@@ -871,6 +908,27 @@ enum Care {
     Private,
 }
 
+/// The links of one message, each opened once even when it's checked for its group and for
+/// someone who asked. A second visit can show another page.
+#[derive(Default)]
+struct Opened {
+    /// Whether someone who asked may have the page judged.
+    read: bool,
+    links: Mutex<HashMap<Url, Arc<OnceCell<Visited>>>>,
+}
+
+type Visited = (Check, Option<PageText>);
+
+impl Opened {
+    fn by_someone_asking(bot: &Bot, msg: &Message, services: &Services) -> Self {
+        let asked = Progress::new(bot, msg, Lang::Km);
+        Self {
+            read: asked.classifier(services).is_some(),
+            ..Self::default()
+        }
+    }
+}
+
 /// Shows a slow check's steps in a message that becomes the reply; silent checks skip it.
 struct Progress<'a> {
     bot: &'a Bot,
@@ -880,6 +938,7 @@ struct Progress<'a> {
     care: Care,
     silent: bool,
     added: Option<Added>,
+    opened: Arc<Opened>,
     shown: Mutex<Shown>,
 }
 
@@ -900,6 +959,7 @@ impl<'a> Progress<'a> {
             care: Care::Asked,
             silent: false,
             added: None,
+            opened: Arc::default(),
             shown: Mutex::default(),
         }
     }
@@ -934,6 +994,21 @@ impl<'a> Progress<'a> {
 
     fn adding(self, added: Option<Added>) -> Self {
         Self { added, ..self }
+    }
+
+    fn opening(self, opened: Arc<Opened>) -> Self {
+        Self { opened, ..self }
+    }
+
+    /// Checks a link, and reads its page for the model if `read`.
+    async fn open(&self, url: Url, services: &Services, read: bool) -> Visited {
+        let link = {
+            let mut links = self.opened.links.lock().await;
+            links.entry(url.clone()).or_default().clone()
+        };
+        let read = read || self.opened.read;
+        let visit = || analyzers::check_link(url, self.links(services), read);
+        link.get_or_init(visit).await.clone()
     }
 
     /// How long the classifier may take and for whom, or None when it must not be asked.
@@ -1947,9 +2022,9 @@ async fn parted_text_checks(
                 None => (text_check, Reading::default()),
             }
         },
-        join_all(urls.into_iter().map(|url| analyzers::check_link(
+        join_all(urls.into_iter().map(|url| progress.open(
             url,
-            progress.links(services),
+            services,
             reads_pages(services, progress, turn)
         )))
     );
@@ -2031,7 +2106,10 @@ async fn qr_checks(
     let read = reads_pages(services, progress, turn);
     let opened = payloads
         .iter()
-        .map(|payload| analyzers::check_qr_payload(payload, progress.links(services), read));
+        .map(async |payload| match link::parse_http_url(payload) {
+            Some(url) => progress.open(url, services, read).await,
+            None => (khqr::check(payload), None),
+        });
     let (checks, pages): (Vec<_>, Vec<_>) = join_all(opened).await.into_iter().unzip();
     let mut checks = reports::with_reports(checks, services.store.as_deref()).await;
     let page_read = read_page(&mut checks, pages, services, progress, turn).await;
@@ -3061,6 +3139,131 @@ pub mod tests {
         ]
     }
 
+    /// What a group sees when someone sends this link there in every way that asks the bot.
+    async fn asked_in_a_protected_group(
+        serving: impl AsyncFn() -> (Services, Site),
+        seen: impl Fn(&str, &[String], &Site),
+    ) {
+        use crate::guest::tests::{dispatch, ok, read, telegram};
+        for way in [
+            "tag",
+            "check",
+            "reply to the bot",
+            "album",
+            "tag in reply",
+            "check in reply",
+        ] {
+            let (services, site) = serving().await;
+            services.protected.set(ChatId(-5), true, Some(false));
+            services.guard.language(7, Some(Lang::En));
+            let link = site.url("go.example");
+            let (before, tag) = match way {
+                "tag" | "album" => ("@CheckSen_bot ", Some(13)),
+                "check" => ("/check ", None),
+                _ => ("", None),
+            };
+            let field = match way {
+                "album" => "caption",
+                _ => "text",
+            };
+            let mention =
+                |length| serde_json::json!({"type": "mention", "offset": 0, "length": length});
+            let url =
+                serde_json::json!({"type": "url", "offset": before.len(), "length": link.len()});
+            let entities: Vec<_> = tag.map(mention).into_iter().chain([url]).collect();
+            let mut msg = serde_json::to_value(message("group", "x", None)).unwrap();
+            msg.as_object_mut().unwrap().remove("text");
+            msg[field] = format!("{before}{link}").into();
+            match way {
+                "album" => {
+                    msg["caption_entities"] = entities.into();
+                    msg["media_group_id"] = "g".into();
+                    msg["photo"] = serde_json::json!([{"file_id": "f", "file_unique_id": "p",
+                        "file_size": 8, "width": 9, "height": 9}]);
+                }
+                _ => msg["entities"] = entities.into(),
+            }
+            if way == "reply to the bot" {
+                msg["reply_to_message"] = scam_message(true);
+            }
+            let sent = serde_json::to_value(message("group", "sent", None)).unwrap();
+            let (bot, calls) = telegram(move |method, _| match method {
+                "getMe" => ok(serde_json::to_value(me()).unwrap()),
+                "sendMessage" | "editMessageText" => ok(sent.clone()),
+                _ => serde_json::json!({"ok": false, "error_code": 400, "description": "x"}),
+            })
+            .await;
+            let services = Arc::new(services);
+            let update = serde_json::json!({"update_id": 1, "message": msg});
+            dispatch(&bot, &services, vec![read(&update)]).await;
+            services.running.close();
+            services.running.wait().await;
+            services.running.reopen();
+            if way.ends_with("in reply") {
+                let mut asks = serde_json::to_value(message("group", "/check", None)).unwrap();
+                if way == "tag in reply" {
+                    asks["text"] = "@CheckSen_bot".into();
+                    asks["entities"] = vec![mention(13)].into();
+                }
+                asks["message_id"] = 900.into();
+                asks["reply_to_message"] = msg;
+                let update = serde_json::json!({"update_id": 2, "message": asks});
+                dispatch(&bot, &services, vec![read(&update)]).await;
+            }
+            let texts = ["sendMessage", "editMessageText"].map(|method| calls.of(method));
+            let texts = texts.iter().flatten();
+            let texts: Vec<String> = texts
+                .map(|body| body["text"].as_str().unwrap().to_owned())
+                .filter(|text| text.contains("<blockquote"))
+                .collect();
+            seen(way, &texts, &site);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_link_that_changes_after_one_visit_never_gets_a_weaker_answer() {
+        let turning = async || {
+            answering_each(|before, port| {
+                let to = format!("{HTML}Location: http://ababank-login.example:{port}/\r\n");
+                vec![(
+                    0,
+                    match before {
+                        0 => http("302 Found", &to, b""),
+                        _ => http("200 OK", HTML, b"<h1>Our garden</h1>"),
+                    },
+                )]
+            })
+            .await
+        };
+        asked_in_a_protected_group(turning, |way, texts, _| {
+            let answers = if way.ends_with("in reply") { 2 } else { 1 };
+            assert_eq!(texts.len(), answers, "{way}: {texts:?}");
+            for text in texts {
+                assert!(text.contains('🟠'), "{way}: {text}");
+            }
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_link_someone_asked_about_is_opened_once_and_its_page_judged() {
+        let judges = std::sync::Mutex::new(None);
+        let hiring = async || {
+            let (mut services, site) = serving(HIRED_PAGE).await;
+            *judges.lock().unwrap() = Some(judging(&mut services, true));
+            (services, site)
+        };
+        asked_in_a_protected_group(hiring, |way, texts, site| {
+            // A message replied to was opened when it was sent, long before.
+            let opened = if way.ends_with("in reply") { 2 } else { 1 };
+            assert_eq!(site.opened(), opened, "{way}");
+            let judges = judges.lock().unwrap().take().unwrap();
+            assert_eq!(*judges.asked.lock().unwrap(), [HIRED_TEXT], "{way}");
+            assert_eq!(texts.len(), 1, "{way}: {texts:?}");
+        })
+        .await;
+    }
+
     #[tokio::test]
     async fn an_answer_waits_once_when_telegram_is_briefly_busy() {
         use crate::guest::tests::{dispatch, ok, read, telegram};
@@ -3464,7 +3667,9 @@ pub mod tests {
                 sender: 7,
                 lang,
                 added: None,
+                quiet: None,
                 warning: None,
+                opened: Arc::default(),
             };
             let ask = || respond(&bot, &private, &[], key, asked(), &services);
             if quiet_first {
@@ -4767,6 +4972,13 @@ pub mod tests {
 
     /// Answers every request with these bytes, each part after a wait in milliseconds.
     async fn answering(parts: Vec<(u64, Vec<u8>)>) -> (Services, Site) {
+        answering_each(move |_, _| parts.clone()).await
+    }
+
+    /// Answers each request by how many came before it and the site's port.
+    async fn answering_each(
+        parts: impl Fn(usize, u16) -> Vec<(u64, Vec<u8>)> + Send + 'static,
+    ) -> (Services, Site) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let opened = Arc::new(AtomicUsize::new(0));
@@ -4774,9 +4986,12 @@ pub mod tests {
             port: server.local_addr().unwrap().port(),
             opened: opened.clone(),
         };
+        let port = site.port;
         tokio::spawn(async move {
+            let mut before = 0..;
             while let Ok((mut socket, _)) = server.accept().await {
-                let (opened, parts) = (opened.clone(), parts.clone());
+                let opened = opened.clone();
+                let parts = parts(before.next().unwrap(), port);
                 tokio::spawn(async move {
                     let mut request = [0; 2048];
                     let read = socket.read(&mut request).await.unwrap_or(0);

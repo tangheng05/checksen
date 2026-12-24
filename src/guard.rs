@@ -276,6 +276,15 @@ impl Guard {
         self.warned.entry(key).or_insert_with(|| ()).is_fresh()
     }
 
+    /// Keeps what a protected group's own check of a message found, for someone who asks about it.
+    pub fn remember_group_check(&self, chat: i64, message: i32, reply: Arc<Reply>) {
+        self.store(self.key(("group check", chat, message)), reply);
+    }
+
+    pub fn group_check(&self, chat: i64, message: i32) -> Option<Arc<Reply>> {
+        self.cached(self.key(("group check", chat, message)))
+    }
+
     /// For a warning to `owner` about something `sender` sent; `about` is the same for an edit
     /// and for the rest of an album. None when an equal or bigger kind was warned about, the
     /// hour's are used up, or it's `only_name` and this contact's name was warned about today.

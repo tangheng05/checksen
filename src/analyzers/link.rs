@@ -236,7 +236,7 @@ const BANKING_WORDS: [&str; 11] = [
     "bank", "bnk", "camb", "khmer", "asia", "online", "app", "pay", "login", "verify", "secure",
 ];
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct LinkInfo {
     pub host: String,
     pub redirected_to: Option<String>,
