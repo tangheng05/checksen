@@ -16,6 +16,7 @@ use crate::analyzers::page::ASKS;
 use crate::analyzers::pictures::Pictures;
 use crate::analyzers::reputation::Threat;
 use crate::analyzers::sites::{Kind, Site};
+use crate::analyzers::text::is_blank;
 use crate::analyzers::{Check, Signal, Subject};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -429,15 +430,8 @@ pub const GUARD_OFF: Text = text(
 /// Tells someone about a scam in one of their private chats, or about an app that may be one.
 /// `verdict` is a rendered reply.
 pub fn guard_warning(name: &str, verdict: &str, only_app: bool, lang: Lang) -> String {
-    let blank = |c: char| {
-        c.is_whitespace()
-            || matches!(
-                c,
-                '\u{200B}'..='\u{200D}' | '\u{2060}' | '\u{2800}' | '\u{3164}' | '\u{FEFF}'
-            )
-    };
     let name = inert(&without_number(name));
-    let name = match name.chars().all(blank) {
+    let name = match is_blank(&name) {
         true => lang.pick("អ្នកម្នាក់", "someone"),
         false => &escape(name.trim()),
     };
@@ -3641,7 +3635,18 @@ mod tests {
         assert_eq!(shown("០១២.៣៤៥ ①"), "•••.••• •");
         assert_eq!(shown("Dara 16888"), "Dara 16888");
         assert_eq!(shown("សុខ A/B"), "សុខ A/B");
-        for blank in ["", " ", "\u{202E}", "\u{3164}", "\u{200B} \u{2800}"] {
+        for blank in [
+            "",
+            " ",
+            "\u{202E}",
+            "\u{3164}",
+            "\u{200B} \u{2800}",
+            "\u{34F}",
+            "\u{AD}\u{2062}",
+            "\u{E0041}",
+            "\u{17B4}",
+            "\u{115F} \u{FFA0}",
+        ] {
             assert_eq!(shown(blank), "someone", "{blank:?}");
             assert!(guard_warning(blank, "", false, Lang::Km).contains("<b>ប្រយ័ត្នជាមួយ អ្នកម្នាក់</b>"));
         }

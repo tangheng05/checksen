@@ -935,11 +935,19 @@ pub(super) struct Normalized {
     pub(super) compact: String,
 }
 
+static HIDDEN: LazyLock<Regex> =
+    LazyLock::new(|| compile(r"[\p{Default_Ignorable_Code_Point}\p{Cf}]"));
+static SPACES: LazyLock<Regex> = LazyLock::new(|| compile(r"[\s\x{2800}]+"));
+
+/// Whether nothing in the text can be seen.
+pub(crate) fn is_blank(text: &str) -> bool {
+    SPACES
+        .replace_all(&HIDDEN.replace_all(text, ""), "")
+        .is_empty()
+}
+
 impl Normalized {
     pub(super) fn new(text: &str) -> Self {
-        static HIDDEN: LazyLock<Regex> =
-            LazyLock::new(|| compile(r"[\p{Default_Ignorable_Code_Point}\p{Cf}]"));
-        static SPACES: LazyLock<Regex> = LazyLock::new(|| compile(r"[\s\x{2800}]+"));
         let seen = HIDDEN.replace_all(text, "");
         let spaced: String = SPACES
             .replace_all(&seen, |spaces: &Captures<'_>| {
