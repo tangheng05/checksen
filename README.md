@@ -70,7 +70,7 @@ With `/protect`, it quietly checks every message and only speaks up when somethi
 
 Send `/guard` for the steps: in Telegram, open Settings → Chat Automation, add the bot and choose which chats it may check. It needs no permissions. When someone sends you something High risk there, or Suspicious with a contact or account to pay, the bot tells only you, in your own chat with it. It never writes, edits, deletes or marks anything as read in the other chat.
 
-The other person never agreed to be checked, so these checks use nothing outside the server: no AI, VirusTotal, MalwareBazaar, Safe Browsing or URLhaus, and no link is opened. That means less is caught than when you forward a message yourself, and text in pictures and voice messages aren't read. It checks up to 200 messages an hour for each person.
+The other person never agreed to be checked, so these checks use nothing outside the server: no AI, VirusTotal, MalwareBazaar, Safe Browsing or URLhaus, and no link is opened. That means less is caught than when you forward a message yourself, and text in pictures and voice messages aren't read. It checks up to 1,000 messages an hour for each person who connects it, 200 from the same contact, and warns at most 3 times an hour about one contact.
 
 Turn on Secretary Mode for the bot in [@BotFather](https://t.me/BotFather) first.
 

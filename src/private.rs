@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use moka::sync::Cache;
+use teloxide::RequestError;
 use teloxide::prelude::*;
 use teloxide::types::{BusinessConnection, BusinessConnectionId, Me, MessageKind, ParseMode};
 
@@ -17,6 +18,8 @@ use crate::guard::Reply;
 
 const KEPT_FOR: Duration = Duration::from_secs(60 * 60);
 const MAX_KEPT: u64 = 100_000;
+/// How long a warning waits when Telegram asks the bot to slow down.
+const MAX_WAIT: Duration = Duration::from_secs(30);
 
 /// Whose chats a connection covers, and where to warn them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,29 +141,29 @@ async fn check(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
         return;
     };
     let guard = &services.guard;
-    if !should_check(&msg, owner.id, me.id) || !guard.admit_private(owner.id.0) {
+    if !should_check(&msg, owner.id, me.id) || !guard.admit_private(owner.id.0, from.id.0) {
         return;
     }
     let lang = language(owner, &services).await;
     let Some(reply) = bot::check_private(&bot, &msg, owner.id.0, lang, &services).await else {
         return;
     };
-    // It may have been turned off while a file was scanned.
-    if self::owner(&bot, id, &services.owners).await != Some(owner)
-        || !guard.first_warning(owner.id.0 as i64, msg.id.0)
-    {
+    // An album arrives as separate messages.
+    let about = match msg.media_group_id() {
+        Some(album) => (msg.chat.id, Some(album), None),
+        None => (msg.chat.id, None, Some(msg.id)),
+    };
+    let Some(claim) = guard.claim_warning(owner.id.0, from.id.0, about) else {
         return;
-    }
-    let text = warning(&from.full_name(), &reply, lang);
+    };
     let mut request = bot
-        .send_message(owner.chat, text)
+        .send_message(owner.chat, warning(&from.full_name(), &reply, lang))
         .parse_mode(ParseMode::Html);
     if let Some(keyboard) = bot::buttons(&services, &reply, true, lang) {
         request = request.reply_markup(keyboard);
     }
-    if let Err(error) = request.await {
-        let error = errors::telegram(&error);
-        tracing::debug!(error, "could not warn someone about a private chat");
+    if !warn(&bot, request, id, owner, &services.owners).await {
+        guard.give_back(claim);
         return;
     }
     if let Some(summary) = &reply.summary {
@@ -169,6 +172,35 @@ async fn check(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
     if let Some(context) = &reply.context {
         guard.remember(owner.id.0, context.clone());
     }
+}
+
+/// Returns whether the warning was sent. The connection may be turned off while a file is
+/// scanned, or while Telegram asks the bot to wait.
+async fn warn(
+    bot: &Bot,
+    request: <Bot as Requester>::SendMessage,
+    id: &BusinessConnectionId,
+    to: Owner,
+    owners: &Owners,
+) -> bool {
+    if owner(bot, id, owners).await != Some(to) {
+        return false;
+    }
+    let mut sent = request.clone().await;
+    if let Err(RequestError::RetryAfter(wait)) = &sent
+        && wait.duration() <= MAX_WAIT
+    {
+        tokio::time::sleep(wait.duration()).await;
+        if owner(bot, id, owners).await != Some(to) {
+            return false;
+        }
+        sent = request.await;
+    }
+    if let Err(error) = &sent {
+        let error = errors::telegram(error);
+        tracing::debug!(error, "could not warn someone about a private chat");
+    }
+    sent.is_ok()
 }
 
 /// The owner of a connection that is on.
@@ -429,6 +461,10 @@ mod tests {
         for (id, kind) in kinds.into_iter().enumerate() {
             let mut msg = sent(kind);
             msg["message_id"] = (100 + id).into();
+            // One contact's warnings would reach the hour's limit.
+            for whose in ["from", "chat"] {
+                msg[whose]["id"] = (200 + id).into();
+            }
             let msg = serde_json::from_value(msg).unwrap();
             check(bot.clone(), msg, me(), services.clone()).await;
             assert_eq!(calls.of("sendMessage").len(), id + 1);
@@ -510,6 +546,132 @@ mod tests {
         assert!(services.guard.context(OTHER).is_none());
     }
 
+    fn person(id: u64, name: &str) -> Value {
+        json!({"id": id, "is_bot": false, "first_name": name})
+    }
+
+    #[tokio::test]
+    async fn a_chatty_contact_does_not_silence_a_warning_about_another() {
+        let (bot, calls, services) = watching().await;
+        for id in 100..350 {
+            let msg = message(json!({"text": "hi", "message_id": id}));
+            check(bot.clone(), msg, me(), services.clone()).await;
+        }
+        assert!(calls.methods().is_empty());
+        let msg = message(json!({"text": SCAM, "from": person(9, "Bopha")}));
+        check(bot, msg, me(), services).await;
+        assert_eq!(warnings(&calls).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_contact_who_floods_is_warned_about_three_times_an_hour() {
+        let (bot, calls, services) = watching().await;
+        for id in 100..300 {
+            let msg = message(json!({"text": SCAM, "message_id": id}));
+            check(bot.clone(), msg, me(), services.clone()).await;
+        }
+        assert_eq!(warnings(&calls).len(), 3);
+        let msg = message(json!({"text": SCAM, "from": person(9, "Bopha")}));
+        check(bot, msg, me(), services).await;
+        assert_eq!(warnings(&calls).len(), 4);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_album_is_warned_about_once() {
+        let (bot, calls, services) = watching().await;
+        let part = |id: i32, album: &str, chat: u64| {
+            message(json!({
+                "message_id": id, "media_group_id": album,
+                "chat": {"id": chat, "type": "private", "first_name": "Dara"},
+                "document": {"file_id": "f", "file_unique_id": id.to_string(), "file_size": 8,
+                    "file_name": "ABA.apk",
+                    "mime_type": "application/vnd.android.package-archive"},
+            }))
+        };
+        for (id, album, chat, warned) in [
+            (50, "a", OTHER, 1),
+            (51, "a", OTHER, 1),
+            (52, "a", OTHER, 1),
+            (53, "b", OTHER, 2),
+            (54, "a", 9, 3),
+        ] {
+            let msg = part(id, album, chat);
+            check(bot.clone(), msg, me(), services.clone()).await;
+            assert_eq!(warnings(&calls).len(), warned, "{id}");
+        }
+    }
+
+    /// Telegram refuses the first warnings with `refusals`, then takes them.
+    async fn refusing(refusals: Vec<Value>) -> (Bot, Calls, Arc<Services>) {
+        let refusals = std::sync::Mutex::new(refusals.into_iter());
+        let (bot, calls) = telegram(move |method, body| {
+            let refusal = match method {
+                "sendMessage" => refusals.lock().unwrap().next(),
+                _ => None,
+            };
+            refusal.unwrap_or_else(|| answers(method, body))
+        })
+        .await;
+        let services = Arc::new(services());
+        services.owners.update(&connected("c1", true));
+        (bot, calls, services)
+    }
+
+    fn busy(seconds: u32) -> Value {
+        json!({"ok": false, "error_code": 429, "parameters": {"retry_after": seconds},
+               "description": format!("Too Many Requests: retry after {seconds}")})
+    }
+
+    #[tokio::test]
+    async fn an_edit_tries_again_after_a_warning_that_failed_to_send() {
+        let refusal = json!({"ok": false, "error_code": 400, "description": "Bad Request"});
+        // More failures than warnings in an hour: only the ones sent count.
+        let (bot, calls, services) = refusing(vec![refusal; 4]).await;
+        for tries in 1..=6 {
+            check(
+                bot.clone(),
+                message(json!({"text": SCAM, "edit_date": tries})),
+                me(),
+                services.clone(),
+            )
+            .await;
+            assert_eq!(calls.of("sendMessage").len(), tries.min(5));
+            assert_eq!(services.stats.counted(), i64::from(tries >= 5));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_warning_waits_once_when_telegram_is_briefly_busy() {
+        for (refusals, sent, counted) in [
+            (vec![busy(1)], 2, 1),
+            (vec![busy(1), busy(1)], 2, 0),
+            (vec![busy(31)], 1, 0),
+        ] {
+            let (bot, calls, services) = refusing(refusals).await;
+            let msg = message(json!({"text": SCAM}));
+            check(bot, msg, me(), services.clone()).await;
+            assert_eq!(calls.of("sendMessage").len(), sent);
+            assert_eq!(services.stats.counted(), counted);
+            assert_only_the_owner_is_reached(&calls);
+        }
+    }
+
+    #[tokio::test]
+    async fn turning_it_off_while_waiting_for_telegram_stops_the_warning() {
+        let (bot, calls, services) = refusing(vec![busy(1)]).await;
+        let msg = message(json!({"text": SCAM}));
+        let checking = check(bot, msg, me(), services.clone());
+        let off = async {
+            while calls.of("sendMessage").is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            services.owners.update(&connected("c1", false));
+        };
+        tokio::join!(checking, off);
+        assert_eq!(calls.of("sendMessage").len(), 1);
+        assert_eq!(services.stats.counted(), 0);
+    }
+
     #[tokio::test]
     async fn an_account_named_like_a_bank_counts_without_being_called_forwarded() {
         let (bot, calls, services) = watching().await;
@@ -550,7 +712,7 @@ mod tests {
         let (bot, calls, services) = watching().await;
         // One check left.
         for _ in 0..199 {
-            assert!(services.guard.admit_private(OWNER));
+            assert!(services.guard.admit_private(OWNER, OTHER));
         }
         let user = |id: u64| json!({"id": id, "is_bot": true, "first_name": "CheckSen"});
         for own in [

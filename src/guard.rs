@@ -13,8 +13,12 @@ use crate::store::Store;
 const CHECKS_PER_WINDOW: u32 = 30;
 /// Messages nobody asked about in one protected group, so a busy group can't crowd out people.
 const GROUP_CHECKS_PER_WINDOW: u32 = 200;
-/// Messages in the private chats one person connected.
-const PRIVATE_CHECKS_PER_WINDOW: u32 = 200;
+/// Messages in the private chats one person connected, and from each contact there, so a chatty
+/// one can't crowd out the others.
+const PRIVATE_CHECKS_PER_WINDOW: u32 = 1_000;
+const CONTACT_CHECKS_PER_WINDOW: u32 = 200;
+/// Warnings one person gets about the same contact.
+const CONTACT_WARNINGS_PER_WINDOW: u32 = 3;
 /// Telegram sends a query as the person types, so a single check takes several.
 const INLINE_CHECKS_PER_WINDOW: u32 = 200;
 const BIG_FILES_PER_WINDOW: u32 = 10;
@@ -82,6 +86,12 @@ impl ModelCall {
     }
 }
 
+/// The right to send one warning about a private chat. Given back if it can't be sent.
+pub struct Claim {
+    about: u64,
+    sent: Arc<AtomicU32>,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Admission {
     Allowed,
@@ -98,7 +108,7 @@ pub struct Guard {
     languages: Cache<u64, Lang>,
     report_buttons: Cache<u64, Arc<Vec<Indicator>>>,
     feedback_buttons: Cache<u64, Arc<Summary>>,
-    warned: Cache<(i64, i32), ()>,
+    warned: Cache<u64, ()>,
     guest_queries: Cache<u64, ()>,
     contexts: Cache<u64, Arc<Context>>,
 }
@@ -197,10 +207,38 @@ impl Guard {
         self.contexts.get(&self.key(("context", sender)))
     }
 
-    /// True the first time a message is warned about, so editing it doesn't warn again. For a
-    /// private chat, `chat` is the owner's id, which no group has.
+    /// True the first time a group message is warned about, so editing it doesn't warn again.
     pub fn first_warning(&self, chat: i64, message: i32) -> bool {
-        self.warned.entry((chat, message)).or_insert(()).is_fresh()
+        let key = self.key(("group warning", chat, message));
+        self.warned.entry(key).or_insert(()).is_fresh()
+    }
+
+    /// For a warning to `owner` about something `sender` sent; `about` is the same for an edit
+    /// and for the rest of an album. None when it was warned about, or the hour's are used up.
+    pub fn claim_warning(&self, owner: u64, sender: u64, about: impl Hash) -> Option<Claim> {
+        let about = self.key(("private warning", owner, about));
+        if !self.warned.entry(about).or_insert(()).is_fresh() {
+            return None;
+        }
+        let sent = self.count(("private warnings", owner, sender));
+        let claim = Claim { about, sent };
+        let before = claim.sent.fetch_add(1, Ordering::Relaxed);
+        if before >= CONTACT_WARNINGS_PER_WINDOW {
+            self.give_back(claim);
+            return None;
+        }
+        Some(claim)
+    }
+
+    pub fn give_back(&self, claim: Claim) {
+        claim.sent.fetch_sub(1, Ordering::Relaxed);
+        self.warned.invalidate(&claim.about);
+    }
+
+    /// What was counted for `who` in this window.
+    fn count(&self, who: impl Hash) -> Arc<AtomicU32> {
+        self.checks
+            .get_with(self.key(who), || Arc::new(AtomicU32::new(0)))
     }
 
     /// True the first time Telegram delivers a guest query, so a repeat isn't answered or counted.
@@ -217,12 +255,14 @@ impl Guard {
         count.fetch_add(1, Ordering::Relaxed) < GROUP_CHECKS_PER_WINDOW
     }
 
-    /// Quiet checks of the private chats `owner` connected; over the limit they go unchecked.
-    pub fn admit_private(&self, owner: u64) -> bool {
-        let count = self
-            .checks
-            .get_with(self.key(("private", owner)), || Arc::new(AtomicU32::new(0)));
-        count.fetch_add(1, Ordering::Relaxed) < PRIVATE_CHECKS_PER_WINDOW
+    /// Quiet checks of the private chats `owner` connected; over a limit they go unchecked.
+    pub fn admit_private(&self, owner: u64, sender: u64) -> bool {
+        let under = |count: Arc<AtomicU32>, limit| count.fetch_add(1, Ordering::Relaxed) < limit;
+        // The contact's comes first, so what is over it doesn't use up the owner's.
+        under(
+            self.count(("private", owner, sender)),
+            CONTACT_CHECKS_PER_WINDOW,
+        ) && under(self.count(("private", owner)), PRIVATE_CHECKS_PER_WINDOW)
     }
 
     /// Inline queries, which Telegram sends as the person types.
@@ -356,13 +396,16 @@ mod tests {
     }
 
     #[test]
-    fn private_chats_have_their_own_limit() {
+    fn private_chats_have_a_limit_for_each_contact_and_for_the_owner() {
         let guard = Guard::new();
-        for _ in 0..PRIVATE_CHECKS_PER_WINDOW {
-            assert!(guard.admit_private(1));
+        for sender in 1..=5 {
+            for _ in 0..200 {
+                assert!(guard.admit_private(1, sender));
+            }
+            assert!(!guard.admit_private(1, sender), "{sender}");
         }
-        assert!(!guard.admit_private(1));
-        assert!(guard.admit_private(2));
+        assert!(!guard.admit_private(1, 6), "1,000 for the owner");
+        assert!(guard.admit_private(2, 1));
         assert_eq!(guard.admit(1), Admission::Allowed);
     }
 
