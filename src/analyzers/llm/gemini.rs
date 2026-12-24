@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 use super::{
     Classification, Classifier, LISTEN_PROMPT, Media, OUTPUT_FIELDS, SYSTEM_PROMPT,
-    TRANSCRIBE_PROMPT, Transcriber, output_schema, parse_classification, send_with_retry,
-    user_prompt,
+    TRANSCRIBE_PROMPT, Transcriber, output_schema, parse_classification, read_answer,
+    send_with_retry, user_prompt,
 };
 use crate::analyzers::Signal;
 use crate::env_var;
@@ -164,12 +164,12 @@ struct Transcript {
 }
 
 fn parse_transcript(body: &[u8]) -> anyhow::Result<Option<String>> {
-    let transcript: Transcript = serde_json::from_str(&response_text(body)?)?;
+    let transcript: Transcript = read_answer(response_text(body)?.as_bytes())?;
     Ok(transcript.is_message.then_some(transcript.text))
 }
 
 fn response_text(body: &[u8]) -> anyhow::Result<String> {
-    let response: Value = serde_json::from_slice(body)?;
+    let response: Value = read_answer(body)?;
     let candidate = &response["candidates"][0];
     let finish_reason = candidate["finishReason"].as_str();
     ensure!(
@@ -314,6 +314,31 @@ mod tests {
         let photo = br#"{"candidates":[{"finishReason":"STOP","content":{"parts":[
             {"text":"{\"is_message\":false,\"text\":\"\"}"}]}}]}"#;
         assert!(parse_transcript(photo).unwrap().is_none());
+    }
+
+    #[test]
+    fn an_answer_of_the_wrong_shape_is_not_quoted() {
+        let body = |text: &str| {
+            json!({"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": text}]}}]})
+                .to_string()
+        };
+        let quotes = |error: anyhow::Error| format!("{error:?}").contains("zebra");
+        for text in [
+            r#"{"is_message":"zebra private words","text":"x"}"#,
+            r#""zebra private words""#,
+        ] {
+            assert!(!quotes(
+                parse_transcript(body(text).as_bytes()).unwrap_err()
+            ));
+        }
+        for text in [
+            r#"{"category":"zebra private words","confidence":"high","cited_signals":[]}"#,
+            r#"{"category":"job","confidence":"high","cited_signals":"zebra private words"}"#,
+        ] {
+            assert!(!quotes(
+                parse_response(body(text).as_bytes()).err().unwrap()
+            ));
+        }
     }
 
     #[test]

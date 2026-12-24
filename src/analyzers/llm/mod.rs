@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail};
 use futures::future::BoxFuture;
+use reqwest::StatusCode;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::intent::Intent;
@@ -343,8 +345,14 @@ struct RawClassification {
     message_type: Option<MessageKind>,
 }
 
+/// Reads an answer, whose own errors would quote it and so the message.
+fn read_answer<T: DeserializeOwned>(json: &[u8]) -> anyhow::Result<T> {
+    serde_json::from_slice(json)
+        .map_err(|error| anyhow!("unreadable answer: {:?} error", error.classify()))
+}
+
 pub fn parse_classification(json: &str) -> anyhow::Result<Classification> {
-    let raw: RawClassification = serde_json::from_str(json)?;
+    let raw: RawClassification = read_answer(json.as_bytes())?;
     Ok(Classification {
         category: raw.category,
         confidence: raw.confidence,
@@ -457,11 +465,7 @@ async fn send_with_retry<T>(
                     last_error = anyhow!("HTTP {status}");
                     retry_after.unwrap_or_else(|| backoff(attempt))
                 } else {
-                    let detail = String::from_utf8_lossy(&body);
-                    bail!(
-                        "HTTP {status}: {}",
-                        detail.chars().take(300).collect::<String>()
-                    );
+                    return Err(refused(status, &body));
                 }
             }
         };
@@ -470,6 +474,19 @@ async fn send_with_retry<T>(
         }
     }
     Err(last_error)
+}
+
+/// The provider's own name for the error, since its explanation can quote the message.
+fn refused(status: StatusCode, body: &[u8]) -> anyhow::Error {
+    let answer: Value = serde_json::from_slice(body).unwrap_or_default();
+    let name = ["status", "type"]
+        .iter()
+        .find_map(|key| answer["error"][key].as_str())
+        .filter(|name| name.chars().all(|c| c.is_ascii_alphabetic() || c == '_'));
+    match name {
+        Some(name) => anyhow!("HTTP {status} {name}"),
+        None => anyhow!("HTTP {status}"),
+    }
 }
 
 fn is_daily_quota(body: &[u8]) -> bool {
@@ -511,6 +528,28 @@ mod tests {
         );
         assert_eq!(of(Some("audio/flac"), Some("song.flac")), None);
         assert_eq!(of(None, None), None);
+    }
+
+    #[test]
+    fn a_refused_request_is_logged_without_what_it_quotes() {
+        for (body, wanted) in [
+            (
+                r#"{"error":{"code":400,"message":"Invalid value: \"zebra private words\"","status":"INVALID_ARGUMENT"}}"#,
+                "HTTP 400 Bad Request INVALID_ARGUMENT",
+            ),
+            (
+                r#"{"type":"error","error":{"type":"invalid_request_error","message":"zebra private words"}}"#,
+                "HTTP 400 Bad Request invalid_request_error",
+            ),
+            (
+                r#"{"error":{"status":"zebra private words"}}"#,
+                "HTTP 400 Bad Request",
+            ),
+            ("zebra private words", "HTTP 400 Bad Request"),
+        ] {
+            let error = refused(StatusCode::BAD_REQUEST, body.as_bytes());
+            assert_eq!(error.to_string(), wanted);
+        }
     }
 
     struct Fake(fn() -> anyhow::Result<Classification>);
