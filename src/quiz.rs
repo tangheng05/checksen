@@ -172,10 +172,10 @@ pub async fn send(bot: &Bot, to: &Message, lang: Lang) -> ResponseResult<()> {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs() as u32);
     let (text, keyboard) = page(Step::start(seed), lang, false);
-    bot::answer(bot, to, text)
+    let question = bot::answer(bot, to, text)
         .link_preview_options(no_preview())
-        .reply_markup(keyboard)
-        .await?;
+        .reply_markup(keyboard);
+    bot::send(question).await?;
     Ok(())
 }
 

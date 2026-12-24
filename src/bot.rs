@@ -1,10 +1,13 @@
 use std::collections::HashMap;
+use std::future::ready;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::future::join_all;
+use teloxide::RequestError;
 use teloxide::net::Download;
 use teloxide::prelude::*;
+use teloxide::requests::Output;
 use teloxide::types::{
     Audio, ChatAction, Contact, FileId, FileMeta, InlineKeyboardButton, InlineKeyboardButtonKind,
     InlineKeyboardMarkup, Me, MessageEntityKind, MessageId, MessageOrigin, ParseMode, PhotoSize,
@@ -85,6 +88,8 @@ const TRANSCRIBE_BUDGET: Duration = Duration::from_secs(20);
 const QR_TRANSCRIBE_BUDGET: Duration = Duration::from_secs(7);
 const LISTEN_BUDGET: Duration = Duration::from_secs(45);
 const TYPING_EVERY: Duration = Duration::from_secs(4);
+/// How long an answer waits when Telegram asks the bot to slow down.
+const MAX_WAIT: Duration = Duration::from_secs(30);
 /// Telegram sends an album's parts within a moment of each other, with no sign of which is last.
 const ALBUM_WAIT: Duration = Duration::from_millis(1500);
 
@@ -359,7 +364,7 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
             let user = msg.from.as_ref();
             let reply = reports::forget_reply(services.store.as_deref(), user, lang).await;
             guard.forget_language(sender);
-            answer(&bot, target, reply).await?;
+            send(answer(&bot, target, reply)).await?;
             return Ok(());
         }
         Some("lang") => {
@@ -387,11 +392,11 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         _ => own.map(|text| text.get(lang)),
     };
     if let Some(text) = fixed {
-        answer(&bot, target, text).await?;
+        send(answer(&bot, target, text)).await?;
         return Ok(());
     }
     let Some(key) = key else {
-        answer(&bot, target, unchecked(target, services.ai, lang)).await?;
+        send(answer(&bot, target, unchecked(target, services.ai, lang))).await?;
         return Ok(());
     };
     let after_warning = msg.chat.is_private() && guard.just_warned(sender) && is_typed_remark(&msg);
@@ -430,7 +435,7 @@ pub async fn may_answer(
     let group = (!to.chat.is_private()).then_some(to.chat.id.0);
     let admission = guard.admit_fixed(sender, group);
     if admission == Admission::LimitReached {
-        answer(bot, to, verdict::RATE_LIMITED.get(lang)).await?;
+        send(answer(bot, to, verdict::RATE_LIMITED.get(lang))).await?;
     }
     Ok(admission == Admission::Allowed)
 }
@@ -445,9 +450,8 @@ fn unchecked(msg: &Message, ai: verdict::Ai, lang: Lang) -> &'static str {
 }
 
 async fn send_guide(bot: &Bot, to: &Message, lang: Lang) -> ResponseResult<()> {
-    answer(bot, to, verdict::scams_guide(lang))
-        .reply_markup(guide::keyboard(lang))
-        .await?;
+    let guide = answer(bot, to, verdict::scams_guide(lang));
+    send(guide.reply_markup(guide::keyboard(lang))).await?;
     Ok(())
 }
 
@@ -478,7 +482,7 @@ async fn answer_album(
         match cache_key(guard, lead, lang, Care::Asked) {
             Some(key) => respond(&bot, lead, &[], key, asked, &services).await,
             None => match may_answer(&bot, lead, (sender, lang), guard).await {
-                Ok(true) => answer(&bot, lead, verdict::CANT_LISTEN.get(lang))
+                Ok(true) => send(answer(&bot, lead, verdict::CANT_LISTEN.get(lang)))
                     .await
                     .map(drop),
                 told => told.map(drop),
@@ -514,7 +518,7 @@ async fn respond(
             return Ok(());
         }
         (Admission::LimitReached, None) => {
-            answer(bot, target, verdict::RATE_LIMITED.get(lang)).await?;
+            send(answer(bot, target, verdict::RATE_LIMITED.get(lang))).await?;
             return Ok(());
         }
         (Admission::Silent, None) => return Ok(()),
@@ -522,7 +526,7 @@ async fn respond(
 
     let private = target.chat.is_private();
     if private && let Some((text, context)) = follow_up(target, guard, sender, lang) {
-        let sent = answer(bot, target, text).await?;
+        let sent = send(answer(bot, target, text)).await?;
         guard.remember_answer(sender, sent.id, context);
         return Ok(());
     }
@@ -1035,7 +1039,7 @@ impl<'a> Progress<'a> {
             if let Some(keyboard) = keyboard.clone() {
                 edit = edit.reply_markup(keyboard);
             }
-            match edit.await {
+            match send(edit).await {
                 Ok(_) => return Ok(Some(id)),
                 Err(error) => {
                     tracing::warn!(
@@ -1055,16 +1059,20 @@ impl<'a> Progress<'a> {
         if reply.html {
             request = request.parse_mode(ParseMode::Html);
         }
-        let sent = match keyboard {
-            Some(keyboard) => request.reply_markup(keyboard).await,
-            None => request.await,
-        };
-        match sent {
+        if let Some(keyboard) = keyboard {
+            request = request.reply_markup(keyboard);
+        }
+        match send(request).await {
             Ok(sent) => Ok(Some(sent.id)),
             Err(error) => {
                 // Usually a reply over Telegram's length limit; the person still needs an answer.
                 tracing::warn!(error = errors::telegram(&error), "could not send the reply");
-                answer(self.bot, self.to, verdict::REPLY_FAILED.get(self.lang)).await?;
+                send(answer(
+                    self.bot,
+                    self.to,
+                    verdict::REPLY_FAILED.get(self.lang),
+                ))
+                .await?;
                 Ok(None)
             }
         }
@@ -1074,6 +1082,34 @@ impl<'a> Progress<'a> {
 pub fn answer(bot: &Bot, to: &Message, text: impl Into<String>) -> <Bot as Requester>::SendMessage {
     bot.send_message(to.chat.id, text)
         .reply_parameters(ReplyParameters::new(to.id).allow_sending_without_reply())
+}
+
+/// Sends a request, and once more after the wait when Telegram asks the bot to slow down.
+pub async fn send<R>(request: R) -> Result<Output<R>, RequestError>
+where
+    R: Request<Err = RequestError> + Clone,
+{
+    send_if(request, ready(true)).await
+}
+
+/// `send` for something that may no longer be `wanted` after the wait.
+pub async fn send_if<R>(
+    request: R,
+    wanted: impl Future<Output = bool>,
+) -> Result<Output<R>, RequestError>
+where
+    R: Request<Err = RequestError> + Clone,
+{
+    let sent = request.clone().send().await;
+    if let Err(RequestError::RetryAfter(wait)) = &sent
+        && wait.duration() <= MAX_WAIT
+    {
+        tokio::time::sleep(wait.duration()).await;
+        if wanted.await {
+            return request.send().await;
+        }
+    }
+    sent
 }
 
 /// Removes the row of buttons the tapped one is in, and keeps the rest (🚩 and 👍/👎).
@@ -2982,6 +3018,66 @@ pub mod tests {
             ("a slash", json!({"text": format!("/ {text}")})),
             ("a slash and a line", json!({"text": format!("/\n{text}")})),
         ]
+    }
+
+    #[tokio::test]
+    async fn an_answer_waits_once_when_telegram_is_briefly_busy() {
+        use crate::guest::tests::{dispatch, ok, read, telegram};
+        for (chat, text, edits, says) in [
+            ("private", OTP, false, "🔴"),
+            ("group", OTP, false, "🔴"),
+            ("private", "/quiz", false, "1/"),
+            ("private", "/help", false, "CheckSen"),
+            // A photo's status message is turned into the reply.
+            ("private", OTP, true, "🔴"),
+        ] {
+            for (seconds, waits) in [(1, true), (31, false)] {
+                let refused = AtomicUsize::new(0);
+                let sent = serde_json::to_value(message(chat, "sent", None)).unwrap();
+                let busy_method = if edits {
+                    "editMessageText"
+                } else {
+                    "sendMessage"
+                };
+                let (bot, calls) = telegram(move |method, _| match method {
+                    "getMe" => ok(serde_json::to_value(me()).unwrap()),
+                    _ if method == busy_method && refused.fetch_add(1, Ordering::SeqCst) == 0 => {
+                        serde_json::json!({"ok": false, "error_code": 429,
+                            "description": format!("Too Many Requests: retry after {seconds}"),
+                            "parameters": {"retry_after": seconds}})
+                    }
+                    "sendMessage" | "editMessageText" => ok(sent.clone()),
+                    _ => serde_json::json!({"ok": false, "error_code": 400, "description": "x"}),
+                })
+                .await;
+                let services = services();
+                services.protected.set(ChatId(-5), true, Some(false));
+                let mut msg = serde_json::to_value(message(chat, text, None)).unwrap();
+                if edits {
+                    msg.as_object_mut().unwrap().remove("text");
+                    msg["caption"] = text.into();
+                    msg["photo"] = serde_json::json!([{"file_id": "f", "file_unique_id": "p",
+                        "file_size": 8, "width": 9, "height": 9}]);
+                }
+                let update = serde_json::json!({"update_id": 1, "message": msg});
+                dispatch(&bot, &Arc::new(services), vec![read(&update)]).await;
+                let shows = || {
+                    let mut shown = calls.of(busy_method);
+                    shown.drain(..shown.len().min(1));
+                    let text = shown.first().and_then(|body| body["text"].as_str());
+                    text.is_some_and(|text| text.contains(says))
+                };
+                let started = Instant::now();
+                while started.elapsed() < Duration::from_millis(1500) && !shows() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                assert_eq!(
+                    shows(),
+                    waits,
+                    "{text} in a {chat}, {seconds} s, edits: {edits}"
+                );
+            }
+        }
     }
 
     #[tokio::test]

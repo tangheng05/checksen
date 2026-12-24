@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use moka::sync::Cache;
-use teloxide::RequestError;
 use teloxide::prelude::*;
 use teloxide::types::{
     BusinessConnection, BusinessConnectionId, Me, MessageId, MessageKind, ParseMode,
@@ -20,8 +19,6 @@ use crate::guard::{Claim, Reply, Warning};
 
 const KEPT_FOR: Duration = Duration::from_secs(60 * 60);
 const MAX_KEPT: u64 = 100_000;
-/// How long a warning waits when Telegram asks the bot to slow down.
-const MAX_WAIT: Duration = Duration::from_secs(30);
 
 /// Whose chats a connection covers, and where to warn them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -201,16 +198,9 @@ async fn warn(
     if owner(bot, id, owners).await != Some(to) {
         return None;
     }
-    let mut sent = request.clone().await;
-    if let Err(RequestError::RetryAfter(wait)) = &sent
-        && wait.duration() <= MAX_WAIT
-    {
-        tokio::time::sleep(wait.duration()).await;
-        if owner(bot, id, owners).await != Some(to) || services.guard.outranked(claim) {
-            return None;
-        }
-        sent = request.await;
-    }
+    let still_wanted =
+        async { owner(bot, id, owners).await == Some(to) && !services.guard.outranked(claim) };
+    let sent = bot::send_if(request, still_wanted).await;
     if let Err(error) = &sent {
         let error = errors::telegram(error);
         tracing::debug!(error, "could not warn someone about a private chat");
