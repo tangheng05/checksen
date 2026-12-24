@@ -125,37 +125,60 @@ const SUPPORT_WORDS: [&str; 16] = [
     "refund",
     "loan",
 ];
-/// What an office calls itself. People who work there use "agent" or "staff", next to their name.
-const OFFICE_WORDS: [&str; 26] = [
+/// What only an office is called. "Agent" isn't here: people put it next to their own name.
+const OFFICE_WORDS: [&str; 31] = [
+    "bank",
     "support",
     "help",
     "desk",
-    "service",
     "customer",
     "care",
-    "center",
-    "centre",
     "official",
     "security",
-    "team",
-    "online",
     "verify",
     "verification",
     "admin",
-    "bot",
-    "info",
+    "call",
+    "hotline",
+    "helpline",
+    "loan",
+    "refund",
+    "bonus",
+    "alert",
+    "department",
+    "dept",
+    "staff",
+    "ធនាគារ",
     "ផ្លូវការ",
-    "សេវា",
-    "សេវាកម្ម",
     "អតិថិជន",
     "ជំនួយ",
     "គាំទ្រ",
+    "សន្តិសុខ",
+    "សុវត្ថិភាព",
+    "កម្ចី",
+    "បុគ្គលិក",
+    "បម្រើ",
+];
+/// Words an office's name may have, which small shops and workers use too.
+const COMMON_OFFICE_WORDS: [&str; 17] = [
+    "service",
+    "online",
+    "center",
+    "centre",
+    "team",
+    "info",
+    "bot",
+    "kh",
+    "cambodia",
+    "phnompenh",
+    "សេវា",
+    "សេវាកម្ម",
     "ផ្នែក",
     "ក្រុមការងារ",
-    "សន្តិសុខ",
+    "មជ្ឈមណ្ឌល",
+    "កម្ពុជា",
+    "ភ្នំពេញ",
 ];
-/// Words in a bank's own name, which don't make it an office.
-const NAME_WORDS: [&str; 5] = ["bank", "cambodia", "kh", "ធនាគារ", "កម្ពុជា"];
 const PAGE_BANKING_WORDS: [&str; 9] = [
     "bank",
     "login",
@@ -767,7 +790,7 @@ pub fn impersonated_brand(username: &str) -> Option<&'static str> {
         .map(|brand| brand.name)
 }
 
-/// The brand in a name made only of the brand and office words, like "ABA Bank Support".
+/// The brand in a name made only of the brand and office words, like "ABA Bank" or "Wing Support".
 pub fn office_brand(name: &str) -> Option<&'static str> {
     const BRAND: usize = 1;
     const OFFICE: usize = 2;
@@ -784,9 +807,12 @@ pub fn office_brand(name: &str) -> Option<&'static str> {
             .map(|(_, word)| word);
         let brand_words = brand.tokens.iter().chain(brand.stems).chain(in_khmer);
         let words: Vec<(&str, usize)> = brand_words
-            .map(|word| (*word, BRAND))
+            .map(|word| {
+                let is_bank = word.contains("bank") || word.contains("ធនាគារ");
+                (*word, if is_bank { BRAND | OFFICE } else { BRAND })
+            })
             .chain(OFFICE_WORDS.map(|word| (word, OFFICE)))
-            .chain(NAME_WORDS.map(|word| (word, 0)))
+            .chain(COMMON_OFFICE_WORDS.map(|word| (word, 0)))
             .collect();
         // For each place a word can start, what the words before it can add up to.
         let mut found = vec![[false; 4]; letters.len() + 1];
@@ -797,9 +823,14 @@ pub fn office_brand(name: &str) -> Option<&'static str> {
                 continue;
             }
             for (word, adds) in &words {
-                if letters[start..].starts_with(word) {
+                let Some(rest) = letters[start..].strip_prefix(word) else {
+                    continue;
+                };
+                let end = start + word.len();
+                let plural = rest.starts_with('s').then_some(end + 1);
+                for end in [Some(end), plural].into_iter().flatten() {
                     for seen in (0..4).filter(|&seen| before[seen]) {
-                        found[start + word.len()][seen | adds] = true;
+                        found[end][seen | adds] = true;
                     }
                 }
             }

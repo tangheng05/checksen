@@ -56,6 +56,8 @@ pub struct Reply {
     pub only_name: bool,
     /// The message brings an Android app, which stolen accounts send as an invitation or a photo.
     pub android_app: bool,
+    /// That app is the only sign found.
+    pub only_app: bool,
 }
 
 /// A verdict without the message: its level, what was checked, and the signals found.
@@ -449,6 +451,9 @@ mod tests {
         assert!(claim(false).is_none());
         assert!(claim(true).is_some());
         assert!(claim(true).is_none() && claim(false).is_none());
+        let other = |high| guard.claim_warning(1, 3, "another", high, false);
+        assert!(other(true).is_some());
+        assert!(other(false).is_none(), "it was High risk already");
     }
 
     #[test]

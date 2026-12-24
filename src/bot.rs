@@ -216,11 +216,18 @@ impl Outcome {
                     .peekable();
                 let only_name = signs.peek().is_some()
                     && signs.all(|signal| matches!(signal, Signal::ImpersonatedWriter(_)));
-                let android_app = checks.iter().any(|check| {
+                let is_app = |check: &Check| {
                     matches!(&check.subject, Subject::File(file)
                         if file.real == Some(FileKind::AndroidApp)
                             || file.inside.contains(&FileKind::AndroidApp))
-                });
+                };
+                let android_app = checks.iter().any(is_app);
+                let about_app = |check: &Check| {
+                    is_app(check) || check.signals.iter().all(|signal| signal.weight() <= 0.0)
+                };
+                let only_app = android_app
+                    && lead.is_some_and(|lead| verdict::decide(lead) == Level::Suspicious)
+                    && checks.iter().all(about_app);
                 let context = verdict::context(&checks, about.kind, about.asked).map(Arc::new);
                 let text = verdict::reply(self.preface, &checks, about, lang);
                 Reply {
@@ -234,6 +241,7 @@ impl Outcome {
                     context,
                     only_name,
                     android_app,
+                    only_app,
                 }
             }
         };

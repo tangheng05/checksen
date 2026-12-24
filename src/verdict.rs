@@ -426,8 +426,9 @@ pub const GUARD_OFF: Text = text(
     "I've stopped watching your private chats. Tap /guard to turn it on again.",
 );
 
-/// Tells someone about a scam in one of their private chats. `verdict` is a rendered reply.
-pub fn guard_warning(name: &str, verdict: &str, lang: Lang) -> String {
+/// Tells someone about a scam in one of their private chats, or about an app that may be one.
+/// `verdict` is a rendered reply.
+pub fn guard_warning(name: &str, verdict: &str, only_app: bool, lang: Lang) -> String {
     let blank = |c: char| {
         c.is_whitespace()
             || matches!(
@@ -440,14 +441,21 @@ pub fn guard_warning(name: &str, verdict: &str, lang: Lang) -> String {
         true => lang.pick("អ្នកម្នាក់", "someone"),
         false => &escape(name.trim()),
     };
-    match lang {
-        Lang::Km => format!(
-            "🛡 <b>ប្រយ័ត្នជាមួយ {name}</b>\nគេទើបផ្ញើសារដែលមានសញ្ញាបោកប្រាស់មកអ្នក។ បើជាមិត្តភក្តិ ឬសាច់ញាតិ សូមតេសួរគេសិន ព្រោះគណនីគេអាចត្រូវគេលួច។\n\n{verdict}"
+    let title = match lang {
+        Lang::Km => format!("ប្រយ័ត្នជាមួយ {name}"),
+        Lang::En => format!("Careful with {name}"),
+    };
+    let why = match only_app {
+        true => lang.pick(
+            "គេទើបផ្ញើកម្មវិធី Android មកអ្នក។ គណនីដែលត្រូវគេលួច តែងផ្ញើឯកសារបែបនេះ។ សូមតេសួរគេសិន មុនពេលដំឡើង។",
+            "They just sent you an Android app. Stolen accounts often send files like this. Call them before you install it.",
         ),
-        Lang::En => format!(
-            "🛡 <b>Careful with {name}</b>\nThey just sent you a message with scam signs. If it's a friend or relative, call them first: their account may be stolen.\n\n{verdict}"
+        false => lang.pick(
+            "គេទើបផ្ញើសារដែលមានសញ្ញាបោកប្រាស់មកអ្នក។ បើជាមិត្តភក្តិ ឬសាច់ញាតិ សូមតេសួរគេសិន ព្រោះគណនីគេអាចត្រូវគេលួច។",
+            "They just sent you a message with scam signs. If it's a friend or relative, call them first: their account may be stolen.",
         ),
-    }
+    };
+    format!("🛡 <b>{title}</b>\n{why}\n\n{verdict}")
 }
 
 pub const REVIEW_DELETE_BUTTON: Text = text("🗑 លុប", "🗑 Delete");
@@ -3144,7 +3152,14 @@ fn inert(value: &str) -> String {
             '.' if chars.peek().is_some_and(|next| next.is_alphanumeric()) => out.push_str("[.]"),
             ':' if chars.peek() == Some(&'/') => out.push_str("[:]"),
             '@' if !after_word => out.push('＠'),
-            '#' if chars.peek().is_some_and(|next| next.is_alphanumeric()) => out.push_str("[#]"),
+            // A tag needs more than digits, so "Cafe #2" isn't one.
+            '#' if chars
+                .clone()
+                .take_while(|next| next.is_alphanumeric() || *next == '_')
+                .any(|next| !next.is_numeric()) =>
+            {
+                out.push_str("[#]");
+            }
             // A command someone could tap.
             '/' if !after_word
                 && previous.is_none_or(|before| !matches!(before, '/' | '<'))
@@ -3501,7 +3516,8 @@ mod tests {
                 GUARD_IN_GROUP.get(lang),
                 GUARD_ON.get(lang),
                 GUARD_OFF.get(lang),
-                &guard_warning("Sok", "", lang),
+                &guard_warning("Sok", "", false, lang),
+                &guard_warning("Sok", "", true, lang),
                 help(Ai::Shared, lang),
             ] {
                 assert!(!fixed.contains("សុវត្ថិភាព") && !fixed.to_lowercase().contains("safe"));
@@ -3519,7 +3535,7 @@ mod tests {
     #[test]
     fn a_guard_warnings_name_can_not_act_as_a_tag_or_a_link() {
         let shown = |name: &str| {
-            let text = guard_warning(name, "", Lang::En);
+            let text = guard_warning(name, "", false, Lang::En);
             let name = text.strip_prefix("🛡 <b>Careful with ").unwrap();
             name.split_once("</b>\n").unwrap().0.to_owned()
         };
@@ -3532,6 +3548,8 @@ mod tests {
         assert_eq!(shown("Dara /forget"), "Dara ／forget");
         assert_eq!(shown("Dara:/forget"), "Dara[:]／forget");
         assert_eq!(shown("Dara #ababank #ជំនួយ #"), "Dara [#]ababank [#]ជំនួយ #");
+        assert_eq!(shown("Cafe #2 #២"), "Cafe #2 #២");
+        assert_eq!(shown("Cafe #2nd #2_go"), "Cafe [#]2nd [#]2_go");
         assert_eq!(shown("Da\u{2028}ra\u{2029}"), "Dara");
         assert_eq!(shown("Dara 012 345 678"), "Dara ••• ••• •••");
         assert_eq!(shown("០១២.៣៤៥ ①"), "•••.••• •");
@@ -3539,7 +3557,7 @@ mod tests {
         assert_eq!(shown("សុខ A/B"), "សុខ A/B");
         for blank in ["", " ", "\u{202E}", "\u{3164}", "\u{200B} \u{2800}"] {
             assert_eq!(shown(blank), "someone", "{blank:?}");
-            assert!(guard_warning(blank, "", Lang::Km).contains("<b>ប្រយ័ត្នជាមួយ អ្នកម្នាក់</b>"));
+            assert!(guard_warning(blank, "", false, Lang::Km).contains("<b>ប្រយ័ត្នជាមួយ អ្នកម្នាក់</b>"));
         }
     }
 
@@ -3559,10 +3577,29 @@ mod tests {
     }
 
     #[test]
+    fn a_warning_about_only_an_app_says_so() {
+        for (lang, says) in [
+            (
+                Lang::Km,
+                "\nគេទើបផ្ញើកម្មវិធី Android មកអ្នក។ គណនីដែលត្រូវគេលួច តែងផ្ញើឯកសារបែបនេះ។ សូមតេសួរគេសិន មុនពេលដំឡើង។\n\nverdict",
+            ),
+            (
+                Lang::En,
+                "\nThey just sent you an Android app. Stolen accounts often send files like this. Call them before you install it.\n\nverdict",
+            ),
+        ] {
+            assert!(guard_warning("Sok", "verdict", true, lang).ends_with(says));
+            assert!(!guard_warning("Sok", "verdict", false, lang).contains("Android"));
+        }
+    }
+
+    #[test]
     fn a_guard_warning_keeps_its_verdict_as_it_is() {
         let verdict = render_km(&[check_with(vec![Signal::ChecksumInvalid], false)]);
         for lang in [Lang::Km, Lang::En] {
-            assert!(guard_warning("Sok", &verdict, lang).ends_with(&format!("\n\n{verdict}")));
+            assert!(
+                guard_warning("Sok", &verdict, false, lang).ends_with(&format!("\n\n{verdict}"))
+            );
         }
     }
 

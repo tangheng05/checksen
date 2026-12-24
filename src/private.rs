@@ -239,10 +239,10 @@ fn should_check(msg: &Message, owner: UserId, me: UserId) -> bool {
 }
 
 fn warning(name: &str, reply: &Reply, lang: Lang) -> String {
-    let whole = verdict::guard_warning(name, &reply.text, lang);
+    let whole = verdict::guard_warning(name, &reply.text, reply.only_app, lang);
     verdict::fit(&whole).unwrap_or_else(|| {
         let failed = verdict::escape(verdict::REPLY_FAILED.get(lang));
-        verdict::guard_warning(name, &failed, lang)
+        verdict::guard_warning(name, &failed, reply.only_app, lang)
     })
 }
 
@@ -908,6 +908,29 @@ mod tests {
             assert!(text.contains("🟠 Suspicious"), "{text}");
         }
         assert!(calls.of("getFile").is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_warning_names_the_app_when_nothing_else_is_wrong() {
+        let (bot, calls, services) = watching().await;
+        for (id, name, file, caption, only_app) in [
+            (1, "Dara", "Wedding.apk", "", true),
+            (2, "Dara", "Wedding.apk", "Join us! Call 012 345 678", true),
+            (3, "Dara", "Wedding.apk", DECOY, false),
+            (4, "Dara", "ABA.apk", "", false),
+            (5, "ABA Bank Support", "Wedding.apk", "", false),
+        ] {
+            let msg = message(json!({"message_id": id, "from": person(200 + id, name),
+                "caption": caption, "document": {"file_id": "f",
+                "file_unique_id": id.to_string(), "file_size": 8, "file_name": file}}));
+            check(bot.clone(), msg, me(), services.clone()).await;
+            let texts = warnings(&calls);
+            assert_eq!(texts.len() as u64, id);
+            let text = texts.last().unwrap();
+            let says = text.contains("They just sent you an Android app.");
+            assert_eq!(says, only_app, "{text}");
+            assert_eq!(text.contains("with scam signs"), !only_app, "{text}");
+        }
     }
 
     #[tokio::test]
