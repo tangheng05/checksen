@@ -2105,7 +2105,7 @@ async fn check_pictures(
         kind = reading.kind.filter(|_| !has_qr);
         if has_qr {
             complete &= !found[0].signals.contains(&Signal::ModelUnavailable);
-            trim_beside_qr(&mut found, &mut reportable, &own_text);
+            trim_beside_qr(&mut found, &mut reportable, parts);
         }
         checks.extend(found);
     }
@@ -2129,17 +2129,18 @@ async fn check_pictures(
 }
 
 /// Next to a QR code, a picture's text without any signs adds nothing to the reply, and the
-/// contacts on it can be reported only on more than the model's guess. `own_text` is the rest
-/// of the post, and `found` starts with the text check.
-fn trim_beside_qr(found: &mut Vec<Check>, reportable: &mut Vec<Indicator>, own_text: &str) {
+/// contacts on it can be reported only on more than the model's guess. `own` is the caption and
+/// then everything outside the QR pictures, and `found` starts with the text check.
+fn trim_beside_qr(found: &mut Vec<Check>, reportable: &mut Vec<Indicator>, own: [&str; 2]) {
     let sign = |signal: &Signal| signal.weight() > 0.0 && *signal != Signal::Urgency;
     let guess = |signal: &Signal| matches!(signal, Signal::Model { .. });
     let signals = &found[0].signals;
     if !signals.iter().any(|signal| sign(signal) && !guess(signal)) {
-        let own = indicators::in_text(own_text);
+        // Apart, because a crowded screenshot would use up the limit of contacts.
+        let own: Vec<Indicator> = own.into_iter().flat_map(indicators::in_text).collect();
         reportable.retain(|contact| contact.kind == IndicatorKind::Domain || own.contains(contact));
     }
-    if !signals.iter().any(sign) && text::check(own_text).signals.is_empty() {
+    if !signals.iter().any(sign) && text::check(own[1]).signals.is_empty() {
         found.remove(0);
     }
 }
@@ -3695,6 +3696,20 @@ pub mod tests {
         let (services, _) = reading(|| Ok(Some(format!("{PAY_TO_VERIFY}. Call 012 345 678"))));
         let (reply, _) = qr_reply(KHQR, None, &services).await;
         assert_eq!(reply.reportable, indicators::in_text("012 345 678"));
+    }
+
+    #[test]
+    fn a_captions_contact_stays_reportable_beside_a_crowded_screenshot() {
+        let caption = "Order from @dara_coffee_kh";
+        let phones = (1..=5).map(|n| format!("012 345 67{n}"));
+        let own_text = format!("{caption}\n\n{}", phones.collect::<Vec<_>>().join(", "));
+        let mut reportable = indicators::in_text(&own_text);
+        reportable.extend(indicators::in_text(caption));
+        reportable.extend(indicators::in_text("012 999 888"));
+        let mut found = vec![text::check(&own_text)];
+        trim_beside_qr(&mut found, &mut reportable, [caption, &own_text]);
+        assert!(reportable.contains(&indicators::in_text(caption)[0]));
+        assert!(!reportable.contains(&indicators::in_text("012 999 888")[0]));
     }
 
     #[tokio::test]
