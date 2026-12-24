@@ -1,11 +1,12 @@
 use std::collections::HashSet;
+use std::io::Cursor;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use image::GrayImage;
 use khqr_core::KhqrError;
 use rxing::{BarcodeFormat, DecodeHints, RXingResult};
 
-use super::{Check, Signal, Subject};
+use super::{Check, Signal, Subject, pictures};
 
 pub(super) const MAX_QRS_PER_IMAGE: usize = 3;
 /// Bigger pictures are shrunk first; a QR code stays readable and the search stays quick.
@@ -25,14 +26,28 @@ fn hints() -> DecodeHints {
 }
 
 pub fn payloads_from_image(bytes: &[u8]) -> Vec<String> {
+    let sides = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()
+        .and_then(|reader| reader.into_dimensions().ok());
+    if sides.is_some_and(|(width, height)| width.max(height) > MAX_SIDE) {
+        return payloads_from_big_image(bytes);
+    }
     rxing::helpers::detect_multiple_in_buffer_with_hints(bytes, &mut hints())
         .map(payloads)
         .unwrap_or_default()
 }
 
+pub(super) fn payloads_from_big_image(bytes: &[u8]) -> Vec<String> {
+    let picture = {
+        let _turn = pictures::one_at_a_time();
+        pictures::open(bytes).map(framed)
+    };
+    picture.map(payloads_from_framed).unwrap_or_default()
+}
+
 /// Also tries the picture with black and white swapped, as some PDFs store it.
-pub(super) fn payloads_from_gray(picture: GrayImage) -> Vec<String> {
-    let mut picture = framed(picture);
+pub(super) fn payloads_from_framed(mut picture: GrayImage) -> Vec<String> {
     let found = search(&picture);
     if !found.is_empty() {
         return found;
@@ -42,7 +57,7 @@ pub(super) fn payloads_from_gray(picture: GrayImage) -> Vec<String> {
 }
 
 /// At a size that's quick to search, with the white edge a QR code needs around it.
-fn framed(picture: GrayImage) -> GrayImage {
+pub(super) fn framed(picture: GrayImage) -> GrayImage {
     let (width, height) = picture.dimensions();
     let longest = width.max(height).max(1);
     if longest > MAX_SIDE {
@@ -201,6 +216,41 @@ pub(crate) mod tests {
     fn reads_payload_from_png() {
         let png = khqr_core::to_png(ABA_MERCHANT, 400).unwrap();
         assert_eq!(payloads_from_image(&png), [ABA_MERCHANT]);
+    }
+
+    /// A QR code in the corner of a picture bigger than is searched whole.
+    fn huge(background: image::LumaA<u8>) -> Vec<u8> {
+        let qr = khqr_core::to_png(ABA_MERCHANT, 1_200).unwrap();
+        let qr = image::load_from_memory(&qr).unwrap().into_luma8();
+        let picture = image::GrayAlphaImage::from_fn(MAX_SIDE + 600, 1_600, |x, y| {
+            match qr.get_pixel_checked(x, y) {
+                Some(pixel) if pixel.0[0] < 128 => image::LumaA([0, 255]),
+                _ => background,
+            }
+        });
+        let mut png = Vec::new();
+        picture
+            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        png
+    }
+
+    #[test]
+    fn huge_pictures_are_read_even_when_see_through() {
+        for background in [image::LumaA([255, 255]), image::LumaA([0, 0])] {
+            assert_eq!(payloads_from_image(&huge(background)), [ABA_MERCHANT]);
+        }
+    }
+
+    #[test]
+    fn huge_pictures_are_opened_one_at_a_time() {
+        let png = huge(image::LumaA([255, 255]));
+        let turn = pictures::one_at_a_time();
+        let reading = std::thread::spawn(move || payloads_from_image(&png));
+        std::thread::sleep(std::time::Duration::from_millis(1_500));
+        assert!(!reading.is_finished());
+        drop(turn);
+        assert_eq!(reading.join().unwrap(), [ABA_MERCHANT]);
     }
 
     #[test]

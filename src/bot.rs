@@ -2377,8 +2377,7 @@ fn clamav_budget(bytes: usize) -> Duration {
 async fn scan(bytes: &[u8], services: &Services, progress: &Progress<'_>) -> (Scans, bool) {
     let sha256 = scan::fingerprint(bytes);
     // Unpacking takes a moment for a big program, so other tasks run meanwhile.
-    let packed = tokio::task::block_in_place(|| file::packed_program(bytes))
-        .map(|(name, program)| (name, scan::fingerprint(&program)));
+    let packed = tokio::task::block_in_place(|| file::packed_fingerprint(bytes));
     let clamav = async {
         let clamav = progress.clamav(services)?;
         match tokio::time::timeout(clamav_budget(bytes.len()), clamav.is_clean(bytes)).await {

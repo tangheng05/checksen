@@ -6,7 +6,7 @@ use url::Url;
 
 use super::inside::{self, OLE, Power};
 use super::pictures::{self, Pictures};
-use super::{Check, Signal, Subject, khqr, packed, rar};
+use super::{Check, Signal, Subject, khqr, packed, rar, scan};
 
 pub(super) const RTF: &[u8] = br"{\rt";
 /// Pictures up to this size get the full photo check instead.
@@ -140,9 +140,15 @@ pub struct Packed {
     pub malwarebazaar: Option<bool>,
 }
 
+/// The name and fingerprint of the first program packed in an archive.
+pub fn packed_fingerprint(bytes: &[u8]) -> Option<(String, String)> {
+    let _turn = pictures::one_at_a_time();
+    packed_program(bytes).map(|(name, program)| (name, scan::fingerprint(&program)))
+}
+
 /// The first program packed in a zip or 7z, unpacked so its fingerprint can be looked up: archives are
 /// repacked all the time, but the program inside is often already known.
-pub fn packed_program(bytes: &[u8]) -> Option<(String, Vec<u8>)> {
+fn packed_program(bytes: &[u8]) -> Option<(String, Vec<u8>)> {
     let unpack = if bytes.starts_with(packed::SEVEN_Z) {
         packed::sevenz_entry
     } else if bytes.starts_with(b"PK\x03\x04") && zip_kind(bytes) == FileKind::Archive {
@@ -569,9 +575,7 @@ pub fn inspect(name: &str, mime: Option<&str>, content: Content, scans: Scans) -
 
     let inside = match (real, bytes) {
         (Some(FileKind::Image), Some(bytes)) if bytes.len() > BIG_PICTURE_BYTES => inside::Inside {
-            qrs: pictures::open(bytes)
-                .map(khqr::payloads_from_gray)
-                .unwrap_or_default(),
+            qrs: khqr::payloads_from_big_image(bytes),
             cut: true,
             ..inside::Inside::default()
         },

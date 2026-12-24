@@ -1,7 +1,7 @@
 //! Pictures inside PDFs, searched for QR codes.
 
 use std::io::Read;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use flate2::read::ZlibDecoder;
@@ -13,6 +13,8 @@ use super::khqr;
 const MAX_HEADER: usize = 2_000;
 const MAX_PIXELS: u64 = 60_000_000;
 const MAX_RAW_BYTES: u64 = 256 * 1024 * 1024;
+/// Room for a 108-megapixel phone photo.
+const MAX_OPEN_BYTES: u64 = 512 * 1024 * 1024;
 /// The smallest QR code has 21 squares a side, and some PDFs store one pixel per square.
 const MIN_SIDE: u32 = 21;
 /// Below this a picture is likely an icon, so failing to open it isn't worth a mention.
@@ -36,6 +38,12 @@ static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
 });
 static MASK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?-u)/ImageMask\s+true").expect("valid regex"));
+
+/// Held while something small may unpack to hundreds of MB, so many at once can't fill the memory.
+pub(super) fn one_at_a_time() -> MutexGuard<'static, ()> {
+    static UNPACKING: Mutex<()> = Mutex::new(());
+    UNPACKING.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Pictures {
@@ -88,10 +96,16 @@ impl Stream<'_> {
         match filters.as_slice() {
             [b"DCT"] => open(self.data),
             [b"Flate", b"DCT"] => open(&inflate(self.data, MAX_RAW_BYTES)),
-            [b"Flate"] => self.plain(inflate(self.data, MAX_RAW_BYTES)),
+            [b"Flate"] => self.plain(inflate(self.data, self.plain_cap()?)),
             [] => self.plain(self.data.to_vec()),
             _ => None,
         }
+    }
+
+    /// The most bytes `plain` accepts, plus one to tell when there are more.
+    fn plain_cap(&self) -> Option<u64> {
+        let (width, height) = (self.number("Width")?, self.number("Height")?);
+        Some(((u64::from(width) * 4 + 1) * u64::from(height) + 3).min(MAX_RAW_BYTES))
     }
 
     /// A picture stored as bare pixels, as shades of gray stretched from black to white. A palette's
@@ -127,12 +141,12 @@ impl Stream<'_> {
             let bit = at * bits;
             let shift = 8 - bits - bit % 8;
             let value = (line[bit / 8] >> shift) & (0xffu16 >> (8 - bits)) as u8;
-            u32::from(value)
+            u16::from(value)
         };
         let mut shades = Vec::with_capacity(columns * rows);
         for line in raw.chunks_exact(row).take(rows) {
             shades.extend((0..columns).map(|column| {
-                let sum: u32 = (0..colors.min(3))
+                let sum: u16 = (0..colors.min(3))
                     .map(|color| sample(line, column * colors + color))
                     .sum();
                 let ink = if colors == 4 {
@@ -147,7 +161,7 @@ impl Stream<'_> {
         let spread = (high - low).max(1);
         let gray = shades
             .iter()
-            .map(|shade| ((shade - low) * 255 / spread) as u8)
+            .map(|shade| (u32::from(shade - low) * 255 / u32::from(spread)) as u8)
             .collect();
         GrayImage::from_raw(width, height, gray)
     }
@@ -205,9 +219,18 @@ pub(super) fn open(bytes: &[u8]) -> Option<GrayImage> {
         .with_guessed_format()
         .ok()?;
     let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MAX_RAW_BYTES);
+    limits.max_alloc = Some(MAX_OPEN_BYTES);
     reader.limits(limits);
-    Some(reader.decode().ok()?.into_luma8())
+    let picture = reader.decode().ok()?;
+    if !picture.color().has_alpha() {
+        return Some(picture.into_luma8());
+    }
+    let picture = picture.into_luma_alpha8();
+    let (width, height) = picture.dimensions();
+    let on_white = |&image::LumaA([shade, alpha]): &image::LumaA<u8>| {
+        ((u32::from(shade) * u32::from(alpha) + 255 * (255 - u32::from(alpha))) / 255) as u8
+    };
+    GrayImage::from_raw(width, height, picture.pixels().map(on_white).collect())
 }
 
 pub(super) fn is_picture(stream: &Stream) -> bool {
@@ -228,11 +251,14 @@ pub(super) fn qr_codes(bytes: &[u8]) -> (Vec<String>, Pictures) {
             continue;
         }
         let picture = (started.elapsed() < BUDGET)
-            .then(|| stream.picture())
+            .then(|| {
+                let _turn = one_at_a_time();
+                stream.picture().map(khqr::framed)
+            })
             .flatten();
         match picture {
             Some(picture) => {
-                for payload in khqr::payloads_from_gray(picture) {
+                for payload in khqr::payloads_from_framed(picture) {
                     if !found.contains(&payload) {
                         found.push(payload);
                     }

@@ -2,13 +2,14 @@
 //! a PDF's actions and a web page's form. Everything is read in memory, with caps against bombs.
 
 use std::collections::HashSet;
-use std::io::Read;
+use std::io::{Cursor, Read};
 use std::sync::LazyLock;
 
 use regex::Regex;
 use regex::bytes::Regex as BytesRegex;
 use url::Url;
 use zip::CompressionMethod;
+use zip::read::ZipFile;
 
 use super::Signal;
 use super::file::{self, FileKind};
@@ -188,19 +189,23 @@ fn dodges_scanners(bytes: &[u8]) -> bool {
 /// Zipped web pages are only flagged by what they do, since site and blog exports are full of them.
 fn archive(bytes: &[u8]) -> Inside {
     let mut inside = nested_app(bytes).unwrap_or_default();
-    let pages: Vec<String> = file::open_zip(bytes)
-        .map(|archive| {
-            archive
-                .file_names()
-                .filter_map(Result::ok)
-                .filter(|name| file::kind_from_name(name) == Some(FileKind::WebPage))
-                .map(|name| name.into_owned())
-                .collect()
-        })
-        .unwrap_or_default();
+    // Opened once, since finding each page by name in a new copy takes minutes in a zip of thousands.
+    let Some(mut archive) = file::open_zip(bytes) else {
+        return inside;
+    };
     let mut room = MAX_HTML_BYTES;
-    for page in pages {
-        let Some(html) = zip_entry(bytes, &page, room as u64) else {
+    for index in 0..archive.len() {
+        let is_page = archive.name_for_index(index).is_some_and(|name| {
+            name.is_ok_and(|name| file::kind_from_name(&name) == Some(FileKind::WebPage))
+        });
+        if !is_page {
+            continue;
+        }
+        let html = archive
+            .by_index(index)
+            .ok()
+            .and_then(|page| unpack(page, room as u64));
+        let Some(html) = html else {
             inside.cut = true;
             continue;
         };
@@ -223,6 +228,7 @@ fn nested_app(bytes: &[u8]) -> Option<Inside> {
         .filter(|name| !name.starts_with("config.") && !name.starts_with("split_"))
         .find(|name| file::kind_from_name(name) == Some(FileKind::AndroidApp))?
         .into_owned();
+    let _turn = pictures::one_at_a_time();
     Some(match zip_entry(bytes, &name, MAX_NESTED_APP_BYTES) {
         Some(inner) => single_app(&inner),
         None => Inside {
@@ -236,7 +242,10 @@ fn nested_app(bytes: &[u8]) -> Option<Inside> {
 /// the app is still flagged as an app.
 pub(super) fn zip_entry(bytes: &[u8], name: &str, cap: u64) -> Option<Vec<u8>> {
     let mut archive = file::open_zip(bytes)?;
-    let entry = archive.by_name(name).ok()?;
+    unpack(archive.by_name(name).ok()?, cap)
+}
+
+fn unpack(entry: ZipFile<Cursor<&[u8]>>, cap: u64) -> Option<Vec<u8>> {
     if entry.size() > cap {
         return None;
     }
@@ -651,7 +660,7 @@ fn pick_links(links: impl Iterator<Item = Url>) -> Vec<Url> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::io::{Cursor, Write};
+    use std::io::Write;
 
     use super::*;
 
@@ -722,6 +731,20 @@ pub(crate) mod tests {
             writer.write_all(bytes).unwrap();
         }
         writer.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn a_zip_of_thousands_of_pages_is_read_quickly() {
+        let names: Vec<String> = (0..5_000).map(|page| format!("{page}.html")).collect();
+        let mut pages: Vec<(&str, &[u8])> =
+            names.iter().map(|name| (name.as_str(), &b""[..])).collect();
+        pages.push(("login.html", b"<input type=password>"));
+        let zip = zipped(&pages);
+        let started = std::time::Instant::now();
+        let inside = archive(&zip);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert_eq!(inside.signals, [Signal::PasswordPage]);
+        assert!(!inside.cut);
     }
 
     #[test]
