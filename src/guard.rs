@@ -17,7 +17,7 @@ const GROUP_CHECKS_PER_WINDOW: u32 = 200;
 /// one can't crowd out the others.
 const PRIVATE_CHECKS_PER_WINDOW: u32 = 1_000;
 const CONTACT_CHECKS_PER_WINDOW: u32 = 200;
-/// Warnings one person gets about the same contact.
+/// Warnings one person gets about the same contact, of each level.
 const CONTACT_WARNINGS_PER_WINDOW: u32 = 3;
 /// Telegram sends a query as the person types, so a single check takes several.
 const INLINE_CHECKS_PER_WINDOW: u32 = 200;
@@ -220,24 +220,35 @@ impl Guard {
     /// For a warning to `owner` about something `sender` sent; `about` is the same for an edit
     /// and for the rest of an album. None when it was warned about, the hour's are used up, or
     /// it's `only_name` and this contact's name was warned about today.
+    ///
+    /// A `high` risk is held back only by other high ones, so smaller warnings can't hide it.
     pub fn claim_warning(
         &self,
         owner: u64,
         sender: u64,
         about: impl Hash,
+        high: bool,
         only_name: bool,
     ) -> Option<Claim> {
         let about = self.key(("private warning", owner, about));
-        let name = only_name.then(|| self.key(("name warning", owner, sender)));
+        let sent = self.count(("private warnings", owner, sender, high));
+        let before = sent.fetch_add(1, Ordering::Relaxed);
         let mut claim = Claim {
             marks: Vec::new(),
-            sent: self.count(("private warnings", owner, sender)),
+            sent,
         };
-        let before = claim.sent.fetch_add(1, Ordering::Relaxed);
+        let own = match high {
+            true => Some(self.key(("high risk warning", about))),
+            false => only_name.then(|| self.key(("name warning", owner, sender))),
+        };
         let mut free = before < CONTACT_WARNINGS_PER_WINDOW;
-        for mark in [Some(about), name].into_iter().flatten() {
-            free = free && self.warned.entry(mark).or_insert(()).is_fresh();
-            if free {
+        for (mark, may_exist) in [(own, false), (Some(about), high)] {
+            let Some(mark) = mark.filter(|_| free) else {
+                continue;
+            };
+            let fresh = self.warned.entry(mark).or_insert(()).is_fresh();
+            free = fresh || may_exist;
+            if fresh {
                 claim.marks.push(mark);
             }
         }
@@ -427,6 +438,17 @@ mod tests {
         assert!(!guard.admit_private(1, 6), "1,000 for the owner");
         assert!(guard.admit_private(2, 1));
         assert_eq!(guard.admit(1), Admission::Allowed);
+    }
+
+    #[test]
+    fn a_high_risk_given_back_leaves_the_smaller_warnings_mark() {
+        let guard = Guard::new();
+        let claim = |high| guard.claim_warning(1, 2, "message", high, false);
+        assert!(claim(false).is_some());
+        guard.give_back(claim(true).unwrap());
+        assert!(claim(false).is_none());
+        assert!(claim(true).is_some());
+        assert!(claim(true).is_none() && claim(false).is_none());
     }
 
     #[test]

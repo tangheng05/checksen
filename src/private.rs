@@ -10,7 +10,7 @@ use teloxide::RequestError;
 use teloxide::prelude::*;
 use teloxide::types::{BusinessConnection, BusinessConnectionId, Me, MessageKind, ParseMode};
 
-use checksen::verdict::{self, Lang};
+use checksen::verdict::{self, Lang, Level};
 
 use crate::bot::{self, Services};
 use crate::errors;
@@ -155,7 +155,12 @@ async fn check(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
         Some(album) => (msg.chat.id, Some(album), None),
         None => (msg.chat.id, None, Some(msg.id)),
     };
-    let Some(claim) = guard.claim_warning(owner.id.0, from.id.0, about, reply.only_name) else {
+    let high = reply
+        .summary
+        .as_ref()
+        .is_some_and(|summary| summary.level == Level::HighRisk.name());
+    let (to, by) = (owner.id.0, from.id.0);
+    let Some(claim) = guard.claim_warning(to, by, about, high, reply.only_name) else {
         return;
     };
     let mut request = bot
@@ -638,6 +643,86 @@ mod tests {
             let msg = part(id, album, chat);
             check(bot.clone(), msg, me(), services.clone()).await;
             assert_eq!(warnings(&calls).len(), warned, "{id}");
+        }
+    }
+
+    const DECOY: &str = "Pay 10,000 riel to verify your bank account. Call 012 345 678";
+
+    fn levels(calls: &Calls) -> Vec<&'static str> {
+        let level = |text: &String| match text.contains("🔴 High risk") {
+            true => "high",
+            false if text.contains("🟠 Suspicious") => "suspicious",
+            false => "none",
+        };
+        warnings(calls).iter().map(level).collect()
+    }
+
+    #[tokio::test]
+    async fn suspicious_messages_do_not_hide_a_high_risk_one() {
+        let (bot, calls, services) = watching().await;
+        let decoys = (100..105).map(|id| (id, DECOY));
+        let scams = (200..205).map(|id| (id, SCAM));
+        for (id, text) in decoys.chain(scams).chain([(300, DECOY)]) {
+            let msg = message(json!({"text": text, "message_id": id}));
+            check(bot.clone(), msg, me(), services.clone()).await;
+        }
+        let expected = [["suspicious"; 3], ["high"; 3]].concat();
+        assert_eq!(levels(&calls), expected);
+    }
+
+    #[tokio::test]
+    async fn an_edit_or_an_album_does_not_hide_a_high_risk_part() {
+        let photo = |id: &str| {
+            json!([{"file_id": "f", "file_unique_id": id, "file_size": 8,
+                    "width": 1, "height": 1}])
+        };
+        let edit = |text: &str| message(json!({"text": text}));
+        let part = |id: i32, text: &str| {
+            message(
+                json!({"message_id": id, "media_group_id": "a", "caption": text,
+                           "photo": photo(&id.to_string())}),
+            )
+        };
+        for messages in [
+            [
+                edit(DECOY),
+                edit(DECOY),
+                edit(SCAM),
+                edit(DECOY),
+                edit(SCAM),
+            ],
+            [
+                part(1, DECOY),
+                part(2, DECOY),
+                part(3, SCAM),
+                part(4, DECOY),
+                part(5, SCAM),
+            ],
+        ] {
+            let (bot, calls, services) = watching().await;
+            for msg in messages {
+                check(bot.clone(), msg, me(), services.clone()).await;
+            }
+            assert_eq!(levels(&calls), ["suspicious", "high"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_high_risk_edit_that_failed_to_send_can_be_tried_again() {
+        let refusal = json!({"ok": false, "error_code": 400, "description": "Bad Request"});
+        let (bot, calls, services) = refusing(vec![refusal]).await;
+        // The first is refused, and so leaves room for the suspicious one after it.
+        for (text, sent, counted) in [
+            (SCAM, 1, 0),
+            (DECOY, 2, 1),
+            (DECOY, 2, 1),
+            (SCAM, 3, 2),
+            (SCAM, 3, 2),
+        ] {
+            let msg = message(json!({"text": text}));
+            check(bot.clone(), msg, me(), services.clone()).await;
+            assert_eq!(calls.of("sendMessage").len(), sent);
+            assert_eq!(services.stats.counted(), counted);
         }
     }
 
