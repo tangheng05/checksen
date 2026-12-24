@@ -41,7 +41,7 @@ struct Raw {
 
 pub struct Polling {
     bot: Bot,
-    /// Sent once; Telegram keeps it.
+    /// Sent until Telegram answers, which then keeps it.
     allowed: Option<Vec<AllowedUpdate>>,
     token: StopToken,
     flag: StopFlag,
@@ -102,7 +102,7 @@ impl Polling {
         let mut ask = payloads::GetUpdates::new()
             .offset(self.offset)
             .timeout(TIMEOUT_SECONDS);
-        ask.allowed_updates = self.allowed.take();
+        ask.allowed_updates = self.allowed.clone();
         let answer = tokio::select! {
             biased;
             () = self.flag.clone() => {
@@ -130,6 +130,7 @@ impl Polling {
             Ok(updates) => updates,
             Err(error) => return Some(vec![Err(error)]),
         };
+        self.allowed = None;
         if let Some(last) = updates.last() {
             self.offset = UpdateId(last.update_id).as_offset();
         }
@@ -562,5 +563,29 @@ mod tests {
         let polls = calls.of("getUpdates");
         let last = polls.last().unwrap();
         assert_eq!((&last["offset"], &last["limit"]), (&json!(6), &json!(1)));
+    }
+
+    #[tokio::test]
+    async fn the_kinds_of_update_are_asked_for_until_telegram_answers() {
+        let polls = AtomicUsize::new(0);
+        let (bot, calls) = telegram(move |method, _| match method {
+            "getUpdates" if polls.fetch_add(1, Ordering::SeqCst) == 0 => {
+                json!({"ok": false, "error_code": 429, "description": "Too Many Requests",
+                       "parameters": {"retry_after": 1}})
+            }
+            "getUpdates" => ok(json!([])),
+            _ => ok(json!(true)),
+        })
+        .await;
+        let mut polling = Polling::new(bot).await;
+        polling.hint_allowed_updates(&mut [AllowedUpdate::BusinessMessage].into_iter());
+        for fails in [true, false, false] {
+            let batch = polling.next().await.unwrap();
+            assert_eq!(batch.iter().any(Result::is_err), fails);
+        }
+        let asked = calls.of("getUpdates");
+        let asked: Vec<_> = asked.iter().map(|poll| &poll["allowed_updates"]).collect();
+        let kinds = json!(["business_message"]);
+        assert_eq!(asked, [&kinds, &kinds, &Value::Null]);
     }
 }
