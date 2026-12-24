@@ -37,6 +37,9 @@ static TITLE: LazyLock<Regex> =
     LazyLock::new(|| compile(r"<title(?:[\s/][^>]*)?>(.*?)(?:</title(?:[\s/][^>]*)?>|\z)"));
 static TAG: LazyLock<Regex> =
     LazyLock::new(|| compile(r#"<[a-z/!?](?:"[^"]*"|'[^']*'|[^'">])*>|<[a-z/!?][^>]*(?:>|\z)"#));
+/// Where a line ends on screen, so a menu isn't read as part of the sentence after it.
+static BLOCK: LazyLock<Regex> =
+    LazyLock::new(|| compile(r"</(?:p|div|nav|li|h[1-6]|td|tr|form|header|footer|section)\s*>"));
 static ATTRIBUTE: LazyLock<Regex> =
     LazyLock::new(|| compile(r#"([a-z:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#));
 static ENTITY: LazyLock<Regex> =
@@ -56,15 +59,18 @@ pub struct PageText {
 
 impl PageText {
     /// `None` for a page with too few words, or one that asks for nothing and so can't count.
-    pub fn read(html: &str) -> Option<Self> {
+    /// Also whether that is all its words, since only the start and end of a long page are read.
+    pub fn read(html: &str) -> (Option<Self>, bool) {
         let html = UNSEEN.replace_all(html, " ");
-        let text = words(&html);
+        let (text, all) = words(&html);
         if text.chars().filter(|c| c.is_alphabetic()).count() < MIN_LETTERS {
-            return None;
+            return (None, all);
         }
+        // "News" in a menu clears nothing here, as the model sees the page before it counts.
+        let asking = text::asks_whatever_clears_it(&text, &ASKS) || has_asking_field(&html);
         let mut asks = text::check(&text).signals;
         asks.retain(|signal| ASKS.contains(signal));
-        (!asks.is_empty() || has_asking_field(&html)).then_some(Self { text, asks })
+        (asking.then_some(Self { text, asks }), all)
     }
 }
 
@@ -93,11 +99,12 @@ pub async fn judge(
 
 /// The titles and descriptions, then the visible words. Pages built with JavaScript often have
 /// only the first.
-fn words(html: &str) -> String {
+fn words(html: &str) -> (String, bool) {
     let title = TITLE.captures(html).map(|found| found[1].to_owned());
     let mut parts: Vec<String> = Vec::new();
     let described = ["og:title", "description", "og:description"].map(|name| meta(html, name));
     let body = TITLE.replace_all(html, " ");
+    let body = BLOCK.replace_all(&body, "\n");
     let body = TAG.replace_all(&body, " ").into_owned();
     for part in std::iter::once(title)
         .chain(described)
@@ -105,12 +112,22 @@ fn words(html: &str) -> String {
         .chain([body])
     {
         let part = decoded(&part);
-        let part = part.split_whitespace().collect::<Vec<_>>().join(" ");
+        let line = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
+        let lines = part.lines().map(line).filter(|line| !line.is_empty());
+        let part = lines.collect::<Vec<_>>().join("\n");
         if !part.is_empty() && !parts.contains(&part) {
             parts.push(part);
         }
     }
-    parts.join("\n").chars().take(MAX_CHARS).collect()
+    let text = parts.join("\n");
+    let length = text.chars().count();
+    if length <= MAX_CHARS {
+        return (text, true);
+    }
+    let half = MAX_CHARS / 2;
+    let start: String = text.chars().take(half - 1).collect();
+    let end: String = text.chars().skip(length - half).collect();
+    (format!("{start}\n{end}"), false)
 }
 
 fn tags<'a>(html: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
@@ -144,14 +161,20 @@ fn meta(html: &str, name: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// A field for a password or a file. Honest order and booking forms want a phone number too.
+/// A field for a password, a file, a code or a card number. Honest order and booking forms want a phone number too.
 fn has_asking_field(html: &str) -> bool {
     tags(html, "input").any(|tag| {
-        attribute(tag, "type").is_some_and(|kind| {
-            ["password", "file"]
-                .iter()
-                .any(|asking| kind.eq_ignore_ascii_case(asking))
-        })
+        let is = |name, asking: [&str; 2]| {
+            attribute(tag, name).is_some_and(|value| {
+                let mut words = value.split_whitespace();
+                words.any(|word| {
+                    asking
+                        .iter()
+                        .any(|asking| word.eq_ignore_ascii_case(asking))
+                })
+            })
+        };
+        is("type", ["password", "file"]) || is("autocomplete", ["one-time-code", "cc-number"])
     })
 }
 
@@ -204,7 +227,7 @@ mod tests {
     const HIRED: &str = "Congratulations, you are hired at Acme! Send us your papers today";
 
     fn text(html: &str) -> Option<String> {
-        PageText::read(html).map(|page| page.text)
+        PageText::read(html).0.map(|page| page.text)
     }
 
     #[test]
@@ -222,7 +245,7 @@ mod tests {
         );
         assert_eq!(
             text(&page).unwrap(),
-            format!("Acme & Co\nAcme's jobs\nYou’re hired\nផ្ញើ អត្ត papers &lt;{HIRED}")
+            format!("Acme & Co\nAcme's jobs\nYou’re hired\nផ្ញើ អត្ត papers\n&lt;{HIRED}")
         );
     }
 
@@ -231,7 +254,9 @@ mod tests {
         let page = format!("{UPLOAD}<p>{}</p>", "ស្ដ្រី".repeat(2_000));
         let text = text(&page).unwrap();
         assert_eq!(text.chars().count(), 4_000);
-        assert!("ស្ដ្រី".repeat(2_000).starts_with(&text));
+        let (start, end) = text.split_once('\n').unwrap();
+        assert!("ស្ដ្រី".repeat(2_000).starts_with(start));
+        assert!("ស្ដ្រី".repeat(2_000).ends_with(end));
     }
 
     #[test]
@@ -322,7 +347,7 @@ mod tests {
             subject: Subject::Text,
             signals: before.to_vec(),
         };
-        let page = PageText::read(html).unwrap();
+        let page = PageText::read(html).0.unwrap();
         judge(&mut check, page, &model, Duration::from_secs(1)).await;
         let level = verdict::decide(&check);
         (check.signals, level)

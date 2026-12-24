@@ -502,6 +502,11 @@ const LINK_ADVICE: Text = text(
     "មិនត្រូវបញ្ចូលលេខសម្ងាត់ ឬលេខកូដ OTP តាមតំណភ្ជាប់ (Link) ណាមួយឡើយ។ បើចង់ពិនិត្យមើលគណនី សូមបើកចូលកម្មវិធីធនាគាររបស់អ្នកដោយផ្ទាល់។",
     "Never enter a password or OTP code through a link. To check your account, open your bank app yourself.",
 );
+/// Added to "no scam signs" for a link whose page wasn't read to its end.
+pub const PAGE_UNREAD: Text = text(
+    "ខ្ញុំអានទំព័រនេះមិនបានទាំងស្រុងទេ ដូច្នេះខ្ញុំមិនដឹងច្បាស់ថាវាមានអ្វីខ្លះ។ កុំបញ្ចូលលេខកូដ ឬព័ត៌មានធនាគារនៅទីនោះ។",
+    "I couldn't fully read this page, so I can't tell what's on it. Don't enter codes or bank details there.",
+);
 pub const OPENED_FILE: Text = text(
     "🆘 បើអ្នកបានបើកវារួចហើយ៖\n1. ក្នុង Telegram ចូល Settings → Devices ហើយបិទឧបករណ៍ដែលអ្នកមិនស្គាល់។\n2. ប្តូរលេខសម្ងាត់ Two-Step Verification។\n3. ស្កេនកុំព្យូទ័រ ឬទូរស័ព្ទរកមេរោគ ហើយចាកចេញពីកម្មវិធីធនាគារ។\n4. បើគណនីរបស់អ្នកត្រូវគេយកទៅបោកអ្នកដទៃ សូមតេទៅប៉ូលិសជាតិ លេខ 117។",
     "🆘 If you already opened it:\n1. In Telegram, go to Settings → Devices and end any session you don't recognise.\n2. Change your Two-Step Verification password.\n3. Scan your computer or phone for viruses, and log out of your bank app.\n4. If your account was used to scam others, call the National Police on 117.",
@@ -1396,6 +1401,9 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
     if let Some(contact) = &contact {
         lines.push(escape(contact));
     }
+    if let Some(note) = page_note(checks, level, lang) {
+        lines.push(escape(note));
+    }
     // Inline only where paying is still the decision; under "don't send money" it would read
     // as if paying were still an option.
     let paying_decision = level == Level::Suspicious && !matches!(lead.subject, Subject::File(_))
@@ -1784,6 +1792,11 @@ fn summary(check: &Check, level: Level, top: Option<Signal>, lang: Lang) -> Opti
         Subject::Text | Subject::Unreadable => Level::CantTell.label(lang).to_owned(),
         Subject::Contact => CONTACT_UNREPORTED.get(lang).to_owned(),
     })
+}
+
+fn page_note(checks: &[Check], level: Level, lang: Lang) -> Option<&'static str> {
+    let unread = |check: &Check| matches!(&check.subject, Subject::Link(link) if link.unread);
+    (level == Level::NoKnownSignals && checks.iter().any(unread)).then(|| PAGE_UNREAD.get(lang))
 }
 
 fn link_summary(link: &LinkInfo, lang: Lang) -> String {
@@ -2779,6 +2792,9 @@ pub fn context(checks: &[Check], kind: Option<MessageKind>, asked: bool) -> Opti
         if let Some(action) = action(lead, level, kind, lang) {
             recap.push_str(&format!("\n👉 {action}"));
         }
+        if let Some(note) = page_note(checks, level, lang) {
+            recap.push_str(&format!("\n{note}"));
+        }
         let opened = match (&lead.subject, level) {
             (_, Level::NoKnownSignals | Level::CantTell) => None,
             (Subject::File(info), _) => Some(opened_steps(info, lang)),
@@ -3243,6 +3259,7 @@ mod tests {
                 site: None,
                 title: Some("ABA Bank Login".to_owned()),
                 in_file: false,
+                unread: false,
             }),
             signals,
         }
@@ -4690,6 +4707,7 @@ mod tests {
                 site: crate::analyzers::sites::identify("go.gov.kh"),
                 title: None,
                 in_file: false,
+                unread: false,
             }),
             signals: vec![],
         };
@@ -5111,6 +5129,7 @@ mod tests {
                 site: None,
                 title: Some("<a href=x>ABA</a> & co".to_owned()),
                 in_file: false,
+                unread: false,
             }),
             signals: vec![],
         };
@@ -5185,6 +5204,7 @@ mod tests {
                     site: crate::analyzers::sites::identify(host),
                     title: None,
                     in_file: false,
+                    unread: false,
                 }),
                 signals: vec![],
             }])
@@ -5204,6 +5224,7 @@ mod tests {
                     site: crate::analyzers::sites::identify("github.com"),
                     title: None,
                     in_file: false,
+                    unread: false,
                 }),
                 signals: vec![],
             }],
@@ -5232,6 +5253,7 @@ mod tests {
                 site: None,
                 title: None,
                 in_file: true,
+                unread: false,
             }),
             signals: vec![Signal::Lookalike("ABA")],
         };
@@ -5261,6 +5283,7 @@ mod tests {
             site: None,
             title: None,
             in_file: true,
+            unread: false,
         };
         assert!(
             render_link(&link, Lang::En).starts_with("• Link inside the file: aba-verify[.]top")

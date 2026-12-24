@@ -245,6 +245,8 @@ pub struct LinkInfo {
     pub title: Option<String>,
     /// Found inside a file rather than sent as a link.
     pub in_file: bool,
+    /// Its page was opened, but not read to the end.
+    pub unread: bool,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -256,6 +258,8 @@ struct Page {
     tells_to_paste: bool,
     /// What the link downloads, when it's a program rather than a page.
     program: Option<FileKind>,
+    /// The site answered with an error, something else than a page, or more than was read.
+    unread: bool,
 }
 
 /// Programs people get tricked into downloading; `.com` and `.js` are left out because ordinary paths end in them.
@@ -447,14 +451,16 @@ impl LinkChecker {
             signals.push(Signal::NewDomain);
         }
         let (page, text) = page.unwrap_or_default();
+        let by_anyone = site.is_none_or(|site| site.kind.titles_by_anyone());
         let program = page.program.or_else(|| program_in_path(last));
         if let Some(kind) = program.filter(|_| site.is_none_or(|site| site.kind.has_public_pages()))
         {
             signals.push(Signal::DownloadsProgram(kind));
         }
-        if site.is_none_or(|site| site.kind.titles_by_anyone()) {
+        if by_anyone {
             signals.extend(page_signals(&page, &signals));
         }
+        let unread = page.unread && by_anyone;
         let title = page
             .og_title
             .or(page.title)
@@ -470,6 +476,7 @@ impl LinkChecker {
                 site,
                 title,
                 in_file: !visit,
+                unread,
             }),
             signals,
         };
@@ -508,10 +515,7 @@ impl Outside {
                 }
                 let by_anyone = site.is_none_or(|site| site.kind.titles_by_anyone());
                 let read = how == Visit::Read && by_anyone;
-                timeout_at(deadline, self.fetch_page(last, read))
-                    .await
-                    .ok()
-                    .flatten()
+                Some(self.fetch_page(last, read, deadline).await)
             },
             async {
                 let safe_browsing = self.safe_browsing.as_ref()?;
@@ -573,17 +577,23 @@ impl Outside {
         chain
     }
 
-    async fn fetch_page(&self, url: &Url, read: bool) -> Option<(Page, Option<PageText>)> {
+    async fn fetch_page(
+        &self,
+        url: &Url,
+        read: bool,
+        deadline: Instant,
+    ) -> (Page, Option<PageText>) {
+        let nothing = Page {
+            unread: true,
+            ..Page::default()
+        };
         if !is_fetchable(url) {
-            return None;
+            return (nothing, None);
         }
-        let mut response = self
-            .http
-            .get(url.clone())
-            .header(ACCEPT, "text/html")
-            .send()
-            .await
-            .ok()?;
+        let request = self.http.get(url.clone()).header(ACCEPT, "text/html");
+        let Ok(Ok(mut response)) = timeout_at(deadline, request.send()).await else {
+            return (nothing, None);
+        };
         let content_type = response
             .headers()
             .get(CONTENT_TYPE)
@@ -595,30 +605,44 @@ impl Outside {
             .get(CONTENT_DISPOSITION)
             .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
             .unwrap_or_default();
-        if !response.status().is_success() {
-            return None;
-        }
-        let program = downloaded(&content_type, &disposition);
+        let status = response.status();
+        let program = downloaded(&content_type, &disposition).filter(|_| status.is_success());
         if program.is_some() {
             let page = Page {
                 program,
                 ..Page::default()
             };
-            return Some((page, None));
+            return (page, None);
         }
-        if !content_type.contains("html") {
-            return None;
+        // Browsers show error pages too, and guess the type when there is none.
+        if status.is_redirection() || !(content_type.is_empty() || content_type.contains("html")) {
+            return (nothing, None);
         }
         let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.ok()? {
-            body.extend_from_slice(&chunk);
-            if body.len() >= MAX_PAGE_BYTES {
-                break;
+        let whole = loop {
+            match timeout_at(deadline, response.chunk()).await {
+                Ok(Ok(Some(chunk))) => body.extend_from_slice(&chunk),
+                Ok(Ok(None)) => break true,
+                _ => break false,
             }
+            if body.len() >= MAX_PAGE_BYTES {
+                break false;
+            }
+        };
+        // Compressed, or in an encoding other than UTF-8.
+        if body.contains(&0) {
+            return (nothing, None);
         }
         let html = String::from_utf8_lossy(&body);
-        let text = read.then(|| PageText::read(&html)).flatten();
-        Some((parse_page(&html), text))
+        let (text, all) = match read {
+            true => PageText::read(&html),
+            false => (None, true),
+        };
+        let page = Page {
+            unread: !(status.is_success() && whole && all),
+            ..parse_page(&html)
+        };
+        (page, text)
     }
 
     async fn domain_age_days(&self, host: &str) -> Option<i64> {
@@ -663,6 +687,7 @@ fn parse_page(html: &str) -> Page {
         asks_password: PASSWORD_INPUT.is_match(html),
         tells_to_paste: tells_to_paste(html),
         program: None,
+        unread: false,
     }
 }
 

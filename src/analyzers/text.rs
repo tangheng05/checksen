@@ -121,15 +121,19 @@ impl Rule {
         }
     }
 
+    fn asks(&self, text: &Normalized) -> bool {
+        let about = |words: &Regex| text.matches(words);
+        self.all.iter().all(|group| text.matches(group))
+            && !self.unless_about.as_ref().is_some_and(about)
+    }
+
     fn fires(&self, text: &Normalized) -> bool {
-        let asks = |text: &Normalized| self.all.iter().all(|group| text.matches(group));
-        let has = |words: &Option<Regex>| words.as_ref().is_some_and(|words| text.matches(words));
-        if !asks(text) || has(&self.unless_about) {
+        if !self.asks(text) {
             return false;
         }
         match &self.unless {
             Some(words) if text.matches(words) => {
-                !text.matches(&TELLS_OF_SCAMS) && asks(&text.without(words))
+                !text.matches(&TELLS_OF_SCAMS) && self.asks(&text.without(words))
             }
             _ => true,
         }
@@ -801,6 +805,13 @@ pub fn check(text: &str) -> Check {
         subject: Subject::Text,
         signals,
     }
+}
+
+/// Whether the text asks for any of `signals`, even where words like "news" would clear it.
+pub(super) fn asks_whatever_clears_it(text: &str, signals: &[Signal]) -> bool {
+    let normalized = Normalized::new(text);
+    let mut rules = RULES.iter().chain(PAY_TO_VERIFY.iter());
+    rules.any(|rule| signals.contains(&rule.signal) && rule.asks(&normalized))
 }
 
 /// Checks `message` and keeps what each of its `parts` shows alone, since words like "never ask"

@@ -2585,6 +2585,7 @@ pub mod tests {
                     site: None,
                     title: None,
                     in_file: false,
+                    unread: false,
                 }),
                 signals: Vec::new(),
             }];
@@ -2604,6 +2605,7 @@ pub mod tests {
                 site: None,
                 title: None,
                 in_file: false,
+                unread: false,
             }),
             signals: Vec::new(),
         }];
@@ -3217,6 +3219,7 @@ pub mod tests {
                 site: None,
                 title: None,
                 in_file: false,
+                unread: false,
             }),
             signals: vec![Signal::Lookalike("ABA"), Signal::NewDomain],
         };
@@ -3993,7 +3996,7 @@ pub mod tests {
 
     const HIRED_PAGE: &str = r#"<title>Acme HR</title><h1>Welcome to Acme</h1>
         <p>Congratulations, send us your papers today</p><input type="file">"#;
-    const HIRED_TEXT: &str = "Acme HR\nWelcome to Acme Congratulations, send us your papers today";
+    const HIRED_TEXT: &str = "Acme HR\nWelcome to Acme\nCongratulations, send us your papers today";
 
     /// Sends every name to this computer, so no test reaches the network.
     struct Here;
@@ -4022,6 +4025,18 @@ pub mod tests {
 
     /// Serves `page` under any host name to these services, and counts how often it's fetched.
     pub async fn serving(page: &'static str) -> (Services, Site) {
+        answering(vec![(0, http("200 OK", HTML, page.as_bytes()))]).await
+    }
+
+    const HTML: &str = "Content-Type: text/html\r\n";
+
+    fn http(status: &str, headers: &str, body: &[u8]) -> Vec<u8> {
+        let head = format!("HTTP/1.1 {status}\r\n{headers}Connection: close\r\n\r\n");
+        [head.as_bytes(), body].concat()
+    }
+
+    /// Answers every request with these bytes, each part after a wait in milliseconds.
+    async fn answering(parts: Vec<(u64, Vec<u8>)>) -> (Services, Site) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let opened = Arc::new(AtomicUsize::new(0));
@@ -4031,15 +4046,19 @@ pub mod tests {
         };
         tokio::spawn(async move {
             while let Ok((mut socket, _)) = server.accept().await {
-                let mut request = [0; 2048];
-                let read = socket.read(&mut request).await.unwrap_or(0);
-                let get = request[..read].starts_with(b"GET");
-                opened.fetch_add(usize::from(get), Ordering::Relaxed);
-                let body = if get { page } else { "" };
-                let answer = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n{body}"
-                );
-                let _ = socket.write_all(answer.as_bytes()).await;
+                let (opened, parts) = (opened.clone(), parts.clone());
+                tokio::spawn(async move {
+                    let mut request = [0; 2048];
+                    let read = socket.read(&mut request).await.unwrap_or(0);
+                    let get = request[..read].starts_with(b"GET");
+                    opened.fetch_add(usize::from(get), Ordering::Relaxed);
+                    for (wait, part) in parts {
+                        tokio::time::sleep(Duration::from_millis(wait)).await;
+                        if socket.write_all(&part).await.is_err() {
+                            return;
+                        }
+                    }
+                });
             }
         });
         let mut services = services();
@@ -4113,6 +4132,149 @@ pub mod tests {
             // Only the page's words, from the one time it was opened.
             assert_eq!(*judges.asked.lock().unwrap(), [HIRED_TEXT]);
             assert_eq!(site.opened(), 1);
+        }
+    }
+
+    fn says_unread(text: &str) -> bool {
+        [Lang::Km, Lang::En]
+            .iter()
+            .any(|&lang| text.contains(verdict::PAGE_UNREAD.get(lang)))
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_page_that_was_not_fully_read_is_never_just_without_signs() {
+        let ok = |page: &str| vec![(0, http("200 OK", HTML, page.as_bytes()))];
+        let status = |status: &str| vec![(0, http(status, HTML, HIRED_PAGE.as_bytes()))];
+        let typed = |headers: &str| vec![(0, http("200 OK", headers, HIRED_PAGE.as_bytes()))];
+        let utf16: Vec<u8> = HIRED_PAGE
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let harmless = "<p>We make good shoes in every size</p>".repeat(150);
+        let comment = format!("<!--{}-->", "x".repeat(600 * 1024));
+        let field = |with: &str| {
+            ok(&format!(
+                "<title>Acme online</title><p>Welcome back dear customer, please go on below</p><input type=text {with}>"
+            ))
+        };
+        let mut kept_open = ok(HIRED_PAGE);
+        kept_open.push((8_000, b"<p>end</p>".to_vec()));
+        let mut no_end = kept_open.clone();
+        no_end[0].1.extend(harmless.as_bytes());
+        // Whether the model gets the page, and whether the reply says it wasn't fully read.
+        let cases = [
+            (
+                "ordinary",
+                ok("<title>Shoes</title><p>We make good shoes in every size, visit us</p>"),
+                false,
+                false,
+            ),
+            ("asking", ok(HIRED_PAGE), true, false),
+            ("404", status("404 Not Found"), true, true),
+            ("403", status("403 Forbidden"), true, true),
+            ("503", status("503 Unavailable"), true, true),
+            ("no type", typed(""), true, false),
+            (
+                "another type",
+                typed("Content-Type: application/pdf\r\n"),
+                false,
+                true,
+            ),
+            (
+                "utf-16",
+                vec![(0, http("200 OK", HTML, &utf16))],
+                false,
+                true,
+            ),
+            ("kept open", kept_open, true, true),
+            ("long and kept open", no_end, true, true),
+            ("no answer", vec![(8_000, Vec::new())], false, true),
+            ("closed", Vec::new(), false, true),
+            (
+                "too many bytes after",
+                ok(&format!("{HIRED_PAGE}{comment}")),
+                true,
+                true,
+            ),
+            (
+                "too many bytes before",
+                ok(&format!("{comment}{HIRED_PAGE}")),
+                false,
+                true,
+            ),
+            (
+                "many words before",
+                ok(&format!("{harmless}{HIRED_PAGE}")),
+                true,
+                true,
+            ),
+            (
+                "news in the menu",
+                ok(&format!(
+                    "<nav>Home News Contact</nav><p>{PAY_TO_VERIFY}</p>"
+                )),
+                true,
+                false,
+            ),
+            (
+                "code field",
+                field("autocomplete='one-time-code'"),
+                true,
+                false,
+            ),
+            (
+                "card field",
+                field("autocomplete=\"billing cc-number\""),
+                true,
+                false,
+            ),
+        ];
+        let replies = cases.map(|(name, parts, read, unread)| async move {
+            let (mut services, site) = answering(parts).await;
+            let judges = judging_as(ScamCategory::None, &mut services);
+            let started = std::time::Instant::now();
+            let (reply, _) = reply_to(&links(&[site.url("acme-hr.example")]), &services).await;
+            assert!(started.elapsed() < Duration::from_millis(4_800), "{name}");
+            assert_eq!(
+                reply.summary.unwrap().level,
+                Level::NoKnownSignals.name(),
+                "{name}"
+            );
+            let asked = !judges.asked.lock().unwrap().is_empty();
+            (name, (asked, says_unread(&reply.text)), (read, unread))
+        });
+        let wrong: Vec<_> = join_all(replies)
+            .await
+            .into_iter()
+            .filter(|(_, got, wanted)| got != wanted)
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[tokio::test]
+    async fn only_opened_pages_of_unknown_sites_can_be_unread() {
+        let (services, site) = answering(vec![(0, http("404 Not Found", HTML, b""))]).await;
+        for (host, unread) in [
+            ("acme-hr.example", true),
+            ("acme-hr.vercel.app", true),
+            ("www.ababank.com", false),
+            ("www.facebook.com", false),
+        ] {
+            let (reply, _) = reply_to(&links(&[site.url(host)]), &services).await;
+            assert_eq!(says_unread(&reply.text), unread, "{host}: {}", reply.text);
+        }
+        // With a warning, there is no "no scam signs" to correct.
+        let (reply, _) = reply_to(&links(&[site.url("ababank-verify.top")]), &services).await;
+        assert!(!says_unread(&reply.text), "{}", reply.text);
+        // A private chat's link is never opened, so nothing about its page is said.
+        let msg = links(&[site.url("acme-hr.example")]);
+        let bot = Bot::new("0:test");
+        for progress in [
+            Progress::private(&bot, &msg, Lang::En, 7),
+            Progress::quiet(&bot, &msg, Lang::En),
+        ] {
+            let (reply, _) = check(&bot, &msg, &[], Lang::En, &services, &progress).await;
+            assert!(!worth_warning(&reply));
         }
     }
 
@@ -4624,6 +4786,7 @@ pub mod tests {
                 site: None,
                 title: None,
                 in_file: false,
+                unread: false,
             }),
             signals: Vec::new(),
         }
@@ -4643,7 +4806,7 @@ pub mod tests {
             checks[0].signals.push(Signal::NewDomain);
             read_page(
                 &mut checks,
-                vec![PageText::read(ASKING)],
+                vec![PageText::read(ASKING).0],
                 &services,
                 &progress,
                 turn,
@@ -4681,7 +4844,7 @@ pub mod tests {
         for (services, secs) in [(failing, 0), (slow, 5), (capped, 0)] {
             let mut checks = vec![link_check()];
             let started = tokio::time::Instant::now();
-            let pages = vec![PageText::read(HIRED_PAGE)];
+            let pages = vec![PageText::read(HIRED_PAGE).0];
             assert!(pages[0].is_some());
             assert!(read_page(&mut checks, pages, &services, &progress, turn).await);
             assert_eq!(started.elapsed().as_secs(), secs);
