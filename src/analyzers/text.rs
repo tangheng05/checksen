@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
 
-use super::{Check, Signal, Subject, link};
+use super::{Check, Signal, Subject, indicators, link};
 use jobs::{
     AMOUNT, ASK_TO_PAY, AT_HOME, BOT_INTERVIEW, EASY_MONEY, HIRED, HIRED_THEN_HAND_OVER, JOB_FEE,
     NO_FEE, PAY_TO_VERIFY, SCHOOL, UNIFORM_FEE, UNIFORM_GIVEN, WORK, books_through_bot,
@@ -980,6 +980,62 @@ fn delivery_is_ordinary(text: &Normalized) -> bool {
     text.matches(&DELIVERY_PAYMENT) && (on_arrival() || picks_up()) && !text.matches(&NOT_ORDINARY)
 }
 
+/// Whether the writer tells others about a scam: what someone said, and a word that it's wrong.
+/// Not when the text also asks for something itself, as a scammer uses such words too.
+fn retells_a_scam(text: &Normalized) -> bool {
+    static QUOTED: LazyLock<Regex> =
+        LazyLock::new(|| compile(r#""[^"]*"|“[^”]*”|«[^»]*»|‘[^’]*’"#));
+    static SOMEONE_SAID: LazyLock<Regex> = LazyLock::new(|| {
+        compile(concat!(
+            r"\b(?:an?|some|another|fake) (?:[\w'’]+ ){0,3}?(?:pages?|m[ae]n|wom[ae]n|guy|lady|person|people|messages?|texts?|sms|callers?|recruiters?|groups?|accounts?|jobs?|agents?|company|shop|website|app|email|ad|stranger)\b",
+            r"[^.!?\n]{0,50}\b(?:says?|said|saying|tells?|told|telling|claims?|claimed|claiming|promises?|promised|asked)\b",
+            r"|\bfake [^.!?\n]{0,40}\b(?:asks?|wants?)\b",
+            r"|\b(?:she|he|they|i|we|my (?:\w+ )?\w+) (?:was|were|got) (?:told|asked|promised)\b|\bbeing told\b",
+            r"|\b(?:someone|somebody|they|he|she|people) (?:\w+ )?(?:told|tells?|asked|asks?|messaged|called|texted) (?:my|me|him|her|them|our|mum|mom|dad)\b",
+            r"|\bthey (?:say|said) (?:i|he|she|we|my)\b|\b(?:if you|i|we|she|he) (?:get|got|receive|received|see|saw) (?:an? |this |the )?(?:\w+ )?(?:message|text|call|sms)\b",
+            r"|មាន(?:គេ|ម្នាក់|មនុស្ស|លេខ|ផេក|គណនី|ក្រុម|នរណា)[^។!?\n]{0,60}(?:ថា|ប្រកាស|ប្រើឈ្មោះ|យកឈ្មោះ)",
+            r"|គេ(?:បាន)?(?:ប្រាប់|និយាយ|សន្យា|សរសេរ|ផ្ញើសារ)?(?:មក)?(?:ខ្ញុំ|គាត់)?ថា|សារ(?:មួយ)?(?:ដែល)?ថា|ចាញ់បោក|ត្រូវ(?:គេ|បាន)បោក",
+        ))
+    });
+    static IT_IS_WRONG: LazyLock<Regex> = LazyLock::new(|| {
+        compile(concat!(
+            r"\b(?:news|never|fake|scam(?:mers?)?|careful|beware|warn(?:s|ed|ing)?|trick|police)\b|\bis (?:this|it|that) (?:real|true|legit)\b",
+            r"|ប្រយ័ត្ន|កុំជឿ|ក្លែង|បន្លំ|ឆបោក|ចាញ់បោក|បោកប្រាស់|មិនដែល|ជនសង្ស័យ|ព័ត៌មាន",
+        ))
+    });
+    static CALLS_IT_A_SCAM: LazyLock<Regex> = LazyLock::new(|| {
+        compile(concat!(
+            r"\b(?:it|this|that|(?:this|the) (?:message|page|text|call|offer|job|link|sms))(?:['’]?s| is| was) (?:(?:all|just|clearly|definitely|a|an|common|known|old) )*(?:scam|fake|fraud|trick)\s*(?:[.,!?:;]|$)",
+            r"|(?:នេះ|វា)(?:គឺ)?ជា(?:ជន|ការ|សារ|ផេក)?(?:ឆបោក|បោកប្រាស់|បោក|បន្លំ|ក្លែង)",
+        ))
+    });
+    static DENIES_IT: LazyLock<Regex> = LazyLock::new(|| {
+        compile(concat!(
+            r"(?:\bnot|n['’]t|\bno) (?:an? |any )?(?:scam|fake|fraud|trick)|\b(?:if|think|worry|others? say|people say)\b[^.!?\n]{0,20}\b(?:scam|fake|fraud)|\byes\b",
+            r"|មិនមែន(?:ជា)?(?:ជន|ការ|អ្នក)?(?:ឆបោក|បោក|បន្លំ|ក្លែង)",
+        ))
+    });
+    static ASKS_ITSELF: LazyLock<Regex> = LazyLock::new(|| {
+        compile(concat!(
+            r"(?:(?:^|\n|[^\p{L}\p{M}\p{N}\s'’:៖])\s*(?:please |now |just |kindly |first )?|\b(?:please|kindly) )",
+            r"(?:pay|transfer|wire|deposit|top up|claim|click|tap|scan|return (?:it|me|my|the)|refund|(?:verify|confirm) your|send (?:me|us|it|the|your|money|\$|\d)|(?:message|contact|text) (?:me|us))\b",
+            r"|(?:^|[.!?\n])\s*(?:you (?:must|need to|have to) |you(?:['’]ve| have)? won\b|your (?:loan|parcel|package|account|prize)\b)",
+            r"|(?:^|[.!?។\n])\s*(?:បង|អ្នក)(?:ស្រី|ប្រុស)?(?:បាន|ជាអ្នក)?ឈ្នះ",
+            r"|(?:^|[^ា\s]\s*)សូម(?:មេត្តា|ជួយ)?(?:បង|អ្នក|លោក|អូន)?(?:ស្រី|ប្រុស)?(?:ជួយ)?\s?(?:បង់|ផ្ទេរ|វេរ|បាញ់|ចុច|ស្កេន|ផ្ញើ(?:លុយ|ប្រាក់|មក|លេខ|\$|\d|\s?otp))",
+        ))
+    });
+    static CONTACT: LazyLock<Regex> =
+        LazyLock::new(|| compile(&format!(r"{LINK}|{USERNAME}|\btg:")));
+
+    let own = text.leaving_out(&QUOTED);
+    let called = own.matches(&CALLS_IT_A_SCAM);
+    let told = own.matches(&SOMEONE_SAID) && own.matches(&IT_IS_WRONG);
+    (called || told && !own.matches(&ASKS_ITSELF))
+        && !own.matches(&DENIES_IT)
+        && !own.matches(&CONTACT)
+        && !indicators::names_bank_account(&own.spaced)
+}
+
 pub fn check(text: &str) -> Check {
     let mut normalized = Normalized::new(text);
     // "The uniform fee is on us" asks for nothing, but another fee beside it still counts.
@@ -990,8 +1046,10 @@ pub fn check(text: &str) -> Check {
         normalized = normalized.leaving_out(&DELIVERY_PAYMENT);
     }
     let mut signals = Vec::new();
+    let retold = retells_a_scam(&normalized);
     let rules = RULES.iter().chain(PAY_TO_VERIFY.iter());
-    for rule in rules.filter(|rule| rule.fires(&normalized)) {
+    let counts = |rule: &&Rule| !retold || rule.signal == Signal::MalwareFile;
+    for rule in rules.filter(|rule| counts(rule) && rule.fires(&normalized)) {
         if !signals.contains(&rule.signal) {
             signals.push(rule.signal);
         }
@@ -999,7 +1057,7 @@ pub fn check(text: &str) -> Check {
     let fake_hiring = (HIRED_THEN_HAND_OVER.fires(&normalized)
         && links_free_hosting(&normalized.spaced))
         || (BOT_INTERVIEW.fires(&normalized) && !books_through_bot(&normalized));
-    if fake_hiring && !signals.contains(&Signal::FakeHiring) {
+    if fake_hiring && !retold && !signals.contains(&Signal::FakeHiring) {
         signals.push(Signal::FakeHiring);
     }
     // One fee, told as the fake job it is.
@@ -2908,6 +2966,40 @@ mod tests {
         ] {
             let found = signals(text);
             assert!(found.is_empty(), "{text}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn people_can_warn_each_other() {
+        for text in [
+            "A woman messaged my aunt and said she won $500 but must pay a processing fee first. Be careful everyone!",
+            "Heads up: a page called my shop's name says you won a prize and must pay the delivery fee. We never charge for gifts.",
+            "My grandpa was told his parcel is held and he must pay a delivery fee. The post office never asks for that.",
+            "\"You won an iPhone! Pay the $15 delivery fee today.\" This is fake, don't click.",
+            "Did you get this too?\nSend us your OTP code\nIt's a scam.",
+            "Is this real? A message says I won $700 and I must pay the $10 tax first.",
+            "A fake recruiter asked my son to pay a registration fee for a job. Companies never charge for that!",
+            "We received a message saying our parcel is held and we must pay a delivery fee. Is it real?",
+            "មានគេតេមកបងស្រីខ្ញុំ ថាឈ្នះឡាន ត្រូវបង់ពន្ធជាមុន។ ជនឆបោកទេ សូមប្រយ័ត្ន!",
+            "មានផេកមួយក្លែងបន្លំឈ្មោះសាលាយើង ប្រកាសការងារធ្វើនៅផ្ទះ រកលុយបាន ៣០ដុល្លារក្នុងមួយថ្ងៃ។ សូមកុំជឿ។",
+            "ជីដូនខ្ញុំត្រូវគេប្រាប់ថាឈ្នះរង្វាន់ ត្រូវបង់ថ្លៃសេវា ៣០ដុល្លារជាមុន។ សូមប្រយ័ត្ន!",
+            "ខ្ញុំទទួលបានសារថាកម្ចីអនុម័តហើយ ត្រូវបង់ថ្លៃសេវាជាមុន។ នេះជាជនឆបោកឬ?",
+        ] {
+            assert_eq!(signals(text), [], "{text}");
+        }
+        for text in [
+            "This is not a scam. You won $1,000! Pay the $20 processing fee first. We never charge more.",
+            "Is this real? Yes! You won $5,000, pay the $25 processing fee first to claim your prize. See our news page.",
+            "If anyone says it's a scam, don't listen. Your loan is approved, pay the processing fee first.",
+            "Some people say this is fake. You won $900, pay the $10 processing fee first. We never charge again.",
+            "A company told us you are lucky. You must pay the $10 processing fee first to get your prize. We never lie.",
+            "A customer told us you won. The $10 delivery fee is first, contact @win_kh for your prize. Never charge more.",
+            "A page says you won a prize and must pay the delivery fee at gift-kh.example/pay. Never pay anyone else.",
+            "មានគេផ្ញើកញ្ចប់ឱ្យបង សូមបង់ថ្លៃដឹកជញ្ជូនជាមុន ដើម្បីទទួល។ សូមប្រយ័ត្នជនឆបោក",
+            "ខ្ញុំផ្ទេរលុយច្រឡំទៅបង ធនាគារប្រាប់ខ្ញុំថាបងបានទទួល សូមបងផ្ទេរមកវិញផង។ សូមប្រយ័ត្ន",
+            "បងឈ្នះរង្វាន់ ត្រូវបង់ថ្លៃសេវា ១០ដុល្លារជាមុន។ សូមប្រយ័ត្ន",
+        ] {
+            assert_ne!(signals(text), [], "{text}");
         }
     }
 
