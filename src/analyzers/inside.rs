@@ -970,15 +970,24 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn files_stuffed_with_links_are_read_quickly() {
+    fn a_file_stuffed_with_links_is_read_only_until_there_are_enough() {
+        let links = |domain: &str, count: usize| {
+            let link = |index| format!("https://site{index}.{domain}/");
+            (0..count).map(link).collect::<Vec<_>>()
+        };
         let mut pdf = b"%PDF-1.7\n".to_vec();
-        for index in 0..200_000 {
-            pdf.extend(format!("<< /URI (https://site{index}.example/) >>\n").as_bytes());
+        for link in links("example", 200_000) {
+            pdf.extend(format!("<< /URI ({link}) >>\n").as_bytes());
         }
-        let started = std::time::Instant::now();
-        let inside = look(FileKind::Pdf, &pdf);
-        assert_eq!(inside.links.len(), 3);
-        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert_eq!(look(FileKind::Pdf, &pdf).links.len(), MAX_LINKS);
+
+        for (domain, enough) in [("example", MAX_LINKS), ("web.app", MAX_LINK_HOSTS)] {
+            let mut read = 0;
+            let links = links(domain, 1_000);
+            let urls = links.iter().filter_map(|link| link::parse_http_url(link));
+            assert_eq!(pick_links(urls.inspect(|_| read += 1)).len(), MAX_LINKS);
+            assert_eq!(read, enough, "{domain}");
+        }
     }
 
     #[test]
