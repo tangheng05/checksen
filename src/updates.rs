@@ -37,7 +37,7 @@ const MESSAGES: [&str; 5] = [
 ];
 const CAPTIONED: [&str; 6] = ["photo", "video", "animation", "audio", "voice", "document"];
 /// Words come first, so a part that would hide them is left out.
-const MAIN_PARTS: [&str; 22] = [
+const MAIN_PARTS: [&str; 23] = [
     "text",
     "entities",
     "photo",
@@ -49,6 +49,7 @@ const MAIN_PARTS: [&str; 22] = [
     "contact",
     "caption",
     "caption_entities",
+    "quote",
     "from",
     "sender_chat",
     "forward_origin",
@@ -275,6 +276,7 @@ fn main_parts(message: &Value) -> Value {
         kept[name] = match name {
             "reply_to_message" => main_parts(part),
             "sender_chat" => readable_chat(part),
+            "quote" => json!({"text": part["text"], "position": 0}),
             "from" if !reads::<User>(part) => json!({
                 "id": part["id"], "is_bot": part["is_bot"] == true,
                 "first_name": part["first_name"].as_str().unwrap_or_default(),
@@ -786,6 +788,16 @@ mod tests {
         assert_eq!(read["business_connection_id"], "7");
     }
 
+    #[test]
+    fn who_wrote_a_message_outlasts_what_cannot_be_read() {
+        let planet = json!({"type": "planet", "id": -77, "date": 0});
+        let extra = json!({"text": SCAM, "via_bot": "a new kind",
+                           "sender_chat": planet, "forward_origin": planet});
+        let read = message(json!({"update_id": 1, "message": sent(1, WARNS, 7, &extra)}));
+        assert_eq!(read.sender_chat.as_ref().unwrap().id, ChatId(-77));
+        assert!(read.forward_origin().is_some());
+    }
+
     fn message(update: Value) -> Message {
         match read(
             serde_json::from_value(update).unwrap(),
@@ -1004,12 +1016,22 @@ mod tests {
 
     #[tokio::test]
     async fn words_quoted_after_a_warning_are_a_new_message_to_check() {
-        let services = services();
-        services.guard.language(7, Some(Lang::En));
-        let quote = quote("he wrote this too", "The picnic is on Friday at the river");
-        let told = answers(7, vec![json!({"text": SCAM}), quote], services).await;
-        assert_eq!(told.len(), 2, "{told:?}");
-        assert!(told[0].contains('🔴') && told[1].contains('⚪'), "{told:?}");
+        const WORDS: &str = "The picnic is on Friday at the river";
+        for unreadable in [
+            json!({}),
+            json!({"via_bot": "a new kind"}),
+            json!({"quote": {"text": WORDS, "position": "a new kind"}}),
+        ] {
+            let services = services();
+            services.guard.language(7, Some(Lang::En));
+            let quote = with(&quote("he wrote this too", WORDS), &unreadable);
+            let told = answers(7, vec![json!({"text": SCAM}), quote], services).await;
+            assert_eq!(told.len(), 2, "{unreadable}: {told:?}");
+            assert!(
+                told[0].contains('🔴') && told[1].contains('⚪'),
+                "{unreadable}: {told:?}"
+            );
+        }
     }
 
     #[tokio::test]
