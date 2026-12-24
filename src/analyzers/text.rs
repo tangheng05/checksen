@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use regex::Regex;
+use regex::{Captures, Regex};
 
 use super::{Check, Signal, Subject, link};
 use jobs::{
@@ -721,7 +721,20 @@ pub(super) struct Normalized {
 
 impl Normalized {
     pub(super) fn new(text: &str) -> Self {
-        let spaced: String = text
+        static HIDDEN: LazyLock<Regex> =
+            LazyLock::new(|| compile(r"[\p{Default_Ignorable_Code_Point}\p{Cf}]"));
+        static SPACES: LazyLock<Regex> = LazyLock::new(|| compile(r"[\s\x{2800}]+"));
+        let seen = HIDDEN.replace_all(text, "");
+        let spaced: String = SPACES
+            .replace_all(&seen, |spaces: &Captures<'_>| {
+                // A new line starts a sentence.
+                let breaks = |c| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}');
+                if spaces[0].contains(breaks) {
+                    "\n"
+                } else {
+                    " "
+                }
+            })
             .to_lowercase()
             .replace("ឲ្យ", "ឱ្យ")
             .replace("អោយ", "ឱ្យ")
@@ -729,7 +742,6 @@ impl Normalized {
             .replace("ឮ", "លឺ")
             .replace("\u{17D2}\u{178A}", "\u{17D2}\u{178F}")
             .chars()
-            .filter(|c| !matches!(c, '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}'))
             .map(|c| match c {
                 '០'..='៩' => char::from(b'0' + (c as u32 - '០' as u32) as u8),
                 _ => c,
@@ -804,6 +816,84 @@ mod tests {
         let normalized = Normalized::new("ផ្ដល់\u{200B}ឲ្យ អោយ ២៤ ម៉ោង");
         assert_eq!(normalized.spaced, "ផ្តល់ឱ្យ ឱ្យ 24 ម៉ោង");
         assert_eq!(normalized.compact, "ផ្តល់ឱ្យឱ្យ24ម៉ោង");
+    }
+
+    #[test]
+    fn hidden_characters_and_runs_of_spaces_do_not_hide_a_request() {
+        for (signal, scam) in [
+            (
+                Signal::ReturnTransfer,
+                "I sent you $300 by mistake, please send it back to this account.",
+            ),
+            (Signal::ReturnTransfer, "ខ្ញុំផ្ទេរលុយច្រឡំទៅបង សូមបងផ្ទេរមកវិញផង"),
+            (
+                Signal::PayToVerifyForWork,
+                "You are hired at Acme. Pay 10,000 riel to verify your salary account.",
+            ),
+            (Signal::OtpRequest, "Send me the OTP code now"),
+            (Signal::OtpRequest, "សូមផ្ញើលេខកូដ OTP មកខ្ញុំ"),
+        ] {
+            for hidden in [
+                '\u{AD}',
+                '\u{34F}',
+                '\u{61C}',
+                '\u{17B4}',
+                '\u{180E}',
+                '\u{200B}',
+                '\u{200C}',
+                '\u{200E}',
+                '\u{200F}',
+                '\u{202A}',
+                '\u{2060}',
+                '\u{2064}',
+                '\u{2066}',
+                '\u{3164}',
+                '\u{FE0F}',
+                '\u{FFF9}',
+                '\u{E0061}',
+            ] {
+                let sent: String = scam.chars().flat_map(|c| [c, hidden]).collect();
+                assert!(signals(&sent).contains(&signal), "{hidden:?} {scam}");
+            }
+            for space in ["  ", "\u{A0}", " \u{2003}\t ", " \u{200B} ", "\u{2800}"] {
+                let sent = scam.replace(' ', space);
+                assert!(signals(&sent).contains(&signal), "{space:?} {scam}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_line_break_among_spaces_still_starts_a_line() {
+        let sent = "You are hired  \r\n \n  Pay\u{A0} now\u{2028}Thanks";
+        assert_eq!(
+            Normalized::new(sent).spaced,
+            "you are hired\npay now\nthanks"
+        );
+    }
+
+    #[test]
+    fn honest_messages_with_hidden_characters_stay_silent() {
+        for message in [
+            "ខ្ញុំ\u{200B}ផ្ញើ\u{200B}លុយ\u{200B}ថ្លៃ\u{200B}បាយ\u{200B}ឱ្យ\u{200B}បង\u{200B}ហើយ",
+            "ហាង\u{200B}យើង\u{200B}បើក\u{200B}ពី\u{200B}ម៉ោង  ៧  ដល់  ៩",
+            "លេខកូដ\u{200B}ចូល\u{200B}ផ្ទះ\u{200B}គឺ ៤៥៦៧ កុំ\u{200B}ប្រាប់\u{200B}គេ",
+            "ថ្ងៃ\u{200B}ស្អែក  ប្រជុំ\u{200B}ម៉ោង  ៩  ណា",
+            "បង\u{200C}ស្រី មក\u{200C}ញ៉ាំ\u{200C}បាយ\u{200C}ជាមួយ\u{200C}គ្នា",
+            "ខ្ញុំ\u{2060}វេរ\u{2060}ថ្លៃ\u{2060}ផ្ទះ\u{2060}ហើយ សូម\u{2060}ឆែក\u{2060}មើល",
+            "Good morning  mum,  I arrived safely  \u{2764}\u{FE0F}",
+            "Happy birthday \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} see you tonight",
+            "Lunch was  $6 ,  I'll pay  you back tomorrow",
+            "Your code is\u{A0}482913.\u{A0}Never share it with anyone.",
+            "Menu:\n\n  Fried rice   10,000 riel\n  Iced coffee   6,000 riel",
+            "The super\u{AD}market opens at 7 \u{200E}AM\u{200E}",
+            "\u{202A}+855 12 345 678\u{202C} is the plumber's number",
+            "Meet at  the  school   gate \u{2060}at 4",
+            "I paid the  electricity  bill   already",
+            "Thanks for the photos\u{200D}, they are lovely",
+        ] {
+            let found = signals(message);
+            assert!(found.is_empty(), "{message}: {found:?}");
+        }
     }
 
     #[test]
