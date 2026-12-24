@@ -2,14 +2,18 @@
 //! person never agreed to be checked, so nothing is ever done in their chat: only the owner of the
 //! connection is told, in their own chat with the bot.
 
+use std::hash::Hash;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::FutureExt;
+use futures::future::{BoxFuture, Shared};
 use moka::sync::Cache;
 use teloxide::prelude::*;
 use teloxide::types::{
     BusinessConnection, BusinessConnectionId, Me, MessageId, MessageKind, ParseMode,
 };
+use tokio::sync::Mutex;
 
 use checksen::verdict::{self, Lang, Level};
 
@@ -43,19 +47,26 @@ pub struct Owners {
     connections: Cache<BusinessConnectionId, Owner>,
     /// The connection each owner turned on last, which ends the ones before it.
     latest: Cache<UserId, BusinessConnectionId>,
+    /// Questions to Telegram that every message of the same connection waits for.
+    asking: Cache<BusinessConnectionId, Shared<BoxFuture<'static, Option<BusinessConnection>>>>,
+    /// Whether each owner was last told that it's on, held while telling them.
+    told: Cache<UserId, Arc<Mutex<Option<bool>>>>,
 }
 
 impl Default for Owners {
     fn default() -> Self {
+        fn cache<K: Hash + Eq + Send + Sync + 'static, V: Clone + Send + Sync + 'static>()
+        -> Cache<K, V> {
+            Cache::builder()
+                .max_capacity(MAX_KEPT)
+                .time_to_live(KEPT_FOR)
+                .build()
+        }
         Self {
-            connections: Cache::builder()
-                .max_capacity(MAX_KEPT)
-                .time_to_live(KEPT_FOR)
-                .build(),
-            latest: Cache::builder()
-                .max_capacity(MAX_KEPT)
-                .time_to_live(KEPT_FOR)
-                .build(),
+            connections: cache(),
+            latest: cache(),
+            asking: cache(),
+            told: cache(),
         }
     }
 }
@@ -84,6 +95,12 @@ impl Owners {
             .or_insert(connection.into());
     }
 
+    /// Whether the connection an owner turned on last is still on.
+    fn is_on(&self, owner: UserId) -> bool {
+        let latest = self.latest.get(&owner).and_then(|id| self.get(&id));
+        latest.is_some_and(|owner| owner.is_enabled)
+    }
+
     fn get(&self, id: &BusinessConnectionId) -> Option<Owner> {
         let owner = self.connections.get(id)?;
         let is_latest = self
@@ -107,14 +124,25 @@ pub async fn on_connection(
         return Ok(());
     }
     let owner = Owner::from(&connection);
-    let text = match owner.is_enabled {
+    let lang = language(owner, &services).await;
+    let owners = &services.owners;
+    // One at a time and from the newest state, so the last word is never the opposite of it.
+    let told = owners.told.get_with(owner.id, Arc::default);
+    let mut told = told.lock().await;
+    let is_on = owners.is_on(owner.id);
+    if *told == Some(is_on) {
+        return Ok(());
+    }
+    let text = match is_on {
         true => &verdict::GUARD_ON,
         false => &verdict::GUARD_OFF,
     };
-    let lang = language(owner, &services).await;
-    if let Err(error) = bot.send_message(owner.chat, text.get(lang)).await {
-        let error = errors::telegram(&error);
-        tracing::debug!(error, "could not say the private chat guard is on or off");
+    match bot.send_message(owner.chat, text.get(lang)).await {
+        Ok(_) => *told = Some(is_on),
+        Err(error) => {
+            let error = errors::telegram(&error);
+            tracing::debug!(error, "could not say the private chat guard is on or off");
+        }
     }
     Ok(())
 }
@@ -195,11 +223,12 @@ async fn warn(
     services: &Services,
 ) -> Option<MessageId> {
     let owners = &services.owners;
-    if owner(bot, id, owners).await != Some(to) {
+    // Turning it off and on again can give the connection a new id.
+    let is_on = async || owners.is_on(to.id) || owner(bot, id, owners).await == Some(to);
+    if !is_on().await {
         return None;
     }
-    let still_wanted =
-        async { owner(bot, id, owners).await == Some(to) && !services.guard.outranked(claim) };
+    let still_wanted = async { is_on().await && !services.guard.outranked(claim) };
     let sent = bot::send_if(request, still_wanted).await;
     if let Err(error) = &sent {
         let error = errors::telegram(error);
@@ -211,15 +240,23 @@ async fn warn(
 /// The owner of a connection that is on.
 async fn owner(bot: &Bot, id: &BusinessConnectionId, owners: &Owners) -> Option<Owner> {
     if owners.get(id).is_none() {
-        match bot.get_business_connection(id.clone()).await {
-            Ok(connection) => owners.found(&connection),
-            Err(error) => {
-                let error = errors::telegram(&error);
-                tracing::debug!(error, "could not look up a private chat connection");
-            }
+        let ask = || look_up(bot.clone(), id.clone()).boxed().shared();
+        let found = owners.asking.get_with(id.clone(), ask).await;
+        if let Some(connection) = found {
+            owners.found(&connection);
         }
+        owners.asking.invalidate(id);
     }
     owners.get(id).filter(|owner| owner.is_enabled)
+}
+
+async fn look_up(bot: Bot, id: BusinessConnectionId) -> Option<BusinessConnection> {
+    let found = bot::send(bot.get_business_connection(id)).await;
+    if let Err(error) = &found {
+        let error = errors::telegram(error);
+        tracing::debug!(error, "could not look up a private chat connection");
+    }
+    found.ok()
 }
 
 async fn language(owner: Owner, services: &Services) -> Lang {
@@ -544,6 +581,105 @@ mod tests {
         let msg = message(json!({"text": SCAM}));
         check(bot, msg, me(), Arc::new(services())).await;
         assert_eq!(calls.methods(), ["getBusinessConnection"]);
+    }
+
+    /// How many warnings there are when `changes` arrive while a file is fetched.
+    async fn warned_after(changes: Vec<BusinessConnection>) -> usize {
+        let running: Arc<OnceLock<Arc<Services>>> = Arc::default();
+        let seen = running.clone();
+        let (bot, calls) = telegram(move |method, body| {
+            if method == "getFile" {
+                let services = seen.get().unwrap();
+                for change in &changes {
+                    services.owners.update(change);
+                }
+            }
+            answers(method, body)
+        })
+        .await;
+        let services = Arc::new(services());
+        assert!(running.set(services.clone()).is_ok());
+        services.owners.update(&connected("c1", true));
+        let photo = json!([{"file_id": "f", "file_unique_id": "u", "file_size": 8,
+                            "width": 1, "height": 1}]);
+        let msg = message(json!({"photo": photo, "caption": SCAM}));
+        check(bot, msg, me(), services).await;
+        assert_only_the_owner_is_reached(&calls);
+        assert!(calls.of("getBusinessConnection").is_empty());
+        calls.of("sendMessage").len()
+    }
+
+    #[tokio::test]
+    async fn a_warning_follows_the_owner_to_a_new_connection() {
+        let someone = |id: &str| {
+            let mut connection = connection(id, true);
+            connection["user"]["id"] = 9.into();
+            serde_json::from_value::<BusinessConnection>(connection).unwrap()
+        };
+        let off = || connected("c1", false);
+        for (changes, warned) in [
+            (vec![], 1),
+            (vec![off()], 0),
+            (vec![off(), connected("c1", true)], 1),
+            (vec![off(), connected("c2", true)], 1),
+            (vec![connected("c2", true)], 1),
+            (vec![connected("c2", true), connected("c2", false)], 0),
+            (vec![off(), someone("c9")], 0),
+            (vec![someone("c9")], 1),
+        ] {
+            let name = format!("{changes:?}");
+            assert_eq!(warned_after(changes).await, warned, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unknown_connection_is_asked_about_again_after_a_wait() {
+        let refused = std::sync::atomic::AtomicBool::new(false);
+        let (bot, calls) = telegram(move |method, body| match method {
+            "getBusinessConnection" if !refused.swap(true, std::sync::atomic::Ordering::SeqCst) => {
+                busy(1)
+            }
+            _ => answers(method, body),
+        })
+        .await;
+        let services = Arc::new(services());
+        let burst = (40..60).map(|id| {
+            let msg = message(json!({"text": SCAM, "message_id": id}));
+            check(bot.clone(), msg, me(), services.clone())
+        });
+        futures::future::join_all(burst).await;
+        assert_eq!(
+            calls.of("getBusinessConnection").len(),
+            2,
+            "one asks for all"
+        );
+        assert_eq!(calls.of("sendMessage").len(), 3, "the most in an hour");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_last_word_about_the_guard_is_the_truth() {
+        for round in 0..40 {
+            let last = round % 2 == 0;
+            let (bot, calls) = telegram(answers).await;
+            let services = Arc::new(services());
+            services.guard.language(OWNER, Some(Lang::En));
+            for (id, states) in [(1, vec![last]), (2, vec![!last, last]), (4, vec![!last])] {
+                let states = states.iter().zip(id..);
+                let updates = states.map(|(is_enabled, id)| {
+                    let change = connection("c1", *is_enabled);
+                    read(&json!({"update_id": id, "business_connection": change}))
+                });
+                dispatch(&bot, &services, updates.collect()).await;
+                let told = warnings(&calls);
+                let now = if id == 4 { !last } else { last };
+                let says = if now {
+                    verdict::GUARD_ON
+                } else {
+                    verdict::GUARD_OFF
+                };
+                assert_eq!(told.last().unwrap(), says.get(Lang::En), "{told:?}");
+            }
+        }
     }
 
     #[tokio::test]
