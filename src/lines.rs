@@ -12,6 +12,7 @@ use futures::FutureExt;
 use teloxide::RequestError;
 use teloxide::dispatching::UpdateHandler;
 use teloxide::prelude::*;
+use teloxide::types::{BusinessConnectionId, MessageKind, UpdateKind};
 use tokio_util::task::TaskTracker;
 
 use crate::{errors, guest};
@@ -26,8 +27,11 @@ struct Line {
     dropped: usize,
 }
 
+/// A chat, and the connection it was seen through when it is someone else's.
+type Key = (Option<BusinessConnectionId>, ChatId);
+
 /// The chats with an update being handled, and what waits behind it.
-type Lines = Arc<Mutex<HashMap<ChatId, Line>>>;
+type Lines = Arc<Mutex<HashMap<Key, Line>>>;
 
 /// Runs `handlers` in `running`, one update at a time for each chat.
 pub fn in_order(handlers: Handlers, running: TaskTracker) -> Handlers {
@@ -43,7 +47,7 @@ pub fn in_order(handlers: Handlers, running: TaskTracker) -> Handlers {
 fn add(update: DependencyMap, lines: &Lines, handlers: &Handlers, running: &TaskTracker) {
     let handlers = handlers.clone();
     let about: Arc<Update> = update.get();
-    let Some(chat) = about.chat().map(|chat| chat.id) else {
+    let Some(key) = key(&about) else {
         // Started here, so a connection turned off and on is never seen the other way around.
         let mut handling = handle(update, handlers).boxed();
         if (&mut handling).now_or_never().is_none() {
@@ -51,16 +55,25 @@ fn add(update: DependencyMap, lines: &Lines, handlers: &Handlers, running: &Task
         }
         return;
     };
-    match lines.lock().expect("no panic while held").entry(chat) {
+    match lines
+        .lock()
+        .expect("no panic while held")
+        .entry(key.clone())
+    {
         Entry::Vacant(new) => {
             new.insert(Line::default());
         }
         Entry::Occupied(mut line) => {
             let line = line.get_mut();
-            match line.waiting.len() < MAX_WAITING {
-                true => line.waiting.push_back(update),
-                false => line.dropped += 1,
+            if line.waiting.len() < MAX_WAITING || protection_needs(&about) {
+                line.waiting.push_back(update);
+                return;
             }
+            // At once too, since a flood may never end.
+            if line.dropped == 0 {
+                tracing::warn!("a chat sends more than can wait");
+            }
+            line.dropped += 1;
             return;
         }
     }
@@ -69,17 +82,40 @@ fn add(update: DependencyMap, lines: &Lines, handlers: &Handlers, running: &Task
         let mut next = Some(update);
         while let Some(update) = next {
             handle(update, handlers.clone()).await;
-            next = after(chat, &lines);
+            next = after(&key, &lines);
         }
     });
 }
 
+/// What a contact sends an owner has their chat with the bot as its chat too.
+fn key(update: &Update) -> Option<Key> {
+    let connection = match &update.kind {
+        UpdateKind::BusinessMessage(msg) | UpdateKind::EditedBusinessMessage(msg) => {
+            match &msg.kind {
+                MessageKind::Common(common) => common.business_connection_id.clone(),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    Some((connection, update.chat()?.id))
+}
+
+/// Whether protection would be lost, or stay with a group the bot left, without this update.
+fn protection_needs(update: &Update) -> bool {
+    match &update.kind {
+        UpdateKind::MyChatMember(_) => true,
+        UpdateKind::Message(msg) => msg.migrate_to_chat_id().is_some(),
+        _ => false,
+    }
+}
+
 /// The next update in a chat's line, which ends when there is none.
-fn after(chat: ChatId, lines: &Lines) -> Option<DependencyMap> {
+fn after(key: &Key, lines: &Lines) -> Option<DependencyMap> {
     let mut lines = lines.lock().expect("no panic while held");
-    let next = lines.get_mut(&chat)?.waiting.pop_front();
+    let next = lines.get_mut(key)?.waiting.pop_front();
     if next.is_none() {
-        let dropped = lines.remove(&chat)?.dropped;
+        let dropped = lines.remove(key)?.dropped;
         if dropped > 0 {
             tracing::warn!(dropped, "a chat sent more than can wait");
         }
@@ -106,10 +142,10 @@ mod tests {
     use std::time::Duration;
 
     use serde_json::{Value, json};
-    use teloxide::types::UpdateKind;
     use tokio::sync::Semaphore;
 
     use super::*;
+    use crate::bot::Services;
     use crate::bot::tests::{me, services};
     use crate::guest::tests::{Log, dispatch, feed, ok, read, telegram};
 
@@ -131,6 +167,156 @@ mod tests {
         read(&json!({"update_id": id, kind: message}))
     }
 
+    /// Feeds the real dispatcher a file sent to the bot in `chat`, 1,100 short messages behind it
+    /// and then `after`. Runs `meanwhile` while the file still waits for its place.
+    async fn behind_a_flood(
+        chat: Value,
+        (bot, services): (&Bot, &Arc<Services>),
+        after: Vec<Update>,
+        meanwhile: impl Future<Output = ()>,
+    ) {
+        let place = services.small_files.acquire().await.unwrap();
+        let file = json!({"file_id": "f", "file_unique_id": "u", "file_size": 8});
+        let tag = json!([{"type": "mention", "offset": 0, "length": 13}]);
+        let file = json!({"chat": chat, "document": file, "caption": "@CheckSen_bot",
+                          "caption_entities": tag});
+        let short = (2..=1101).map(|id| said(id, 8, json!({"chat": chat, "text": "ok"})));
+        let updates = std::iter::once(said(1, 8, file)).chain(short).chain(after);
+        let dispatcher = crate::dispatcher(bot.clone(), services.clone());
+        feed(dispatcher, updates.collect()).await;
+        meanwhile.await;
+        drop(place);
+        services.running.close();
+        services.running.wait().await;
+        services.running.reopen();
+    }
+
+    fn with_files() -> Arc<Services> {
+        Arc::new(Services {
+            max_file_bytes: 1024,
+            ..services()
+        })
+    }
+
+    #[tokio::test]
+    async fn a_contacts_own_flood_never_hides_what_they_send_an_owner() {
+        let owner = |connection: &str| if connection == "c1" { 71 } else { 72 };
+        for connections in [&["c1"][..], &["c1", "c2"]] {
+            let (bot, calls) = telegram(move |method, body| match method {
+                "getMe" => ok(serde_json::to_value(me()).unwrap()),
+                "getBusinessConnection" => {
+                    let id = body["business_connection_id"].as_str().unwrap();
+                    ok(json!({
+                        "id": id, "user_chat_id": owner(id), "date": 0, "is_enabled": true,
+                        "user": {"id": owner(id), "is_bot": false, "first_name": "Sok"},
+                    }))
+                }
+                _ => json!({"ok": false, "error_code": 400, "description": "Bad Request"}),
+            })
+            .await;
+            let scams = (2000..).zip(connections).map(|(id, connection)| {
+                let scam = json!({"text": SCAM, "business_connection_id": connection});
+                update(id, 8, "business_message", scam)
+            });
+            let warned = || {
+                let sent = calls.of("sendMessage");
+                let to = |owner| sent.iter().filter(|body| body["chat_id"] == owner).count();
+                connections.iter().all(|id| to(owner(id)) == 1)
+            };
+            let in_time = async {
+                while !warned() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            let in_time = tokio::time::timeout(Duration::from_secs(20), in_time);
+            let in_time = async { assert!(in_time.await.is_ok(), "{connections:?}") };
+            let private = json!({"id": 8, "type": "private", "first_name": "Dara"});
+            behind_a_flood(private, (&bot, &with_files()), scams.collect(), in_time).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn owners_chats_with_the_same_contact_never_wait_for_each_other() {
+        let other = Arc::new(Semaphore::new(0));
+        let sent = |id, kind, connection| {
+            let content = json!({"text": "x", "business_connection_id": connection});
+            update(id, 1, kind, content)
+        };
+        let updates = vec![
+            sent(1, "business_message", "c1"),
+            sent(2, "edited_business_message", "c1"),
+            sent(3, "business_message", "c2"),
+        ];
+        let running = TaskTracker::new();
+        let noted = noted(updates, &running, move |_, id| {
+            let other = other.clone();
+            async move {
+                match id {
+                    1 => drop(other.acquire().await.unwrap()),
+                    3 => other.add_permits(1),
+                    _ => {}
+                }
+            }
+        });
+        let noted = tokio::time::timeout(Duration::from_secs(20), noted).await;
+        assert_eq!(noted.unwrap(), [(1, 3), (1, 1), (1, 2)]);
+    }
+
+    #[tokio::test]
+    async fn a_full_line_still_takes_what_protection_depends_on() {
+        let group = json!({"id": -5, "type": "group", "title": "Family"});
+        let bot_user = serde_json::to_value(me().user).unwrap();
+        let removed = read(&json!({"update_id": 2000, "my_chat_member": {
+            "chat": group, "date": 0, "from": {"id": 7, "is_bot": false, "first_name": "Sok"},
+            "old_chat_member": {"status": "member", "user": bot_user},
+            "new_chat_member": {"status": "left", "user": bot_user},
+        }}));
+        let moved = json!({"chat": group, "migrate_to_chat_id": -1005});
+        for (update, protected) in [
+            (removed, [false, false]),
+            (said(2000, 8, moved), [false, true]),
+        ] {
+            let (bot, _) = telegram(|method, _| match method {
+                "getMe" => ok(serde_json::to_value(me()).unwrap()),
+                _ => json!({"ok": false, "error_code": 400, "description": "Bad Request"}),
+            })
+            .await;
+            let services = with_files();
+            services.protected.set(ChatId(-5), true, Some(true));
+            let still = async { assert!(services.protected.contains(ChatId(-5))) };
+            behind_a_flood(group.clone(), (&bot, &services), vec![update], still).await;
+            let now = [-5, -1005].map(|chat| services.protected.contains(ChatId(chat)));
+            assert_eq!(now, protected);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_first_dropped_update_is_logged_at_once_and_all_at_the_end() {
+        let (bot, _) = telegram(|method, _| match method {
+            "getMe" => ok(serde_json::to_value(me()).unwrap()),
+            _ => json!({"ok": false, "error_code": 400, "description": "Bad Request"}),
+        })
+        .await;
+        let log = Log::default();
+        let logging = log.start();
+        let drops = || {
+            let text = log.text();
+            let lines = text.lines().filter(|line| line.contains("can wait"));
+            lines.map(str::to_owned).collect::<Vec<_>>()
+        };
+        let scams = (2000..2010).map(|id| said(id, 987_654, json!({"text": SCAM})));
+        let private = json!({"id": 987_654, "type": "private", "first_name": "Dara"});
+        let once = async { assert_eq!(drops().len(), 1) };
+        behind_a_flood(private, (&bot, &with_files()), scams.collect(), once).await;
+        drop(logging);
+        let drops = drops();
+        assert_eq!(drops.len(), 2);
+        assert!(drops[1].contains("dropped=86"), "{drops:?}");
+        for line in drops {
+            assert!(!line.contains("OTP") && !line.contains("987654"), "{line}");
+        }
+    }
+
     /// Feeds updates to a dispatcher whose handler notes each message and then does `work`.
     /// Returns what was noted once every update is handled, or after `limit`.
     async fn noted<F: Future<Output = ()> + Send + 'static>(
@@ -143,7 +329,10 @@ mod tests {
         let handlers = dptree::endpoint(move |update: Update| {
             let (note, work) = (note.clone(), work.clone());
             async move {
-                let (UpdateKind::Message(msg) | UpdateKind::EditedMessage(msg)) = update.kind
+                let (UpdateKind::Message(msg)
+                | UpdateKind::EditedMessage(msg)
+                | UpdateKind::BusinessMessage(msg)
+                | UpdateKind::EditedBusinessMessage(msg)) = update.kind
                 else {
                     return Ok(());
                 };
@@ -187,7 +376,7 @@ mod tests {
                 json!({"ok": false, "error_code": 400, "description": "Bad Request"})
             })
             .await;
-            let services = Arc::new(crate::bot::Services {
+            let services = Arc::new(Services {
                 max_file_bytes: 1024,
                 ..services()
             });
@@ -251,10 +440,7 @@ mod tests {
         let kept: Vec<_> = (1..=1025).map(|id| (1, id)).collect();
         assert_eq!(noted[1..], kept);
         let log = log.text();
-        let mut lines = log.lines().filter(|line| line.contains("can wait"));
-        assert!(lines.next().unwrap().contains("dropped=75"));
-        assert!(lines.next().is_none());
-        assert!(!log.contains("OTP"));
+        assert!(log.contains("dropped=75") && !log.contains("OTP"));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
