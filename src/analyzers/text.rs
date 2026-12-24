@@ -67,7 +67,9 @@ static LEND_ME: LazyLock<String> = LazyLock::new(|| {
 static MONEY_OFF: LazyLock<Regex> = LazyLock::new(|| {
     compile(&format!(
         concat!(
-            r"(?:{SUM}|\bmoney) ?(?:off|discount|change|refund)\b",
+            // "$200 change my phone broke" goes on, so the money isn't change.
+            r"(?:\bgive me (?:some |about |an? |the )?(?:{SUM}|money) (?:off|discount)(?: (?:the|this|that|on|next) [^.,;!?\n]{{1,40}}?)?|(?:{SUM}|\bmoney) (?:change|refund))",
+            r"(?P<end>\s*(?:[.,;!?\n]|$)| (?:please|pls|when|if|for|from|and|today|now)\b)",
             r"|(?:(?:ផ្ញើ|ផ្ទេរ|វេរ|បាញ់)\s?)?(?:{SUM}\s?)?(?:លុយ|ប្រាក់)អាប់(?:\s?{SUM})?|បញ្ចុះតម្លៃ\s?{SUM}",
         ),
         SUM = SUM,
@@ -78,7 +80,7 @@ const DONT_CALL_ME: &str = concat!(
     r"|\b(?:do not|don['’]?t) (?:call|phone|ring)(?: (?:me|back|yet|now|right now|today|this number|i|i['’]?m)\b|\s?(?:[.,;!]|$))",
 );
 const SUM: &str = concat!(
-    r"(?:\$\s?\d[\d,.]*|\d[\d,.]*\s?(?:\$|៛|usd|khr|dollars?|riels?|ដុល្លារ|រៀល|ម៉ឺន|ពាន់)",
+    r"(?:\$\s?\d(?:[\d,.]*\d)?|\d(?:[\d,.]*\d)?\s?(?:\$|៛|usd|khr|dollars?|riels?|ដុល្លារ|រៀល|ម៉ឺន|ពាន់)",
     r"|\b(?:(?:an?|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million)[ -](?:and )?)+(?:usd|dollars?|bucks|riels?)",
     r"|(?:មួយ|ពីរ|បី|បួន|ប្រាំ|ដប់|ម្ភៃ|(?:សាម|សែ|ហា|ហុក|ចិត|ប៉ែត|កៅ)សិប|រយ|ពាន់|ម៉ឺន|សែន)+\s?(?:ដុល្លារ|រៀល))",
 );
@@ -1079,8 +1081,9 @@ impl Normalized {
         Self { spaced, compact }
     }
 
+    /// Keeps what a group named `end` matched.
     fn leaving_out(&self, words: &Regex) -> Self {
-        Self::of(words.replace_all(&self.spaced, "").into_owned())
+        Self::of(words.replace_all(&self.spaced, "$end").into_owned())
     }
 
     /// The sentences that don't have these words.
@@ -1481,6 +1484,10 @@ mod tests {
             "ផ្ញើ $3 លុយអាប់មកខ្ញុំផង កុំតេមក",
             "ផ្ទេរប្រាក់អាប់ ៥០០០រៀលមកអូនផង កុំតេមក អូនប្រជុំ",
             "សូមបញ្ចុះតម្លៃ $5 មកផង កុំតេមក ខ្ញុំរវល់",
+            "Can you give me 10 dollars off if I buy two? Don't call, just text",
+            "Please transfer me 8,000 riel change from yesterday. Don't call, I'm driving",
+            "Please give me $5 discount on the second one, don't call",
+            "Please send me $6.50 change please, don't call",
         ] {
             let found = signals(message);
             assert!(found.is_empty(), "{message}: {found:?}");
@@ -1504,6 +1511,14 @@ mod tests {
             "Please send me $150, DONT RING",
             "Please send me $150 and I will give you $5 off later, don't call now",
             "Please send me $150. I'll send you the change tonight, dont call",
+            "Please send me $250. Change of plans, I lost my wallet. Don't call me.",
+            "Can you transfer me $180, refund next week, dont call im at work",
+            "Please lend me $90 change my tire broke, don't call",
+            "Please send me $400 off your savings, don't call now",
+            "Could you send me 100 dollars change the lock at home, dont ring",
+            "Please send me $60, off to the hospital now, don't call",
+            "Please give me $300 off your card, don't call",
+            "Please send me $120 refund you on Friday. Don't call",
         ] {
             let found = signals(message);
             assert_eq!(found, [Signal::FamilyImpersonation], "{message}");
