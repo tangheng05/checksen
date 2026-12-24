@@ -21,6 +21,34 @@ const ACCOUNT_PROBLEM: &str = r"គណនី.{0,20}(?:ខូច|មានបញ�
 const REMOTE_APPS: &str = r"anydesk|teamviewer|quicksupport|rustdesk|ultraviewer|airdroid";
 const REMOTE_WARNING: &str = r"កុំ(?:ដំឡើង|ទាញយក|ស៊ែរ|ចែករំលែក|បង្ហាញ|បើក)|\b(?:never|do not|don['’]?t) (?:install|download|open|share)\b";
 
+/// Asks the reader for money, not about money already sent or owed.
+static LEND_ME: LazyLock<String> = LazyLock::new(|| {
+    let km = r"\$?\d[\d,.]*\s?(?:\$|៛|usd|ដុល្លារ|រៀល|ពាន់|ម៉ឺន)*";
+    let en = r"(?:money|cash|\$\s?\d|\d[\d,.]*\s?(?:usd|dollars?|riels?|៛|\$))";
+    [
+        format!(r"(?:សុំ|ចង់)ខ្ចី(?:លុយ|ប្រាក់|{km})"),
+        format!(
+            r"ខ្ចី(?:(?:លុយ|ប្រាក់)(?:បង|អូន|ប្អូន)?\s?(?:{km})?|(?:បង|អូន|ប្អូន)?\s?{km})\s?(?:សិន|បន្តិច|ផង|បាន(?:ទេ|អត់|ឬ))"
+        ),
+        format!(
+            r"(?:(?:ផ្ញើ|ផ្ទេរ|វេរ|បាញ់)(?:(?:លុយ|ប្រាក់)(?:{km})?|{km})|ផ្ទេរ|វេរ)មក(?:ខ្ញុំ|អូន|ប្អូន|បង|កូន)?(?:បន្តិច)?(?:សិន|ផង)"
+        ),
+        format!(
+            r"\b(?:(?:can|could|would|will) (?:you|u) (?:please )?|(?:please|pls|plz|kindly|just) |need you to )(?:lend|loan|send|transfer|wire|give) me (?:some |about )?{en}"
+        ),
+        format!(
+            r"\b(?:(?:can|could|may) i|(?:need|want|have) to) borrow (?:some )?{en}"
+        ),
+    ]
+    .join("|")
+});
+const DONT_CALL_ME: &str = concat!(
+    r"កុំ(?:ទាន់|អាល)?(?:តេ|ទូរស័ព្ទ|ខល|call)(?:មក|រកខ្ញុំ|ណា|[\s,។!]|$)",
+    r"|\b(?:do not|don['’]?t) (?:call|phone|ring)(?: (?:me|back|yet|now|right now|today|this number|i|i['’]?m)\b|\s?(?:[.,;!]|$))",
+);
+const PAYS_DELIVERY_FOR_PRIZE: &str = r"បង់(?:តែ)?ថ្លៃដឹក.{0,30}(?:ដើម្បី|ទើប(?:អាច)?)ទទួល(?:បាន)?រង្វាន់";
+const FREE_DELIVERY: &str = r"មិន(?:ចាំ)?បាច់បង់(?:តែ)?ថ្លៃដឹក";
+
 struct Rule {
     signal: Signal,
     all: Vec<Regex>,
@@ -86,6 +114,11 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 ),
             ],
             Some(NEWS_OR_WARNING),
+        ),
+        Rule::new(
+            Signal::UpfrontFee,
+            &[PAYS_DELIVERY_FOR_PRIZE],
+            Some(&format!("{FREE_DELIVERY}|{NEWS_OR_WARNING}")),
         ),
         Rule::new(
             Signal::MoveMoneyOut,
@@ -177,6 +210,12 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                     r"|\b(?:lend|loan) me (?:some )?(?:\$|\d|money|cash)|\bborrow (?:some )?(?:\$|\d|money|cash)",
                 ),
             ],
+            Some(NEWS_OR_WARNING),
+        ),
+        // Or the friend can't talk, since a call would tell on whoever has the account.
+        Rule::new(
+            Signal::FamilyImpersonation,
+            &[&LEND_ME, DONT_CALL_ME],
             Some(NEWS_OR_WARNING),
         ),
         Rule::new(
@@ -298,6 +337,11 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 ),
             ],
             Some(NEWS_OR_WARNING),
+        ),
+        Rule::new(
+            Signal::PrizeBait,
+            &[r"(?:អ្នក|បង)(?:បាន)?ឈ្នះ", PAYS_DELIVERY_FOR_PRIZE],
+            Some(&format!("{FREE_DELIVERY}|{NEWS_OR_WARNING}")),
         ),
         Rule::new(
             Signal::PrizeBait,
@@ -790,6 +834,107 @@ mod tests {
             "I like CheckSen, my friends call it checksen too",
         ] {
             assert!(signals(message).is_empty(), "{message}");
+        }
+    }
+
+    #[test]
+    fn asking_for_money_and_not_to_call_is_a_hacked_friend() {
+        for message in [
+            "Can you lend me $200? Don't call yet, I'm in a meeting.",
+            "I need to borrow some money today. Please don't call me, I can't talk.",
+            "Please send me $150 by QR, dont call now, I'll explain later",
+            "Bro can u lend me 50 dollars pls, dont call im in class",
+            "ប្អូនត្រូវការលុយ $150 បន្ទាន់ បងផ្ទេរមកប្អូនផង កុំតេ ប្អូនប្រជុំ",
+            "Could you transfer me 100 dollars? do not call, my phone is acting up",
+            "បង ខ្ញុំត្រូវការលុយបន្ទាន់ ខ្ចី $200 សិនបានទេ? កុំទាន់តេមក ខ្ញុំកំពុងប្រជុំ។",
+            "សុំខ្ចីលុយ ១០០ ដុល្លារ បងអើយ កុំទូរស័ព្ទមកណា ខ្ញុំរវល់",
+            "ផ្ញើលុយ $150 មកខ្ញុំសិន កុំតេមក ចាំខ្ញុំប្រាប់",
+            "ផ្ទេរប្រាក់មកអូនផង កុំអាលតេមក អូនកំពុងរៀន",
+        ] {
+            let found = signals(message);
+            assert!(
+                found.contains(&Signal::FamilyImpersonation),
+                "{message}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_khmer_prize_with_a_delivery_fee_is_as_risky_as_in_english() {
+        use crate::verdict::{Level, decide};
+        for message in [
+            "Congratulations! You've won an iPhone. Pay the $15 delivery fee today to get your prize.",
+            "អបអរសាទរ! អ្នកឈ្នះ iPhone មួយគ្រឿង។ បង់ថ្លៃដឹក $15 ថ្ងៃនេះ ដើម្បីទទួលរង្វាន់។",
+            "បងឈ្នះម៉ូតូមួយគ្រឿង! សូមបង់ថ្លៃដឹកជញ្ជូន ២០ ដុល្លារ ទើបទទួលបានរង្វាន់",
+        ] {
+            let check = check(message);
+            assert!(
+                check.signals.contains(&Signal::PrizeBait),
+                "{message}: {:?}",
+                check.signals
+            );
+            assert_eq!(
+                decide(&check),
+                Level::HighRisk,
+                "{message}: {:?}",
+                check.signals
+            );
+        }
+    }
+
+    #[test]
+    fn the_rules_agree_with_the_quiz() {
+        use crate::verdict::{Lang, Level, decide, quiz::QUESTIONS};
+        for question in &QUESTIONS {
+            for lang in [Lang::Km, Lang::En] {
+                let message = question.message.get(lang);
+                let check = check(message);
+                let flagged = matches!(decide(&check), Level::HighRisk | Level::Suspicious);
+                assert_eq!(flagged, question.scam, "{message}: {:?}", check.signals);
+            }
+        }
+    }
+
+    #[test]
+    fn friends_shops_and_couriers_talking_about_money_stay_silent() {
+        for message in [
+            "បង ខ្ចីលុយ $20 សិនបានទេ? ថ្ងៃសុក្រខ្ញុំសងវិញ។",
+            "បង ខ្ញុំកំពុងប្រជុំ ភ្លេចកាបូប ខ្ចីលុយ $10 សិនបានទេ?",
+            "ផ្ញើលុយថ្លៃបាយ $5 មកខ្ញុំផងបង អរគុណ។",
+            "កុំទាន់តេមក ខ្ញុំកំពុងប្រជុំ។ យប់នេះខ្ញុំសងលុយបងវិញ។",
+            "លុយដែលខ្ញុំខ្ចីបង $50 យប់នេះខ្ញុំសងវិញ។ កុំទាន់តេមក ខ្ញុំកំពុងប្រជុំ។",
+            "កុំទាន់តេមកណា កូនកំពុងគេង។ ចាំខ្ញុំតេទៅវិញ។",
+            "ខ្ញុំផ្ទេរលុយ $50 ឱ្យបងហើយ កុំទាន់តេមក ខ្ញុំកំពុងបើកឡាន។",
+            "ផ្ញើរូបថតផ្ទះមកខ្ញុំផង កុំទាន់តេមក ខ្ញុំកំពុងប្រជុំ។",
+            "បង ខ្ចីលុយ $20 សិន។ កុំតេទៅម៉ាក់ គាត់គេងហើយ។",
+            "ផ្ញើលុយ $5 មកខ្ញុំផង កុំបាច់តេមកទេ ខ្ញុំទិញបាយឱ្យបងហើយ។",
+            "ទិញអាវ ២ ថែមកាដូ ១ ឥតគិតថ្លៃ។ ថ្លៃដឹក $1 បង់ពេលទទួល។",
+            "បងឈ្នះកាដូពីហាងយើងខ្ញុំ! បង់តែថ្លៃដឹក $1 ពេលទទួលឥវ៉ាន់។",
+            "កញ្ចប់របស់បងមកដល់ហើយ។ ថ្លៃដឹក $1.5 បង់ឱ្យអ្នកដឹក។",
+            "បង់ថ្លៃទឹកភ្លើងតាមកម្មវិធីធនាគារថ្ងៃនេះ ដើម្បីទទួលរង្វាន់។",
+            "ហាងយើងជូនរង្វាន់ដល់អតិថិជន ១០ នាក់។ ថ្លៃដឹក $1 បង់ពេលទទួល។",
+            "ប្រកាសឈ្មោះអ្នកឈ្នះ! សូមមកយករង្វាន់នៅហាង មិនគិតថ្លៃទេ។",
+            "អ្នកឈ្នះ! ទិញលើស $20 មិនបាច់បង់ថ្លៃដឹក ដើម្បីទទួលរង្វាន់សូមមកហាង។",
+            "ខ្ញុំឱ្យបងខ្ចីលុយ $100 បាន តែកុំទាន់តេមក ខ្ញុំកំពុងប្រជុំ។",
+            "រូបថតផ្ទះ ផ្ញើមកខ្ញុំផង កុំទាន់តេមក ខ្ញុំកំពុងប្រជុំ។",
+            "សៀវភៅនេះ ខ្ញុំខ្ចីសិនបានទេ? កុំទាន់តេមក ខ្ញុំកំពុងរៀន។",
+            "Can you lend me $20 until Friday? I forgot my wallet.",
+            "Could you send me $50 for the hotel? Call me if the QR doesn't work.",
+            "Can I borrow $10? I'm in a meeting and forgot my lunch money.",
+            "Don't call, I'm in a meeting. I'll pay you back tonight.",
+            "Please don't call yet, I'm in class. I'll call you after.",
+            "Don't call me now, I'm in a meeting. I'll send you the $50 tonight.",
+            "Thanks for the $200 you lent me! Don't call yet, I'm in a meeting, I'll transfer it at 5.",
+            "Did you send me $30? Don't call now, I'm driving.",
+            "Can you send me 3 photos of the house? Don't call yet, I'm in a meeting.",
+            "Can you send me $15 for the pizza? Don't call the shop, I already ordered.",
+            "I'm in a meeting until 5. Send me the report, please.",
+            "Buy two shirts and get a free gift. Delivery is $1.50, pay when you receive it.",
+            "Your order is on its way. Delivery costs $1.50, please pay the driver.",
+            "You won our page's giveaway! Come to the shop to pick up your free T-shirt.",
+        ] {
+            let found = signals(message);
+            assert!(found.is_empty(), "{message}: {found:?}");
         }
     }
 
