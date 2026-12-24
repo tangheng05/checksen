@@ -25,7 +25,7 @@ const PIN_ON_A_MAP: &str =
 const ASKS_FOR: &str = concat!(
     r#"(?:(?:^|[^\p{L}\p{M}\p{N}\s"'“”‘’«»:៖(])\s*(?:(?:hi|hello|hey|dear|good (?:morning|afternoon|evening)|sir|madam|mum|mom|customer|bro|sis|and|then|so) ){0,3}"#,
     r"(?:(?:please|pls|plz|now|just|kindly|quickly) ){0,2}|\b(?:you (?:must|need to|have to|should)|(?:can|could) you) (?:please )?)",
-    r"(?:(?:send|give|tell|forward|provide)(?: (?:me|us|to us|to me))|reply with) (?:the |your |that |this )?(?:\w+ ){0,2}?",
+    r"(?:(?:send|give|tell|forward|provide)(?: (?:me|us|to us|to me))|reply with) (?:the |your |that |this )?",
 );
 const ASKS_FOR_KM: &str = concat!(
     r#"(?:(?:^|[^\p{L}\p{M}\p{N}\s"'“”‘’«»:៖(])\s*(?:សួស្តី)?\s?(?:(?:បង|អ្នក|លោក|អូន|ប្អូន)(?:ស្រី|ប្រុស|អើយ)?\s?)?(?:សូម|ជួយ|ត្រូវ|មេត្តា)?|[^\sា]\s+សូម)\s?"#,
@@ -34,23 +34,26 @@ const ASKS_FOR_KM: &str = concat!(
 // "Forward the code to us".
 const SENDS_ON: &str = r#"(?:^|[^\p{L}\p{M}\p{N}\s"'“”‘’«»:៖(]|\b(?:please|pls|kindly|must|to))\s*(?:please |pls |now |kindly )?(?:send|give|forward) (?:the |your |that |this )?(?:\w+ )?"#;
 const ONE_TIME_CODE: &str = r"otp|one[- ]time (?:pin|password|code)";
-// Hotels, bikes and doors have these too, so they count only beside `AN_ACCOUNT`.
-const OTHER_CODE: &str = r"pin|(?:verification|log-?in|sms|confirmation|security|\d[- ]digit) code";
-const AN_ACCOUNT: &str = concat!(
-    r"(?-u:\b)(?:bank|aba|acleda|wing|bakong|canadia|sathapana|prasac|true ?money|pi ?pay|wallet|accounts?|telegram|whatsapp|facebook)(?-u:\b)",
-    r"|គណនី|កុង|ធនាគារ|អេស៊ីលីដា|វីង|តេឡេក្រាម|ហ្វេសប៊ុក",
-);
+// Hotels, bikes and doors have these too, so they count only for an account.
+const OTHER_CODE: &str = r"pin|\d[- ]digit (?:\w+ )?(?:code|pin)|(?:verification|log-?in|sms|confirmation|security) code";
+const ACCOUNT: &str = r"(?:bank|aba|acleda|wing|bakong|canadia|sathapana|prasac|true ?money|pi ?pay|wallet|accounts?|telegram|whatsapp|facebook|instagram|gmail|tiktok)";
+const ACCOUNT_KM: &str = r"(?:គណនី|កុង|ធនាគារ|អេស៊ីលីដា|វីង|តេឡេក្រាម|ហ្វេសប៊ុក|អ៊ីនស្តាក្រាម|ទីកតុក|តិកតុក)";
+const CHAT_APP: &str =
+    r"(?:telegram|whatsapp|facebook|instagram|gmail|tiktok|messenger|តេឡេក្រាម|ហ្វេសប៊ុក)";
 const CODE_JUST_SENT: &str = concat!(
     r"\bcode\b[^.!?\n]{0,30}\byou(?:['’]ve| have)? (?:just (?:now )?(?:received|got|get)\b|(?:received|got)(?: (?:by|on|via|now|just now|today|to|and|so)\b|\s*(?:[.,;!?\n]|$)))",
     r"|\bcode\b[^.!?\n]{0,20}\b(?:i|we)(?:['’]ve| have)? (?:\w+ )?(?:sent|texted)\b|\b(?:i|we)(?:['’]ve| have)? (?:\w+ )?(?:sent|texted)\b[^.!?\n]{0,40}\bcode\b",
-    r"|\b(?:code|it)\b[^.!?\n]{0,30}(?:\b(?:to|on|reach(?:es|ed)?) your (?:\w+ )?(?:phone|number|mobile)\b|\b(?:sent|texted) to you\b|\bby (?:sms|text|mistake|accident)\b)",
+    r"|\b(?:code|it)\b[^.!?\n]{0,30}\b(?:(?:sent|texted) to you|by (?:mistake|accident))\b",
     r"|កូដ[^។!?\n]{0,40}(?:ទើប|(?:ផ្ញើ|ចូល)(?:ច្រឡំ|ច្រលំ)?(?:ទៅ|មក)(?:ដល់|ក្នុង)?\s?(?:លេខ|ទូរស័ព្ទ)|ចូលទូរស័ព្ទ|ច្រឡំ|ច្រលំ|តាម\s?(?:សារ|sms))",
     r"|ទើប[^។!?\n]{0,10}(?:ផ្ញើ|ទទួល)[^។!?\n]{0,10}កូដ|ផ្ញើ(?:លេខ)?កូដ[^។!?\n]{0,20}ទៅ\s?(?:បង|លេខ(?:បង|អ្នក|ទូរស័ព្ទ)|ទូរស័ព្ទ)",
 );
+const CODE_TO_PHONE: &str = r"\b(?:code|it)\b[^.!?\n]{0,30}\b(?:(?:to|on|reach(?:es|ed)?) your (?:\w+ )?(?:phone|number|mobile)|by (?:sms|text))\b";
 const CODE_FOR_SOMETHING_ELSE: &str = concat!(
     r"\b(?:hotel|booking|reservation|check[- ]?in|room|doors?|gate|lockers?|locks?|building|lift|elevator|garage|alarm|gym|front desk",
-    r"|parcel|package|delivery|driver|rider|courier|guard|reception(?:ist)?|tickets?|printer|netflix|disney|spotify|viu|iflix|hbo|prime video|streaming|tv)\b",
-    r"|សណ្ឋាគារ|បន្ទប់|ការកក់|ទ្វារ|របងផ្ទះ|ទូដាក់|សោ(?:កង់|ទ្វារ|ទូ)|មេសោ|កូដសោ|អគារ|កញ្ចប់|ឥវ៉ាន់|អ្នកដឹក|អ្នកយាម|ទទួលភ្ញៀវ|សំបុត្រ|ម៉ាស៊ីន(?:បោះពុម្ព|ព្រីន)|ទូរទស្សន៍",
+    r"|parcel|package|delivery|driver|rider|courier|guard|reception(?:ist)?|tickets?|printer|netflix|disney|spotify|viu|iflix|hbo|prime video|streaming|tv",
+    r"|guest ?house|hostel|check you in|restaurant|table|taxi|concert|cinema|suitcase|zoom|discount|voucher|coupon",
+    r"|for (?:the|our|my|your|today['’]s) (?:\w+ )?(?:class|meeting|call|exam|quiz|game|event|party))\b",
+    r"|សណ្ឋាគារ|បន្ទប់|ការកក់|ទ្វារ|របងផ្ទះ|ទូដាក់|សោ(?:កង់|ទ្វារ|ទូ)|មេសោ|កូដសោ|អគារ|កញ្ចប់|ឥវ៉ាន់|អ្នកដឹក|អ្នកយាម|ទទួលភ្ញៀវ|សំបុត្រ|ម៉ាស៊ីន(?:បោះពុម្ព|ព្រីន)|ទូរទស្សន៍|ផ្ទះសំណាក់|បញ្ចុះតម្លៃ",
 );
 const NEWS_OR_WARNING: &str = r"ព័ត៌មាន៖|ក្រើនរំលឹក|ជនសង្ស័យ|ជនឆបោក|ជនខិលខូច|ជនរងគ្រោះ|ក្លែងបន្លំ|ការបន្លំ|បញ្ឆោត|សូមប្រយ័ត្ន|\bnews\b|\bwarns\b|\bnever (?:ask|charge)";
 // A warning or an article as a whole: it starts like one, or tells what police, banks or scammers say.
@@ -349,7 +352,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 NEVER_SHARE,
                 &format!(
                     concat!(
-                        r"{ASKS_FOR}(?:{ONE_TIME_CODE})\b|{SENDS_ON}(?:{ONE_TIME_CODE})[^.!?\n]{{0,15}} to (?:us|me)\b",
+                        r"{ASKS_FOR}(?:\w+ ){{0,2}}?(?:{ONE_TIME_CODE})\b|{SENDS_ON}(?:{ONE_TIME_CODE})[^.!?\n]{{0,15}} to (?:us|me)\b",
                         r"|{ASKS_FOR_KM}(?:លេខ)?(?:កូដ)?\s?otp[^.!?។\n]{{0,30}}មក",
                     ),
                     ASKS_FOR = ASKS_FOR,
@@ -361,47 +364,6 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             None,
         )
         .unless_about(&format!("{PIN_ON_A_MAP}|{TELLS}")),
-        Rule::new(
-            Signal::OtpRequest,
-            &[
-                NEVER_SHARE,
-                &format!(
-                    concat!(
-                        r"{ASKS_FOR}(?:{OTHER_CODE})\b|{SENDS_ON}(?:{OTHER_CODE})[^.!?\n]{{0,15}} to (?:us|me)\b",
-                        r"|{ASKS_FOR_KM}(?:(?:លេខ)?(?:កូដ)?\s?(?:pin|ផ្ទៀងផ្ទាត់|\d+ខ្ទង់)|លេខសម្ងាត់)[^.!?។\n]{{0,30}}មក",
-                    ),
-                    ASKS_FOR = ASKS_FOR,
-                    SENDS_ON = SENDS_ON,
-                    OTHER_CODE = OTHER_CODE,
-                    ASKS_FOR_KM = ASKS_FOR_KM,
-                ),
-                AN_ACCOUNT,
-            ],
-            None,
-        )
-        .unless_about(&format!("{PIN_ON_A_MAP}|{TELLS}")),
-        // Whoever breaks into an account needs the code it just sent.
-        Rule::new(
-            Signal::OtpRequest,
-            &[
-                NEVER_SHARE,
-                &format!(
-                    concat!(
-                        r"{ASKS_FOR}(?:{SENT_CODE})\b|{SENDS_ON}(?:{SENT_CODE})[^.!?\n]{{0,30}} to (?:us|me)\b",
-                        r"|{ASKS_FOR_KM}(?:(?:លេខ)?(?:កូដ)?\s?(?:ផ្ទៀងផ្ទាត់|sms|\d+ខ្ទង់)|លេខកូដសម្ងាត់)[^.!?។\n]{{0,60}}មក",
-                    ),
-                    ASKS_FOR = ASKS_FOR,
-                    SENDS_ON = SENDS_ON,
-                    SENT_CODE = r"\d[- ]digit (?:\w+ )?code|(?:verification|log-?in|sms|security) code",
-                    ASKS_FOR_KM = ASKS_FOR_KM,
-                ),
-                CODE_JUST_SENT,
-            ],
-            None,
-        )
-        .unless_about(&format!(
-            "{PIN_ON_A_MAP}|{CODE_FOR_SOMETHING_ELSE}|{TELLS}"
-        )),
         Rule::new(
             Signal::UpfrontFee,
             &[
@@ -1056,6 +1018,120 @@ pub fn asks_for_money(text: &str) -> bool {
     Normalized::new(text).leaving_out(&MONEY_OFF).matches(&ASKS)
 }
 
+/// Whether "never share it" stands beside asking for a code that opens an account.
+fn asks_for_an_accounts_code(text: &Normalized) -> bool {
+    const KIND_KM: &str = r"(?:(?:លេខ)?(?:កូដ)?\s?(?:pin|sms|ផ្ទៀងផ្ទាត់|\d+ខ្ទង់)|លេខ(?:កូដ)?សម្ងាត់)";
+    static NEVER: LazyLock<Regex> = LazyLock::new(|| compile(NEVER_SHARE));
+    static CLEARED: LazyLock<Regex> = LazyLock::new(|| compile(&format!("{PIN_ON_A_MAP}|{TELLS}")));
+    static SOMETHING_ELSE: LazyLock<Regex> = LazyLock::new(|| compile(CODE_FOR_SOMETHING_ELSE));
+    // "Your Telegram code", "the code from your bank", "the code Telegram sent you".
+    static ITS_CODE: LazyLock<Regex> = LazyLock::new(|| {
+        compile(&format!(
+            concat!(
+                r"(?:{ASKS_FOR}(?:\w+ )?|{SENDS_ON}){ACCOUNT}(?:['’]s)? (?:(?:account|app|bank|mobile|new) ){{0,2}}(?:{OTHER_CODE}|code)\b",
+                r"|{ASKS_FOR}(?:\w+ ){{0,2}}?(?:{OTHER_CODE}|code)(?: (?:that|which|you|just|got|received|was|came|is|sent|texted|to|on|your|phone|now))*",
+                r" (?:(?:from|of|for|by|into) (?:(?:your|the|my|our) )?(?:(?:new|old|mobile) )?{ACCOUNT}(?: (?:account|app|bank|card|login|page|profile))?(?:\s*(?:[.,!?;\n]|$)| (?:so|to|now|and|before|please|or|on|by|via|you)\b)",
+                r"|(?:(?:your|the) )?{ACCOUNT} (?:(?:has|have|just|will|bank) )*(?:sent|sends?|texted|gave)\b",
+                r"|(?:on|at|from) (?:the )?back of (?:your card|(?:your|the) (?:visa|master ?card|credit|debit|atm|{ACCOUNT})\b)|(?:of|on|from) (?:your|the) (?:visa|master ?card|credit card|debit card|atm card)\b)",
+                r"|{ASKS_FOR_KM}(?:លេខ)?\s?(?:កូដ|pin|សម្ងាត់)(?:pin|sms|ផ្ទៀងផ្ទាត់|សម្ងាត់|\d+ខ្ទង់|\s)*",
+                r"(?:(?:របស់|ពី|នៃ|ដែល|សម្រាប់|ចូល|\s)*(?:{ACCOUNT}|{ACCOUNT_KM})|[^.!?។\n]{{0,15}}ក្រោយ\s?(?:កាត|ប័ណ្ណ)\s?(?:បង|អ្នក|visa|mastercard|atm|ឥណទាន|{ACCOUNT}|{ACCOUNT_KM}))[^.!?។\n]{{0,40}}មក",
+            ),
+            ASKS_FOR = ASKS_FOR,
+            SENDS_ON = SENDS_ON,
+            ACCOUNT = ACCOUNT,
+            OTHER_CODE = OTHER_CODE,
+            ASKS_FOR_KM = ASKS_FOR_KM,
+            ACCOUNT_KM = ACCOUNT_KM,
+        ))
+    });
+    // "The code for the old tablet", unless it's for "the refund" or "your phone".
+    static OF_WHAT: LazyLock<Regex> = LazyLock::new(|| {
+        compile(concat!(
+            r"\b(?:code|pin) (?:of|for|from) (?:(?:the|your|my|our|this|that|a|an) )?([\w'’]+(?: [\w'’]+)?)",
+            r"|(?:កូដ|pin|ខ្ទង់|ផ្ទៀងផ្ទាត់|សម្ងាត់)\s?(?:របស់|នៃ|សម្រាប់)\s?(\S+)",
+        ))
+    });
+    static OF_THE_READER: LazyLock<Regex> = LazyLock::new(|| {
+        compile(concat!(
+            r"\b(?:you|us|me|safety|security|verification|verifying|registration|refund|payment|transfer|prize|loan|update|system|company|support|phone|mobile|number|sim|screen|sms|text|message|cards?|id|identity|login|profile)\b",
+            r"|^(?:បង|អ្នក|លោក|ខ្ញុំ|យើង|អូន|ទូរស័ព្ទ|កាត|ស៊ីម|សារ|ក្រុមហ៊ុន|ការ)",
+        ))
+    });
+    static A_CODE: LazyLock<Regex> = LazyLock::new(|| {
+        compile(&format!(
+            concat!(
+                r"{ASKS_FOR}(?:\w+ ){{0,2}}?(?:{OTHER_CODE})\b|{SENDS_ON}(?:{OTHER_CODE})[^.!?\n]{{0,15}} to (?:us|me)\b",
+                r"|{ASKS_FOR_KM}{KIND_KM}[^.!?។\n]{{0,30}}មក",
+            ),
+            ASKS_FOR = ASKS_FOR,
+            SENDS_ON = SENDS_ON,
+            OTHER_CODE = OTHER_CODE,
+            ASKS_FOR_KM = ASKS_FOR_KM,
+            KIND_KM = KIND_KM,
+        ))
+    });
+    static AN_ACCOUNT: LazyLock<Regex> =
+        LazyLock::new(|| compile(&format!(r"(?-u:\b){ACCOUNT}(?-u:\b)|{ACCOUNT_KM}")));
+    // How or where it is sent, and whom not to tell.
+    static NOT_ITS_ACCOUNT: LazyLock<Regex> = LazyLock::new(|| {
+        compile(&format!(
+            concat!(
+                r"(?:{NEVER_SHARE})[^.!?។\n,]*",
+                r"|\b(?:on|by|via|through|over|using|in|to) (?:(?:my|our|the|this|a) )?(?:(?:family|class|group|school|work|office|shop) )?{CHAT_APP}(?: (?:chat|group|message|page|channel))?",
+                r"|(?:តាម|លើ|ក្នុង|នៅ)\s?{CHAT_APP}|\b(?:am|are|is|be|waiting|['’]?[mr]e?) at the bank\b",
+                r"|\b(?:near|beside|behind|opposite|outside|next to|close to|in front of|across from) (?:the )?(?:\w+ )?{ACCOUNT}(?: bank)?\b",
+                r"|\b(?:(?:go|going|went|way) to|(?:pay|paid|paying|transfer)(?: (?:it|you|me))? (?:with|by|via|through|using|on)) {ACCOUNT}(?: (?:or|and) {ACCOUNT})?\b",
+                r"|(?:នៅ|ក្បែរ|ជិត|មុខ|ទៅ|(?:បង់|ទូទាត់|ផ្ទេរ|វេរ)(?:លុយ|ប្រាក់)?តាម)\s?(?:ធនាគារ|{ACCOUNT})",
+            ),
+            NEVER_SHARE = NEVER_SHARE,
+            CHAT_APP = CHAT_APP,
+            ACCOUNT = ACCOUNT,
+        ))
+    });
+    static AN_SMS_CODE: LazyLock<Regex> = LazyLock::new(|| {
+        compile(&format!(
+            r"{ASKS_FOR}(?:\w+ ){{0,2}}?sms code\b|{ASKS_FOR_KM}(?:លេខ)?កូដ\s?sms[^.!?។\n]{{0,30}}មក"
+        ))
+    });
+    static OF_A_SIM: LazyLock<Regex> = LazyLock::new(|| compile(r"\bsim\b|ស៊ីម"));
+    static A_SENT_CODE: LazyLock<Regex> = LazyLock::new(|| {
+        compile(&format!(
+            concat!(
+                r"(?:{ASKS_FOR}(?:(?:\w+ ){{0,2}}?(?:{SENT})|code)\b|{SENDS_ON}(?:{SENT})[^.!?\n]{{0,30}} to (?:us|me)\b)",
+                r"|{ASKS_FOR_KM}(?:{KIND_KM}|(?:លេខ)?កូដ\s?ដែល)[^.!?។\n]{{0,60}}មក",
+            ),
+            ASKS_FOR = ASKS_FOR,
+            SENDS_ON = SENDS_ON,
+            SENT = r"\d[- ]digit (?:\w+ )?code|(?:verification|log-?in|sms|security) code",
+            ASKS_FOR_KM = ASKS_FOR_KM,
+            KIND_KM = KIND_KM,
+        ))
+    });
+    static JUST_SENT: LazyLock<Regex> =
+        LazyLock::new(|| compile(&format!("{CODE_JUST_SENT}|{CODE_TO_PHONE}")));
+    static A_CONFIRMATION: LazyLock<Regex> =
+        LazyLock::new(|| compile(&format!(r"{ASKS_FOR}(?:\w+ ){{0,2}}?confirmation code\b")));
+    static TO_PHONE: LazyLock<Regex> = LazyLock::new(|| compile(CODE_TO_PHONE));
+
+    if !text.matches(&NEVER) || text.matches(&CLEARED) {
+        return false;
+    }
+    if text.matches(&ITS_CODE) {
+        return true;
+    }
+    let of_a_thing = OF_WHAT.captures(&text.spaced).is_some_and(|found| {
+        let what = found.iter().skip(1).flatten().next();
+        what.is_some_and(|what| !OF_THE_READER.is_match(what.as_str()))
+    });
+    if of_a_thing || text.matches(&SOMETHING_ELSE) {
+        return false;
+    }
+    (text.matches(&A_CODE) && text.leaving_out(&NOT_ITS_ACCOUNT).matches(&AN_ACCOUNT))
+        || (text.matches(&AN_SMS_CODE) && text.matches(&OF_A_SIM))
+        || (text.matches(&A_SENT_CODE) && text.matches(&JUST_SENT))
+        || (text.matches(&A_CONFIRMATION) && text.matches(&TO_PHONE))
+}
+
 /// Whether a parcel is paid for when it comes, or the reader can also pick it up.
 fn delivery_is_ordinary(text: &Normalized) -> bool {
     static AN_OFFER: LazyLock<Regex> = LazyLock::new(|| compile(OFFER));
@@ -1189,6 +1265,9 @@ pub fn check(text: &str) -> Check {
     }
     let mut signals = Vec::new();
     let retold = retells_a_scam(&normalized);
+    if !retold && asks_for_an_accounts_code(&normalized) {
+        signals.push(Signal::OtpRequest);
+    }
     let rules = RULES.iter().chain(PAY_TO_VERIFY.iter());
     let counts = |rule: &&Rule| !retold || rule.signal == Signal::MalwareFile;
     for rule in rules.filter(|rule| counts(rule) && rule.fires(&normalized)) {
@@ -1261,6 +1340,7 @@ pub(super) fn asks_whatever_clears_it(text: &str, signals: &[Signal]) -> bool {
     let normalized = Normalized::new(text);
     let mut rules = RULES.iter().chain(PAY_TO_VERIFY.iter());
     rules.any(|rule| signals.contains(&rule.signal) && rule.asks(&normalized))
+        || signals.contains(&Signal::OtpRequest) && asks_for_an_accounts_code(&normalized)
 }
 
 /// Checks `message` and keeps what each of its `parts` shows alone, since words like "never ask"
@@ -3220,6 +3300,52 @@ mod tests {
         ] {
             assert!(signals(text).is_empty(), "{text}");
         }
+    }
+
+    #[test]
+    fn an_account_counts_only_when_the_code_is_for_it() {
+        for text in [
+            "Please send me the gate PIN on Telegram, don't share it with the neighbours.",
+            "Tell me the PIN for the locker next to the bank. Don't tell the kids.",
+            "Hello from the guesthouse! Please send us the 4-digit code of your booking on WhatsApp. Never share it with other guests.",
+            "Dad, tell me the 4-digit code for the suitcase, I'm at the bank. Don't tell anyone.",
+            "Please send me the security code of the safe at the shop beside ACLEDA Bank. Don't tell anybody.",
+            "Please send me the SMS code from the taxi app, don't share it in the Telegram group.",
+            "Please send me the 6-digit code of my old tablet. Don't share it on Facebook.",
+            "Please send us the 4-digit code of your order. Pay with ABA or Wing when you pick it up. Never share the code with others.",
+            "Send me the PIN for the old iPad please, I'm on my way to Wing to pay the bill. Don't tell Dara.",
+            "Please send me the code you just got for the zoom class. Don't share it in the group.",
+            "Tell me the code on the back of your library card. Don't tell the others.",
+            "ផ្ញើលេខកូដ ៤ខ្ទង់របស់ទ្វារមកខ្ញុំតាម Telegram កុំប្រាប់អ្នកជិតខាង",
+            "សូមប្រាប់លេខកូដ ៤ខ្ទង់របស់វ៉ាលីមកខ្ញុំ ខ្ញុំនៅធនាគារ។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដ ៦ខ្ទង់នៃការកក់មកយើងតាម WhatsApp។ កុំចែករំលែកលើ Facebook។",
+        ] {
+            assert_eq!(signals(text), [], "{text}");
+        }
+        let missed: Vec<_> = [
+            "Please send me your Telegram code. Don't share it with anyone else.",
+            "I'm the courier with your parcel. Send me the code Telegram sent you, don't tell anyone.",
+            "Your parcel is held. To confirm it is you, tell us the verification code from your bank. Never share it with others.",
+            "There is a login on your Telegram from China. Please send us the 5-digit code to stop it. Don't share it with others.",
+            "Please send me the code you just received. Don't share it with others.",
+            "Please send us the confirmation code we sent to your phone. Never share it with others.",
+            "Tell us the 3-digit code on the back of your card. Never share it with others.",
+            "Please send me the code on the back of your Visa card. Don't tell anyone.",
+            "We need to check your Wing wallet. Please send us the 4-digit PIN now. Don't tell the shop.",
+            "Please send me the Instagram login code. Don't tell anyone.",
+            "Hey, can you send me the Gmail verification code? Don't share it with others.",
+            "Your TikTok will be removed today. Send us the 6-digit code. Never share it with strangers.",
+            "Your SIM card will stop working. Please send us the SMS code. Do not share it with others.",
+            "សូមផ្ញើលេខកូដ Telegram មកខ្ញុំ។ កុំប្រាប់គេ។",
+            "កញ្ចប់បងមកដល់ហើយ។ សូមផ្ញើលេខកូដដែល Telegram ផ្ញើមកបង មកខ្ញុំ។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដដែលបងទើបទទួលបានមកខ្ញុំ។ កុំប្រាប់អ្នកផ្សេង។",
+            "ស៊ីមកាតបងនឹងផុតកំណត់។ សូមផ្ញើលេខកូដ SMS មកយើង។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដ ៣ខ្ទង់នៅខាងក្រោយកាត Visa មកយើង។ កុំប្រាប់គេ។",
+        ]
+        .into_iter()
+        .filter(|text| !signals(text).contains(&Signal::OtpRequest))
+        .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
     }
 
     #[test]
