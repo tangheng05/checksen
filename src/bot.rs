@@ -4530,7 +4530,7 @@ pub mod tests {
     }
 
     /// Posters from pagodas, churches, shelters and schools, with nothing but a request.
-    const GIFT_POSTERS: [&str; 8] = [
+    const GIFT_POSTERS: [&str; 9] = [
         "Sovann Church. Donate for the new roof. Scan the QR with any bank app",
         "Sovann Animal Shelter: donations keep us open. ABA QR",
         "វត្តសុវណ្ណ សូមចូលរួមបរិច្ចាគតាម QR សាងសង់កុដិ",
@@ -4539,9 +4539,10 @@ pub mod tests {
         "Blood bank open day. Donations also welcome by ABA transfer",
         "មន្ទីរពេទ្យកុមារសុវណ្ណ ទទួលបរិច្ចាគតាមគណនី ABA សូមអរគុណ",
         "សាលារៀនសុវណ្ណ សូមឧបត្ថម្ភសៀវភៅដល់សិស្ស ស្កេន QR ខាងក្រោម",
+        "Sovann School. We won a national prize last year. Donate to the garden by ABA QR",
     ];
     /// The same, with a sign that no honest poster needs.
-    const FAKE_GIFT_POSTERS: [&str; 10] = [
+    const FAKE_GIFT_POSTERS: [&str; 12] = [
         "URGENT! Donate to our soldiers right now. ABA QR",
         "Donate $10 by ABA QR and win an iPhone",
         "Donate by QR today, get double your money back tomorrow",
@@ -4552,6 +4553,8 @@ pub mod tests {
         "បរិច្ចាគតាម QR ថ្ងៃនេះ ទទួលបានលុយមកវិញទ្វេដង",
         "សូមបរិច្ចាគតាមគណនី ABA ឥឡូវនេះ គេកំពុងរង់ចាំអ្នក",
         "បរិច្ចាគ ១០ដុល្លារ តាម QR នឹងបានវិញ ២០ដុល្លារ",
+        "Donate $10 by QR and we send you $50 tomorrow",
+        "បរិច្ចាគតាម QR អ្នកនឹងទទួលបានទូរស័ព្ទ ១គ្រឿង",
     ];
 
     fn reminds(text: &str, lang: Lang) -> bool {

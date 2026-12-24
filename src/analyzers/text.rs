@@ -1082,14 +1082,31 @@ pub fn check(text: &str) -> Check {
 /// Wider than the rules, since it only keeps a sign they already found.
 pub fn promises_or_presses(text: &str) -> bool {
     static MORE: LazyLock<Regex> = LazyLock::new(|| {
-        compile(concat!(
-            r"\b(?:urgent(?:ly)?|immediately|right now|hurry|last chance|act (?:now|fast)|win|won|winners?|prizes?|rewards?|lucky draw)\b",
-            r"|\b(?:doubled?|tripled?|profits?)\b|\b(?:[2-9]|10)x\b|\b(?:get|receive|earn)\b.{0,30}\b(?:back|return|cash)\b",
-            r"|\byour (?:\w+ )?account\b.{0,30}\b(?:locked|blocked|closed|suspended)\b",
-            r"|បន្ទាន់|ភ្លាម|ឥឡូវ|ប្រញាប់|រង្វាន់|ឈ្នះ|ទ្វេ|(?:[2-9]|ពីរ|បី)ដង|ចំណេញ|(?:ទទួល|បាន).{0,20}វិញ",
+        compile(&format!(
+            concat!(
+                r"\b(?:urgent(?:ly)?|immediately|right now|hurry|last chance|act (?:now|fast)|win|won|winners?|prizes?|rewards?|lucky draw)\b",
+                r"|\b(?:doubled?|tripled?|profits?)\b|\b(?:[2-9]|10)x\b|\b(?:get|receive|earn)\b.{{0,30}}\b(?:back|return|cash)\b",
+                r"|\byour (?:\w+ )?account\b.{{0,30}}\b(?:locked|blocked|closed|suspended)\b",
+                // "All of it, 100%, goes to them" is what honest posters say.
+                r"|\b(?:get|receive|earn|(?:you|donors?|everyone|everybody) gets?|(?:send|give|pay) you)\b[^.!?\n]{{0,40}}(?:{SUM}|\b(?:\d{{1,2}}|[2-9]\d{{2}}|\d{{4,}}) ?%|{device}|\b(?:lottery|lucky) numbers?\b)",
+                r"|\botp\b|\b(?:dies|dying)\b|\b(?:will|may|could|might) die\b",
+                r"|\bwithin (?:\d+|an?|one|two) (?:hours?|minutes?)\b|\b(?:only today|today only|ends? (?:today|tonight)|before midnight)\b",
+                r"|បន្ទាន់|ភ្លាម|ឥឡូវ|ប្រញាប់|រង្វាន់|ឈ្នះ|ទ្វេ|(?:[2-9]|ពីរ|បី)ដង|ចំណេញ|(?:ទទួល|បាន).{{0,20}}វិញ",
+                r"|{SUM}[^។!?\n]{{0,40}}ទទួលបាន\s?{SUM}|(?:អ្នក|បង|គ្នា|នឹង|អាច)ទទួលបាន[^។!?\n]{{0,15}}(?:{SUM}|\d+\s?%)",
+                r"|ទទួលបាន[^។!?\n]{{0,15}}{device}|លេខឆ្នោត|(?:នឹង|អាច)ស្លាប់|(?:ថ្ងៃ|ឱកាស)ចុងក្រោយ|ចុងក្រោយថ្ងៃនេះ|ក្នុងរយៈពេល\s?\d+\s?(?:ម៉ោង|នាទី)",
+            ),
+            SUM = SUM,
+            device = r"(?:\b(?:iphones?|ipads?|phones?|smartphones?|laptops?|tvs?|motorbikes?|cars?|scooters?)\b|iphone|ទូរស័ព្ទ|ទូរទស្សន៍|ម៉ូតូ|ឡាន|កុំព្យូទ័រ)",
         ))
     });
-    Normalized::new(text).matches(&MORE)
+    static OWN_WIN: LazyLock<Regex> = LazyLock::new(|| {
+        compile(concat!(
+            r"\b(?:we|(?:our|the|this) (?:\w+ )?(?:school|team|choir|class|club|project|garden|shelter)(?: \w+)?) (?:\w+ )?(?:won|win) (?:[\w'’]+ ){0,4}(?:prizes?|awards?)\b",
+            r"|(?:សាលា|ក្រុម|សិស្ស|គម្រោង|អង្គការ)(?:របស់)?(?:យើង)?(?:ខ្ញុំ)?(?:បាន|ធ្លាប់)?ឈ្នះ[^។!?\n]{0,40}",
+        ))
+    });
+    let text = Normalized::new(text);
+    text.leaving_out(&OWN_WIN).matches(&MORE)
 }
 
 /// Whether a text as a whole is a warning or an article about scams.
@@ -1638,6 +1655,43 @@ mod tests {
                 found.contains(&Signal::FamilyImpersonation),
                 "{message}: {found:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_donation_that_pays_back_or_hurries_people_is_told_apart() {
+        for text in [
+            "Donate $20 by QR and we send you $100 tonight",
+            "Give 5 dollars to the pagoda, you get 50 dollars next week",
+            "Support our fund by ABA and earn 20% each month",
+            "Donate by QR, all donors get a new phone",
+            "Donate $10 and the monk gives good luck. Get lottery numbers by message",
+            "Donate with this QR, then tell us your OTP to finish",
+            "Please donate for little Dara, he dies without surgery",
+            "Donate to the hospital within 2 hours by ABA QR",
+            "បរិច្ចាគ ១០ដុល្លារ តាម QR ទទួលបាន ៥០ដុល្លារ",
+            "បរិច្ចាគតាម QR អ្នកនឹងទទួលបាន ៣០% រាល់ខែ",
+            "អ្នកបរិច្ចាគទាំងអស់ទទួលបានម៉ូតូ ១គ្រឿង",
+            "សូមបរិច្ចាគតាម QR ក្មេងនេះនឹងស្លាប់បើគ្មានអ្នកជួយ",
+            "បរិច្ចាគតាម ABA ក្នុងរយៈពេល ២ម៉ោង",
+            "Our donors won phones last week. Donate by QR today",
+        ] {
+            assert!(promises_or_presses(text), "{text}");
+        }
+        for text in [
+            "Donate 10,000 riel or more by QR. Receive a sticker as thanks",
+            "Donate by QR. Last year we won a national prize for our garden",
+            "Our school choir won first prize in May. Help us buy uniforms by ABA QR",
+            "100% of your gift goes to the children. Scan to donate",
+            "Donate $5 to feed one family for a day",
+            "We have raised $2,300 of $5,000 for the new roof. Donate by QR",
+            "You receive a receipt by email for every gift",
+            "In memory of our teacher who died in March, donate books or scan the QR",
+            "សូមបរិច្ចាគតាម QR ទទួលបានបុណ្យកុសល",
+            "យើងទទួលបាន ២០០០ដុល្លារហើយ ត្រូវការ ៥០០០ដុល្លារ សាងសង់សាលា",
+            "សាលាយើងបានឈ្នះពានរង្វាន់ជាតិ សូមឧបត្ថម្ភសៀវភៅតាម QR",
+        ] {
+            assert!(!promises_or_presses(text), "{text}");
         }
     }
 
