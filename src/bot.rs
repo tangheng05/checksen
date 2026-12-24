@@ -315,24 +315,21 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
     let Some(target) = target(&msg, &me, command) else {
         return watch_protected(bot, msg, me, services).await;
     };
-    let about_it = target.id == msg.id;
     let opened = Arc::new(Opened::by_someone_asking(&bot, &msg, &services));
     let (mut quiet, mut warning) = (None, None);
-    if services.protected.contains(msg.chat.id) {
+    if services.protected.contains(msg.chat.id) && target.id != msg.id {
+        watch_protected(bot.clone(), msg.clone(), me.clone(), services.clone()).await?;
+        quiet = services.guard.group_check(target.chat.id.0, target.id.0);
+    } else if services.protected.contains(msg.chat.id) {
         quiet = quiet_check(&bot, &msg, &me, &services, opened.clone()).await;
         warning = quiet
             .clone()
             .filter(|reply| first_warning(reply, &msg, &services));
-        if !about_it {
-            quiet = services.guard.group_check(target.chat.id.0, target.id.0);
-        }
-        let answers_it = about_it && matches!(command, None | Some("check"));
+        let answers_it = matches!(command, None | Some("check"));
         let deletes = services.protected.deletes(msg.chat.id);
         if let Some(reply) = warning.take_if(|reply| !answers_it || removes(reply, deletes)) {
             warn_group(&bot, &msg, reply, &services).await;
-            if about_it {
-                return Ok(());
-            }
+            return Ok(());
         }
     }
     if let Some(group) = target.media_group_id()
@@ -912,6 +909,8 @@ enum Care {
 /// someone who asked. A second visit can show another page.
 #[derive(Default)]
 struct Opened {
+    /// Someone waits for an answer about the message.
+    asked: bool,
     /// Whether someone who asked may have the page judged.
     read: bool,
     links: Mutex<HashMap<Url, Arc<OnceCell<Visited>>>>,
@@ -923,6 +922,7 @@ impl Opened {
     fn by_someone_asking(bot: &Bot, msg: &Message, services: &Services) -> Self {
         let asked = Progress::new(bot, msg, Lang::Km);
         Self {
+            asked: true,
             read: asked.classifier(services).is_some(),
             ..Self::default()
         }
@@ -2168,10 +2168,11 @@ async fn check_file(
             return (Outcome::text(verdict::RATE_LIMITED.get(lang), false), None);
         }
         progress.step(Step::Download).await;
-        let turns = match progress.care {
-            Care::Group | Care::Private => &services.quiet_files,
-            Care::Asked if big => &services.big_files,
-            Care::Asked => &services.small_files,
+        let quiet = progress.care != Care::Asked && !progress.opened.asked;
+        let turns = match (quiet, big) {
+            (true, _) => &services.quiet_files,
+            (false, true) => &services.big_files,
+            (false, false) => &services.small_files,
         };
         turns.acquire().await.ok()
     };
@@ -5962,6 +5963,76 @@ pub mod tests {
             assert!(checked().await, "{care:?}");
             let _own = own.acquire().await.unwrap();
             assert!(!checked().await, "{care:?}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_someone_asks_about_never_waits_for_quiet_files() {
+        use crate::guest::tests::{dispatch, ok, read, telegram};
+        let mention = serde_json::json!([{"type": "mention", "offset": 0, "length": 13}]);
+        let picnic =
+            serde_json::to_value(message("group", "See you all at the river on Friday", None))
+                .unwrap();
+        for (way, reply_to, answer) in [
+            ("tag", None, Some("<blockquote")),
+            (
+                "reply to the bot",
+                Some(scam_message(true)),
+                Some("<blockquote"),
+            ),
+            // Its own file waits, but not the answer about the other message.
+            ("tag in reply", Some(picnic), Some("⚪")),
+            ("nobody asked", None, None),
+        ] {
+            let services = Services {
+                max_file_bytes: 1024,
+                ..services()
+            };
+            services.protected.set(ChatId(-5), true, Some(false));
+            services.guard.language(7, Some(Lang::En));
+            let mut msg = serde_json::to_value(message("group", "x", reply_to)).unwrap();
+            msg.as_object_mut().unwrap().remove("text");
+            msg["document"] = serde_json::json!({"file_id": "f", "file_unique_id": "u",
+                "file_size": 8, "file_name": "notes.pdf"});
+            if way.starts_with("tag") {
+                msg["caption"] = "@CheckSen_bot".into();
+                msg["caption_entities"] = mention.clone();
+            }
+            let help = serde_json::to_value(message("group", "/help", None)).unwrap();
+            let sent = help.clone();
+            let (bot, calls) = telegram(move |method, _| match method {
+                "getMe" => ok(serde_json::to_value(me()).unwrap()),
+                "sendMessage" | "editMessageText" => ok(sent.clone()),
+                _ => serde_json::json!({"ok": false, "error_code": 400, "description": "x"}),
+            })
+            .await;
+            let services = Arc::new(services);
+            let _all = services.quiet_files.acquire().await.unwrap();
+            let updates = [(1, msg), (2, help)].map(|(id, message)| {
+                read(&serde_json::json!({"update_id": id, "message": message}))
+            });
+            let handled = dispatch(&bot, &services, updates.into());
+            let handled = tokio::time::timeout(Duration::from_secs(5), handled).await;
+            assert!(handled.is_ok(), "{way} holds up the next message");
+            let texts = ["sendMessage", "editMessageText"].map(|method| calls.of(method));
+            let of = |mark: &str| {
+                let texts = texts.iter().flatten();
+                texts
+                    .filter(|body| body["text"].as_str().unwrap().contains(mark))
+                    .count()
+            };
+            assert_eq!(
+                answer.map_or(0, of),
+                usize::from(answer.is_some()),
+                "{way}: {texts:?}"
+            );
+            let answers = usize::from(answer.is_some());
+            assert_eq!(
+                calls.of("sendMessage").len(),
+                1 + answers,
+                "{way}: {texts:?}"
+            );
+            assert_eq!(of("/protect"), 1, "{way}: {texts:?}");
         }
     }
 
