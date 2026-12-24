@@ -65,6 +65,25 @@ const DONT_CALL_ME: &str = concat!(
     r"កុំ(?:ទាន់|អាល)?(?:តេ|ទូរស័ព្ទ|ខល|call)(?:មក|រកខ្ញុំ|ណា|[\s,។!]|$)",
     r"|\b(?:do not|don['’]?t) (?:call|phone|ring)(?: (?:me|back|yet|now|right now|today|this number|i|i['’]?m)\b|\s?(?:[.,;!]|$))",
 );
+const SUM: &str =
+    r"(?:\$\s?\d[\d,.]*|\d[\d,.]*\s?(?:\$|៛|usd|khr|dollars?|riels?|ដុល្លារ|រៀល|ម៉ឺន|ពាន់))";
+// The money itself went astray, not goods or papers that have a price.
+static MONEY_SENT_BY_MISTAKE: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        concat!(
+            r"\b(?:sent|transferred|paid|wired)(?: (?:to|you|u|your|the|some|my|our|this|that|about|a|an|extra|total|of|all))* {en}.{{0,60}}{oops}",
+            r"|\b(?:accidentally|mistakenly|wrongly)\b.{{0,10}}\b(?:sent|transferred|paid|wired)(?: (?:to|you|u|your|the|some|my|our|about|a|an|extra))* {en}",
+            r"|\b(?:the|my|our) {en}[\s,.!]{{1,3}}(?:(?:i|we) )?(?:just )?(?:sent|transferred|paid|wired)\b(?: (?:it|to|you|u))*{oops}",
+            r"|\b(?:sent|transferred|paid|wired)(?: (?:you|the|some|my|our))* {en}.{{0,30}} to the wrong (?:account|number)\b",
+            r"|\btransferred(?: \w+){{0,3}} to the wrong (?:account|number)\b.{{0,40}}{en}",
+            r"|(?:(?:ផ្ទេរ|វេរ)|ផ្ញើ\s?(?:លុយ|ប្រាក់|{sum})).{{0,20}}(?:ច្រឡំ|ច្រលំ|ខុស)|ផ្ញើ(?:ច្រឡំ|ច្រលំ|ខុស)\s?(?:លុយ|ប្រាក់|{sum})",
+            r"|(?:ច្រឡំ|ច្រលំ).{{0,10}}(?:ផ្ទេរ|វេរ|ផ្ញើ\s?(?:លុយ|ប្រាក់|{sum}))|(?:លុយ|ប្រាក់|{sum}).{{0,30}}(?:ច្រឡំ|ច្រលំ).{{0,30}}ចូលគណនី|(?:ច្រឡំ|ច្រលំ).{{0,30}}(?:លុយ|ប្រាក់|{sum}).{{0,30}}ចូលគណនី",
+        ),
+        en = format_args!(r"(?:{SUM}|(?:money|cash|funds|payment|rent)\b)"),
+        oops = r"\s(?:by mistake|by accident|accidentally|mistakenly|in error)\b",
+        sum = SUM,
+    )
+});
 const PAYS_DELIVERY_FOR_PRIZE: &str = r"បង់(?:តែ)?ថ្លៃដឹក.{0,30}(?:ដើម្បី|ទើប(?:អាច)?)ទទួល(?:បាន)?រង្វាន់";
 const FREE_DELIVERY: &str = r"មិន(?:ចាំ)?បាច់បង់(?:តែ)?ថ្លៃដឹក";
 
@@ -457,14 +476,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         Rule::new(
             Signal::ReturnTransfer,
             &[
-                r"លុយ|ប្រាក់|ដុល្លារ|រៀល|\$|\b(?:money|usd|riel|dollars?|cash|funds)\b",
-                concat!(
-                    r"(?:ផ្ទេរ|ផ្ញើ|វេរ).{0,20}(?:ច្រឡំ|ច្រលំ|ខុស)|(?:ច្រឡំ|ច្រលំ).{0,10}(?:ផ្ទេរ|ផ្ញើ|វេរ)",
-                    r"|(?:ច្រឡំ|ច្រលំ).{0,30}ចូលគណនី",
-                    r"|\b(?:sent|transferred|paid)\b.{0,60}\b(?:by mistake|by accident|accidentally|in error)\b",
-                    r"|\b(?:accidentally|mistakenly|wrongly)\b.{0,10}\b(?:sent|transferred|paid)\b",
-                    r"|\b(?:sent|transferred|paid)\b.{0,30}\bto the wrong (?:account|number)\b",
-                ),
+                &MONEY_SENT_BY_MISTAKE,
                 // Only the writer asking the reader: not a promise, a third person or a question.
                 &format!(
                     concat!(
@@ -472,10 +484,11 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                         r"|(?:^|[\s,.!?;:។៖])(?:(?:បង|អ្នក|អូន)\s?)?(?:ជួយ\s?)?{back}",
                         r"|{back}\s?(?:ផង|បន្តិច)",
                         r"|\b(?:please|pls|plz|kindly|can you|could you)(?: help| kindly| please)? ",
-                        r"(?:(?:send|transfer|pay|wire)\b.{{0,20}}\bback\b|{give_back})",
+                        r"(?:(?:send|transfer|pay|wire)(?: (?:me|us|it|that|this|all|of|the|my|full|amount|money|cash|{sum}))*,? back\b|{give_back})",
                         r"|(?:^|[.,!?;:\n]|\band\b)\s*(?:(?:send|transfer)(?: (?:it|that|the money|me))? back\b|{give_back})",
                     ),
                     back = r"(?:ផ្ទេរ|ផ្ញើ|វេរ)(?:លុយ|ប្រាក់)?(?:ត្រឡប់|មក).{0,30}វិញ",
+                    sum = SUM,
                     give_back = r"(?:return|refund) (?:it\b|that\b|me\b|(?:the|my) money\b|(?:the |my )?\$)",
                 ),
             ],
@@ -484,7 +497,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 concat!(
                     r"{news}|ព្រមាន៖|ជនបោកប្រាស់(?:ផ្ទេរ|ផ្ញើ|វេរ|ប្រើ|អាច|តែង)",
                     r"|\bscammers? (?:may|might|will|can|often|usually|are|send|say|ask)\b",
-                    r"|\bif (?:someone|somebody|anyone) (?:says|claims|asks|tells)\b",
+                    r"|\bif (?:someone|somebody|anyone) (?:says|claims|asks|tells)\b|\bdollar bills?\b",
                 ),
                 news = NEWS_OR_WARNING,
             )),
@@ -1731,6 +1744,102 @@ mod tests {
             missed.is_empty() && flagged.is_empty(),
             "missed: {missed:#?}\nflagged: {flagged:#?}"
         );
+    }
+
+    #[test]
+    fn goods_and_papers_sent_by_mistake_are_ordinary() {
+        for text in [
+            "Hi, we sent you the blue bag by mistake. The black one is $18. Please send it back with the driver.",
+            "I accidentally sent you my brother's passport copy. He pays $20 for each copy, please send it back.",
+            "Sorry, our shop sent two phone cases by mistake. You only paid $4. Please return it when you can.",
+            "I sent you the wrong quotation by mistake, the price is $450. Please send it back unsigned.",
+            "We accidentally sent the receipt for $75 to you. Please return it to the front desk.",
+            "My mum sent you the wrong cake by mistake, it was for the $30 order. Can you send it back with Dara?",
+            "I sent the parcel to the wrong number. The fee was $2. Can you send it back to my shop?",
+            "I accidentally sent you the draft with the old salary, $300. Please send it back so I can correct it.",
+            "អូនផ្ញើស្បែកជើងខុសលេខ តម្លៃ ២៥ដុល្លារ បងជួយផ្ញើមកវិញផង អូនប្តូរជូន",
+            "ហាងផ្ញើកាបូបច្រឡំពណ៌ សូមបងផ្ញើមកវិញផង ហាងចេញថ្លៃដឹក ២ដុល្លារ",
+            "ខ្ញុំផ្ញើវិក្កយបត្រច្រឡំ វិក្កយបត្រ $120 សូមផ្ញើមកវិញផង",
+            "ខ្ញុំច្រឡំផ្ញើឯកសារទៅបង សូមបងផ្ញើមកវិញ តម្លៃថតចម្លង ៥០០០ រៀល",
+            "បងផ្ញើសៀវភៅខុសក្បាល ក្បាលនេះថ្លៃ ៤ដុល្លារ សូមផ្ញើមកវិញផង",
+            "ម៉ាក់ផ្ញើម្ហូបខុសផ្ទះ ជួយផ្ញើប្រអប់មកវិញផង ប្រអប់ថ្លៃ ៣ដុល្លារ",
+            "អ្នកដឹកផ្ញើឥវ៉ាន់ខុសអាសយដ្ឋាន ឥវ៉ាន់តម្លៃ ៤០$ សូមផ្ញើត្រឡប់មកវិញ",
+            "I paid for two tickets by mistake, $10 each. Could you return me one ticket on Friday?",
+            "I sent you the invoice for $300 by mistake, please send it back signed.",
+            "I accidentally sent the 20 dollar bill in the envelope with your card, can you return it when we meet?",
+            "I sent the wrong contract by mistake, please send it back so I can fix the price to $200.",
+            "អូនផ្ញើរូបខុស តម្លៃ ២០ដុល្លារ សូមផ្ញើរូបមកវិញផង",
+            "បងផ្ញើអាវខុសលេខ អាវថ្លៃ ១៥ដុល្លារ សូមផ្ញើមកហាងវិញ ហាងនឹងប្តូរជូន",
+            "We sent you the wrong shoes by mistake. Please send them back and we'll return your $25.",
+            "Hi sis, sent the money by mistake to mum's old account, please send me her new one back when you can",
+            "We sent you the wrong shoes by mistake. Please return them and we'll refund your $25.",
+            "ហាងផ្ញើអីវ៉ាន់ច្រឡំ តម្លៃ ១៥ដុល្លារ សូមបងផ្ញើមកវិញផង",
+            "I sent the wrong invoice ($120) by mistake, please send it back.",
+            "We sent you the wrong shoes by mistake. Please send them back, delivery is free.",
+            "Sorry, I sent you the wrong size by mistake. Please send it back and I'll give you your 20 dollars.",
+            "I paid for size M by mistake, could you refund me please?",
+            "You paid $5 too much by mistake. Please send your QR and we'll send it back.",
+            "HR: we paid you the December salary twice by mistake. Please return it to accounting, or we can take it from January.",
+        ] {
+            let found = signals(text);
+            assert!(found.is_empty(), "{text}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn money_sent_by_mistake_is_still_a_return_scam() {
+        for (signal, text) in [
+            (
+                Signal::ReturnTransfer,
+                "I sent $120 to your Wing by accident, can you send it back please?",
+            ),
+            (
+                Signal::ReturnTransfer,
+                "We transferred the money to you in error. Kindly return it today.",
+            ),
+            (
+                Signal::ReturnTransfer,
+                "I accidentally paid you 200 dollars, please transfer it back.",
+            ),
+            (
+                Signal::ReturnTransfer,
+                "Please send back my money, I transferred it to you by mistake.",
+            ),
+            (
+                Signal::ReturnTransfer,
+                "I just sent you 400,000 riel by mistake. Send the money back please",
+            ),
+            (Signal::ReturnTransfer, "ខ្ញុំផ្ញើលុយ ១០០ដុល្លារ ច្រឡំទៅបង សូមបងផ្ញើមកវិញផង"),
+            (Signal::ReturnTransfer, "ខ្ញុំច្រឡំផ្ញើប្រាក់ទៅគណនីបង ជួយផ្ទេរត្រឡប់មកវិញផង"),
+            (Signal::ReturnTransfer, "ខ្ញុំផ្ញើ $50 ខុសទៅបង សូមផ្ញើមកវិញផង"),
+            (
+                Signal::ReturnTransfer,
+                "Please send back the $300, I sent it to you by mistake.",
+            ),
+            (
+                Signal::ReturnTransfer,
+                "Pls return the money. Sent by mistake.",
+            ),
+            (
+                Signal::ReturnTransfer,
+                "I sent you $300 by mistake, please send me the money back to 000 111 222",
+            ),
+            (
+                Signal::ReturnTransfer,
+                "I paid $300 into your account by mistake, please send it back",
+            ),
+            (
+                Signal::ReturnTransfer,
+                "Hello, I sent $150 to your ABA by mistake, please send it back to this account 000 111 222.",
+            ),
+            (
+                Signal::ReturnTransfer,
+                "Hi, I accidentally transferred money to you. Can you return it to my sister's account?",
+            ),
+        ] {
+            let found = signals(text);
+            assert!(found.contains(&signal), "{text}: {found:?}");
+        }
     }
 
     #[test]
