@@ -108,6 +108,8 @@ impl Warning {
 /// The right to send one warning about a private chat. Given back if it can't be sent.
 pub struct Claim {
     marks: Vec<u64>,
+    /// The marks of bigger kinds about the same message.
+    bigger: Vec<u64>,
     sent: Arc<AtomicU32>,
 }
 
@@ -127,6 +129,7 @@ pub struct Guard {
     languages: Cache<u64, Lang>,
     report_buttons: Cache<u64, Arc<Vec<Indicator>>>,
     feedback_buttons: Cache<u64, Arc<Summary>>,
+    /// Marked with `or_insert_with`, since moka's `or_insert` can let two callers both be first.
     warned: Cache<u64, ()>,
     guest_queries: Cache<u64, ()>,
     contexts: Cache<u64, Arc<Context>>,
@@ -229,7 +232,7 @@ impl Guard {
     /// True the first time a group message is warned about, so editing it doesn't warn again.
     pub fn first_warning(&self, chat: i64, message: i32) -> bool {
         let key = self.key(("group warning", chat, message));
-        self.warned.entry(key).or_insert(()).is_fresh()
+        self.warned.entry(key).or_insert_with(|| ()).is_fresh()
     }
 
     /// For a warning to `owner` about something `sender` sent; `about` is the same for an edit
@@ -249,24 +252,32 @@ impl Guard {
         let before = sent.fetch_add(1, Ordering::Relaxed);
         let mut claim = Claim {
             marks: Vec::new(),
+            bigger: Warning::ALL
+                .into_iter()
+                .filter(|other| *other > kind)
+                .map(mark)
+                .collect(),
             sent,
         };
         let name = only_name.then(|| self.key(("name warning", owner, sender)));
         let mut free = before < CONTACT_WARNINGS_PER_WINDOW;
         for mark in name.into_iter().chain([mark(kind)]) {
-            free = free && self.warned.entry(mark).or_insert(()).is_fresh();
+            free = free && self.warned.entry(mark).or_insert_with(|| ()).is_fresh();
             if free {
                 claim.marks.push(mark);
             }
         }
-        let outranked = Warning::ALL
-            .into_iter()
-            .any(|other| other > kind && self.warned.contains_key(&mark(other)));
-        if !free || outranked {
+        if !free || self.outranked(&claim) {
             self.give_back(claim);
             return None;
         }
         Some(claim)
+    }
+
+    /// Whether a bigger kind of warning about the same message was claimed since.
+    pub fn outranked(&self, claim: &Claim) -> bool {
+        let claimed = |mark| self.warned.contains_key(mark);
+        claim.bigger.iter().any(claimed)
     }
 
     pub fn give_back(&self, claim: Claim) {
@@ -285,7 +296,10 @@ impl Guard {
     /// True the first time Telegram delivers a guest query, so a repeat isn't answered or counted.
     pub fn first_guest_query(&self, id: &str) -> bool {
         let key = self.key(("guest query", id));
-        self.guest_queries.entry(key).or_insert(()).is_fresh()
+        self.guest_queries
+            .entry(key)
+            .or_insert_with(|| ())
+            .is_fresh()
     }
 
     /// Quiet checks in a protected group; over the limit, messages just go unchecked.
@@ -476,6 +490,38 @@ mod tests {
         assert!(claim(small).is_none());
         guard.give_back(bigger);
         assert!(claim(small).is_some(), "neither was sent");
+    }
+
+    /// How often one of several threads claiming the same new key at the same moment was first.
+    fn times_first(rounds: u64, claim: impl Fn(u64) -> bool + Sync) -> usize {
+        const THREADS: usize = 8;
+        let start = std::sync::Barrier::new(THREADS);
+        let race = || {
+            let round = |round: &u64| {
+                start.wait();
+                claim(*round)
+            };
+            (0..rounds).filter(round).count()
+        };
+        std::thread::scope(|scope| {
+            let racing: Vec<_> = (0..THREADS).map(|_| scope.spawn(race)).collect();
+            racing.into_iter().map(|one| one.join().unwrap()).sum()
+        })
+    }
+
+    #[test]
+    fn only_one_of_several_checks_at_once_is_the_first() {
+        const ROUNDS: u64 = 3_000;
+        let guard = Guard::new();
+        let group = |round| guard.first_warning(-100, round as i32);
+        assert_eq!(times_first(ROUNDS, group), ROUNDS as usize);
+        let private = |round| {
+            let claim = guard.claim_warning(1, round, round, Warning::Suspicious, false);
+            claim.is_some()
+        };
+        assert_eq!(times_first(ROUNDS, private), ROUNDS as usize);
+        let guest = |round: u64| guard.first_guest_query(&round.to_string());
+        assert_eq!(times_first(ROUNDS, guest), ROUNDS as usize);
     }
 
     #[test]

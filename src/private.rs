@@ -14,7 +14,7 @@ use checksen::verdict::{self, Lang, Level};
 
 use crate::bot::{self, Services};
 use crate::errors;
-use crate::guard::{Reply, Warning};
+use crate::guard::{Claim, Reply, Warning};
 
 const KEPT_FOR: Duration = Duration::from_secs(60 * 60);
 const MAX_KEPT: u64 = 100_000;
@@ -171,7 +171,7 @@ async fn check(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
     if let Some(keyboard) = bot::buttons(&services, &reply, true, lang) {
         request = request.reply_markup(keyboard);
     }
-    if !warn(&bot, request, id, owner, &services.owners).await {
+    if !warn(&bot, request, id, owner, &claim, &services).await {
         guard.give_back(claim);
         return;
     }
@@ -184,14 +184,16 @@ async fn check(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
 }
 
 /// Returns whether the warning was sent. The connection may be turned off while a file is
-/// scanned, or while Telegram asks the bot to wait.
+/// scanned, or while Telegram asks the bot to wait, when a bigger warning may also come first.
 async fn warn(
     bot: &Bot,
     request: <Bot as Requester>::SendMessage,
     id: &BusinessConnectionId,
     to: Owner,
-    owners: &Owners,
+    claim: &Claim,
+    services: &Services,
 ) -> bool {
+    let owners = &services.owners;
     if owner(bot, id, owners).await != Some(to) {
         return false;
     }
@@ -200,7 +202,7 @@ async fn warn(
         && wait.duration() <= MAX_WAIT
     {
         tokio::time::sleep(wait.duration()).await;
-        if owner(bot, id, owners).await != Some(to) {
+        if owner(bot, id, owners).await != Some(to) || services.guard.outranked(claim) {
             return false;
         }
         sent = request.await;
@@ -884,6 +886,26 @@ mod tests {
             assert_eq!(services.stats.counted(), counted);
             assert_only_the_owner_is_reached(&calls);
         }
+    }
+
+    #[tokio::test]
+    async fn a_smaller_warning_told_to_wait_never_follows_a_bigger_one() {
+        let (bot, calls, services) = refusing(vec![busy(2)]).await;
+        services.guard.language(OWNER, Some(Lang::En));
+        let edit = |text: &str| {
+            let msg = message(json!({"text": text}));
+            check(bot.clone(), msg, me(), services.clone())
+        };
+        let while_waiting = async {
+            while calls.of("sendMessage").is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            edit(SCAM).await;
+        };
+        tokio::join!(edit(DECOY), while_waiting);
+        // The first is the one Telegram refused.
+        assert_eq!(levels(&calls), ["suspicious", "high"]);
+        assert_eq!(services.stats.counted(), 1);
     }
 
     #[tokio::test]
