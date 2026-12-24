@@ -21,8 +21,33 @@ use teloxide::types::{
 use teloxide::update_listeners::{self, AsUpdateStream, UpdateListener};
 
 use crate::bot;
+use crate::inline;
 
 const TIMEOUT_SECONDS: u32 = 10;
+
+/// The updates that hold a message to check.
+const MESSAGES: [&str; 5] = [
+    "message",
+    "edited_message",
+    "business_message",
+    "edited_business_message",
+    "guest_message",
+];
+const CAPTIONED: [&str; 6] = ["photo", "video", "animation", "audio", "voice", "document"];
+/// What gives way to the words quoted under it, since a message has either.
+const WORDLESS: [&str; 11] = [
+    "sticker",
+    "contact",
+    "location",
+    "venue",
+    "video_note",
+    "poll",
+    "dice",
+    "game",
+    "story",
+    "checklist",
+    "paid_media",
+];
 
 #[derive(Serialize)]
 struct GetUpdates(payloads::GetUpdates);
@@ -134,11 +159,19 @@ impl Polling {
         if let Some(last) = updates.last() {
             self.offset = UpdateId(last.update_id).as_offset();
         }
-        Some(updates.into_iter().map(|raw| Ok(read(raw))).collect())
+        // A token starts with the bot's id.
+        let id = self.bot.token().split(':').next();
+        let id = id.and_then(|id| id.parse().ok()).unwrap_or_default();
+        Some(updates.into_iter().map(|raw| Ok(read(raw, id))).collect())
     }
 }
 
-fn read(mut raw: Raw) -> Update {
+fn read(mut raw: Raw, bot_id: u64) -> Update {
+    for name in MESSAGES {
+        if let Some(message) = raw.rest.get_mut(name) {
+            add_quotes(message, bot_id);
+        }
+    }
     let update = parse(&raw);
     let message = match &update.kind {
         UpdateKind::Error(_) => None,
@@ -157,6 +190,50 @@ fn read(mut raw: Raw) -> Update {
     }
     raw.rest.values_mut().for_each(mend);
     parse(&raw)
+}
+
+/// Adds the words quoted from another chat to a message, and to the one it replies to. A quote
+/// from the same chat is left alone, since that message was checked itself.
+fn add_quotes(message: &mut Value, bot_id: u64) {
+    match message.get_mut("reply_to_message") {
+        // It never says what it replies to itself, only when that is in another chat.
+        Some(replied) if replied.get("external_reply").is_some() => add_quote(replied, bot_id),
+        Some(_) => {}
+        None => add_quote(message, bot_id),
+    }
+}
+
+/// `bot::own_words` takes them apart again.
+fn add_quote(message: &mut Value, bot_id: u64) {
+    let Some(quoted) = message["quote"]["text"].as_str().map(str::to_owned) else {
+        return;
+    };
+    // A warning quotes a scam's words.
+    if message["external_reply"]["origin"]["sender_user"]["id"] == bot_id {
+        return;
+    }
+    let has = |kind: &&str| message.get(kind).is_some();
+    let captioned = has(&"caption") || CAPTIONED.iter().any(has);
+    let (field, entities) = match captioned {
+        true => ("caption", "caption_entities"),
+        false => ("text", "entities"),
+    };
+    let number = message["contact"]["phone_number"].as_str();
+    let own = message[field].as_str().or(number).unwrap_or_default();
+    let words = format!("{own}{}{quoted}", bot::BEFORE_QUOTE);
+    let start = words.len() - quoted.len();
+    // Telegram marks no links in a quote.
+    let links = inline::link_words(&quoted).filter_map(|link| {
+        let at = start + quoted.find(link)?;
+        let units = |text: &str| text.encode_utf16().count();
+        Some(json!({"type": "url", "offset": units(&words[..at]), "length": units(link)}))
+    });
+    let marked = message[entities].as_array().cloned().unwrap_or_default();
+    message[entities] = marked.into_iter().chain(links).collect();
+    message[field] = words.into();
+    if !captioned && let Some(fields) = message.as_object_mut() {
+        fields.retain(|name, _| !WORDLESS.contains(&name.as_str()));
+    }
 }
 
 /// Like teloxide, hands on what it can't read, which is how guest updates are found.
@@ -262,9 +339,11 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
 
+    use checksen::verdict::Lang;
     use teloxide::types::{ChatId, UserId};
 
     use super::*;
+    use crate::bot::Services;
     use crate::bot::tests::{me, services};
     use crate::guest::tests::{Log, ok, run_until, telegram};
 
@@ -278,6 +357,46 @@ mod tests {
             kind: {"file_id": "f", "file_unique_id": kind, "file_size": 8, "duration": 3,
                    "width": 9, "height": 9},
         })
+    }
+
+    /// Ordinary messages of every kind that quote these words from another chat.
+    fn quoting(words: &str) -> Vec<(&'static str, Value)> {
+        let person = json!({"type": "hidden_user", "date": 0, "sender_user_name": "Dara"});
+        let quote = json!({"quote": {"text": words, "position": 0},
+                           "external_reply": {"origin": person}});
+        let sticker = json!({"file_id": "f", "file_unique_id": "s", "file_size": 8, "width": 9,
+            "height": 9, "type": "regular", "is_animated": false, "is_video": false});
+        let photo = json!([{"file_id": "f", "file_unique_id": "q", "file_size": 8,
+                            "width": 9, "height": 9}]);
+        let mut file = media("document");
+        file.as_object_mut().unwrap().remove("caption");
+        [
+            (
+                "quoted under words",
+                json!({"text": "See you at the market tomorrow"}),
+            ),
+            ("quoted under a greeting", json!({"text": "hi"})),
+            ("quoted under a question", json!({"text": "is it real?"})),
+            ("quoted under thanks", json!({"text": "ok thanks"})),
+            (
+                "quoted under a tag",
+                json!({"text": "@CheckSen_bot",
+                       "entities": [{"type": "mention", "offset": 0, "length": 13}]}),
+            ),
+            ("quoted under a sticker", json!({"sticker": sticker})),
+            ("quoted under a photo", json!({"photo": photo})),
+            (
+                "quoted under a caption",
+                json!({"photo": photo, "caption": "Lunch"}),
+            ),
+            ("quoted under a file", file),
+            (
+                "quoted under a contact",
+                json!({"contact": {"phone_number": "012345678", "first_name": "Dara"}}),
+            ),
+        ]
+        .map(|(name, message)| (name, with(&message, &quote)))
+        .into()
     }
 
     /// Scams with a part that teloxide can't read.
@@ -336,7 +455,15 @@ mod tests {
             ),
             ("a file whose type isn't one", odd_type),
             ("a new kind of media", media("live_photo")),
+            (
+                "a new kind of media with a quote",
+                with(
+                    &media("live_photo"),
+                    &json!({"quote": {"text": "at 9", "position": 0}}),
+                ),
+            ),
         ];
+        scams.extend(quoting(SCAM));
         for kind in ["video", "audio", "voice", "animation", "document"] {
             scams.push((kind, media(kind)));
         }
@@ -481,7 +608,7 @@ mod tests {
     }
 
     fn message(update: Value) -> Message {
-        match read(serde_json::from_value(update).unwrap()).kind {
+        match read(serde_json::from_value(update).unwrap(), 99).kind {
             UpdateKind::Message(message) => message,
             UpdateKind::CallbackQuery(query) => query.regular_message().unwrap().clone(),
             other => panic!("{other:?}"),
@@ -491,6 +618,9 @@ mod tests {
     #[test]
     fn links_files_and_senders_outlast_what_cannot_be_read() {
         for (name, scam) in unreadable() {
+            if name.starts_with("quoted") {
+                continue;
+            }
             let whole = sent(1, 7, 7, &scam);
             let tapped = json!({"update_id": 1, "callback_query": {
                 "id": "1", "chat_instance": "i", "data": "x", "from": whole["from"],
@@ -500,7 +630,8 @@ mod tests {
             let tapped = message(tapped).reply_to_message().unwrap().clone();
             let sent = message(json!({"update_id": 1, "message": whole}));
             for read in [sent, tapped] {
-                assert_eq!(read.text().or(read.caption()), Some(SCAM), "{name}");
+                let words = read.text().or(read.caption()).unwrap();
+                assert_eq!(words.split("\n\n").next(), Some(SCAM), "{name}");
                 assert_eq!(read.from.as_ref().unwrap().id, UserId(7), "{name}");
                 let forwarded = scam.get("forward_origin").is_some();
                 assert_eq!(read.forward_origin().is_some(), forwarded, "{name}");
@@ -587,5 +718,95 @@ mod tests {
         let asked: Vec<_> = asked.iter().map(|poll| &poll["allowed_updates"]).collect();
         let kinds = json!(["business_message"]);
         assert_eq!(asked, [&kinds, &kinds, &Value::Null]);
+    }
+
+    fn quote(own: &str, quoted: &str) -> Value {
+        json!({"text": own, "quote": {"text": quoted, "position": 0}})
+    }
+
+    /// What someone (7) is answered in their own chat with the bot, or in a group.
+    async fn answers(chat: i64, messages: Vec<Value>, services: Services) -> Vec<String> {
+        let updates = (1..)
+            .zip(messages)
+            .map(|(id, message)| json!({"update_id": id, "message": sent(id, chat, 7, &message)}));
+        let (bot, calls) = telegram(gives(updates.collect())).await;
+        run_until(&bot, &calls, services, |calls| {
+            calls
+                .of("getUpdates")
+                .iter()
+                .any(|poll| poll["offset"].as_i64() > Some(1))
+        })
+        .await;
+        let sent = calls.of("sendMessage").into_iter();
+        sent.map(|body| body["text"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn an_ordinary_quote_from_another_chat_stays_quiet() {
+        let chats = [
+            quote("ok, I'll pay tomorrow", "Dinner at 7, $5 each"),
+            quote("បាទ ស្អែកជួបគ្នា", "ស្អែកប្រជុំម៉ោង ៩ ណា"),
+            quote(
+                "Which one?",
+                "The code for the door is 4567, don't tell the kids",
+            ),
+            // From this chat, so it was checked itself.
+            with(
+                &quote("ok", SCAM),
+                &json!({"reply_to_message": sent(90, WARNS, 8, &json!({"text": SCAM}))}),
+            ),
+        ];
+        let services = services();
+        services.protected.set(ChatId(WARNS), true, Some(false));
+        assert_eq!(answers(WARNS, chats.to_vec(), services).await, [""; 0]);
+        let guarded = |(id, message): (u64, &Value)| {
+            let message = with(
+                &sent(id, 8, 8, message),
+                &json!({"business_connection_id": "7"}),
+            );
+            json!({"update_id": id, "business_message": message})
+        };
+        let updates = (1..).zip(&chats).map(guarded).collect();
+        let (bot, calls) = telegram(gives(updates)).await;
+        run_until(&bot, &calls, bot::tests::services(), |calls| {
+            calls
+                .of("getUpdates")
+                .iter()
+                .any(|poll| poll["offset"] == 5)
+        })
+        .await;
+        assert!(calls.of("sendMessage").is_empty());
+    }
+
+    #[tokio::test]
+    async fn quoted_words_are_checked_but_never_answered() {
+        for (own, quoted, shown) in [
+            ("/check", SCAM, "🔴"),
+            ("/check", "The meeting is on Friday at nine", "⚪"),
+            ("/help", "hi", "CheckSen"),
+            ("/lang en", "ok", "English"),
+            ("Look at what they wrote to me", "/forget", "⚪"),
+            ("Look at what they wrote to me", "I was scammed", "⚪"),
+            ("Look at what they wrote to me", "is it real?", "⚪"),
+            ("Look at this", "Open aba-verify.example/login now", "🟠"),
+        ] {
+            let services = services();
+            services.guard.language(7, Some(Lang::En));
+            let told = answers(7, vec![quote(own, quoted)], services).await;
+            assert_eq!(told.len(), 1, "{own} {quoted}: {told:?}");
+            assert!(told[0].contains(shown), "{own} {quoted}: {told:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_bots_own_words_quoted_from_another_chat_are_not_checked() {
+        let own = json!({"id": 99, "is_bot": true, "first_name": "CheckSen"});
+        let origin = json!({"type": "user", "date": 0, "sender_user": own});
+        let read = message(json!({"update_id": 1, "message": sent(1, 7, 7, &with(
+            &quote("why?", SCAM),
+            &json!({"external_reply": {"origin": origin}}),
+        ))}));
+        assert_eq!(read.text(), Some("why?"));
     }
 }

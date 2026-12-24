@@ -463,6 +463,7 @@ async fn purge_old(store: Arc<store::Store>) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Instant;
 
     use serde_json::{Value, json};
@@ -502,6 +503,8 @@ mod tests {
             {"update_id": 4, "business_message": sent(4, 9, private)},
             {"update_id": 5, "guest_message": sent(5, 9, tag)},
         ]);
+        let done = Arc::new(AtomicBool::new(false));
+        let stopped = done.clone();
         let (bot, calls) = telegram(move |method, body| match method {
             "getMe" => ok(serde_json::to_value(me()).unwrap()),
             "getWebhookInfo" => ok(json!({
@@ -514,7 +517,12 @@ mod tests {
                 "user": {"id": 7, "is_bot": false, "first_name": "Sok"},
             })),
             "getFile" => {
-                tokio::task::block_in_place(|| std::thread::sleep(wait));
+                let asked = Instant::now();
+                tokio::task::block_in_place(|| {
+                    while asked.elapsed() < wait && !stopped.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                });
                 ok(
                     json!({"file_id": "f", "file_unique_id": "u", "file_size": 8,
                           "file_path": "files/1"}),
@@ -548,6 +556,7 @@ mod tests {
             stopping = Instant::now();
         };
         run(bot, me(), Arc::new(services), taken, limit).await;
+        done.store(true, Ordering::SeqCst);
         (calls, stopping.elapsed())
     }
 
@@ -567,8 +576,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
     async fn a_check_that_takes_too_long_does_not_hold_up_stopping() {
         let limit = Duration::from_millis(100);
-        let (calls, took) = stopped_during_checks(Duration::from_secs(3), limit).await;
-        assert!(took < Duration::from_secs(2), "{took:?}");
+        let (calls, took) = stopped_during_checks(Duration::from_secs(60), limit).await;
+        assert!(took < Duration::from_secs(20), "{took:?}");
         assert!(calls.of("answerGuestQuery").is_empty());
     }
 

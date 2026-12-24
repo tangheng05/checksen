@@ -1209,21 +1209,37 @@ fn target<'a>(msg: &'a Message, me: &Me, command: Option<&str>) -> Option<&'a Me
 
 /// What follows a command, like the payload of /start or the text of /check.
 fn command_args(msg: &Message) -> Option<&str> {
-    let text = msg.text()?.strip_prefix('/')?;
-    let (_, args) = text.split_once(char::is_whitespace)?;
+    after_command(own_words(msg).or(msg.text())?)
+}
+
+fn after_command(text: &str) -> Option<&str> {
+    let (_, args) = text.strip_prefix('/')?.split_once(char::is_whitespace)?;
     Some(args.trim()).filter(|args| !args.is_empty())
+}
+
+/// What stands between a message's own words and those it quotes from another chat.
+pub const BEFORE_QUOTE: &str = "\n\n";
+
+/// A message's own words when it also has words quoted from another chat, which `updates` adds so
+/// that they are checked. They are never a command or a question to the bot.
+fn own_words(msg: &Message) -> Option<&str> {
+    let quote = msg.quote().filter(|_| msg.reply_to_message().is_none())?;
+    let own = msg.text().or(msg.caption())?.strip_suffix(&*quote.text)?;
+    // Cutting the bot's name out can leave the quote alone.
+    (own.is_empty() || own.ends_with(BEFORE_QUOTE)).then(|| own.trim_end())
 }
 
 /// The text to check: a message's own, or what follows /check. The bot's other commands have none
 /// for people who asked, but a quiet check reads what follows them, since a scam can start with one.
 fn checked_text(msg: &Message, care: Care) -> Option<&str> {
     let text = msg.text()?;
-    let Some(command) = text.strip_prefix('/') else {
+    let own = own_words(msg).unwrap_or(text);
+    let Some(command) = own.strip_prefix('/') else {
         return Some(text);
     };
     let word = command.split(char::is_whitespace).next()?;
     let (name, bot) = word.split_once('@').unwrap_or((word, ""));
-    let args = command_args(msg);
+    let args = after_command(text);
     if COMMANDS.contains(&name) {
         return args.filter(|_| name == "check" || care != Care::Asked);
     }
@@ -1427,6 +1443,7 @@ fn is_typed_remark(msg: &Message) -> bool {
     msg.text()
         .is_some_and(|text| text.chars().count() <= MAX_REMARK_CHARS)
         && msg.forward_origin().is_none()
+        && own_words(msg).is_none()
         && urls_in(msg).is_empty()
 }
 
@@ -1457,7 +1474,8 @@ fn follow_up(
     lang: Lang,
 ) -> Option<(String, Arc<verdict::Context>)> {
     let text = msg.text().filter(|text| !text.starts_with('/'))?;
-    if msg.forward_origin().is_some() || !urls_in(msg).is_empty() {
+    let brings_more = msg.forward_origin().is_some() || own_words(msg).is_some();
+    if brings_more || !urls_in(msg).is_empty() {
         return None;
     }
     let answer = msg
@@ -1504,7 +1522,8 @@ fn language(guard: &Guard, sender: u64, msg: &Message) -> Lang {
 
 /// The language of what the person wrote themselves, not of what they forwarded.
 fn typed(msg: &Message) -> Option<Lang> {
-    msg.text()
+    own_words(msg)
+        .or(msg.text())
         .or(msg.caption())
         .filter(|text| msg.forward_origin().is_none() && !text.starts_with('/'))
         .and_then(|text| Lang::of(&prose(text)))
@@ -1814,11 +1833,12 @@ async fn check_text(
     // In a private chat the words weren't meant for the bot either.
     let private = progress.care == Care::Private;
     let forwarded = private || msg.forward_origin().is_some();
+    let own = own_words(msg);
     let rules = progress
         .added
         .and_then(|added| added.intent)
-        .or_else(|| intent::detect(message))
-        .filter(|_| !forwarded);
+        .or_else(|| intent::detect(own.unwrap_or(message)))
+        .filter(|&intent| !forwarded && (own.is_none() || needs_help(intent)));
     if urls.is_empty() && !private {
         if let Some(intent @ (Intent::Greeting | Intent::Thanks)) = rules
             && let Some(answer) = verdict::answer(intent, lang, services.ai)
@@ -1851,8 +1871,10 @@ async fn check_text(
     // a victim the rules don't recognise must still get help.
     let guess = reading
         .intent
-        .filter(|&intent| progress.added.is_none() || needs_help(intent));
-    let intent = intent::decide(rules, guess, message, forwarded);
+        .filter(|&intent| progress.added.is_none() || needs_help(intent))
+        // It read the quoted words too, and they may be someone else's question.
+        .filter(|_| own.is_none());
+    let intent = intent::decide(rules, guess, own.unwrap_or(message), forwarded);
     let flagged = has_links
         || checks
             .iter()

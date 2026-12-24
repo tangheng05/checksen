@@ -92,20 +92,23 @@ async fn checks(message: &str, services: &Services) -> Vec<Check> {
 /// Inline queries carry no entities, so links are read from the words.
 fn links_in(message: &str) -> Vec<Url> {
     let mut urls: Vec<Url> = Vec::new();
-    let words = message
-        .split_whitespace()
-        .map(|word| word.trim_end_matches(['.', ',', ')', '!', '?', '។']))
-        // Times and prices (6.30, 1.5$) have dots too.
-        .filter(|word| word.contains('.') && word.chars().any(char::is_alphabetic))
-        // An email address would read as a link with a user name.
-        .filter(|word| word.contains("://") || !word.contains('@'));
-    for url in words.filter_map(bot::url_from_entity_text) {
+    for url in link_words(message).filter_map(bot::url_from_entity_text) {
         if urls.iter().all(|seen| seen.host() != url.host()) {
             urls.push(url);
         }
     }
     urls.truncate(bot::MAX_LINKS_PER_MESSAGE);
     urls
+}
+
+pub fn link_words(message: &str) -> impl Iterator<Item = &str> {
+    message
+        .split_whitespace()
+        .map(|word| word.trim_end_matches(['.', ',', ')', '!', '?', '។']))
+        // Times and prices (6.30, 1.5$) have dots too.
+        .filter(|word| word.contains('.') && word.chars().any(char::is_alphabetic))
+        // An email address would read as a link with a user name.
+        .filter(|word| word.contains("://") || !word.contains('@'))
 }
 
 #[cfg(test)]
