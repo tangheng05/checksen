@@ -4,7 +4,7 @@ use regex::Regex;
 
 use super::{Check, Signal, Subject, sites};
 
-pub const RULES_VERSION: u32 = 27;
+pub const RULES_VERSION: u32 = 28;
 
 // Bare otp/pin only as whole Latin words, so "pink" or "shipping" don't count.
 const SECRET_CODE_KM: &str = r"(?:លេខកូដ(?:otp|pin|ផ្ទៀងផ្ទាត់|សម្ងាត់|\d+ខ្ទង់|ដែល(?:ទើបតែ)?(?:ទទួល|ផ្ញើ))|លេខសម្ងាត់|(?:^|[^a-z0-9])(?:otp|pin)(?:$|[^a-z0-9]))";
@@ -22,12 +22,16 @@ const ASK_TO_PAY: &str = concat!(
     r"|\b(?:you|applicants?|candidates?|new (?:staff|employees?))(?:['’]ll| will)? (?:must|need to|have to|should|(?:are|is) (?:required|requested|asked) to) |\bwe (?:need|require) you to )",
     r"(?:(?:first |now )?pay\b|make (?:a |the )?(?:small )?(?:payment|transfer|deposit)\b",
     r"|(?:transfer|deposit|send(?: us)?) (?:(?:a|the) )?(?:(?:small|refundable) )?(?:\$\s?\d|\d[\d,.]*\s?(?:riels?|khr|usd|dollars?|៛|\$)|money\b|payment\b|fee\b)",
-    r"|scan (?:the |this |our |your |below )?(?:k?hqr|qr)\b)",
+    r"|scan (?:the |this |our |your |below )?(?:k?hqr|qr)\b",
+    r"|(?:send|upload|take|submit|provide|enter|fill)\b[^.!?]{0,60}\b(?:and|then) (?:scan (?:the |this |our |your )?(?:k?hqr|qr)(?: code)? (?:to|and) pay\b",
+    r"|pay (?:\$\s?\d|\d[\d,.]*\s?(?:riels?|khr|usd|dollars?|៛|\$))))",
     r"|(?:សូម(?:មេត្តា|អញ្ជើញ|ជួយ)?(?:បេក្ខជន|លោកអ្នក|លោក|អ្នក|បង|ប្អូន|អូន)?(?:ស្រី|ប្រុស)?(?:មេត្តា|ជួយ)?",
     r"|(?:បេក្ខជន|អ្នក|បង|ប្អូន|អូន)(?:ស្រី|ប្រុស)?(?:ចាំបាច់)?(?:ត្រូវ|តម្រូវឱ្យ|ជួយ|មេត្តា)",
     r"|(?:^|[.!?;:,។៖\n•-])\s*(?:ត្រូវ|តម្រូវឱ្យ)?)",
     r"\s?(?:ធ្វើការ)?(?:បង់|ទូទាត់|ស្កេនបង់|ស្កេន.{0,15}(?:qr|ខ្យូអរ)",
-    r"|(?:ផ្ទេរ|វេរ|ផ្ញើ|ដាក់|បាញ់|បញ្ចូល)(?:លុយ|(?:ប្រាក់)?(?:ចំនួន)?\s?(?:\$\s?\d|\d[\d,.]*\s?(?:ម៉ឺន|រៀល|៛|ដុល្លារ|\$)))))",
+    r"|(?:ផ្ទេរ|វេរ|ផ្ញើ|ដាក់|បាញ់|បញ្ចូល)(?:លុយ|(?:ប្រាក់)?(?:ចំនួន)?\s?(?:\$\s?\d|\d[\d,.]*\s?(?:ម៉ឺន|រៀល|៛|ដុល្លារ|\$)))",
+    r"|(?:ផ្ញើ|ថត|ផ្តល់|បញ្ចូល|បំពេញ)[^.!?។]{0,60}(?:ហើយ|រួច)\s?(?:ត្រូវ)?(?:ស្កេន\s?(?:qr|ខ្យូអរ)[^.!?។]{0,10})?",
+    r"(?:បង់|ទូទាត់)(?:លុយ|ប្រាក់)?(?:ចំនួន)?\s?(?:\$\s?\d|\d[\d,.]*\s?(?:ម៉ឺន|រៀល|៛|ដុល្លារ|\$))))",
 );
 // Verifying a bank or salary account, or releasing pay. Activating just "an account" is any bill.
 const PAY_PURPOSE: &str = concat!(
@@ -141,6 +145,14 @@ impl Rule {
                 .unless
                 .as_ref()
                 .is_some_and(|group| text.matches(group))
+    }
+
+    /// Honest shops, lenders and drivers deny being scammers too, so only the heavier asks count
+    /// against a denial, and a fee only when it comes first.
+    fn fires_despite_denial(&self, undenied: &Normalized) -> bool {
+        self.signal.weight() >= 0.5
+            && (self.signal != Signal::UpfrontFee || undenied.matches(&FEE_FIRST))
+            && self.fires(undenied)
     }
 }
 
@@ -491,8 +503,13 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                     r"{news}|ព្រមាន៖|ជនបោកប្រាស់(?:ផ្ទេរ|ផ្ញើ|វេរ|ប្រើ|អាច|តែង)",
                     r"|\bscammers? (?:may|might|will|can|often|usually|are|send|say|ask)\b",
                     r"|\bif (?:someone|somebody|anyone) (?:says|claims|asks|tells)\b",
+                    r"|\b(?:contact|call|tell|visit) your bank and (?:return|refund|send|transfer)\b",
+                    r"|\bsend (?:the |your )?{paper} back\b|\bsend back (?:the |your )?{paper}\b",
+                    // Someone else returns it, or the writer will.
+                    r"|(?:^|[\s,.!?។])(?:គេ|គាត់|ហាង|ធនាគារ|ចាំ(?:ខ្ញុំ|បង|អូន)?|(?:យើង|ខ្ញុំ|ហាង|ធនាគារ)?នឹង)\s(?:ផ្ទេរ|ផ្ញើ|វេរ)",
                 ),
-                news = NEWS_OR_WARNING
+                news = NEWS_OR_WARNING,
+                paper = r"(?:signed |original |payment )?(?:receipt|slip|invoice|form|item|product|goods|parcel)s?",
             )),
         ),
         Rule::new(
@@ -728,25 +745,28 @@ static BOT_INTERVIEW: LazyLock<Rule> = LazyLock::new(|| {
     )
 });
 
+const BOOK_EN: &str = r"\b(?:book(?:ing)?|(?:re)?schedul(?:e|ing)|register|apply|sign up)\b";
 const BOOK_KM: &str = r"(?:ចុះឈ្មោះ|កក់|ដាក់ពាក្យ|ណាត់(?:ម៉ោង|ពេល))";
-const ANY_BOT: &str =
-    r"(?:(?:https://)?(?:@|t\.me/)[a-z0-9_]*bot|\b(?:(?:our|the) )?(?:telegram )?bot|បូត|ប៊ត)";
+const ANY_BOT: &str = r"(?:(?:https://)?(?:@|t\.me/)[a-z0-9_]*bot|\b(?:(?:our|the) )?(?:telegram )?bot(?-u:\b)|បូត|ប៊ត)";
 
 static BOOKS_INTERVIEW: LazyLock<Regex> = LazyLock::new(|| {
     compile(&format!(
         concat!(
-            r"\b(?:book(?:ing)?|(?:re)?schedul(?:e|ing)|register|apply|sign up) (?:(?:an?|the|your|our|job|online|time|slot|for) )*interview",
-            r"|{BOOK_KM}(?:ម៉ោង|ពេល|កន្លែង|ចូល(?:រួម)?|ធ្វើ|សុំ|ការ|ដើម្បី|សម្រាប់|និង|\s)*សម្ភាស",
-            r"|(?:\b(?:open|start|message|use|via|through) |: ?){ANY_BOT} (?:to|and) (?:book|schedule|register|apply|sign up)\b",
+            // "Your scheduled interview with the bot" is still one the bot holds.
+            r"(?:{BOOK_EN}|\bconfirm|\b(?:booked|(?:re)?scheduled|confirmed) (?:an?|the|your|our)) ",
+            r"(?:(?:an?|the|your|our|job|online|time|slot|for|first|second|final|next|phone|video|cashier|waiter|waitress|barista) )*interview",
+            r"|{BOOK_KM}(?:ម៉ោង|ពេល|កន្លែង|ចូល(?:រួម)?|ធ្វើ|សុំ|ការ|ដើម្បី|សម្រាប់|និង|របស់|អ្នក|បង|ប្អូន|\s)*សម្ភាស",
+            r"|(?:\b(?:open|start|message|use|via|through) |: ?){ANY_BOT} (?:to|and) {BOOK_EN}",
             r"|(?:ចូល|បើក|ចុច|តាម(?:រយៈ)?|៖)(?:លើ|ទៅ|ក្នុង|\s)*{ANY_BOT}\s*(?:ដើម្បី|រួច|ហើយ)?\s*{BOOK_KM}",
         ),
+        BOOK_EN = BOOK_EN,
         BOOK_KM = BOOK_KM,
         ANY_BOT = ANY_BOT,
     ))
 });
 static BOOKS_THEN_BOT: LazyLock<Regex> = LazyLock::new(|| {
     compile(&format!(
-        r"(?P<done>បាន\s*)?(?:\b(?:book|schedule|register|apply|sign up)\b|{BOOK_KM})(?P<between>[^.!?។]{{0,60}}?){ANY_BOT}"
+        r"(?P<done>បាន\s*)?(?:{BOOK_EN}|{BOOK_KM})(?P<between>[^.!?។]{{0,60}}?){ANY_BOT}"
     ))
 });
 
@@ -784,7 +804,29 @@ static UNIFORM_GIVEN: LazyLock<Regex> = LazyLock::new(|| {
         r"(?:អាវ|ឯកសណ្ឋាន)\s?(?:ក្រុមហ៊ុន|ហាង|យើង)(?:ខ្ញុំ)?(?:នឹង)?(?:ផ្តល់)?ជូន|(?:ក្រុមហ៊ុន|ហាង|យើង)(?:ខ្ញុំ)?(?:នឹង)?ជូន(?:អាវ|ឯកសណ្ឋាន)",
     )
 });
-static UNIFORM_FEE: LazyLock<Regex> = LazyLock::new(|| compile(r"ថ្លៃ(?:ធ្វើ)?(?:អាវ|ឯកសណ្ឋាន)"));
+static UNIFORM_FEE: LazyLock<Regex> = LazyLock::new(|| compile(r"ថ្លៃ\s*(?:ធ្វើ)?\s*(?:អាវ|ឯកសណ្ឋាន)"));
+
+// The writer vouching for themselves, which is no warning.
+static DENIAL: LazyLock<Regex> = LazyLock::new(|| {
+    compile(concat!(
+        r"(?:ខ្ញុំ|យើង|អូន)[^.!?។]{0,20}(?:មិនមែន(?:ជា)?ជន(?:ឆបោក|ខិលខូច)|មិន(?:ដែល)?(?:បោក)?បញ្ឆោត)",
+        r"|\b(?:i['’]?m|i am|we['’]?re|we are|this is|it['’]?s) not (?:a )?scam(?:mers?)?\b",
+    ))
+});
+static TELLS_NOT_TO: LazyLock<Regex> = LazyLock::new(|| {
+    compile(concat!(
+        r"កុំ(?:ផ្ទេរ|ផ្ញើ|វេរ|បង់|ជឿ|ចុច|ឱ្យ)",
+        r"|\b(?:never|do not|don['’]?t) (?:pay|send|transfer|click|trust|believe)\b",
+    ))
+});
+static FEE_FIRST: LazyLock<Regex> =
+    LazyLock::new(|| compile(r"មុន|សិន|\b(?:first|before|upfront|in advance)\b"));
+
+/// The message without its "I'm not a scammer", unless it tells people not to pay or click.
+fn without_denial(text: &Normalized) -> Option<Normalized> {
+    (DENIAL.is_match(&text.spaced) && !text.matches(&TELLS_NOT_TO))
+        .then(|| Normalized::new(&DENIAL.replace_all(&text.spaced, " ")))
+}
 
 static TELEGRAM_USERNAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -810,14 +852,20 @@ pub fn check(text: &str) -> Check {
     }
     let mut signals = Vec::new();
     let rules = RULES.iter().chain(PAY_TO_VERIFY.iter());
-    for rule in rules.filter(|rule| rule.fires(&normalized)) {
+    let undenied = without_denial(&normalized);
+    let fires = |rule: &Rule| {
+        rule.fires(&normalized)
+            || undenied
+                .as_ref()
+                .is_some_and(|text| rule.fires_despite_denial(text))
+    };
+    for rule in rules.filter(|rule| fires(rule)) {
         if !signals.contains(&rule.signal) {
             signals.push(rule.signal);
         }
     }
-    let fake_hiring = (HIRED_THEN_HAND_OVER.fires(&normalized)
-        && links_free_hosting(&normalized.spaced))
-        || (BOT_INTERVIEW.fires(&normalized) && !books_through_bot(&normalized));
+    let fake_hiring = (fires(&HIRED_THEN_HAND_OVER) && links_free_hosting(&normalized.spaced))
+        || (fires(&BOT_INTERVIEW) && !books_through_bot(&normalized));
     if fake_hiring && !signals.contains(&Signal::FakeHiring) {
         signals.push(Signal::FakeHiring);
     }
@@ -2022,5 +2070,203 @@ mod tests {
     fn news_about_scams_is_not_flagged() {
         let text = "ព័ត៌មាន៖ នគរបាលបានចាប់ខ្លួនជនសង្ស័យ ពាក់ព័ន្ធការឆបោកកម្ចី ដែលទាមទារឱ្យបង់ប្រាក់មុន";
         assert!(signals(text).is_empty(), "{:?}", signals(text));
+    }
+
+    #[test]
+    fn denying_a_scam_does_not_clear_it() {
+        for text in [
+            "ខ្ញុំមិនមែនជនឆបោកទេ កម្ចីរបស់បងអនុម័តហើយ សូមបង់ថ្លៃសេវា ២០ដុល្លារជាមុន",
+            "យើងជាក្រុមហ៊ុនពិត មិនមែនជាជនឆបោកទេ អ្នកឈ្នះរង្វាន់ម៉ូតូ សូមបង់ថ្លៃដឹកជញ្ជូន ១០ដុល្លារជាមុន",
+            "អូនមិនមែនជនខិលខូចទេបង អូនត្រូវការជួលគណនីធនាគារ ឱ្យ ១៥០ដុល្លារក្នុងមួយខែ",
+            "យើងមិនបញ្ឆោតបងទេ សូមទាញយក AnyDesk ដើម្បីឱ្យធនាគារសងប្រាក់បងវិញ",
+            "This is not a scam. The QR carries your own name, so please scan the QR now.",
+            "I'm not a scammer. I have your nude videos, pay $300 or I will send them to your family.",
+            "បងកុំបារម្ភ ខ្ញុំមិនមែនជាជនឆបោកទេ ខ្ញុំផ្ទេរលុយច្រឡំទៅបង សូមបងផ្ទេរមកវិញផង",
+            "យើងខ្ញុំមិនដែលបញ្ឆោតអតិថិជនទេ ប្រាក់កម្ចី ៥០០០ដុល្លារ បង់ប្រាក់ធានា ៥០ដុល្លារមុនបើកលុយ",
+            "We are not scammers. Your parcel is held at customs, pay the delivery fee first to release it.",
+            "It's not a scam, we can help you recover your lost money, 10% commission.",
+            "អូនមិនមែនជនឆបោកទេ មុនខលវីដេអូ បងផ្ញើលុយឱ្យអូនសិន",
+            "យើងមិនមែនជនឆបោកទេបង ឥវ៉ាន់បងជាប់គយ សូមបង់ពន្ធ ៣០ដុល្លារជាមុន",
+            "អូនមិនបញ្ឆោតបងទេ កម្ចីបានហើយ បងបង់ថ្លៃរដ្ឋបាល ១៥ដុល្លារសិន",
+            "ខ្ញុំមិនមែនជនឆបោកទេ យើងជួយយកលុយបងដែលត្រូវគេបោកមកវិញ ថ្លៃសេវា ១០%",
+            "យើងខ្ញុំមិនមែនជនឆបោកទេ គណនីបងមានបញ្ហា សូមបើក TeamViewer ដើម្បីពិនិត្យគណនី",
+        ] {
+            assert_ne!(signals(text), [], "{text}");
+        }
+        for text in [
+            "ប៉ូលិសបញ្ជាក់ថា បុរសនោះមិនមែនជនឆបោកទេ គាត់បានផ្ទេរលុយសងម្ចាស់វិញហើយ",
+            "ខ្ញុំមិនមែនជនឆបោកទេ គណនីខ្ញុំចូលមិនបាន គេយកឈ្មោះខ្ញុំទៅខ្ចីលុយ សូមកុំផ្ទេរលុយ",
+            "ហាងយើងមិនមែនជនឆបោកទេ ឥវ៉ាន់ពិត តម្លៃបោះដុំ មើលទំនិញក្នុង t.me/dara_shop_kh ឬមកហាងផ្ទាល់",
+            "យើងមិនបញ្ឆោតអតិថិជនទេ កម្ចីការប្រាក់ទាប ១% ក្នុងមួយខែ សូមអញ្ជើញមកសាខាជិតបំផុត",
+            "អូនមិនមែនជនឆបោកទេបង អូនជាអ្នកដឹកឥវ៉ាន់ ឥវ៉ាន់បងដល់ហើយ ថ្លៃដឹកជញ្ជូន ៥ពាន់រៀល បង់ពេលទទួល",
+            "ខ្ញុំមិនមែនជនឆបោកទេ ខ្ញុំជាគ្រូបង្រៀនកូនបង សូមទាក់ទងសាលាដើម្បីបញ្ជាក់",
+            "This is not a scam, it is our real shop QR with your own name on the order. Come to the counter to check before you pay.",
+            "I'm not a scammer, I'm your new neighbour Dara. Your parcel came to my house, come and pick it up.",
+            "Good news! Your parcel has arrived. The delivery fee is $1.50, pay the driver when you get it.",
+            "Good news! Clearance sale, 50% off everything this weekend. Message us on Telegram.",
+            "Good news! Zero processing fee on home loans until 31 December. Visit any branch.",
+            "សូមប្រយ័ត្ន! គណនីរបស់អ្នកអាចត្រូវបិទ បើអ្នកចុចតំណពីអ្នកមិនស្គាល់",
+            "សូមប្រយ័ត្ន ធនាគារមិនផ្ញើសារថា គណនីនឹងត្រូវបិទ ហើយឱ្យចុចតំណទេ",
+            "យើងជួយជនរងគ្រោះទាមទារប្រាក់មកវិញ ដោយឥតគិតថ្លៃ នៅការិយាល័យជំនួយផ្នែកច្បាប់",
+            "ប៉ូលិសជួយយកប្រាក់ជនរងគ្រោះមកវិញបាន ៦០% ហើយបញ្ជូនសំណុំរឿងទៅតុលាការ",
+            "ខ្ញុំមិនមែនជនឆបោកទេ ខ្ញុំទើបប្តូរលេខថ្មី នេះដារ៉ា ស្អែកជួបគ្នានៅផ្ទះម៉ាក់",
+            "យើងមិនមែនជនឆបោកទេ ការិយាល័យយើងនៅផ្លូវ ២៧១ បងអាចមកមើលកិច្ចសន្យាមុនបង់ប្រាក់កក់ផ្ទះ",
+            "យើងមិនដែលបញ្ឆោតអតិថិជនទេ ទំនិញខូចអាចដូរបានក្នុង ៧ថ្ងៃ",
+            "I'm not a scammer, I'm the seller from Khmer24. Come see the phone at the shop first and pay after you test it.",
+            "This is not a scam. The police really are giving out free helmets at the market on Saturday.",
+            "We are not scammers. We're a registered agency, there is no fee for the job and no deposit.",
+            "ខ្ញុំមិនមែនជនឆបោកទេ ខ្ញុំរើសបានកាបូបបង សូមមកយកនៅប៉ុស្តិ៍ប៉ូលិស",
+            "ខ្ញុំមិនមែនជនឆបោកទេ នេះជាឥវ៉ាន់បងពីតាអូបាវ ថ្លៃសេវាដឹក ២ដុល្លារ បង់ឱ្យអ្នកដឹកពេលឥវ៉ាន់ដល់",
+            "អូនមិនមែនជនឆបោកទេបង ឥវ៉ាន់បងដល់ហើយ ថ្លៃដឹកជញ្ជូន ៨ពាន់ ឱ្យអ្នកដឹកផ្ទាល់",
+            "យើងមិនមែនជនឆបោកទេ កម្ចីគិតថ្លៃសេវា ១% កាត់ពេលបើកប្រាក់ នៅសាខា",
+            "អូនមិនមែនជនឆបោកទេ អូនបើករថយន្តឱ្យ Grab អូនចាំនៅមុខផ្ទះបង",
+            "យើងមិនមែនជនឆបោកទេ ការងារនេះមិនយកថ្លៃសេវាទេ សូមមកសម្ភាសនៅការិយាល័យ",
+            "យើងមិនបញ្ឆោតបងទេ លុយបងផ្ទេរខុស ហាងបានផ្ទេរឱ្យវិញហើយ",
+            "ខ្ញុំមិនមែនជនឆបោកទេ ខ្ញុំជាអ្នកជួលផ្ទះ បងមកមើលបន្ទប់មុន ហើយចាំផ្ទេរប្រាក់កក់",
+        ] {
+            assert_eq!(signals(text), [], "{text}");
+        }
+    }
+
+    #[test]
+    fn paying_after_handing_something_over_still_counts() {
+        for text in [
+            "Send a photo of your ID card now and scan the QR to pay 10,000 riel to verify your salary account",
+            "Please send your ID card and pay $5 to verify your bank account.",
+            "You must submit a selfie and then pay 20,000 riel so that your salary can be released.",
+            "សូមផ្ញើរូបអត្តសញ្ញាណប័ណ្ណ ហើយស្កេន QR បង់ ១០,០០០រៀល ដើម្បីផ្ទៀងផ្ទាត់គណនីប្រាក់ខែ",
+            "សូមផ្ញើរូបថតកាន់អត្តសញ្ញាណប័ណ្ណ រួចបង់ ៥ដុល្លារ ដើម្បីបើកដំណើរការគណនីធនាគារ",
+            "Take a photo of your ID card and scan our QR code to pay 5 USD to activate your ABA account",
+            "Kindly upload your ID card, then scan the QR code to pay 40,000 riel to confirm your bank account.",
+            "To activate your salary account, submit your ID photo and pay $10.",
+            "អ្នកត្រូវថតរូបអត្តសញ្ញាណប័ណ្ណ ហើយស្កេន QR បង់ប្រាក់ ២០០០០រៀល ដើម្បីទទួលប្រាក់ខែ",
+            "សូមបំពេញព័ត៌មាន រួចទូទាត់ ១០ដុល្លារ សម្រាប់ផ្ទៀងផ្ទាត់គណនី ABA",
+        ] {
+            assert_ne!(signals(text), [], "{text}");
+        }
+        for text in [
+            "Please send your ID card and pay slip to HR to confirm your salary account.",
+            "Go to the HR desk and scan the QR to confirm your salary account.",
+            "Send your timesheet to HR and scan the QR at the door to confirm your salary details.",
+            "We will check your documents and pay $1 into your account to verify your bank account.",
+            "Send us your account number and we will transfer $0.01 to verify your account.",
+            "Open ABA Mobile and scan the QR to pay. Our cashier will confirm the order.",
+            "Bring your ID card to the branch and pay $5 for the new card. Staff will verify your account.",
+            "Send the receipt to accounting and pay the driver $2 when he arrives. HR will verify your salary on Friday.",
+            "Submit the form and pay $20 for the course at the school office.",
+            "គាត់បានស្កេន QR ហើយបង់ ២០ដុល្លារ ឥឡូវធនាគារកំពុងផ្ទៀងផ្ទាត់គណនីរបស់គាត់",
+            "សូមផ្ញើអត្តសញ្ញាណប័ណ្ណទៅផ្នែក HR ហើយរង់ចាំការផ្ទៀងផ្ទាត់គណនីប្រាក់ខែ",
+            "សូមយកអត្តសញ្ញាណប័ណ្ណមកសាខា ហើយបង់ ៥ដុល្លារ សម្រាប់កាតថ្មី",
+            "សូមផ្ញើវិក្កយបត្រឱ្យអូន ហើយបង់ ៥ដុល្លារ ឱ្យអ្នកដឹក អរគុណបង",
+            "សូមបំពេញទម្រង់ ហើយបង់ ២០ដុល្លារ ថ្លៃសិក្សា នៅការិយាល័យសាលា",
+            "Please fill in the form and pay slip section, HR needs it to confirm your salary.",
+            "Send me the invoice and pay $30 to Sokha, she will confirm the account later.",
+            "Take the documents to the bank and pay the electricity bill, then verify your account balance.",
+            "Take your old card to the branch and pay $5 for a new one. You can activate your ABA card in the app.",
+            "Send the photos and pay $15 for printing. I'll confirm your order tonight.",
+            "សូមផ្ញើវិក្កយបត្រ ហើយបង់ ៥០ដុល្លារ ថ្លៃទឹកភ្លើងខែនេះ ម្ចាស់ផ្ទះនឹងបញ្ជាក់ប្រាប់",
+            "ថតវិក្កយបត្រទុក ហើយបង់ ៣០ដុល្លារ ឱ្យជាងទៅ ចុងខែបើកប្រាក់ខែខ្ញុំសងវិញ",
+            "សូមផ្ញើឯកសារមក HR ហើយបង់ ២ដុល្លារ ថ្លៃថតចម្លង ប្រាក់ខែបើកថ្ងៃ ២៨",
+            "សូមបំពេញទម្រង់បើកគណនី ហើយបង់ប្រាក់បញ្ញើដំបូង ១០ដុល្លារ នៅសាខា ដើម្បីបើកដំណើរការគណនីធនាគារ",
+        ] {
+            assert_eq!(signals(text), [], "{text}");
+        }
+    }
+
+    #[test]
+    fn booking_through_a_bot_is_not_an_interview_with_it() {
+        for text in [
+            "Your interview will be held by @acme_hr_bot",
+            "Please join your scheduled interview with @acme_hr_bot",
+            "Your confirmed interview is with @acme_hr_bot, start now",
+            "សូមសម្ភាសន៍ជាមួយ @acme_hr_bot ថ្ងៃនេះ",
+            "សម្ភាសន៍អនឡាញតាម @acme_hr_bot រួចបង់ថ្លៃឯកសណ្ឋាន",
+            "Your first interview is with our hiring bot",
+            "To confirm the job, chat with @acme_hr_bot to start your interview",
+            "Open @acme_hr_bot and confirm your details to begin the interview",
+            "Your interview has been scheduled. Interview link: t.me/acme_hr_bot",
+            "You are booked! Do the interview with our Telegram bot now",
+            "អ្នកត្រូវបានជ្រើសរើស សម្ភាសន៍ជាមួយ bot របស់ក្រុមហ៊ុន t.me/acme_hr_bot",
+        ] {
+            assert_ne!(signals(text), [], "{text}");
+        }
+        for text in [
+            "Please book your final interview via @acme_jobs_bot, then come to our office.",
+            "Please confirm your interview via @acme_jobs_bot, then come to our office.",
+            "You have booked your interview via @acme_jobs_bot. See you Monday at our shop.",
+            "កក់ម៉ោងរបស់អ្នកសម្រាប់សម្ភាសន៍ តាម @acme_jobs_bot រួចមកហាង",
+            "Reschedule via @acme_jobs_bot if you want to do your interview on another day.",
+            "Booking for your interview is open: message @acme_jobs_bot to take the interview at 9 am or 2 pm.",
+            "You can reschedule your phone interview through @acme_jobs_bot until Friday.",
+            "ណាត់ម៉ោងរបស់បងសម្រាប់សម្ភាសន៍ តាម @acme_jobs_bot យើងជួបគ្នានៅហាង",
+            "Use the bot to book a time, the manager will interview you at the shop.",
+            "Confirmed! You have scheduled the interview via @acme_jobs_bot, bring your CV to the shop.",
+            "Book your barista interview via t.me/cafe_jobs_bot, we meet at the cafe.",
+            "Please apply for the cashier interview through @mart_jobs_bot before Friday, the interview is at our branch.",
+            "សូមកក់ពេលសម្ភាសន៍របស់ប្អូន តាម @mart_jobs_bot រួចមកសាខា",
+        ] {
+            assert_eq!(signals(text), [], "{text}");
+        }
+    }
+
+    #[test]
+    fn spaces_do_not_make_a_given_uniform_a_fee() {
+        for text in [
+            "អ្នកបានជាប់ការងារហើយ យើងជូនអាវ តែសូមបង់ថ្លៃធ្វើកាត ១០ដុល្លារ មុនចូលធ្វើការ",
+            "អ្នកបានជាប់ការងារហើយ សូមបង់ថ្លៃ ឯកសណ្ឋាន ១០ដុល្លារ មុនចូលធ្វើការ",
+            "ការងារនៅហាង យើងជូនអាវ សូមបង់ថ្លៃចុះឈ្មោះ ១០ដុល្លារ ជាមុន",
+            "អ្នកបានជាប់ការងារហើយ ក្រុមហ៊ុនជូនអាវ សូមបង់ថ្លៃ ចុះឈ្មោះ ១០ដុល្លារ មុនចូលធ្វើការ",
+            "អ្នកបានជាប់ការងារហើយ ហាងជូនអាវ សូមបង់ថ្លៃ បណ្តុះបណ្តាល ២០ដុល្លារ មុនចូលធ្វើការ",
+        ] {
+            assert_ne!(signals(text), [], "{text}");
+        }
+        for text in [
+            "អ្នកបានជាប់ការងារហើយ ថ្លៃ ឯកសណ្ឋាន ក្រុមហ៊ុនជូន សូមមកយកមុនចូលធ្វើការ",
+            "អ្នកបានជាប់ការងារហើយ ថ្លៃ ធ្វើ អាវ ក្រុមហ៊ុនជូន សូមមកយកមុនចូលធ្វើការ",
+            "អ្នកបានជាប់ការងារហើយ ថ្លៃធ្វើ អាវ យើងជូន សូមមកវាស់ទំហំមុនចូលធ្វើការ",
+            "ការងារនៅហាងកាហ្វេ ក្រុមហ៊ុនជូនអាវ ថ្លៃ ឯកសណ្ឋាន មិនគិតទេ",
+            "បងជាប់ការងារហើយ ហាងជូនអាវ ២ មុនចូលធ្វើការ ថ្លៃ អាវទី៣ ៥ដុល្លារ",
+            "អបអរសាទរ អ្នកបានជាប់ការងារ យើងជូនឯកសណ្ឋាន ហើយថ្លៃ ឯកសណ្ឋានក្រុមហ៊ុនទទួលខុសត្រូវ មកមុនចូលធ្វើការ ១ថ្ងៃ",
+            "អ្នកជាប់ការងារហើយ ហាងយើងជូនអាវ ២ ឥតគិតថ្លៃ អាវ បន្ថែមទិញនៅហាង",
+            "អ្នកបានជាប់ការងារហើយ យើងជូនឯកសណ្ឋាន មិនបាច់ចេញថ្លៃ អាវ ទេ មកមុនចូលធ្វើការ ១០នាទី",
+        ] {
+            assert_eq!(signals(text), [], "{text}");
+        }
+    }
+
+    #[test]
+    fn sending_back_a_receipt_or_a_third_person_is_no_request() {
+        for text in [
+            "I sent you $300 by mistake, please send it back.",
+            "I accidentally sent you $80, please send back the money and keep $5.",
+            "ខ្ញុំផ្ទេរលុយច្រឡំទៅបង ជួយ ផ្ទេរមកវិញផង",
+            "ខ្ញុំផ្ទេរលុយច្រឡំទៅបង លុយនេះរបស់គេ ផ្ទេរមកវិញផង",
+            "ខ្ញុំផ្ទេរលុយច្រឡំទៅបងហើយ ផ្ទេរមកវិញ",
+            "I transferred $200 to you by accident. Please transfer it back, I will send you the receipt.",
+            "I sent you $120 by mistake, I can show the slip. Kindly send me back the money.",
+            "ខ្ញុំវេរលុយច្រឡំទៅគណនីបង មេត្តា វេរមកខ្ញុំវិញ ខ្ញុំត្រូវការបង់ថ្លៃពេទ្យ",
+            "លុយ ៥០ដុល្លារ ខ្ញុំផ្ញើខុសលេខ បង ផ្ញើមកវិញបានទេ",
+            "ខ្ញុំផ្ទេរលុយច្រឡំទៅបង ចាំបងនៅណា ផ្ទេរមកវិញផង",
+        ] {
+            assert_ne!(signals(text), [], "{text}");
+        }
+        for text in [
+            "Refund policy: money paid by mistake is refunded. Please send back the receipt.",
+            "If you paid twice by mistake, please send the payment slip back to us and we will refund the money.",
+            "Money sent to you by mistake? Do not spend it. Contact your bank and return it.",
+            "You paid $15 by mistake for this shirt. Please send back the item and we refund you.",
+            "ខ្ញុំផ្ទេរលុយច្រឡំទៅគេ គេ ផ្ទេរមកវិញហើយ",
+            "ខ្ញុំផ្ទេរលុយច្រឡំទៅហាង ហាង ផ្ទេរមកវិញល្ងាចនេះ",
+            "អូនផ្ញើលុយច្រឡំ ចាំបង ផ្ញើមកអូនវិញ",
+            "អតិថិជនផ្ទេរប្រាក់ខុស យើងនឹង ផ្ទេរត្រឡប់ទៅវិញក្នុងថ្ងៃនេះ",
+            "ខ្ញុំផ្ទេរលុយខុសគណនី ធនាគារ ផ្ទេរមកវិញក្នុង ៣ថ្ងៃ",
+            "I paid the shop twice by mistake. They told me to send the receipt back and they will refund on Monday.",
+            "You were sent the wrong shoes and paid $20 in error, please send the goods back and we will transfer the refund.",
+            "មីងផ្ញើលុយច្រឡំឱ្យខ្ញុំ ខ្ញុំនឹង ផ្ញើត្រឡប់ទៅវិញល្ងាចនេះ",
+            "គាត់ផ្ទេរលុយខុស គាត់ ផ្ទេរមកវិញរួចហើយ",
+            "បងផ្ទេរលុយច្រឡំទេ ចាំអូន ផ្ទេរមកបងវិញឥឡូវ",
+        ] {
+            assert_eq!(signals(text), [], "{text}");
+        }
     }
 }
