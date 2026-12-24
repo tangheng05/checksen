@@ -807,6 +807,11 @@ pub fn check(text: &str) -> Check {
     }
 }
 
+/// Whether a text as a whole is a warning or an article about scams.
+pub fn tells_of_scams(text: &str) -> bool {
+    Normalized::new(text).matches(&TELLS_OF_SCAMS)
+}
+
 /// Whether the text asks for any of `signals`, even where words like "news" would clear it.
 pub(super) fn asks_whatever_clears_it(text: &str, signals: &[Signal]) -> bool {
     let normalized = Normalized::new(text);

@@ -1685,6 +1685,9 @@ async fn check_text(
     (outcome, reading.kind)
 }
 
+/// Enough for the caption and a few pictures of an album.
+const MAX_CONTACTS: usize = 15;
+
 /// The text check is always shown when `show_text` is set, otherwise only when it found something.
 /// The classifier is asked only with a `budget`.
 async fn text_checks(
@@ -1730,7 +1733,8 @@ async fn parted_text_checks(
     let contacts = parts
         .iter()
         .chain([&message])
-        .flat_map(|text| indicators::in_text(text));
+        .flat_map(|text| indicators::in_text(text))
+        .take(MAX_CONTACTS);
     for contact in contacts.chain(link_checks.iter().filter_map(reports::link_domain)) {
         if !reportable.contains(&contact) {
             reportable.push(contact);
@@ -2228,13 +2232,22 @@ async fn check_pictures(
 
     let own_text = texts.join("\n\n");
     texts.extend(beside_qr);
+    let caption = msg.caption().unwrap_or_default();
+    let mut parts = vec![caption.to_owned(), own_text.clone()];
+    // Only a caption can say that every picture is an example of a scam.
+    let about_all = text::tells_of_scams(caption);
+    let pictures = texts.iter().skip(usize::from(msg.caption().is_some()));
+    parts.extend(pictures.map(|picture| match about_all {
+        true => format!("{caption}\n\n{picture}"),
+        false => picture.clone(),
+    }));
     let message = texts.join("\n\n");
     let mut kind = None;
     let mut reportable = Vec::new();
     if !message.is_empty() {
         let urls = urls_in(msg);
         let show_text = has_qr || urls.is_empty();
-        let parts = [msg.caption().unwrap_or_default(), &own_text];
+        let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
         let turn = progress.model(budget).map(|turn| Turn {
             page: !page_read,
             ..turn
@@ -2245,7 +2258,7 @@ async fn check_pictures(
         kind = reading.kind.filter(|_| !has_qr);
         if has_qr {
             complete &= !found[0].signals.contains(&Signal::ModelUnavailable);
-            trim_beside_qr(&mut found, &mut reportable, parts);
+            trim_beside_qr(&mut found, &mut reportable, [caption, &own_text]);
         }
         checks.extend(found);
     }
@@ -3817,6 +3830,77 @@ pub mod tests {
         let (outcome, _) = check_pictures(photos, true, &msg, Lang::En, &services, &progress).await;
         let (reply, _) = outcome.finish(verdict::About::default(), Lang::En);
         assert_eq!(reply.summary.unwrap().signals, ["PayToVerify"]);
+    }
+
+    /// Reads the text whose number is a picture's last byte.
+    struct InTurn(Vec<&'static str>);
+
+    impl Transcriber for InTurn {
+        fn transcribe<'a>(
+            &'a self,
+            media: &'a [u8],
+            _kind: Media,
+        ) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+            let says = self.0[*media.last().unwrap() as usize];
+            Box::pin(async { Ok(Some(says.to_owned())) })
+        }
+    }
+
+    async fn album_reply(caption: Option<&str>, says: &[&'static str], qr: bool) -> Reply {
+        let picture_of = match qr {
+            true => khqr_core::to_png(KHQR, 400).unwrap(),
+            false => NO_QR.to_vec(),
+        };
+        let photos = (0..says.len()).map(|n| [&picture_of[..], &[n as u8]].concat());
+        let mut services = services();
+        services.transcriber = Some(Arc::new(InTurn(says.to_vec())));
+        let (bot, msg) = (Bot::new("0:test"), picture(caption));
+        let progress = Progress::silent(&bot, &msg, Lang::En).asked_by(7);
+        let (outcome, _) =
+            check_pictures(photos.collect(), true, &msg, Lang::En, &services, &progress).await;
+        outcome.finish(verdict::About::default(), Lang::En).0
+    }
+
+    #[tokio::test]
+    async fn no_picture_of_a_post_clears_another() {
+        const FEE: &str = "You got the job! Pay a $15 uniform fee before you start";
+        const FEE_KM: &str = "អបអរសាទរ អ្នកជាប់ការងារហើយ សូមបង់ថ្លៃឯកសណ្ឋាន ១៥ដុល្លារ មុនចូលធ្វើការ";
+        for qr in [true, false] {
+            for (caption, says) in [
+                (None, vec!["Acme News", FEE]),
+                (None, vec![FEE, "News: our shop is open"]),
+                (None, vec!["ព័ត៌មាន ក្រុមហ៊ុន", FEE_KM]),
+                (None, vec!["News: our shop is open", FEE]),
+                (Some("Acme News"), vec![FEE]),
+                (Some("Our school"), vec!["Free lunch", FEE]),
+                (
+                    None,
+                    vec![
+                        "You got the job at Acme",
+                        "Pay a $15 uniform fee before you start",
+                    ],
+                ),
+            ] {
+                let summary = album_reply(caption, &says, qr).await.summary.unwrap();
+                assert_eq!(
+                    summary.level,
+                    Level::Suspicious.name(),
+                    "{caption:?} {says:?}"
+                );
+            }
+            for (caption, says) in [
+                (Some("News: scammers send this"), vec!["Acme", FEE]),
+                (Some("សូមប្រយ័ត្ន សារបោកប្រាស់"), vec![FEE_KM, "Acme"]),
+                (None, vec!["Sovann Cafe. Free Wi-Fi", "Open from 7 to 9"]),
+            ] {
+                let summary = album_reply(caption, &says, qr).await.summary.unwrap();
+                assert_eq!(
+                    summary.level,
+                    Level::NoKnownSignals.name(),
+                    "{caption:?} {says:?}"
+                );
+            }
+        }
     }
 
     #[tokio::test]
