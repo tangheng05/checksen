@@ -801,8 +801,8 @@ impl<'a> Progress<'a> {
     /// The biggest file to fetch.
     fn max_file_bytes(&self, services: &Services) -> u32 {
         match self.care {
-            Care::Asked | Care::Group => services.max_file_bytes,
-            Care::Private => services.max_file_bytes.min(QUIET_MAX_FILE_BYTES),
+            Care::Asked => services.max_file_bytes,
+            Care::Group | Care::Private => services.max_file_bytes.min(QUIET_MAX_FILE_BYTES),
         }
     }
 
@@ -2621,6 +2621,36 @@ pub mod tests {
         let big = serde_json::from_value(msg).unwrap();
         watch(bot, big, me(), services).await;
         assert_eq!(calls.methods(), ["getFile"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_big_file_with_a_caption_is_judged_in_a_group_without_fetching_it() {
+        use crate::guest::tests::{ok, telegram};
+        let (bot, calls) = telegram(|_, _| ok(true.into())).await;
+        let mut services = services();
+        services.max_file_bytes = 150 * 1024 * 1024;
+        let services = Arc::new(services);
+        let mut warned = Vec::new();
+        for (id, caption, name) in [
+            (1, "Photos from Sunday", "photos.zip"),
+            (2, "Please send me the OTP code", "photos.zip"),
+            (3, "Update your app", "ABA Mobile.apk"),
+        ] {
+            let mut msg = serde_json::to_value(message("group", "hello", None)).unwrap();
+            msg.as_object_mut().unwrap().remove("text");
+            msg["message_id"] = id.into();
+            msg["caption"] = caption.into();
+            msg["document"] = serde_json::json!({"file_id": "f", "file_unique_id": name,
+                "file_size": 60 * 1024 * 1024, "file_name": name});
+            let before = calls.of("sendMessage").len();
+            let msg = serde_json::from_value(msg).unwrap();
+            watch(bot.clone(), msg, me(), services.clone()).await;
+            if calls.of("sendMessage").len() > before {
+                warned.push(id);
+            }
+        }
+        assert_eq!(warned, [2, 3]);
+        assert!(calls.of("getFile").is_empty());
     }
 
     #[test]
