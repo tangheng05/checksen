@@ -276,6 +276,38 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn only_people_who_are_not_admins_are_limited_for_protect() {
+        for (status, answers) in [("member", 10), ("creator", 40)] {
+            let services = Arc::new(bot::tests::services());
+            let (bot, calls) = telegram(move |method, body| match method {
+                "getChatMember" => ok(json!({
+                    "status": status, "is_anonymous": false,
+                    "user": {"id": 7, "is_bot": false, "first_name": "Sok"},
+                })),
+                _ => accepts(method, body),
+            })
+            .await;
+            let asks = ["/protect", "/unprotect", "/protect delete"];
+            let asked = (0..40).map(|n| said(n, -5, 7, asks[n as usize % 3]));
+            dispatch(&bot, &services, asked.collect()).await;
+            assert_eq!(calls.of("sendMessage").len(), answers, "{status}");
+            // Refusals and /help share one limit.
+            let (bot, calls) = telegram(accepts).await;
+            dispatch(&bot, &services, vec![said(100, -5, 7, "/help")]).await;
+            let helped = usize::from(status == "creator");
+            assert_eq!(calls.of("sendMessage").len(), helped, "{status}");
+        }
+        // In a private chat it is said once that there were too many.
+        let services = Arc::new(bot::tests::services());
+        let (bot, calls) = telegram(accepts).await;
+        let asked = (0..40).map(|n| said(n, 7, 7, "/protect"));
+        dispatch(&bot, &services, asked.collect()).await;
+        let shown = calls.of("sendMessage");
+        assert_eq!(shown.len(), 10 + 1);
+        assert_eq!(shown[10]["text"], verdict::RATE_LIMITED.get(Lang::Km));
+    }
+
+    #[tokio::test]
     async fn checks_go_on_when_the_fixed_answers_are_used_up() {
         let services = Arc::new(bot::tests::services());
         let (bot, calls) = telegram(accepts).await;

@@ -8,7 +8,7 @@ use teloxide::types::{ChatMemberUpdated, Me, ReplyParameters};
 
 use checksen::verdict::{self, Lang, Text};
 
-use crate::bot::Services;
+use crate::bot::{self, Services};
 use crate::errors;
 use crate::store::Store;
 
@@ -75,15 +75,24 @@ pub async fn command(
     services: &Services,
     on: bool,
     delete: Option<bool>,
-    lang: Lang,
+    (sender, lang): (u64, Lang),
 ) -> ResponseResult<()> {
     let (protected, store) = (&services.protected, services.store.as_deref());
     let chat = msg.chat.id;
-    let reply = if msg.chat.is_private() || msg.chat.is_channel() {
-        &verdict::PROTECT_GROUPS_ONLY
+    let refusal = if msg.chat.is_private() || msg.chat.is_channel() {
+        Some(&verdict::PROTECT_GROUPS_ONLY)
     } else if !sent_by_admin(bot, msg).await {
-        &verdict::PROTECT_ADMINS_ONLY
-    } else if let Err(error) = save(store, chat, on, delete).await {
+        Some(&verdict::PROTECT_ADMINS_ONLY)
+    } else {
+        None
+    };
+    if let Some(refusal) = refusal {
+        if bot::may_answer(bot, msg, (sender, lang), &services.guard).await? {
+            say(bot, msg, refusal, lang).await?;
+        }
+        return Ok(());
+    }
+    let reply = if let Err(error) = save(store, chat, on, delete).await {
         tracing::warn!(%error, "could not save group protection");
         &verdict::PROTECT_FAILED
     } else {

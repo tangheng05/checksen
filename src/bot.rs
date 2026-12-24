@@ -308,7 +308,8 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         Some(name @ ("protect" | "unprotect")) => {
             let on = name == "protect";
             let delete = protect::mode(command_args(&msg)).filter(|_| on);
-            return protect::command(&bot, &msg, &me, &services, on, delete, lang).await;
+            let asker = (sender, lang);
+            return protect::command(&bot, &msg, &me, &services, on, delete, asker).await;
         }
         Some(name @ ("review" | "export" | "stats"))
             if msg.chat.is_private() && services.admins.contains(msg.from.as_ref()) =>
@@ -384,7 +385,7 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
 }
 
 /// Whether an answer that checks nothing is within the limit; in a private chat, says once when not.
-async fn may_answer(
+pub async fn may_answer(
     bot: &Bot,
     to: &Message,
     (sender, lang): (u64, Lang),
