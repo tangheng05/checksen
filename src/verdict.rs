@@ -507,6 +507,11 @@ pub const PAGE_UNREAD: Text = text(
     "ខ្ញុំអានទំព័រនេះមិនបានទាំងស្រុងទេ ដូច្នេះខ្ញុំមិនដឹងច្បាស់ថាវាមានអ្វីខ្លះ។ កុំបញ្ចូលលេខកូដ ឬព័ត៌មានធនាគារនៅទីនោះ។",
     "I couldn't fully read this page, so I can't tell what's on it. Don't enter codes or bank details there.",
 );
+/// Added under a payment QR on a poster that asks for donations and shows no other sign.
+pub const DONATION: Text = text(
+    "🙏 បើអ្នកចង់បរិច្ចាគ សូមពិនិត្យឈ្មោះលើ QR សិន ថាពិតជារបស់ទីកន្លែងនោះមែន។ បើមិនច្បាស់ សូមសួរទៅកន្លែងនោះផ្ទាល់។",
+    "🙏 If you want to donate, first check that the name on the QR really belongs to that place. If you're not sure, ask them directly.",
+);
 pub const OPENED_FILE: Text = text(
     "🆘 បើអ្នកបានបើកវារួចហើយ៖\n1. ក្នុង Telegram ចូល Settings → Devices ហើយបិទឧបករណ៍ដែលអ្នកមិនស្គាល់។\n2. ប្តូរលេខសម្ងាត់ Two-Step Verification។\n3. ស្កេនកុំព្យូទ័រ ឬទូរស័ព្ទរកមេរោគ ហើយចាកចេញពីកម្មវិធីធនាគារ។\n4. បើគណនីរបស់អ្នកត្រូវគេយកទៅបោកអ្នកដទៃ សូមតេទៅប៉ូលិសជាតិ លេខ 117។",
     "🆘 If you already opened it:\n1. In Telegram, go to Settings → Devices and end any session you don't recognise.\n2. Change your Two-Step Verification password.\n3. Scan your computer or phone for viruses, and log out of your bank app.\n4. If your account was used to scam others, call the National Police on 117.",
@@ -1192,6 +1197,8 @@ pub struct About<'a> {
     pub number_of: Option<&'static Official>,
     /// What a voice message said, so a mishearing can be spotted.
     pub heard: Option<&'a str>,
+    /// A payment QR on a poster that only asks for donations.
+    pub donation: bool,
     /// Someone asked for this check, so its details may explain the scam.
     pub asked: bool,
 }
@@ -1354,6 +1361,7 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
     let contact = contact_line(about, level, lang);
     let heard = about.heard;
     let asked = about.asked;
+    let donation = about.donation && level == Level::NoKnownSignals;
     let about = about_line(about, lang);
 
     let mut lines = vec![format!(
@@ -1406,6 +1414,9 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
     }
     if let Some(note) = page_note(checks, level, lang) {
         lines.push(escape(note));
+    }
+    if donation {
+        lines.push(escape(DONATION.get(lang)));
     }
     // Inline only where paying is still the decision; under "don't send money" it would read
     // as if paying were still an option.

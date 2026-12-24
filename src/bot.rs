@@ -125,6 +125,9 @@ struct Outcome {
     reportable: Vec<Indicator>,
     /// What a voice message said, shown with the verdict.
     heard: Option<String>,
+    /// For a picture with a payment QR that at most asks for a donation, the contacts that can
+    /// still be reported when nothing else is wrong.
+    donation: Option<Vec<Indicator>>,
 }
 
 impl Outcome {
@@ -139,6 +142,7 @@ impl Outcome {
             cacheable,
             reportable: Vec::new(),
             heard: None,
+            donation: None,
         }
     }
 
@@ -154,6 +158,7 @@ impl Outcome {
             cacheable,
             reportable: Vec::new(),
             heard: None,
+            donation: None,
         }
     }
 
@@ -169,8 +174,33 @@ impl Outcome {
         })
     }
 
-    fn finish(self, about: verdict::About, lang: Lang) -> (Reply, bool) {
+    /// Pagodas and churches ask for donations with a QR too, so that alone gets a reminder
+    /// instead of a warning. Any other sign keeps it. Returns whether it was all there is.
+    fn excuse_donation(&mut self) -> bool {
+        let Some(contacts) = self.donation.take() else {
+            return false;
+        };
+        let Body::Checks(checks) = &mut self.body else {
+            return false;
+        };
+        let signs = checks
+            .iter()
+            .flat_map(|check| &check.signals)
+            .filter(|signal| signal.weight() > 0.0);
+        let (asks, others): (Vec<&Signal>, Vec<&Signal>) =
+            signs.partition(|signal| **signal == Signal::DonationRequest);
+        if asks.is_empty() || !others.is_empty() {
+            return false;
+        }
+        checks.retain(|check| !check.signals.contains(&Signal::DonationRequest));
+        self.reportable = contacts;
+        true
+    }
+
+    fn finish(mut self, about: verdict::About, lang: Lang) -> (Reply, bool) {
+        let donation = self.excuse_donation();
         let about = verdict::About {
+            donation,
             heard: self.heard.as_deref(),
             ..about
         };
@@ -1464,6 +1494,7 @@ async fn check(
             )
             .find_map(|found| contacts::owner_of(&found.value)),
         heard: None,
+        donation: false,
         asked: progress.care == Care::Asked,
     };
     let bank_account = about.official.is_none() && indicators::names_bank_account(text);
@@ -2246,6 +2277,7 @@ async fn check_pictures(
     }));
     let message = texts.join("\n\n");
     let mut kind = None;
+    let mut donation = None;
     let mut reportable = Vec::new();
     if !message.is_empty() {
         let urls = urls_in(msg);
@@ -2261,6 +2293,10 @@ async fn check_pictures(
         kind = reading.kind.filter(|_| !has_qr);
         if has_qr {
             complete &= !found[0].signals.contains(&Signal::ModelUnavailable);
+            let pays = |check: &Check| matches!(check.subject, Subject::Khqr(_));
+            if checks.iter().any(pays) && !text::promises_or_presses(&message) {
+                donation = Some(own_contacts(&reportable, [caption, &own_text]));
+            }
             trim_beside_qr(&mut found, &mut reportable, [caption, &own_text]);
         }
         checks.extend(found);
@@ -2278,10 +2314,20 @@ async fn check_pictures(
     (
         Outcome {
             cacheable,
+            donation,
             ..outcome
         },
         kind,
     )
+}
+
+/// The sites, and the contacts in the person's `own` texts.
+fn own_contacts(reportable: &[Indicator], own: [&str; 2]) -> Vec<Indicator> {
+    // Apart, because a crowded screenshot would use up the limit of contacts.
+    let own: Vec<Indicator> = own.into_iter().flat_map(indicators::in_text).collect();
+    let keeps =
+        |contact: &&Indicator| contact.kind == IndicatorKind::Domain || own.contains(contact);
+    reportable.iter().filter(keeps).cloned().collect()
 }
 
 /// Next to a QR code, a picture's text without any signs adds nothing to the reply, and the
@@ -2292,9 +2338,7 @@ fn trim_beside_qr(found: &mut Vec<Check>, reportable: &mut Vec<Indicator>, own: 
     let guess = |signal: &Signal| matches!(signal, Signal::Model { .. });
     let signals = &found[0].signals;
     if !signals.iter().any(|signal| sign(signal) && !guess(signal)) {
-        // Apart, because a crowded screenshot would use up the limit of contacts.
-        let own: Vec<Indicator> = own.into_iter().flat_map(indicators::in_text).collect();
-        reportable.retain(|contact| contact.kind == IndicatorKind::Domain || own.contains(contact));
+        *reportable = own_contacts(reportable, own);
     }
     if !signals.iter().any(sign) && text::check(own[1]).signals.is_empty() {
         found.remove(0);
@@ -4094,6 +4138,161 @@ pub mod tests {
             assert_eq!(worth_warning(&reply), warned, "{text}");
             assert!(reply.reportable.is_empty(), "{text}");
         }
+    }
+
+    /// Posters from pagodas, churches, shelters and schools, with nothing but a request.
+    const GIFT_POSTERS: [&str; 8] = [
+        "Sovann Church. Donate for the new roof. Scan the QR with any bank app",
+        "Sovann Animal Shelter: donations keep us open. ABA QR",
+        "វត្តសុវណ្ណ សូមចូលរួមបរិច្ចាគតាម QR សាងសង់កុដិ",
+        "បុណ្យកឋិនវត្តសុវណ្ណ សូមចូលរួមបរិច្ចាគតាមសទ្ធា គណនី ABA ឈ្មោះ វត្តសុវណ្ណ",
+        "Sovann School library fund. Donate books, or scan our QR to donate. Thank you for giving back",
+        "Blood bank open day. Donations also welcome by ABA transfer",
+        "មន្ទីរពេទ្យកុមារសុវណ្ណ ទទួលបរិច្ចាគតាមគណនី ABA សូមអរគុណ",
+        "សាលារៀនសុវណ្ណ សូមឧបត្ថម្ភសៀវភៅដល់សិស្ស ស្កេន QR ខាងក្រោម",
+    ];
+    /// The same, with a sign that no honest poster needs.
+    const FAKE_GIFT_POSTERS: [&str; 10] = [
+        "URGENT! Donate to our soldiers right now. ABA QR",
+        "Donate $10 by ABA QR and win an iPhone",
+        "Donate by QR today, get double your money back tomorrow",
+        "Donate $10 to the fund by QR and receive $20 back",
+        "Flood victims need you. Donate by ABA or your account will be locked",
+        "ជួយទាហានជាបន្ទាន់! សូមបរិច្ចាគតាម QR នេះ",
+        "បរិច្ចាគ ១០ដុល្លារ តាម QR ឈ្នះរង្វាន់ម៉ូតូ",
+        "បរិច្ចាគតាម QR ថ្ងៃនេះ ទទួលបានលុយមកវិញទ្វេដង",
+        "សូមបរិច្ចាគតាមគណនី ABA ឥឡូវនេះ គេកំពុងរង់ចាំអ្នក",
+        "បរិច្ចាគ ១០ដុល្លារ តាម QR នឹងបានវិញ ២០ដុល្លារ",
+    ];
+
+    fn reminds(text: &str, lang: Lang) -> bool {
+        text.contains(verdict::DONATION.get(lang))
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_ordinary_donation_poster_gets_a_reminder_and_no_warning() {
+        let folder = crate::downloads::tests::folder("donation");
+        let qr = khqr_core::to_png(KHQR, 400).unwrap();
+        let link = khqr_core::to_png("https://ababank-verify.top", 400).unwrap();
+        let files = vec![
+            ("0", [&qr[..], &[0]].concat()),
+            ("1", [NO_QR, &[1]].concat()),
+            ("bad", [&link[..], &[1]].concat()),
+        ];
+        let bot = telegram_with(&folder, files).await;
+        let photo = |id: &str, caption: Option<&str>| -> Message {
+            let mut json = serde_json::to_value(picture(caption)).unwrap();
+            json["photo"][0]["file_id"] = id.into();
+            json["photo"][0]["file_unique_id"] = id.into();
+            json["photo"][0]["file_size"] = 900.into();
+            serde_json::from_value(json).unwrap()
+        };
+        let checked = async |says: [&'static str; 2], ids: &[&str], caption, lang| {
+            let mut services = services();
+            services.downloads = crate::downloads::Downloads::new(true);
+            services.transcriber = Some(Arc::new(InTurn(says.to_vec())));
+            let parts: Vec<Message> = ids.iter().map(|id| photo(id, caption)).collect();
+            let album = if parts.len() > 1 { &parts[..] } else { &[] };
+            let progress = Progress::silent(&bot, &parts[0], lang).asked_by(7);
+            let (reply, _) = check(&bot, &parts[0], album, lang, &services, &progress).await;
+            reply
+        };
+        let clean = Level::NoKnownSignals.name();
+        for (n, poster) in GIFT_POSTERS.into_iter().enumerate() {
+            assert_eq!(text::check(poster).signals, [Signal::DonationRequest]);
+            for (form, (says, ids, caption)) in [
+                ([poster, ""], &["0"][..], None),
+                (["Scan here", ""], &["0"], Some(poster)),
+                (["Scan here", poster], &["0", "1"], None),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let lang = [Lang::Km, Lang::En][(n + form) % 2];
+                let reply = checked(says, ids, caption, lang).await;
+                let summary = reply.summary.unwrap();
+                assert_eq!(
+                    (summary.level, summary.signals.len()),
+                    (clean, 0),
+                    "{poster}"
+                );
+                assert!(reminds(&reply.text, lang), "{}", reply.text);
+                assert!(reply.text.contains("Jonh Smith"), "{}", reply.text);
+            }
+            // Nothing changes for the words alone, or beside something other than a payment QR.
+            assert_eq!(verdict::decide(&text::check(poster)), Level::Suspicious);
+            for ids in [&["1"][..], &["bad"]] {
+                let reply = checked(["", poster], ids, None, Lang::En).await;
+                assert_ne!(reply.summary.unwrap().level, clean, "{poster}");
+                assert!(!reminds(&reply.text, Lang::En));
+            }
+        }
+        for poster in FAKE_GIFT_POSTERS {
+            let reply = checked([poster, ""], &["0"], None, Lang::En).await;
+            assert_ne!(reply.summary.unwrap().level, clean, "{poster}");
+            assert!(!reminds(&reply.text, Lang::En), "{}", reply.text);
+        }
+        // An ordinary shop's QR says nothing about donations.
+        let reply = checked(["Dara Coffee. Scan to pay", ""], &["0"], None, Lang::En).await;
+        assert!(!reminds(&reply.text, Lang::En));
+        // An account named like a bank is a sign too.
+        let mut json = serde_json::to_value(photo("0", Some(GIFT_POSTERS[0]))).unwrap();
+        json["forward_origin"] =
+            serde_json::json!({"type": "hidden_user", "date": 0, "sender_user_name": "ABA Bank"});
+        let posing: Message = serde_json::from_value(json).unwrap();
+        let progress = Progress::silent(&bot, &posing, Lang::En).asked_by(7);
+        let mut services = services();
+        services.downloads = crate::downloads::Downloads::new(true);
+        let (reply, _) = check(&bot, &posing, &[], Lang::En, &services, &progress).await;
+        let signals = reply.summary.unwrap().signals;
+        assert!(
+            signals.contains(&"DonationRequest".to_owned()),
+            "{signals:?}"
+        );
+        // Neither a protected group nor the private guard hears about an ordinary poster.
+        for poster in GIFT_POSTERS {
+            let msg = photo("0", Some(poster));
+            let progress = Progress::quiet(&bot, &msg, Lang::En);
+            let (reply, _) = check(&bot, &msg, &[], Lang::En, &services, &progress).await;
+            assert!(!worth_warning(&reply), "{poster}: {}", reply.text);
+            let guard = check_private(&bot, &msg, 70, Lang::En, &services).await;
+            assert!(guard.is_none(), "{poster}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_tag_on_a_donation_poster_gets_the_reminder() {
+        let folder = crate::downloads::tests::folder("donation-tag");
+        let path = folder.join("poster");
+        std::fs::write(&path, khqr_core::to_png(KHQR, 400).unwrap()).unwrap();
+        let mut poster = serde_json::to_value(picture(Some(GIFT_POSTERS[0]))).unwrap();
+        poster["photo"][0]["file_size"] = 900.into();
+        poster["chat"] = serde_json::json!({"id": -5, "type": "group", "title": "Family"});
+        let mut tag = poster.clone();
+        let fields = tag.as_object_mut().unwrap();
+        fields.remove("photo");
+        fields.remove("caption");
+        tag["message_id"] = 2.into();
+        tag["text"] = "@CheckSen_bot".into();
+        tag["entities"] = serde_json::json!([{"type": "mention", "offset": 0, "length": 13}]);
+        let sent = tag.clone();
+        tag["reply_to_message"] = poster;
+        let (bot, calls) = crate::guest::tests::telegram(move |method, _| match method {
+            "getFile" => crate::guest::tests::ok(serde_json::json!({
+                "file_id": "f", "file_unique_id": "u", "file_size": 900, "file_path": path,
+            })),
+            "sendMessage" | "editMessageText" => crate::guest::tests::ok(sent.clone()),
+            _ => crate::guest::tests::ok(true.into()),
+        })
+        .await;
+        let mut services = services();
+        services.downloads = crate::downloads::Downloads::new(true);
+        let tag = serde_json::from_value(tag).unwrap();
+        handle(bot, tag, me(), Arc::new(services)).await.unwrap();
+        let mut shown = calls.of("sendMessage");
+        shown.extend(calls.of("editMessageText"));
+        let text = shown.last().unwrap()["text"].as_str().unwrap();
+        assert!(reminds(text, Lang::Km) || reminds(text, Lang::En), "{text}");
     }
 
     #[tokio::test]

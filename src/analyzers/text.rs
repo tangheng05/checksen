@@ -811,6 +811,20 @@ pub fn check(text: &str) -> Check {
     }
 }
 
+/// Whether a donation request also hurries or threatens people, or says they get something for it.
+/// Wider than the rules, since it only keeps a sign they already found.
+pub fn promises_or_presses(text: &str) -> bool {
+    static MORE: LazyLock<Regex> = LazyLock::new(|| {
+        compile(concat!(
+            r"\b(?:urgent(?:ly)?|immediately|right now|hurry|last chance|act (?:now|fast)|win|won|winners?|prizes?|rewards?|lucky draw)\b",
+            r"|\b(?:doubled?|tripled?|profits?)\b|\b(?:[2-9]|10)x\b|\b(?:get|receive|earn)\b.{0,30}\b(?:back|return|cash)\b",
+            r"|\byour (?:\w+ )?account\b.{0,30}\b(?:locked|blocked|closed|suspended)\b",
+            r"|បន្ទាន់|ភ្លាម|ឥឡូវ|ប្រញាប់|រង្វាន់|ឈ្នះ|ទ្វេ|(?:[2-9]|ពីរ|បី)ដង|ចំណេញ|(?:ទទួល|បាន).{0,20}វិញ",
+        ))
+    });
+    Normalized::new(text).matches(&MORE)
+}
+
 /// Whether a text as a whole is a warning or an article about scams.
 pub fn tells_of_scams(text: &str) -> bool {
     Normalized::new(text).matches(&TELLS_OF_SCAMS)
