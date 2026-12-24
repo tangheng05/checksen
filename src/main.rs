@@ -136,8 +136,7 @@ async fn main() -> anyhow::Result<()> {
         // The most a bot may download through Telegram's own servers.
         None => (Bot::new(token), 20),
     };
-    let me = bot.get_me().await.context("could not reach Telegram")?;
-    link::set_own_bot(me.username());
+    let me = who_am_i(&bot).await?;
     let inline = me.supports_inline_queries;
     if !inline {
         tracing::warn!("inline mode is off; no \"Warn my family\" button (see /setinline)");
@@ -411,6 +410,13 @@ async fn register_commands(bot: &Bot, admins: &admin::Admins) {
     }
 }
 
+/// Asks Telegram for the bot's own name, so links to it are never taken for a copy.
+async fn who_am_i(bot: &Bot) -> anyhow::Result<Me> {
+    let me = bot.get_me().await.context("could not reach Telegram")?;
+    link::set_own_bot(me.username());
+    Ok(me)
+}
+
 /// True when `name` is set to `on_word`; unset or `off_word` is false, and anything else stops the
 /// bot, so a typo in a privacy setting can't silently leave AI on.
 fn switch(name: &str, off_word: &str, on_word: &str) -> anyhow::Result<bool> {
@@ -558,6 +564,21 @@ mod tests {
         run(bot, me(), Arc::new(services), taken, limit).await;
         done.store(true, Ordering::SeqCst);
         (calls, stopping.elapsed())
+    }
+
+    #[tokio::test]
+    async fn the_bot_learns_its_own_name() {
+        const NAME: &str = "CheckSen_staging_bot";
+        assert!(!link::is_own_account(NAME));
+        let (bot, _calls) = telegram(|_, _| {
+            let mut named = serde_json::to_value(me()).unwrap();
+            named["username"] = NAME.into();
+            ok(named)
+        })
+        .await;
+        assert_eq!(who_am_i(&bot).await.unwrap().username(), NAME);
+        assert!(link::is_own_account(NAME));
+        assert_eq!(link::copied_brand(NAME), None);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 8)]

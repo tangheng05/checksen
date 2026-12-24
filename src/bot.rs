@@ -4529,6 +4529,24 @@ pub mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn an_account_in_an_official_channels_post_needs_no_call_to_the_bank() {
+        const NOTICE: &str = "Pay your school fee to ABA 000 111 222";
+        let services = services();
+        let bot = Bot::new("0:test");
+        for (channel, named) in [("telegramtips", false), ("sok_shop_kh", true)] {
+            let mut msg = serde_json::to_value(message("private", NOTICE, None)).unwrap();
+            msg["forward_origin"] = serde_json::json!({
+                "type": "channel", "date": 0, "message_id": 1,
+                "chat": {"id": -100, "type": "channel", "title": "News", "username": channel},
+            });
+            let msg: Message = serde_json::from_value(msg).unwrap();
+            let progress = Progress::quiet(&bot, &msg, Lang::En);
+            let (reply, _) = check(&bot, &msg, &[], Lang::En, &services, &progress).await;
+            assert_eq!(reply.bank_account, named, "{channel}");
+        }
+    }
+
     /// Posters from pagodas, churches, shelters and schools, with nothing but a request.
     const GIFT_POSTERS: [&str; 9] = [
         "Sovann Church. Donate for the new roof. Scan the QR with any bank app",
@@ -4566,10 +4584,12 @@ pub mod tests {
         let folder = crate::downloads::tests::folder("donation");
         let qr = khqr_core::to_png(KHQR, 400).unwrap();
         let link = khqr_core::to_png("https://ababank-verify.top", 400).unwrap();
+        let words = khqr_core::to_png("Table 12", 400).unwrap();
         let files = vec![
             ("0", [&qr[..], &[0]].concat()),
             ("1", [NO_QR, &[1]].concat()),
             ("bad", [&link[..], &[1]].concat()),
+            ("words", [&words[..], &[1]].concat()),
         ];
         let bot = telegram_with(&folder, files).await;
         let photo = |id: &str, caption: Option<&str>| -> Message {
@@ -4613,9 +4633,11 @@ pub mod tests {
             }
             // Nothing changes for the words alone, or beside something other than a payment QR.
             assert_eq!(verdict::decide(&text::check(poster)), Level::Suspicious);
-            for ids in [&["1"][..], &["bad"]] {
+            for ids in [&["1"][..], &["bad"], &["words"]] {
                 let reply = checked(["", poster], ids, None, Lang::En).await;
-                assert_ne!(reply.summary.unwrap().level, clean, "{poster}");
+                let level = reply.summary.unwrap().level;
+                let warns = [Level::Suspicious.name(), Level::HighRisk.name()];
+                assert!(warns.contains(&level), "{ids:?} {level}: {poster}");
                 assert!(!reminds(&reply.text, Lang::En));
             }
         }

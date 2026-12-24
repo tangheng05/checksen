@@ -5389,6 +5389,25 @@ mod tests {
     }
 
     #[test]
+    fn a_recap_also_says_when_a_page_was_not_read() {
+        for (signals, unread, says) in [
+            (vec![], true, true),
+            (vec![], false, false),
+            (vec![Signal::Lookalike("ABA")], true, false),
+        ] {
+            let mut check = link_check(signals);
+            if let Subject::Link(link) = &mut check.subject {
+                link.unread = unread;
+            }
+            let context = context(&[check], None, true).unwrap();
+            for lang in [Lang::Km, Lang::En] {
+                let recap = context.recap(lang);
+                assert_eq!(recap.contains(PAGE_UNREAD.get(lang)), says, "{recap}");
+            }
+        }
+    }
+
+    #[test]
     fn link_reply_defangs_domains() {
         let reply = render_km(&[link_check(vec![Signal::Lookalike("ABA")])]);
         assert!(reply.contains("bit[.]ly") && reply.contains("ababank-verify[.]com"));

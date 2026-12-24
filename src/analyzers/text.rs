@@ -2782,6 +2782,17 @@ mod tests {
     }
 
     #[test]
+    fn data_entry_at_home_is_a_lure_even_without_a_wage() {
+        for text in [
+            "Data entry, work from home. Apply today",
+            "Work from home! We look for data entry staff in every province",
+            "ការងារធ្វើនៅផ្ទះ ផ្នែក data entry",
+        ] {
+            assert_eq!(signals(text), [Signal::JobBait], "{text}");
+        }
+    }
+
+    #[test]
     fn a_lure_or_a_fee_beside_them_still_counts() {
         for (signal, text) in [
             (
