@@ -1165,13 +1165,16 @@ fn is_public(ip: IpAddr) -> bool {
                 || ip.is_multicast()
                 || ip.is_unique_local()
                 || ip.is_unicast_link_local()
-                || (first == 0x2001 && second == 0x0db8))
+                // Old tunnels and local ranges, which can lead into a private network.
+                || first == 0x2002
+                || (0xfec0..0xff00).contains(&first)
+                || (first == 0x2001 && matches!(second, 0 | 0x0db8)))
         }
     }
 }
 
 fn is_public_v4(ip: Ipv4Addr) -> bool {
-    let [a, b, ..] = ip.octets();
+    let [a, b, c, _] = ip.octets();
     !(ip.is_private()
         || ip.is_loopback()
         || ip.is_link_local()
@@ -1180,6 +1183,7 @@ fn is_public_v4(ip: Ipv4Addr) -> bool {
         || ip.is_documentation()
         || ip.is_multicast()
         || a == 0
+        || (a == 192 && b == 0 && c == 0)
         || (a == 100 && (64..128).contains(&b))
         || (a == 198 && (b == 18 || b == 19))
         || a >= 240)
@@ -1462,10 +1466,25 @@ mod tests {
             "fc00::1",
             "::ffff:127.0.0.1",
             "64:ff9b::a00:1",
+            "2002:7f00:1::1",
+            "2002:808:808::1",
+            "2001::1",
+            "2001:0:808:808::1",
+            "fec0::1",
+            "feff::1",
+            "192.0.0.1",
+            "192.0.0.171",
+            "::ffff:192.0.0.8",
         ] {
             assert!(!is_public(ip.parse().unwrap()), "{ip}");
         }
-        for ip in ["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111"] {
+        for ip in [
+            "8.8.8.8",
+            "1.1.1.1",
+            "192.0.1.1",
+            "2606:4700:4700::1111",
+            "2001:4860:4860::8888",
+        ] {
             assert!(is_public(ip.parse().unwrap()), "{ip}");
         }
     }
