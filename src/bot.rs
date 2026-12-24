@@ -2838,7 +2838,12 @@ fn urls_in(msg: &Message) -> Vec<Url> {
             InlineKeyboardButtonKind::Url(url) => link::parse_http_url(url.as_str()),
             _ => None,
         });
-    for url in linked.chain(buttons) {
+    // A bot can show a big card for a link that is nowhere in the text.
+    let preview = msg
+        .link_preview_options()
+        .filter(|options| !options.is_disabled)
+        .and_then(|options| url_from_entity_text(options.url.as_deref()?));
+    for url in linked.chain(buttons).chain(preview) {
         // One link per site, so a different site further down still gets checked.
         let repeats = |seen: &Url| {
             seen.host() == url.host() && (link::stands_out(seen) || !link::stands_out(&url))
@@ -3099,6 +3104,28 @@ pub mod tests {
             .map(Url::to_string)
             .collect();
         assert_eq!(urls, ["https://recover-account.example/start"]);
+    }
+
+    #[test]
+    fn a_link_only_in_the_preview_card_is_checked() {
+        let guard = Guard::new();
+        let previewing = |options| {
+            private_message(
+                "មើលរង្វាន់របស់អ្នក 👇",
+                serde_json::json!({"link_preview_options": options}),
+            )
+        };
+        let urls =
+            |msg: &Message| -> Vec<String> { urls_in(msg).iter().map(Url::to_string).collect() };
+        let card = previewing(serde_json::json!({"url": "https://aba-verify.top/win"}));
+        assert_eq!(urls(&card), ["https://aba-verify.top/win"]);
+        let bare = previewing(serde_json::json!({"url": "aba-verify.top/win"}));
+        assert_eq!(urls(&bare).len(), 1);
+        let off = serde_json::json!({"url": "https://aba-verify.top/win", "is_disabled": true});
+        let off = previewing(off);
+        assert!(urls(&off).is_empty());
+        let key = |msg: &Message| cache_key(&guard, msg, Lang::Km, Care::Asked);
+        assert_ne!(key(&card), key(&off));
     }
 
     #[test]
