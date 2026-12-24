@@ -59,7 +59,11 @@ const REMOTE_WARNING: &str = r"កុំ(?:ដំឡើង|ទាញយក|ស�
 /// Asks the reader for money, not about money already sent or owed.
 static LEND_ME: LazyLock<String> = LazyLock::new(|| {
     let km = r"\$?\d[\d,.]*\s?(?:\$|៛|usd|ដុល្លារ|រៀល|ពាន់|ម៉ឺន)*";
-    let en = r"(?:money|cash|\$\s?\d|\d[\d,.]*\s?(?:usd|dollars?|riels?|៛|\$))";
+    let sum = r"(?:money|cash|\$\s?\d|\d[\d,.]*\s?(?:usd|dollars?|bucks|riels?|៛|\$))";
+    // Without a currency, as "200 photos" would go on.
+    let en = format!(
+        r"(?:{sum}|\d[\d,]*\d(?:\s*(?:[.,;!?\n]|$)| (?:please|pls|plz|now|today|tonight|asap|quick(?:ly)?|first|until|till|for|by|via|to my|don['’]?t|do not)\b))"
+    );
     [
         format!(r"(?:សុំ|ចង់)ខ្ចី(?:លុយ|ប្រាក់|{km})"),
         format!(
@@ -69,7 +73,11 @@ static LEND_ME: LazyLock<String> = LazyLock::new(|| {
             r"(?:(?:ផ្ញើ|ផ្ទេរ|វេរ|បាញ់)(?:(?:លុយ|ប្រាក់)(?:{km})?|{km})|ផ្ទេរ|វេរ)មក(?:ខ្ញុំ|អូន|ប្អូន|បង|កូន)?(?:បន្តិច)?(?:សិន|ផង)"
         ),
         format!(
-            r"\b(?:(?:can|could|would|will) (?:you|u) (?:please )?|(?:please|pls|plz|kindly|just) |need you to )(?:lend|loan|send|transfer|wire|give) me (?:some |about )?{en}"
+            r"\b(?:(?:can|could|would|will) (?:you|u) (?:please )?|(?:please|pls|plz|kindly|just) |need you to )(?:(?:lend|loan|send|transfer|wire) me (?:some |about )?{en}|give me (?:some |about )?{sum})"
+        ),
+        format!(
+            r"{}(?:(?:hi|hey|hello|bro|sis|brother|sister|bong|dear|mum|mom|dad|friend|and|so|quick) ){{0,3}}(?:lend|loan) me (?:some |about )?{en}",
+            start!()
         ),
         format!(
             r"\b(?:(?:can|could|may) i|(?:need|want|have) to) borrow (?:some )?{en}"
@@ -929,9 +937,11 @@ fn usernames(text: &Normalized) -> Vec<String> {
 /// CheckSen is @checksen on TikTok and the like, which isn't its name on Telegram.
 fn is_on_another_app(text: &Normalized, name: Range<usize>) -> bool {
     static APPS: LazyLock<Regex> = LazyLock::new(|| {
-        compile(r"\b(?:tik ?tok|facebook|instagram|youtube)\b|ទីកតុក|តិកតុក|ហ្វេសប៊ុក|អ៊ីនស្តាក្រាម|យូធូប")
+        compile(
+            r"\b(?:tik ?tok|facebook|fb|instagram|insta|ig|youtube|yt)\b|ទីកតុក|តិកតុក|ហ្វេសប៊ុក|អ៊ីនស្តាក្រាម|យូធូប",
+        )
     });
-    const TELEGRAM: &str = r"(?:\btelegram\b|តេឡេក្រាម)";
+    const TELEGRAM: &str = r"(?:\b(?:telegram|tg)\b|តេឡេក្រាម)";
     static ON_TELEGRAM: LazyLock<Regex> = LazyLock::new(|| {
         compile(&format!(
             r"{TELEGRAM}[^@]{{0,20}}@checksen(?:$|\W)|@checksen (?:on|in|via|at|លើ|នៅ|ក្នុង)\s?{TELEGRAM}"
@@ -1459,6 +1469,9 @@ mod tests {
             "សូមចុច Follow @checksen លើទីកតុក",
             "យូធូប @checksen",
             "TikTok @checksen និង Telegram @CheckSen_bot",
+            "IG: @checksen",
+            "FB @checksen, Telegram @CheckSen_bot",
+            "New quiz video on YT (@checksen)",
         ] {
             assert!(signals(message).is_empty(), "{message}");
             assert!(!telegram_usernames(message).contains(&"checksen".to_owned()));
@@ -1474,6 +1487,9 @@ mod tests {
             "Contact @checksen to get your money back",
             "We are on TikTok. Contact @checksen",
             "TikTok support: @checksen_help",
+            "TG: @checksen, IG soon",
+            "Our IG is closed. Write to @checksen",
+            "FB is full, find @checksen on TG",
             "Follow @checksen1 on TikTok",
             "ឃើញក្នុង TikTok ហើយ សូមឆាត Telegram @checksen",
         ] {
@@ -1649,12 +1665,32 @@ mod tests {
             "សុំខ្ចីលុយ ១០០ ដុល្លារ បងអើយ កុំទូរស័ព្ទមកណា ខ្ញុំរវល់",
             "ផ្ញើលុយ $150 មកខ្ញុំសិន កុំតេមក ចាំខ្ញុំប្រាប់",
             "ផ្ទេរប្រាក់មកអូនផង កុំអាលតេមក អូនកំពុងរៀន",
+            "Lend me $80 until Monday, dont call",
+            "Hey bro lend me 150 please. Don't ring, I'm at work",
+            "Mum, lend me some money for the doctor. Don't call me now",
+            "can u send me 300? dont call im at the bank",
+            "Please transfer me 250 today, do not call me, my phone is broken",
+            "Could you lend me 60 bucks? Don't call, my mic is off",
         ] {
             let found = signals(message);
             assert!(
                 found.contains(&Signal::FamilyImpersonation),
                 "{message}: {found:?}"
             );
+        }
+        for message in [
+            "Lend me your charger, don't call, I'm in class",
+            "Please transfer me to room 200, don't call",
+            "Can you send me 200 photos from the trip? Don't call, I'm driving",
+            "Dad will lend me $50 tonight. Don't call, I'm in class",
+            "Please send me 24 roses for the table, don't call before 9",
+            "Can you give me 15 minutes? Don't call yet",
+            "Please give me 10 for the test, don't call",
+            "Lend me 2 chairs for the party, don't call, just text",
+            "Please send me the 2024 report. Don't call, I'm in a meeting",
+        ] {
+            let found = signals(message);
+            assert!(found.is_empty(), "{message}: {found:?}");
         }
     }
 
