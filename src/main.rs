@@ -207,6 +207,8 @@ fn dispatcher(
     Dispatcher::builder(bot, handlers())
         .dependencies(dptree::deps![services, store])
         .default_handler(guest::log_unhandled)
+        // A chat's full queue would hold up every other chat.
+        .worker_queue_size(1024)
         .error_handler(Arc::new(errors::log_unanswered))
 }
 
@@ -220,6 +222,11 @@ fn handlers() -> UpdateHandler<RequestError> {
         .branch(Update::filter_edited_business_message().endpoint(private::watch))
         .branch(Update::filter_inline_query().endpoint(inline::handle))
         .branch(Update::filter_my_chat_member().endpoint(protect::on_membership))
+        .branch(
+            Update::filter_callback_query()
+                .filter(press::is_over_limit)
+                .endpoint(|| async { Ok(()) }),
+        )
         .branch(
             Update::filter_callback_query()
                 .filter(press::is_forged)

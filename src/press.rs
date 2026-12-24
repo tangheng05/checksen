@@ -1,9 +1,20 @@
 //! What every button press goes through before its own handler.
 
+use std::sync::Arc;
+
 use teloxide::prelude::*;
 use teloxide::types::{CallbackQuery, InlineKeyboardButtonKind};
 
-use crate::errors;
+use crate::bot::Services;
+use crate::{admin, errors, stats};
+
+/// Not even answered, so a flood of presses is over quickly.
+pub fn is_over_limit(query: CallbackQuery, services: Arc<Services>) -> bool {
+    let user = query.from.id.0;
+    let reviews = services.admins.contains(Some(&query.from))
+        && (admin::is_review(query.clone()) || stats::is_post(query));
+    !reviews && !services.guard.admit_press(user)
+}
 
 /// A modified app can send data the message never had, to make the bot edit any of its messages.
 pub fn is_forged(query: CallbackQuery) -> bool {
@@ -34,8 +45,11 @@ pub async fn answer(request: <Bot as Requester>::AnswerCallbackQuery) {
 
 #[cfg(test)]
 pub mod tests {
-    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
 
+    use checksen::verdict::{self, Lang};
     use chrono::NaiveDate;
     use serde_json::{Value, json};
     use teloxide::types::{ChatId, Update, UserId};
@@ -61,6 +75,15 @@ pub mod tests {
         }
         read(&json!({"update_id": id, "callback_query": {
             "id": id.to_string(), "chat_instance": "i", "data": data, "message": message,
+            "from": {"id": user, "is_bot": false, "first_name": "Sok"},
+        }}))
+    }
+
+    fn said(id: i64, chat: i64, user: u64, text: &str) -> Update {
+        let kind = if chat < 0 { "group" } else { "private" };
+        read(&json!({"update_id": id, "message": {
+            "message_id": id, "date": 1, "text": text,
+            "chat": {"id": chat, "type": kind, "title": "Family", "first_name": "Sok"},
             "from": {"id": user, "is_bot": false, "first_name": "Sok"},
         }}))
     }
@@ -164,5 +187,104 @@ pub mod tests {
                 );
             }
         }
+    }
+
+    /// How long someone else waited for an answer after `flood`, with a Telegram that takes 100 ms.
+    async fn waited(flood: impl Iterator<Item = Update>) -> (Duration, Vec<String>) {
+        let start = Instant::now();
+        let answered = Arc::new(Mutex::new(None));
+        let seen = answered.clone();
+        let (bot, calls) = telegram(move |method, body| {
+            if body["chat_id"] == 8 {
+                seen.lock().unwrap().get_or_insert(start.elapsed());
+            } else {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            accepts(method, body)
+        })
+        .await;
+        let other = said(1000, 8, 8, "/quiz");
+        let services = Arc::new(bot::tests::services());
+        dispatch(&bot, &services, flood.chain([other]).collect()).await;
+        let waited = answered.lock().unwrap().unwrap();
+        (waited, asked(&calls))
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn one_persons_presses_and_commands_never_hold_up_someone_else() {
+        let presses = (0..100).map(|n| press(n, 7, 7, "q:1:0:0:s", &["q:1:0:0:s"]));
+        let (wait, asked) = waited(presses).await;
+        assert!(wait < Duration::from_secs(1), "{wait:?}");
+        let count = |name| asked.iter().filter(|method| *method == name).count();
+        assert_eq!(count("answerCallbackQuery"), 30, "none over the limit");
+        assert_eq!(count("editMessageText"), 30);
+
+        let (wait, asked) = waited((0..100).map(|n| said(n, 7, 7, "/help"))).await;
+        assert!(wait < Duration::from_secs(1), "{wait:?}");
+        assert_eq!(asked.len(), 10 + 1 + 1, "said once, and the other person's");
+    }
+
+    #[tokio::test]
+    async fn a_reviewers_buttons_have_no_limit() {
+        let Some(services) = with_store().await else {
+            return;
+        };
+        let store = services.store.as_ref().unwrap();
+        let skip = store.review_callback(Queue::Contacts, Decision::Skip, 1, 0);
+        for (user, answered) in [(7, 40), (666, 30)] {
+            let (bot, calls) = telegram(accepts).await;
+            let presses = (0..40).map(|n| press(n, user as i64, user, &skip, &[]));
+            dispatch(&bot, &services, presses.collect()).await;
+            assert_eq!(calls.of("answerCallbackQuery").len(), answered);
+        }
+    }
+
+    #[tokio::test]
+    async fn commands_in_a_protected_group_leave_room_for_a_warning() {
+        const SCAM: &str = "Send me the OTP code now";
+        // One person, then many.
+        for askers in [1, 40] {
+            let services = Arc::new(bot::tests::services());
+            services.protected.set(ChatId(-5), true, Some(false));
+            let sent = AtomicUsize::new(0);
+            let (bot, calls) = telegram(move |method, body| {
+                if method == "sendMessage" && sent.fetch_add(1, Ordering::SeqCst) >= 20 {
+                    return json!({"ok": false, "error_code": 429,
+                        "description": "Too Many Requests: retry after 30",
+                        "parameters": {"retry_after": 30}});
+                }
+                accepts(method, body)
+            })
+            .await;
+            let quizzes = (0..40).map(|n| said(n, -5, 100 + n as u64 % askers, "/quiz"));
+            let scam = said(100, -5, 9, SCAM);
+            dispatch(&bot, &services, quizzes.chain([scam]).collect()).await;
+            let warned = async {
+                while !calls
+                    .of("sendMessage")
+                    .iter()
+                    .any(|sent| sent["reply_parameters"]["message_id"] == 100)
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(5), warned)
+                .await
+                .expect("a warning");
+            assert_eq!(calls.of("sendMessage").len(), 10 + 1, "{askers}");
+        }
+    }
+
+    #[tokio::test]
+    async fn checks_go_on_when_the_fixed_answers_are_used_up() {
+        let services = Arc::new(bot::tests::services());
+        let (bot, calls) = telegram(accepts).await;
+        let mut updates: Vec<Update> = (0..12).map(|n| said(n, 7, 7, "/scams")).collect();
+        updates.push(said(100, 7, 7, "Send me the OTP code now"));
+        dispatch(&bot, &services, updates).await;
+        let shown = calls.of("sendMessage");
+        assert_eq!(shown.len(), 10 + 1 + 1);
+        assert_eq!(shown[10]["text"], verdict::RATE_LIMITED.get(Lang::Km));
+        assert!(shown[11]["text"].as_str().unwrap().contains("High risk"));
     }
 }

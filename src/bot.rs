@@ -273,18 +273,7 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
     let guard = &services.guard;
     let (sender, lang) = asker(guard, &msg, services.store.as_deref()).await;
 
-    let fixed = match command {
-        Some("forget") => {
-            let user = msg.from.as_ref();
-            let reply = reports::forget_reply(services.store.as_deref(), user, lang).await;
-            guard.forget_language(sender);
-            answer(&bot, target, reply).await?;
-            return Ok(());
-        }
-        Some("lang") => {
-            let chosen = command_args(&msg).and_then(Lang::from_code);
-            return language::command(&bot, target, sender, chosen, lang, &services).await;
-        }
+    match command {
         Some(name @ ("protect" | "unprotect")) => {
             let on = name == "protect";
             let delete = protect::mode(command_args(&msg)).filter(|_| on);
@@ -302,6 +291,28 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
                 }
             }
             return Ok(());
+        }
+        _ => {}
+    }
+
+    let own = own_answer(target, &me).or_else(|| fixed_reply(target));
+    let key = cache_key(guard, target, lang);
+    let checks = own.is_none() && key.is_some();
+    if !checks && !may_answer(&bot, target, (sender, lang), guard).await? {
+        return Ok(());
+    }
+
+    let fixed = match command {
+        Some("forget") => {
+            let user = msg.from.as_ref();
+            let reply = reports::forget_reply(services.store.as_deref(), user, lang).await;
+            guard.forget_language(sender);
+            answer(&bot, target, reply).await?;
+            return Ok(());
+        }
+        Some("lang") => {
+            let chosen = command_args(&msg).and_then(Lang::from_code);
+            return language::command(&bot, target, sender, chosen, lang, &services).await;
         }
         Some("scams") => return send_guide(&bot, target, lang).await,
         Some("start") if command_args(&msg) == Some("scams") => {
@@ -321,15 +332,13 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         }
         Some("start") => Some(verdict::start(command_args(&msg), services.ai, lang)),
         Some("help") => Some(verdict::help(services.ai, lang)),
-        _ => own_answer(target, &me)
-            .or_else(|| fixed_reply(target))
-            .map(|text| text.get(lang)),
+        _ => own.map(|text| text.get(lang)),
     };
     if let Some(text) = fixed {
         answer(&bot, target, text).await?;
         return Ok(());
     }
-    let Some(key) = cache_key(guard, target, lang) else {
+    let Some(key) = key else {
         answer(&bot, target, unchecked(target, services.ai, lang)).await?;
         return Ok(());
     };
@@ -341,6 +350,21 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         });
     let asker = (sender, lang);
     respond(&bot, target, &[], key, asker, added, &services).await
+}
+
+/// Whether an answer that checks nothing is within the limit; in a private chat, says once when not.
+async fn may_answer(
+    bot: &Bot,
+    to: &Message,
+    (sender, lang): (u64, Lang),
+    guard: &Guard,
+) -> ResponseResult<bool> {
+    let group = (!to.chat.is_private()).then_some(to.chat.id.0);
+    let admission = guard.admit_fixed(sender, group);
+    if admission == Admission::LimitReached {
+        answer(bot, to, verdict::RATE_LIMITED.get(lang)).await?;
+    }
+    Ok(admission == Admission::Allowed)
 }
 
 /// A typed command gets /help; a poll, dice, story or anything else without text is asked for
@@ -374,9 +398,12 @@ async fn answer_album(bot: Bot, key: (ChatId, String), services: Arc<Services>) 
     let result = if parts.len() == 1 || parts.iter().all(|part| part.photo().is_none()) {
         match cache_key(guard, lead, lang) {
             Some(key) => respond(&bot, lead, &[], key, (sender, lang), None, &services).await,
-            None => answer(&bot, lead, verdict::CANT_LISTEN.get(lang))
-                .await
-                .map(drop),
+            None => match may_answer(&bot, lead, (sender, lang), guard).await {
+                Ok(true) => answer(&bot, lead, verdict::CANT_LISTEN.get(lang))
+                    .await
+                    .map(drop),
+                told => told.map(drop),
+            },
         }
     } else {
         let key = album_key(guard, lead, &parts, lang);

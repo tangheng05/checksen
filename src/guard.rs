@@ -22,6 +22,9 @@ const CONTACT_WARNINGS_PER_WINDOW: u32 = 3;
 /// Telegram sends a query as the person types, so a single check takes several.
 const INLINE_CHECKS_PER_WINDOW: u32 = 200;
 const BIG_FILES_PER_WINDOW: u32 = 10;
+const PRESSES_PER_MINUTE: u32 = 30;
+/// Also for a whole group, where Telegram lets a bot send 20 messages a minute, warnings included.
+const FIXED_ANSWERS_PER_MINUTE: u32 = 10;
 const WINDOW: Duration = Duration::from_secs(60 * 60);
 const REPLY_TTL: Duration = Duration::from_secs(60 * 60);
 const MODEL_CALLS_PER_DAY: u32 = 5_000;
@@ -123,6 +126,7 @@ pub enum Admission {
 pub struct Guard {
     hasher: RandomState,
     checks: Cache<u64, Arc<AtomicU32>>,
+    minutes: Cache<u64, Arc<AtomicU32>>,
     replies: Cache<u64, Arc<Reply>>,
     model_calls: Cache<(ModelCall, u64), Arc<AtomicU32>>,
     shares: Cache<u64, Arc<AtomicU32>>,
@@ -142,6 +146,10 @@ impl Guard {
             checks: Cache::builder()
                 .max_capacity(100_000)
                 .time_to_live(WINDOW)
+                .build(),
+            minutes: Cache::builder()
+                .max_capacity(100_000)
+                .time_to_live(Duration::from_secs(60))
                 .build(),
             replies: Cache::builder()
                 .max_capacity(10_000)
@@ -318,6 +326,34 @@ impl Guard {
             self.count(("private", owner, sender)),
             CONTACT_CHECKS_PER_WINDOW,
         ) && under(self.count(("private", owner)), PRIVATE_CHECKS_PER_WINDOW)
+    }
+
+    /// Counts one more for `who` this minute, and says whether it is within `limit`.
+    fn within_minute(&self, who: impl Hash, limit: u32) -> bool {
+        let count = self
+            .minutes
+            .get_with(self.key(who), || Arc::new(AtomicU32::new(0)));
+        count.fetch_add(1, Ordering::Relaxed) < limit
+    }
+
+    pub fn admit_press(&self, user: u64) -> bool {
+        self.within_minute(("press", user), PRESSES_PER_MINUTE)
+    }
+
+    /// Answers that check nothing, like /help or /quiz. In a group nobody is told about the limit.
+    pub fn admit_fixed(&self, sender: u64, group: Option<i64>) -> Admission {
+        let own = self.within_minute(("fixed", sender), FIXED_ANSWERS_PER_MINUTE);
+        let allowed = own
+            && group.is_none_or(|chat| {
+                self.within_minute(("group fixed", chat), FIXED_ANSWERS_PER_MINUTE)
+            });
+        if allowed {
+            Admission::Allowed
+        } else if group.is_none() && self.within_minute(("told", sender), 1) {
+            Admission::LimitReached
+        } else {
+            Admission::Silent
+        }
     }
 
     /// Inline queries, which Telegram sends as the person types.
@@ -522,6 +558,20 @@ mod tests {
         assert_eq!(times_first(ROUNDS, private), ROUNDS as usize);
         let guest = |round: u64| guard.first_guest_query(&round.to_string());
         assert_eq!(times_first(ROUNDS, guest), ROUNDS as usize);
+    }
+
+    #[test]
+    fn fixed_answers_are_limited_for_each_person_and_group() {
+        let guard = Guard::new();
+        for _ in 0..FIXED_ANSWERS_PER_MINUTE {
+            assert_eq!(guard.admit_fixed(1, Some(-5)), Admission::Allowed);
+        }
+        assert_eq!(guard.admit_fixed(1, Some(-6)), Admission::Silent);
+        assert_eq!(guard.admit_fixed(2, Some(-5)), Admission::Silent, "group");
+        assert_eq!(guard.admit_fixed(2, Some(-6)), Admission::Allowed);
+        assert_eq!(guard.admit_fixed(1, None), Admission::LimitReached);
+        assert_eq!(guard.admit_fixed(1, None), Admission::Silent);
+        assert_eq!(guard.admit(1), Admission::Allowed);
     }
 
     #[test]
