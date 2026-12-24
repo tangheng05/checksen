@@ -50,6 +50,13 @@ pub fn impersonated(sender: &Sender) -> Option<&'static str> {
         })
 }
 
+/// The brand an account claims to be an office of. Stricter than `impersonated`, for people
+/// someone may know: a relative can be "Dara Wing Agent".
+pub fn office(sender: &Sender) -> Option<&'static str> {
+    link::office_brand(&sender.name)
+        .or_else(|| sender.username.as_deref().and_then(link::office_brand))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -80,6 +87,48 @@ mod tests {
             ..person("ABA Bank Support", None)
         };
         assert_eq!(impersonated(&channel), None);
+    }
+
+    #[test]
+    fn people_who_work_at_a_bank_are_not_its_office() {
+        for (name, brand) in [
+            ("ABA Bank Support", "ABA"),
+            ("ACLEDA_Help_Desk", "ACLEDA"),
+            ("Telegram Security", "Telegram"),
+            ("Wing Customer Service", "Wing"),
+            ("🏦 ABA BANK 24/7 — Official ✅", "ABA"),
+            ("AbaBankOnline168", "ABA"),
+            ("Chip Mong Bank Info", "Chip Mong"),
+            ("Verification Center - Bakong", "Bakong"),
+        ] {
+            assert_eq!(office(&person(name, None)), Some(brand), "{name}");
+            let by_username = person("Sokha", Some(name));
+            assert_eq!(office(&by_username), Some(brand), "{name}");
+        }
+        for name in [
+            "Dara Wing Agent",
+            "Srey Neang ABA Team",
+            "Dara Wing Service",
+            "Dara Telegram",
+            "Wing",
+            "ABA Bank",
+            "Aba",
+            "Wing Agent",
+            "Telegram",
+            "Support",
+            "Bank Support",
+            "ដារ៉ា ABA Support",
+            "ABA Support សុខា",
+            "Sokha",
+            "",
+        ] {
+            assert_eq!(office(&person(name, None)), None, "{name}");
+            assert_eq!(office(&person("Sokha", Some(name))), None, "{name}");
+        }
+        // Many ways to read a long name don't take long.
+        let long = "ababank".repeat(500);
+        assert_eq!(office(&person(&long, None)), None);
+        assert_eq!(office(&person(&format!("{long}help"), None)), Some("ABA"));
     }
 
     #[test]

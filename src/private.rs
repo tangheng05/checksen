@@ -153,7 +153,7 @@ async fn check(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
         Some(album) => (msg.chat.id, Some(album), None),
         None => (msg.chat.id, None, Some(msg.id)),
     };
-    let Some(claim) = guard.claim_warning(owner.id.0, from.id.0, about) else {
+    let Some(claim) = guard.claim_warning(owner.id.0, from.id.0, about, reply.only_name) else {
         return;
     };
     let mut request = bot
@@ -695,6 +695,36 @@ mod tests {
             "{text}"
         );
         assert!(!text.to_lowercase().contains("forwarded"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn people_who_work_at_a_bank_are_not_warned_about() {
+        let (bot, calls, services) = watching().await;
+        for (id, name) in [(40, "Dara Wing Agent"), (41, "Srey Neang ABA Team")] {
+            let text = "Call 012 345 678";
+            let msg = message(json!({"text": text, "message_id": id, "from": person(OTHER, name)}));
+            check(bot.clone(), msg, me(), services.clone()).await;
+        }
+        assert!(warnings(&calls).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_name_alone_is_warned_about_once_a_day() {
+        let refusal = json!({"ok": false, "error_code": 400, "description": "Bad Request"});
+        // The first try fails, so it doesn't count as the day's.
+        let (bot, calls, services) = refusing(vec![refusal]).await;
+        for (id, from, text, sent) in [
+            (40, OTHER, "Call 012 345 678", 1),
+            (41, OTHER, "Call 012 345 678", 2),
+            (42, OTHER, "Call 012 345 679", 2),
+            (43, OTHER, SCAM, 3),
+            (44, 9, "Call 012 345 678", 4),
+        ] {
+            let from = person(from, "ABA Bank Support");
+            let msg = message(json!({"text": text, "from": from, "message_id": id}));
+            check(bot.clone(), msg, me(), services.clone()).await;
+            assert_eq!(calls.of("sendMessage").len(), sent, "{id}");
+        }
     }
 
     #[tokio::test]

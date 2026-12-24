@@ -69,12 +69,7 @@ mod tests {
 
     fn reply(level: Level, scam: Option<Scam>) -> Reply {
         Reply {
-            text: String::new(),
-            account: None,
-            reportable: Vec::new(),
             html: true,
-            devices: false,
-            context: None,
             scam,
             summary: Some(Summary {
                 level: level.name(),
@@ -82,6 +77,7 @@ mod tests {
                 category: "",
                 signals: Vec::new(),
             }),
+            ..Reply::default()
         }
     }
 

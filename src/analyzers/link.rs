@@ -110,6 +110,29 @@ const SUPPORT_WORDS: [&str; 16] = [
     "refund",
     "loan",
 ];
+/// What an office calls itself. People who work there use "agent" or "staff", next to their name.
+const OFFICE_WORDS: [&str; 20] = [
+    "support",
+    "help",
+    "desk",
+    "service",
+    "customer",
+    "care",
+    "center",
+    "centre",
+    "official",
+    "security",
+    "team",
+    "online",
+    "verify",
+    "verification",
+    "admin",
+    "bot",
+    "info",
+    "cambodia",
+    "kh",
+    "bank",
+];
 const PAGE_BANKING_WORDS: [&str; 9] = [
     "bank",
     "login",
@@ -719,6 +742,43 @@ pub fn impersonated_brand(username: &str) -> Option<&'static str> {
                 || brand.stems.iter().any(|stem| joined.contains(stem))
         })
         .map(|brand| brand.name)
+}
+
+/// The brand in a name made only of the brand and office words, like "ABA Bank Support". "Bank"
+/// alone doesn't make it an office, since it's part of a bank's own name.
+pub fn office_brand(name: &str) -> Option<&'static str> {
+    const BRAND: usize = 1;
+    const OFFICE: usize = 2;
+    let letters: String = name
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphabetic())
+        .collect();
+    let is_office = |brand: &&Brand| {
+        let brand_words = brand.tokens.iter().chain(brand.stems);
+        let words: Vec<(&str, usize)> = brand_words
+            .map(|word| (*word, BRAND))
+            .chain(OFFICE_WORDS.map(|word| (word, if word == "bank" { 0 } else { OFFICE })))
+            .collect();
+        // For each place a word can start, what the words before it can add up to.
+        let mut found = vec![[false; 4]; letters.len() + 1];
+        found[0][0] = true;
+        for start in 0..letters.len() {
+            let before = found[start];
+            if before == [false; 4] {
+                continue;
+            }
+            for (word, adds) in &words {
+                if letters[start..].starts_with(word) {
+                    for seen in (0..4).filter(|&seen| before[seen]) {
+                        found[start + word.len()][seen | adds] = true;
+                    }
+                }
+            }
+        }
+        found[letters.len()][BRAND | OFFICE]
+    };
+    BRANDS.iter().find(is_office).map(|brand| brand.name)
 }
 
 /// What the address itself gives away, before anything is looked up.

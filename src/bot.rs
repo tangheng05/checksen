@@ -175,23 +175,12 @@ impl Outcome {
         let reply = match self.body {
             Body::Text(text) => Reply {
                 text,
-                account: None,
-                reportable: Vec::new(),
-                html: false,
-                scam: None,
-                summary: None,
-                devices: false,
-                context: None,
+                ..Reply::default()
             },
             Body::AskDevice => Reply {
                 text: verdict::OPENED_ASK.get(lang).to_owned(),
-                account: None,
-                reportable: Vec::new(),
-                html: false,
-                scam: None,
-                summary: None,
                 devices: true,
-                context: None,
+                ..Reply::default()
             },
             Body::Checks(checks) => {
                 let mut payees = checks.iter().filter_map(|check| match &check.subject {
@@ -218,6 +207,13 @@ impl Outcome {
                         .map(|signal| format!("{signal:?}"))
                         .collect(),
                 });
+                let mut signs = checks
+                    .iter()
+                    .flat_map(|check| &check.signals)
+                    .filter(|signal| signal.weight() > 0.0)
+                    .peekable();
+                let only_name = signs.peek().is_some()
+                    && signs.all(|signal| matches!(signal, Signal::ImpersonatedWriter(_)));
                 let context = verdict::context(&checks, about.kind).map(Arc::new);
                 let text = verdict::reply(self.preface, &checks, about, lang);
                 Reply {
@@ -229,6 +225,7 @@ impl Outcome {
                     scam,
                     devices: false,
                     context,
+                    only_name,
                 }
             }
         };
@@ -1265,11 +1262,13 @@ async fn check(
         flag_disguised_links(checks, msg, progress.care);
     }
     let sender = sender(msg);
-    let writer = writer(msg).filter(|_| progress.care == Care::Private);
     if let Some(sender) = &sender {
-        apply_sender(&mut outcome, sender, Signal::ImpersonatedSender);
-    } else if let Some(writer) = &writer {
-        apply_sender(&mut outcome, writer, Signal::ImpersonatedWriter);
+        apply_sender(&mut outcome, sender);
+    } else if progress.care == Care::Private
+        && let Some(brand) = writer(msg).as_ref().and_then(senders::office)
+        && let Body::Checks(checks) = &mut outcome.body
+    {
+        add_signal(checks, Signal::ImpersonatedWriter(brand));
     }
     // What a voice message said counts too, so a spoken "I'm from Wing" gets Wing's contact.
     let text = [
@@ -1337,19 +1336,12 @@ fn flag_disguised_links(checks: &mut [Check], msg: &Message, care: Care) {
 
 /// Banks and Telegram never write from personal accounts, and an official channel's notice
 /// is only flagged on a rule's evidence, not the model's guess alone.
-fn apply_sender(outcome: &mut Outcome, sender: &Sender, posing: fn(&'static str) -> Signal) {
+fn apply_sender(outcome: &mut Outcome, sender: &Sender) {
     let Body::Checks(checks) = &mut outcome.body else {
         return;
     };
     if let Some(brand) = senders::impersonated(sender) {
-        let signal = posing(brand);
-        match checks.first_mut() {
-            Some(check) => check.signals.push(signal),
-            None => checks.push(Check {
-                subject: Subject::Text,
-                signals: vec![signal],
-            }),
-        }
+        add_signal(checks, Signal::ImpersonatedSender(brand));
     }
     if senders::official(sender).is_some() {
         outcome.reportable.clear();
@@ -1358,6 +1350,17 @@ fn apply_sender(outcome: &mut Outcome, sender: &Sender, posing: fn(&'static str)
                 .signals
                 .retain(|signal| !matches!(signal, Signal::Model { cited: false, .. }));
         }
+    }
+}
+
+/// Adds a sign that is about the whole message.
+fn add_signal(checks: &mut Vec<Check>, signal: Signal) {
+    match checks.first_mut() {
+        Some(check) => check.signals.push(signal),
+        None => checks.push(Check {
+            subject: Subject::Text,
+            signals: vec![signal],
+        }),
     }
 }
 
@@ -2477,19 +2480,15 @@ pub mod tests {
     #[test]
     fn groups_hear_only_high_risk_or_suspicious_with_a_contact() {
         let reply = |level: Level, reportable: Vec<Indicator>| Reply {
-            text: String::new(),
-            account: None,
             reportable,
             html: true,
-            devices: false,
-            context: None,
-            scam: None,
             summary: Some(Summary {
                 level: level.name(),
                 subject: "text",
                 category: "",
                 signals: Vec::new(),
             }),
+            ..Reply::default()
         };
         let phone = indicators::in_text("Call 012 345 678");
         assert!(worth_warning(&reply(Level::HighRisk, Vec::new())));
@@ -2516,12 +2515,7 @@ pub mod tests {
     #[test]
     fn only_a_private_chat_with_inline_mode_on_offers_to_warn_family() {
         let reply = Reply {
-            text: String::new(),
-            account: None,
-            reportable: Vec::new(),
             html: true,
-            devices: false,
-            context: None,
             scam: Some(verdict::Scam::Codes),
             summary: Some(Summary {
                 level: Level::HighRisk.name(),
@@ -2529,6 +2523,7 @@ pub mod tests {
                 category: ScamCategory::Otp.name(),
                 signals: Vec::new(),
             }),
+            ..Reply::default()
         };
         let mut services = services();
         assert_eq!(buttons(&services, &reply, true, Lang::En), None);
@@ -4308,7 +4303,7 @@ pub mod tests {
                 name: "Telegram Tips".to_owned(),
                 username: Some("TelegramTips".to_owned()),
             };
-            apply_sender(&mut outcome, &channel, Signal::ImpersonatedSender);
+            apply_sender(&mut outcome, &channel);
             let (reply, _) = outcome.finish(verdict::About::default(), Lang::En);
             signals.push(reply.summary.unwrap().signals.len());
         }

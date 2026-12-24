@@ -36,7 +36,7 @@ const LANGUAGE_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const REPORT_BUTTON_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const CONTEXT_TTL: Duration = Duration::from_secs(30 * 60);
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Reply {
     pub text: String,
     pub account: Option<String>,
@@ -52,6 +52,8 @@ pub struct Reply {
     pub devices: bool,
     /// What the verdict said, for follow-up questions; fixed answers have none.
     pub context: Option<Arc<Context>>,
+    /// The only sign found is the name of the account that wrote the message.
+    pub only_name: bool,
 }
 
 /// A verdict without the message: its level, what was checked, and the signals found.
@@ -88,7 +90,7 @@ impl ModelCall {
 
 /// The right to send one warning about a private chat. Given back if it can't be sent.
 pub struct Claim {
-    about: u64,
+    marks: Vec<u64>,
     sent: Arc<AtomicU32>,
 }
 
@@ -214,16 +216,30 @@ impl Guard {
     }
 
     /// For a warning to `owner` about something `sender` sent; `about` is the same for an edit
-    /// and for the rest of an album. None when it was warned about, or the hour's are used up.
-    pub fn claim_warning(&self, owner: u64, sender: u64, about: impl Hash) -> Option<Claim> {
+    /// and for the rest of an album. None when it was warned about, the hour's are used up, or
+    /// it's `only_name` and this contact's name was warned about today.
+    pub fn claim_warning(
+        &self,
+        owner: u64,
+        sender: u64,
+        about: impl Hash,
+        only_name: bool,
+    ) -> Option<Claim> {
         let about = self.key(("private warning", owner, about));
-        if !self.warned.entry(about).or_insert(()).is_fresh() {
-            return None;
-        }
-        let sent = self.count(("private warnings", owner, sender));
-        let claim = Claim { about, sent };
+        let name = only_name.then(|| self.key(("name warning", owner, sender)));
+        let mut claim = Claim {
+            marks: Vec::new(),
+            sent: self.count(("private warnings", owner, sender)),
+        };
         let before = claim.sent.fetch_add(1, Ordering::Relaxed);
-        if before >= CONTACT_WARNINGS_PER_WINDOW {
+        let mut free = before < CONTACT_WARNINGS_PER_WINDOW;
+        for mark in [Some(about), name].into_iter().flatten() {
+            free = free && self.warned.entry(mark).or_insert(()).is_fresh();
+            if free {
+                claim.marks.push(mark);
+            }
+        }
+        if !free {
             self.give_back(claim);
             return None;
         }
@@ -232,7 +248,9 @@ impl Guard {
 
     pub fn give_back(&self, claim: Claim) {
         claim.sent.fetch_sub(1, Ordering::Relaxed);
-        self.warned.invalidate(&claim.about);
+        for mark in &claim.marks {
+            self.warned.invalidate(mark);
+        }
     }
 
     /// What was counted for `who` in this window.
@@ -534,14 +552,10 @@ mod tests {
         guard.store(
             key,
             Arc::new(Reply {
-                scam: None,
                 text: "reply".to_owned(),
                 account: Some("sok@abaa".to_owned()),
-                reportable: Vec::new(),
                 html: true,
-                summary: None,
-                devices: false,
-                context: None,
+                ..Reply::default()
             }),
         );
         let cached = guard.cached(key).unwrap();
