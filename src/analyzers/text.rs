@@ -1152,12 +1152,14 @@ fn asks_the_reader(text: &Normalized) -> bool {
         ))
     });
     static SPOKEN: LazyLock<Regex> = LazyLock::new(|| {
-        compile(r"(?:\b(?:says?|said|saying|writes?|wrote|asks?|asked|asking)\b|ថា)[^.!?។\n,]*")
+        compile(
+            r"(?:\b(?:says?|said|saying|writes?|wrote|asks?|asked|asking)\b|ថា|គំរាម)[^.!?។\n,]*",
+        )
     });
     static ASKS: LazyLock<Regex> = LazyLock::new(|| {
         compile(&format!(
             concat!(
-                r"{IMPERATIVE}(?:(?:send|give|tell|forward|provide|share|text)(?: (?:me|us|to me|to us))?|reply with)",
+                r"{IMPERATIVE}(?:(?:send|give|tell|forward|provide|share|text)(?: (?:(?:with )?(?:me|us)|to me|to us))?|reply with)",
                 r" (?:the |your |that |this )?(?:\w+ ){{0,2}}?(?:otp|pin|passwords?|passcodes?|codes?|cvv)\b",
                 r"|{IMPERATIVE}(?:(?:install|download|open|get) (?:the |this |our )?(?:{REMOTE_APPS})|(?:install|download) (?:this|our)\b)",
                 r"|{IMPERATIVE}(?:send|take|upload)\b[^.!?\n]{{0,30}}\b(?:photo|picture|selfie)\b[^.!?\n]{{0,20}}\byour (?:\w+ )?(?:id|passport)\b",
@@ -1178,7 +1180,15 @@ fn asks_the_reader(text: &Normalized) -> bool {
     static THREATENS: LazyLock<Regex> = LazyLock::new(|| {
         compile(concat!(
             r"(?:^|[.!?\n])\s*(?:(?:you|your)\b[^.!?\n]*\b)?unless you\b",
-            r"|(?:ចាប់ខ្លួន|បិទគណនី|ប្តឹង)[^។!?\n]{0,15}បើ(?:អ្នក|បង)?មិន",
+            r"|(?:^|[.!?\n])\s*if you (?:do not|don['’]t|refuse)\b[^.!?\n]*\byou(?:['’]ll| will)? (?:be |get )?(?:arrested|jailed|go to jail)\b",
+            r"|(?:ចាប់ខ្លួន|បិទគណនី|ប្តឹង)[^។!?\n]{0,15}បើ(?:អ្នក|បង)?មិន|បើ(?:អ្នក|បង)?មិន[^។!?\n]{0,25}(?:ចាប់ខ្លួន|បិទគណនី|ប្តឹង)",
+        ))
+    });
+    static MOVES_TO_SAFETY: LazyLock<Regex> = LazyLock::new(|| {
+        compile(concat!(
+            r"(?:(?:^|\n|[^\p{L}\p{M}\p{N}\s'’:៖])\s*(?:(?:please|now|just|kindly|first|then|so|and) ){0,3}|\b(?:please|you (?:must|need to|have to|should)) (?:now )?)",
+            r"(?:move|transfer|send|wire|deposit|put)\b[^.!?\n]{0,40}\bsafe account\b",
+            r"|(?:(?:បង|អ្នក|លោក)\s?ត្រូវ|សូម(?:បង|អ្នក|លោក)?(?:ជួយ)?|ឥឡូវ(?:នេះ)?)\s?(?:ផ្ទេរ|វេរ|បាញ់|ផ្ញើ|ដាក់)[^។!?\n]{0,25}គណនី\s?សុវត្ថិភាព",
         ))
     });
     static LOAN: LazyLock<Regex> = LazyLock::new(|| compile(&LEND_ME));
@@ -1186,6 +1196,7 @@ fn asks_the_reader(text: &Normalized) -> bool {
     let own = text.leaving_out(&SPOKEN);
     text.leaving_out(&NOT_TO).matches(&ASKS)
         || own.matches(&THREATENS)
+        || own.leaving_out(&NOT_TO).matches(&MOVES_TO_SAFETY)
         || own.matches(&LOAN) && own.matches(&NO_CALLS)
 }
 
@@ -1419,14 +1430,26 @@ impl Normalized {
         Self::of(words.replace_all(&self.spaced, "$end").into_owned())
     }
 
-    /// What follows the first sentence with these words.
+    /// What follows the first sentence with these words, even when spaces stand between them.
     fn after(&self, words: &Regex) -> Self {
-        let rest = words.find(&self.spaced).and_then(|found| {
+        let start = match words.find(&self.spaced) {
+            Some(found) => Some(found.start()),
+            None => words.find(&self.compact).and_then(|found| {
+                let before = self.compact[..found.start()].chars().count();
+                let mut seen = self
+                    .spaced
+                    .char_indices()
+                    .filter(|(_, c)| !c.is_whitespace());
+                seen.nth(before).map(|(at, _)| at)
+            }),
+        };
+        let sentence = start.and_then(|start| {
             let mut sentences = SENTENCE.find_iter(&self.spaced);
-            sentences.find(|sentence| sentence.end() > found.start())
+            sentences.find(|sentence| sentence.end() > start)
         });
         Self::of(
-            rest.map_or("", |sentence| &self.spaced[sentence.end()..])
+            sentence
+                .map_or("", |sentence| &self.spaced[sentence.end()..])
                 .to_owned(),
         )
     }
@@ -3511,6 +3534,39 @@ mod tests {
             "មានគេប្រើឈ្មោះបងខ្ញុំ សុំខ្ចីលុយ ១០០ដុល្លារ ហើយថាកុំតេមក ព្រោះធនាគារជាប់ block។ កុំជឿ!",
             "ពូខ្ញុំចាញ់បោកហើយ គេឱ្យដំឡើង AnyDesk ហើយយកលុយអស់ពីគណនី។ សូមប្រយ័ត្ន។",
             "នេះជាការបោកប្រាស់។ កុំផ្ញើលេខកូដ OTP ឱ្យគេឱ្យសោះ។",
+        ] {
+            assert_eq!(signals(text), [], "{text}");
+        }
+    }
+
+    #[test]
+    fn what_follows_its_a_scam_is_checked_too() {
+        let missed: Vec<_> = [
+            "It was a scam. Kindly share with us the OTP so we block them.",
+            "It was a scam. Pay us the $20 service fee first, then you get your prize.",
+            "This is a scam, someone is in your account. Please transfer your balance to the safe account today.",
+            "The call was a scam. You must move your money to a safe account today, the bank is waiting.",
+            "A man said your name is in a scam case. This is the police. If you don't transfer the money you will be arrested. Beware.",
+            "នេះ ជា ការ បោក ប្រាស់។ សូមផ្ញើលេខកូដ OTP មកយើង ដើម្បីយកលុយវិញ។",
+            "វាជាការបោកប្រាស់។ ឥឡូវបងត្រូវផ្ទេរប្រាក់ទៅគណនីសុវត្ថិភាពភ្លាម ប៉ូលិសកំពុងស៊ើប",
+            "មានគេប្រើឈ្មោះបងឆបោក ប្រយ័ត្ន! នេះជាប៉ូលិស បងត្រូវផ្ទេរប្រាក់ទៅគណនីសុវត្ថិភាព បើមិនធ្វើនឹងត្រូវចាប់ខ្លួន",
+            "មានគេប្រាប់ថាបងត្រូវជនឆបោក។ នេះជាប៉ូលិស បើបងមិនផ្ទេរប្រាក់ទេ នឹងត្រូវចាប់ខ្លួន។",
+        ]
+        .into_iter()
+        .filter(|text| signals(text).iter().all(|signal| *signal == Signal::Urgency))
+        .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
+        for text in [
+            "This is a scam. Never move your money to a safe account, the police don't ask for that.",
+            "It's a scam. They say you must transfer your money to a safe account or you will be arrested. Hang up!",
+            "This is fake. Don't answer, move your money to a safe account or tell them your PIN.",
+            "It was a scam. My uncle moved all his money to their safe account. Tell your parents.",
+            "This is a scam. Share this with your friends, and don't share your OTP.",
+            "He said if you don't pay you will be arrested. It was a scam. The police never call like that.",
+            "នេះជាការបោកប្រាស់។ គេថាត្រូវផ្ទេរប្រាក់ទៅគណនីសុវត្ថិភាព បើមិនធ្វើនឹងចាប់ខ្លួន។ កុំជឿ។",
+            "នេះ ជា ការ បោក ប្រាស់។ សូមប្រាប់គ្រួសារ កុំផ្ញើលេខកូដ OTP ឱ្យគេ។",
+            "មានគេថាជាប៉ូលិស។ គេគំរាមម្តាយខ្ញុំ បើមិនផ្ទេរប្រាក់ទេ នឹងចាប់ខ្លួន។ ប្រយ័ត្នជនឆបោក។",
+            "ពូខ្ញុំត្រូវគេបោកឱ្យផ្ទេរប្រាក់ទៅគណនីសុវត្ថិភាព អស់ ៥០០០ដុល្លារ។ សូមប្រយ័ត្ន។",
         ] {
             assert_eq!(signals(text), [], "{text}");
         }
