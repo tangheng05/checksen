@@ -133,7 +133,9 @@ async fn check(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
     let (Some(id), Some(from)) = (&common.business_connection_id, &msg.from) else {
         return;
     };
-    let own = bot::own_page(&msg) || bot::own_answer(&msg, &me).is_some();
+    let own = bot::own_page(&msg)
+        || bot::own_answer(&msg, &me).is_some()
+        || bot::from_alerts(&msg, &services);
     if own || bot::sent_by_bot(&msg) || !bot::quietly_checkable(&msg) {
         return;
     }
@@ -335,6 +337,22 @@ mod tests {
         }
     }
 
+    /// Nothing about the message, its sender or the owner is in a log.
+    fn assert_tells_nothing(log: &Log) {
+        let log = log.text();
+        for private in [
+            "OTP",
+            "See you",
+            "ABA.apk",
+            "012345678",
+            "Dara",
+            "Bopha",
+            "Sok",
+        ] {
+            assert!(!log.contains(private), "{private}: {log}");
+        }
+    }
+
     #[test]
     fn only_what_another_person_sends_the_owner_is_checked() {
         let checked = |extra| should_check(&message(extra), UserId(OWNER), me().id);
@@ -407,6 +425,8 @@ mod tests {
         let (bot, calls) = telegram(answers).await;
         let services = Arc::new(services());
         services.guard.language(OWNER, Some(Lang::En));
+        let log = Log::default();
+        let logging = log.start();
         let update = read(&json!({"update_id": 1, "business_connection": connection("c1", true)}));
         dispatch(&bot, &services, vec![update]).await;
         let edited = json!({"text": SCAM, "message_id": 41, "edit_date": 1});
@@ -423,6 +443,11 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(10), all_sent)
             .await
             .expect("two warnings");
+        while services.stats.counted() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        drop(logging);
+        assert_tells_nothing(&log);
         let texts = warnings(&calls);
         assert_eq!(texts[0], verdict::GUARD_ON.get(Lang::En));
         for text in &texts[1..] {
@@ -458,6 +483,8 @@ mod tests {
             json!({"video": file("clip.mp4.apk", "video/mp4"), "caption": SCAM}),
         ];
         let expected = kinds.len();
+        let log = Log::default();
+        let logging = log.start();
         for (id, kind) in kinds.into_iter().enumerate() {
             let mut msg = sent(kind);
             msg["message_id"] = (100 + id).into();
@@ -478,6 +505,8 @@ mod tests {
         ] {
             check(bot.clone(), message(quiet), me(), services.clone()).await;
         }
+        drop(logging);
+        assert_tells_nothing(&log);
         assert_eq!(calls.of("sendMessage").len(), expected);
         assert_only_the_owner_is_reached(&calls);
         assert!(calls.of("getBusinessConnection").is_empty(), "it is known");
@@ -492,10 +521,14 @@ mod tests {
             })
             .await;
             let services = Arc::new(services());
+            let log = Log::default();
+            let logging = log.start();
             for id in [40, 41] {
                 let msg = message(json!({"text": SCAM, "message_id": id}));
                 check(bot.clone(), msg, me(), services.clone()).await;
             }
+            drop(logging);
+            assert_tells_nothing(&log);
             assert_eq!(
                 calls.of("getBusinessConnection"),
                 [json!({"business_connection_id": "c1"})]
@@ -542,7 +575,14 @@ mod tests {
         }
         assert_eq!(calls.of("sendMessage").len(), 1);
         assert_eq!(services.stats.counted(), 1);
-        assert!(context().is_some());
+        let context = context().unwrap();
+        for (lang, about) in [
+            (Lang::Km, "↩️ ចំពោះសារដែលខ្ញុំបានព្រមានអ្នក៖\n"),
+            (Lang::En, "↩️ About the message I warned you about:\n"),
+        ] {
+            let recap = context.recap(lang);
+            assert!(recap.starts_with(about), "{recap}");
+        }
         assert!(services.guard.context(OTHER).is_none());
     }
 
@@ -691,7 +731,9 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("ABA never messages people from personal accounts."),
+            text.contains(
+                "This account is named like ABA, but ABA never messages people from personal accounts."
+            ),
             "{text}"
         );
         assert!(!text.to_lowercase().contains("forwarded"), "{text}");
@@ -810,6 +852,85 @@ mod tests {
             1,
             "then the limit is reached"
         );
+    }
+
+    #[tokio::test]
+    async fn posts_from_our_own_channel_are_not_checked() {
+        use teloxide::types::Recipient;
+        for (channel, warned) in [
+            (Recipient::ChannelUsername("@CheckSenAlerts".to_owned()), 0),
+            (Recipient::Id(ChatId(-1005)), 0),
+            (Recipient::ChannelUsername("@Other".to_owned()), 1),
+            (Recipient::Id(ChatId(-1006)), 1),
+        ] {
+            let (bot, calls) = telegram(answers).await;
+            let mut services = services();
+            services.alert_channel = Some(channel);
+            services.owners.update(&connected("c1", true));
+            let origin = json!({"type": "channel", "date": 0, "message_id": 3,
+                "chat": {"id": -1005, "type": "channel", "title": "CheckSen",
+                         "username": "checksenalerts"}});
+            let msg = message(json!({"text": SCAM, "forward_origin": origin}));
+            check(bot, msg, me(), Arc::new(services)).await;
+            assert_eq!(calls.of("sendMessage").len(), warned);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn no_file_is_fetched_for_a_private_check_while_files_cannot_be_deleted() {
+        let folder = std::env::temp_dir().join(format!("checksen-kept-{}", std::process::id()));
+        // A folder can't be deleted as a file.
+        std::fs::create_dir_all(folder.join("file")).unwrap();
+        let served = folder.join("file");
+        let (bot, calls) = telegram(move |method, body| match method {
+            "getFile" => ok(
+                json!({"file_id": "f", "file_unique_id": "u", "file_size": 8,
+                                   "file_path": served}),
+            ),
+            _ => answers(method, body),
+        })
+        .await;
+        let mut services = services();
+        services.max_file_bytes = 1024 * 1024;
+        services.owners.update(&connected("c1", true));
+        let services = Arc::new(services);
+        let photo = json!([{"file_id": "f", "file_unique_id": "u", "file_size": 8,
+                            "width": 1, "height": 1}]);
+        let app = json!({"file_id": "f", "file_unique_id": "a", "file_size": 8,
+                         "file_name": "Wedding.apk"});
+        let fetched = || calls.of("getFile").len();
+        for (id, extra) in [
+            json!({"photo": photo}),
+            json!({"photo": photo}),
+            json!({"document": app}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut msg = sent(extra);
+            msg["message_id"] = id.into();
+            let msg = serde_json::from_value(msg).unwrap();
+            check(bot.clone(), msg, me(), services.clone()).await;
+            assert_eq!(fetched(), 1, "only the first");
+        }
+        assert_eq!(warnings(&calls).len(), 1, "an app's name says enough");
+
+        // Someone who asks still gets their check.
+        let mut asked = sent(json!({"photo": photo}));
+        asked
+            .as_object_mut()
+            .unwrap()
+            .remove("business_connection_id");
+        let asked = serde_json::from_value(asked).unwrap();
+        bot::handle(bot.clone(), asked, me(), services.clone())
+            .await
+            .unwrap();
+        assert_eq!(fetched(), 2);
+
+        std::fs::remove_dir(folder.join("file")).unwrap();
+        check(bot, message(json!({"photo": photo})), me(), services).await;
+        assert_eq!(fetched(), 3, "files can be deleted again");
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[tokio::test]

@@ -31,6 +31,7 @@ use checksen::analyzers::{self, Check, Signal, Subject, khqr, text};
 use checksen::verdict::{self, Lang, Level, Step, Text};
 
 use crate::admin::{self, Admins};
+use crate::downloads::Downloads;
 use crate::guard::{Admission, Guard, ModelCall, Reply, Summary};
 use crate::private::Owners;
 use crate::protect::{self, Protected};
@@ -107,6 +108,7 @@ pub struct Services {
     /// Inline mode is on, so a button can put a message into another chat.
     pub inline: bool,
     pub owners: Owners,
+    pub downloads: Downloads,
 }
 
 enum Body {
@@ -219,7 +221,7 @@ impl Outcome {
                         if file.real == Some(FileKind::AndroidApp)
                             || file.inside.contains(&FileKind::AndroidApp))
                 });
-                let context = verdict::context(&checks, about.kind).map(Arc::new);
+                let context = verdict::context(&checks, about.kind, about.asked).map(Arc::new);
                 let text = verdict::reply(self.preface, &checks, about, lang);
                 Reply {
                     text,
@@ -303,11 +305,11 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         }
         // The steps say "here", which is only right in the person's own chat.
         Some("guard") if msg.chat.is_private() => Some(verdict::GUARD_HOW.get(lang)),
-        Some("guard") => Some(verdict::help(services.ai, lang)),
+        Some("guard") => Some(verdict::GUARD_IN_GROUP.get(lang)),
         Some("start")
             if !msg.chat.is_private() && command_args(&msg).is_some_and(verdict::opens_guard) =>
         {
-            Some(verdict::help(services.ai, lang))
+            Some(verdict::GUARD_IN_GROUP.get(lang))
         }
         Some("start") => Some(verdict::start(command_args(&msg), services.ai, lang)),
         Some("help") => Some(verdict::help(services.ai, lang)),
@@ -514,6 +516,7 @@ async fn watch(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
     let skipped = !quietly_checkable(&msg)
         || sent_by_bot(&msg)
         || own_page(&msg)
+        || from_alerts(&msg, &services)
         || forwards_from(&msg, me.id);
     if skipped || !services.guard.admit_group(msg.chat.id.0) {
         return;
@@ -1071,6 +1074,21 @@ fn forwards_from(msg: &Message, bot: UserId) -> bool {
         msg.forward_origin(),
         Some(MessageOrigin::User { sender_user, .. }) if sender_user.id == bot
     )
+}
+
+/// A post from CheckSen's own channel, whose warnings quote scams.
+pub fn from_alerts(msg: &Message, services: &Services) -> bool {
+    let Some(MessageOrigin::Channel { chat, .. }) = msg.forward_origin() else {
+        return false;
+    };
+    match &services.alert_channel {
+        Some(Recipient::Id(id)) => chat.id == *id,
+        Some(Recipient::ChannelUsername(name)) => chat.username().is_some_and(|username| {
+            name.strip_prefix('@')
+                .is_some_and(|name| name.eq_ignore_ascii_case(username))
+        }),
+        None => false,
+    }
 }
 
 /// Checking the bot's own words would find scam signs in its warning about a scam.
@@ -1635,9 +1653,14 @@ async fn classify_text(
     }
 }
 
-async fn download_photo(bot: &Bot, photo: &PhotoSize) -> anyhow::Result<Vec<u8>> {
+async fn download_photo(
+    bot: &Bot,
+    photo: &PhotoSize,
+    services: &Services,
+    progress: &Progress<'_>,
+) -> anyhow::Result<Vec<u8>> {
     anyhow::ensure!(photo.file.size <= MAX_PHOTO_BYTES, "photo too large");
-    download(bot, &photo.file.id).await
+    download(bot, &photo.file.id, services, progress).await
 }
 
 async fn check_file(
@@ -1666,7 +1689,7 @@ async fn check_file(
     };
     let bytes = if file.size <= services.max_file_bytes {
         progress.step(Step::Download).await;
-        download(bot, &file.id)
+        download(bot, &file.id, services, progress)
             .await
             .map_err(|error| tracing::warn!(error = errors::any(&error), "file download failed"))
             .map_err(|()| Unread::DownloadFailed)
@@ -1877,15 +1900,21 @@ async fn lookups(
     tokio::join!(virustotal, malwarebazaar)
 }
 
-async fn download(bot: &Bot, id: &FileId) -> anyhow::Result<Vec<u8>> {
+async fn download(
+    bot: &Bot,
+    id: &FileId,
+    services: &Services,
+    progress: &Progress<'_>,
+) -> anyhow::Result<Vec<u8>> {
+    // Asking for a file can save it to the disk, where a private one must not stay.
+    anyhow::ensure!(
+        progress.care != Care::Private || services.downloads.deletes().await,
+        "files can't be deleted"
+    );
     let file = bot.get_file(id.clone()).await?;
     // A local Bot API server saves the file itself and returns its absolute path.
     if file.path.starts_with('/') {
-        let bytes = tokio::fs::read(&file.path).await;
-        if let Err(error) = tokio::fs::remove_file(&file.path).await {
-            tracing::warn!(%error, "could not delete a downloaded file");
-        }
-        return Ok(bytes?);
+        return Ok(services.downloads.take(file.path.as_ref()).await?);
     }
     let mut bytes = Vec::new();
     bot.download_file(&file.path, &mut bytes).await?;
@@ -1901,7 +1930,7 @@ async fn check_photo(
     progress: &Progress<'_>,
 ) -> (Outcome, Option<MessageKind>) {
     progress.step(Step::FindQr).await;
-    match download_photo(bot, photo).await {
+    match download_photo(bot, photo, services, progress).await {
         Ok(image) => check_image(image, msg, lang, services, progress).await,
         Err(error) => {
             tracing::warn!(error = errors::any(&error), "photo download failed");
@@ -1931,7 +1960,12 @@ async fn check_album(
 ) -> (Outcome, Option<MessageKind>) {
     progress.step(Step::FindQr).await;
     let photos: Vec<&PhotoSize> = album.iter().filter_map(largest_photo).collect();
-    let downloads = join_all(photos.iter().map(|photo| download_photo(bot, photo))).await;
+    let downloads = join_all(
+        photos
+            .iter()
+            .map(|photo| download_photo(bot, photo, services, progress)),
+    )
+    .await;
     let pictures: Vec<Vec<u8>> = downloads
         .into_iter()
         .filter_map(|download| {
@@ -2122,7 +2156,7 @@ async fn check_voice(
         return (unheard(false), None);
     }
     progress.step(Step::Listen).await;
-    let heard = match download(bot, &file.id).await {
+    let heard = match download(bot, &file.id, services, progress).await {
         Ok(audio) => llm::transcribe(&audio, media, listener, LISTEN_BUDGET).await,
         Err(error) => Err(error),
     };
@@ -2519,6 +2553,30 @@ pub mod tests {
         assert!(note.summary.is_some());
     }
 
+    #[tokio::test]
+    async fn a_protected_group_skips_posts_from_our_own_channel() {
+        use crate::guest::tests::{ok, telegram};
+        use teloxide::types::Recipient;
+        let (bot, calls) = telegram(|_, _| ok(true.into())).await;
+        let mut services = services();
+        services.alert_channel = Some(Recipient::Id(ChatId(-1005)));
+        let services = Arc::new(services);
+        for (id, channel, warned) in [(1, -1005, 0), (2, -1006, 1)] {
+            let mut msg = serde_json::to_value(message("group", "Send me the OTP code", None));
+            let msg = msg.as_mut().unwrap();
+            msg["message_id"] = id.into();
+            msg["forward_origin"] = serde_json::json!({"type": "channel", "date": 0,
+                "message_id": 3, "chat": {"id": channel, "type": "channel", "title": "News"}});
+            let msg = serde_json::from_value(msg.clone()).unwrap();
+            watch(bot.clone(), msg, me(), services.clone()).await;
+            assert_eq!(
+                !calls.of("sendMessage").is_empty(),
+                warned == 1,
+                "{channel}"
+            );
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_protected_group_is_not_warned_about_an_ordinary_app() {
         use crate::guest::tests::{ok, telegram};
@@ -2897,7 +2955,7 @@ pub mod tests {
                 // The steps say "here", which would be wrong in a group.
                 let expected = match (steps, chat) {
                     (true, "private") => verdict::GUARD_HOW.get(Lang::Km),
-                    (true, _) => verdict::help(verdict::Ai::Off, Lang::Km),
+                    (true, _) => "សូមផ្ញើ /guard មកខ្ញុំក្នុងឆាតផ្ទាល់ (@CheckSen_bot) ខ្ញុំនឹងប្រាប់របៀបបើក។",
                     (false, _) => verdict::WELCOME.get(Lang::Km),
                 };
                 assert_eq!(shown, expected, "{text} in a {chat}");
@@ -3001,7 +3059,7 @@ pub mod tests {
         let checks = [text::check(
             "Your ABA account is locked. Send me the OTP code now",
         )];
-        guard.remember(7, Arc::new(verdict::context(&checks, None).unwrap()));
+        guard.remember(7, Arc::new(verdict::context(&checks, None, true).unwrap()));
         let recap = asked("is it real?").unwrap();
         assert!(
             recap.starts_with("↩️ About what you just sent:\n🔴"),
@@ -3238,6 +3296,7 @@ pub mod tests {
             listener: None,
             inline: false,
             owners: Owners::default(),
+            downloads: Downloads::default(),
         }
     }
 
@@ -4116,6 +4175,7 @@ pub mod tests {
             ai: _,
             inline: _,
             owners: _,
+            downloads: _,
         } = services;
     }
 

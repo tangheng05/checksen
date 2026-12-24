@@ -1,6 +1,7 @@
 mod admin;
 mod bot;
 mod devices;
+mod downloads;
 mod errors;
 mod feedback;
 mod guard;
@@ -173,6 +174,7 @@ async fn main() -> anyhow::Result<()> {
         listener,
         inline,
         owners: private::Owners::default(),
+        downloads: downloads::Downloads::default(),
     });
     tokio::spawn(stats::send_weekly_drafts(bot.clone(), services.clone()));
 

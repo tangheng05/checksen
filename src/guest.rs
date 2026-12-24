@@ -1040,7 +1040,7 @@ pub mod tests {
         assert!(services.guard.context(7).is_none(), "nothing is remembered");
 
         let checks = [text::check(SCAM)];
-        let context = Arc::new(verdict::context(&checks, None).unwrap());
+        let context = Arc::new(verdict::context(&checks, None, true).unwrap());
         services.guard.remember(7, context.clone());
         let recap = context.recap(Lang::En);
         let content = answer_to(own_id(tag("@CheckSen_bot is it real?")), &services).await;
@@ -1265,7 +1265,7 @@ pub mod tests {
         let (bot, calls) = telegram(accepts).await;
         let services = Arc::new(bot::tests::services());
         english(&services);
-        let context = Arc::new(verdict::context(&[text::check(SCAM)], None).unwrap());
+        let context = Arc::new(verdict::context(&[text::check(SCAM)], None, true).unwrap());
         services.guard.remember(7, context.clone());
         let private = json!({"id": 7, "type": "private", "first_name": "Sok"});
         let message = asked(&private, "is it real?", &own_answers()[0]);

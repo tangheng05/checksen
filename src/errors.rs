@@ -9,12 +9,23 @@ pub fn telegram(error: &RequestError) -> String {
         RequestError::Api(ApiError::CantParseEntities(_)) => "can't parse entities".to_owned(),
         // Telegram puts what it quotes in quotation marks.
         RequestError::Api(ApiError::Unknown(words)) => {
-            let own = words.split(['"', '\'']).next().unwrap_or_default();
-            format!("Telegram said: {}", own.trim())
+            format!("Telegram said: {}", before_quote(words).trim())
         }
         RequestError::Network(_) => format!("{:#}", anyhow::Error::from(error.clone())),
         _ => error.to_string(),
     }
+}
+
+fn before_quote(words: &str) -> &str {
+    let quote = words.char_indices().find(|&(at, c)| {
+        let word = || words[at + 1..].split(|c: char| !c.is_alphanumeric()).next();
+        let apostrophe = || {
+            words[..at].ends_with(char::is_alphabetic)
+                && matches!(word(), Some("t" | "s" | "re" | "ve" | "ll" | "d" | "m"))
+        };
+        c == '"' || c == '\'' && !apostrophe()
+    });
+    quote.map_or(words, |(at, _)| &words[..at])
 }
 
 /// `telegram` for an error that may also come from somewhere else, like a failed file check.
@@ -84,6 +95,27 @@ mod tests {
             }
         }
         assert_eq!(any(&anyhow::anyhow!("photo too large")), "photo too large");
+    }
+
+    #[test]
+    fn an_apostrophe_is_not_a_quotation_mark() {
+        for (words, says) in [
+            (
+                "Bad Request: message can't be sent",
+                "Bad Request: message can't be sent",
+            ),
+            (
+                "the bot isn't allowed; it'll 'OTP'",
+                "the bot isn't allowed; it'll",
+            ),
+            ("can't parse \"OTP\"", "can't parse"),
+            ("can't use tag'OTP now'", "can't use tag"),
+            ("tag'OT'P", "tag"),
+            ("don't", "don't"),
+        ] {
+            let error = ApiError::Unknown(words.to_owned()).into();
+            assert_eq!(telegram(&error), format!("Telegram said: {says}"));
+        }
     }
 
     #[tokio::test]

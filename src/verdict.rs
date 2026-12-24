@@ -413,6 +413,10 @@ pub const GUARD_HOW: Text = text(
     "🛡 ឱ្យ CheckSen ជួយមើលឆាតឯកជនរបស់អ្នក\n\n1. ក្នុង Telegram ចូល Settings → Chat Automation (លើ iPhone៖ Settings → Edit → Chat Automation)។\n2. វាយ @CheckSen_bot រួចចុច Add។\n3. ជ្រើសរើសឆាតដែលឱ្យខ្ញុំពិនិត្យ។ ខ្ញុំមិនត្រូវការសិទ្ធិអ្វីទេ អ្នកអាចបិទសិទ្ធិទាំងអស់បាន។\n\nពេលមានគេផ្ញើសារ link កូដ QR ឬឯកសារ ដែលមានសញ្ញាបោកប្រាស់ច្បាស់ៗមកអ្នក ខ្ញុំនឹងប្រាប់អ្នកនៅទីនេះ។ អ្នកផ្ញើមើលមិនឃើញអ្វីទេ ហើយខ្ញុំមិនដែលឆ្លើយជំនួសអ្នកឡើយ។\n\nសារទាំងនេះត្រូវបានពិនិត្យតែនៅលើម៉ាស៊ីនមេរបស់ CheckSen ប៉ុណ្ណោះ។ ខ្ញុំមិនផ្ញើវាទៅ AI ឬសេវាខាងក្រៅ ហើយមិនរក្សាទុកវាទេ។ បើចង់ឈប់ សូមដកខ្ញុំចេញនៅកន្លែងដដែល។",
     "🛡 Let CheckSen watch your private chats\n\n1. In Telegram, open Settings → Chat Automation (on iPhone: Settings → Edit → Chat Automation).\n2. Type @CheckSen_bot and tap Add.\n3. Choose which chats I may check. I don't need any permissions, so you can turn them all off.\n\nWhen someone sends you a message, link, QR code or file with clear scam signs, I'll tell you here. The other person sees nothing, and I never reply for you.\n\nThese messages are checked only on CheckSen's own server. They never go to AI or any outside service, and I don't save them. To stop, remove me in the same place.",
 );
+pub const GUARD_IN_GROUP: Text = text(
+    "សូមផ្ញើ /guard មកខ្ញុំក្នុងឆាតផ្ទាល់ (@CheckSen_bot) ខ្ញុំនឹងប្រាប់របៀបបើក។",
+    "Send me /guard in our own chat (@CheckSen_bot) and I'll show you how to turn it on.",
+);
 pub const GUARD_ON: Text = text(
     "🛡 រួចរាល់! ខ្ញុំកំពុងជួយមើលឆាតដែលអ្នកបានជ្រើសរើស។ បើឃើញសញ្ញាបោកប្រាស់ ខ្ញុំនឹងប្រាប់អ្នកនៅទីនេះ។ អ្នកផ្ញើមើលមិនឃើញទេ។ សារទាំងនោះមិនទៅ AI ឬសេវាខាងក្រៅ ហើយខ្ញុំមិនរក្សាទុកទេ។",
     "🛡 It's on. I'm watching the chats you chose. If I see scam signs, I'll tell you here, and the sender won't know. Those messages never go to AI or outside services, and I don't save them.",
@@ -431,7 +435,7 @@ pub fn guard_warning(name: &str, verdict: &str, lang: Lang) -> String {
                 '\u{200B}'..='\u{200D}' | '\u{2060}' | '\u{2800}' | '\u{3164}' | '\u{FEFF}'
             )
     };
-    let name = inert(name);
+    let name = inert(&without_number(name));
     let name = match name.chars().all(blank) {
         true => lang.pick("អ្នកម្នាក់", "someone"),
         false => &escape(name.trim()),
@@ -1907,7 +1911,10 @@ fn about_line(about: About, lang: Lang) -> Option<String> {
         });
     } else if let Some(name) = about
         .forwarded_from
-        .map(inert)
+        .map(|name| match about.asked {
+            true => inert(name),
+            false => inert(&without_number(name)),
+        })
         .filter(|name| !name.trim().is_empty())
     {
         parts.push(format!("{} {name}", lang.pick("បញ្ជូនបន្តពី", "forwarded from")));
@@ -2286,8 +2293,10 @@ fn reason(signal: Signal, lang: Lang) -> String {
         }
         Signal::ImpersonatedWriter(brand) => {
             return match lang {
-                Lang::Km => format!("{brand} មិនដែលផ្ញើសារមកអ្នកពីគណនីផ្ទាល់ខ្លួនទេ។"),
-                Lang::En => format!("{brand} never messages people from personal accounts."),
+                Lang::Km => format!("គណនីនេះដាក់ឈ្មោះដូច {brand} តែ {brand} មិនដែលផ្ញើសារមកអ្នកពីគណនីផ្ទាល់ខ្លួនទេ។"),
+                Lang::En => format!(
+                    "This account is named like {brand}, but {brand} never messages people from personal accounts."
+                ),
             };
         }
         Signal::HiddenFileName => (
@@ -2690,13 +2699,20 @@ impl Context {
     }
 }
 
-pub fn context(checks: &[Check], kind: Option<MessageKind>) -> Option<Context> {
+/// `asked` is false for a warning about something the person didn't send.
+pub fn context(checks: &[Check], kind: Option<MessageKind>, asked: bool) -> Option<Context> {
     let lead = lead(checks)?;
     let level = decide(lead);
     let recall = |lang: Lang| {
         let mut recap = format!(
             "{}\n{}",
-            lang.pick("↩️ ចំពោះអ្វីដែលអ្នកទើបផ្ញើមក៖", "↩️ About what you just sent:"),
+            match asked {
+                true => lang.pick("↩️ ចំពោះអ្វីដែលអ្នកទើបផ្ញើមក៖", "↩️ About what you just sent:"),
+                false => lang.pick(
+                    "↩️ ចំពោះសារដែលខ្ញុំបានព្រមានអ្នក៖",
+                    "↩️ About the message I warned you about:",
+                ),
+            },
             level.label_for(&lead.subject, lang)
         );
         if let Some(action) = action(lead, level, kind, lang) {
@@ -3093,8 +3109,16 @@ fn visible(value: &str) -> String {
     value
         .chars()
         .filter(|&c| {
-            !c.is_control() && !matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+            !c.is_control() && !matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2028}'..='\u{2029}' | '\u{2066}'..='\u{2069}')
         })
+        .collect()
+}
+
+/// Hides a phone number in a name, so a warning doesn't pass it on.
+fn without_number(name: &str) -> String {
+    let hides = name.chars().filter(|c| c.is_numeric()).count() >= 6;
+    name.chars()
+        .map(|c| if hides && c.is_numeric() { '•' } else { c })
         .collect()
 }
 
@@ -3109,9 +3133,10 @@ fn inert(value: &str) -> String {
             '.' if chars.peek().is_some_and(|next| next.is_alphanumeric()) => out.push_str("[.]"),
             ':' if chars.peek() == Some(&'/') => out.push_str("[:]"),
             '@' if !after_word => out.push('＠'),
+            '#' if chars.peek().is_some_and(|next| next.is_alphanumeric()) => out.push_str("[#]"),
             // A command someone could tap.
             '/' if !after_word
-                && previous.is_none_or(|before| !matches!(before, ':' | '/' | '<'))
+                && previous.is_none_or(|before| !matches!(before, '/' | '<'))
                 && chars.peek().is_some_and(char::is_ascii_alphanumeric) =>
             {
                 out.push('／');
@@ -3462,6 +3487,7 @@ mod tests {
                 UNCHECKABLE.get(lang),
                 OWN_ANSWER.get(lang),
                 GUARD_HOW.get(lang),
+                GUARD_IN_GROUP.get(lang),
                 GUARD_ON.get(lang),
                 GUARD_OFF.get(lang),
                 &guard_warning("Sok", "", lang),
@@ -3493,10 +3519,31 @@ mod tests {
         assert_eq!(shown("Dara \u{061C}(@evil_help)"), "Dara (＠evil_help)");
         assert_eq!(shown("tg://resolve?domain=x"), "tg[:]//resolve?domain=x");
         assert_eq!(shown("Dara /forget"), "Dara ／forget");
+        assert_eq!(shown("Dara:/forget"), "Dara[:]／forget");
+        assert_eq!(shown("Dara #ababank #ជំនួយ #"), "Dara [#]ababank [#]ជំនួយ #");
+        assert_eq!(shown("Da\u{2028}ra\u{2029}"), "Dara");
+        assert_eq!(shown("Dara 012 345 678"), "Dara ••• ••• •••");
+        assert_eq!(shown("០១២.៣៤៥ ①"), "•••.••• •");
+        assert_eq!(shown("Dara 16888"), "Dara 16888");
         assert_eq!(shown("សុខ A/B"), "សុខ A/B");
         for blank in ["", " ", "\u{202E}", "\u{3164}", "\u{200B} \u{2800}"] {
             assert_eq!(shown(blank), "someone", "{blank:?}");
             assert!(guard_warning(blank, "", Lang::Km).contains("<b>ប្រយ័ត្នជាមួយ អ្នកម្នាក់</b>"));
+        }
+    }
+
+    #[test]
+    fn a_quiet_warning_shows_no_number_from_a_forwarded_name() {
+        let checks = [check_with(vec![Signal::OtpRequest], false)];
+        for (asked, shown) in [(true, "Dara 012345678"), (false, "Dara •••••••••")]
+        {
+            let about = About {
+                forwarded_from: Some("Dara 012345678"),
+                asked,
+                ..About::default()
+            };
+            let text = render(&checks, about, Lang::En);
+            assert!(text.contains(shown), "{text}");
         }
     }
 
@@ -4616,7 +4663,7 @@ mod tests {
             Content::Bytes(&rar),
             Scans::default(),
         )];
-        let context = context(&checks, None).unwrap();
+        let context = context(&checks, None, true).unwrap();
         assert!(
             context
                 .recap(Lang::En)
@@ -4631,7 +4678,7 @@ mod tests {
             Content::Bytes(b"%PDF-1.7"),
             Scans::default(),
         )];
-        let context = super::context(&pdf, None).unwrap();
+        let context = super::context(&pdf, None, true).unwrap();
         assert!(context.opened(Lang::En).is_none());
         assert!(!context.recap(Lang::En).to_lowercase().contains("safe"));
     }
