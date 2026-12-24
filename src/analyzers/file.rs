@@ -490,6 +490,10 @@ pub fn inspect(name: &str, mime: Option<&str>, content: Content, scans: Scans) -
             Some(named @ (FileKind::WindowsProgram | FileKind::OtherProgram)),
         ) => Some(named),
         (Some(real), _) => Some(real),
+        // Downloaders name videos after their site, like "y2mate.com".
+        (None, _) if bytes.is_none() && ends_in_com(name) && mime.is_some_and(is_media) => {
+            mime.and_then(kind_from_mime).or(Some(FileKind::Audio))
+        }
         (None, _) => {
             let stated = [mime.and_then(kind_from_mime), named];
             let mut kinds = stated.into_iter().flatten();
@@ -613,6 +617,15 @@ pub fn inspect(name: &str, mime: Option<&str>, content: Content, scans: Scans) -
         })),
         signals: unique,
     }
+}
+
+fn ends_in_com(name: &str) -> bool {
+    let end = name.rsplit_once('.');
+    end.is_some_and(|(_, end)| end.trim().eq_ignore_ascii_case("com"))
+}
+
+fn is_media(mime: &str) -> bool {
+    mime.starts_with("video/") || mime.starts_with("audio/")
 }
 
 fn is_plain_text(bytes: &[u8]) -> bool {
@@ -918,6 +931,31 @@ mod tests {
             real: FileKind::AndroidApp,
         };
         assert_eq!(found, [disguised]);
+    }
+
+    #[test]
+    fn an_unread_video_named_after_a_site_is_no_program() {
+        let unread = Content::Unread(Unread::TooBig(20));
+        let found = |name, mime, content| inspect(name, Some(mime), content, Scans::default());
+        for name in ["y2mate.com", "Video from youtube.com", "Y2MATE.COM"] {
+            for mime in ["video/mp4", "audio/mpeg"] {
+                assert_eq!(found(name, mime, unread).signals, [], "{name} as {mime}");
+            }
+        }
+        for (name, mime, content) in [
+            ("invoice.pdf.com", "application/pdf", unread),
+            ("y2mate.com", "image/jpeg", unread),
+            ("y2mate.exe", "video/mp4", unread),
+            ("y2mate.apk", "audio/mpeg", unread),
+            ("y2mate.com", "video/mp4", Content::Bytes(b"MZ")),
+            (
+                "y2mate.com",
+                "video/mp4",
+                Content::Bytes(b"\xb4\x09\xcd\x21"),
+            ),
+        ] {
+            assert_ne!(found(name, mime, content).signals, [], "{name} as {mime}");
+        }
     }
 
     #[test]

@@ -993,6 +993,7 @@ mod tests {
             (5, "document", "Menu.pdf", Some("application/pdf"), None, 2),
             (6, "document", "Menu.pdf", None, Some("See you at 6"), 2),
             (7, "video", "Party.apk", Some("video/mp4"), None, 3),
+            (8, "video", "y2mate.com", Some("video/mp4"), None, 3),
         ] {
             let mut file = json!({"file_id": "f", "file_unique_id": id.to_string(),
                 "file_size": 60 * 1024 * 1024, "file_name": name,
