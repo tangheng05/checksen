@@ -15,7 +15,26 @@ pub const RULES_VERSION: u32 = 28;
 // Bare otp/pin only as whole Latin words, so "pink" or "shipping" don't count.
 const SECRET_CODE_KM: &str = r"(?:លេខកូដ(?:otp|pin|ផ្ទៀងផ្ទាត់|សម្ងាត់|\d+ខ្ទង់|ដែល(?:ទើបតែ)?(?:ទទួល|ផ្ញើ))|លេខសម្ងាត់|(?:^|[^a-z0-9])(?:otp|pin)(?:$|[^a-z0-9]))";
 const SECRET_CODE_EN: &str = r"(?:otp|pin|password|passcode|one[- ]time (?:password|pin|code)|(?:verification|security|sms) code|\d[- ]digit code|code (?:we|i|you) (?:just )?(?:sent|received|got))\b";
+const NEVER_SHARE: &str =
+    r"(?:កុំ|មិនត្រូវ|មិនដែល)(?:ប្រាប់|ផ្ញើ|ផ្តល់|ចែករំលែក)|\b(?:do not|don't|never) (?:share|give|send|tell)";
+const PIN_ON_A_MAP: &str =
+    r"\b(?:location|map|drop(?:ped)?) pin\b|\bpin (?:the |your |my )?location|\bwi-?fi\b|វ៉ាយហ្វាយ";
 const NEWS_OR_WARNING: &str = r"ព័ត៌មាន៖|ក្រើនរំលឹក|ជនសង្ស័យ|ជនឆបោក|ជនខិលខូច|ជនរងគ្រោះ|ក្លែងបន្លំ|ការបន្លំ|បញ្ឆោត|សូមប្រយ័ត្ន|\bnews\b|\bwarns\b|\bnever (?:ask|charge)";
+// A warning or an article as a whole: it starts like one, or tells what police, banks or scammers say.
+static TELLS_OF_SCAMS: LazyLock<Regex> = LazyLock::new(|| {
+    compile(concat!(
+        r"^[^a-z0-9\x{1780}-\x{17B3}]*(?:(?:breaking |local |latest |today.?s |scam )?news(?:\s*[:៖|–—-]|\n| (?:about|update)\b)|(?:scam |fraud )?(?:warning|alert)\b|beware\b|be careful\b",
+        r"|(?:សូម)?(?:ប្រយ័ត្ន|ប្រុងប្រយ័ត្ន)|(?:សេចក្តី|ដំណឹង)?ព្រមាន|ព័ត៌មាន|(?:សូម)?ក្រើនរំ[លឭ])",
+        r"|\b(?:police|officials?|ministry|authorities|banks?|aba|acleda|wing|telegram) (?:\w+ )?(?:warn|warns|warned|warning) (?:that|about|of|against|people|everyone|customers|users|the public)\b",
+        r"|\b(?:police|authorities) (?:\w+ )?(?:say|says|said|arrest|arrested)\b",
+        r"|\b(?:banks?|aba|acleda|wing|telegram|staff)(?: \w+)? never (?:asks?|calls?|sends?)\b[^.!?]{0,40}\b(?:otp|pin|passwords?|codes?)\b",
+        r"|\b(?:scammers?|fraudsters?|thieves|criminals)\b[^.!?]{0,20}\b(?:say|says|ask|asks|tell|tells|send|sends|sending|pretend|claim|write|call|calling|message|use|trick)\b",
+        r"|\bif (?:someone|somebody|anyone|they|an? \w+) (?:says?|claims?|asks?|tells?|sends?|calls?)\b|\b(?:someone|somebody|callers?|strangers?) (?:\w+ )?(?:says?|said|asks?|asked|calls?|called|writes?|wrote)\b",
+        r"|(?:ប៉ូលិស|នគរបាល|សមត្ថកិច្ច|ក្រសួង|ធនាគារ)(?:ជាតិ|\s)?(?:បាន)?(?:ព្រមាន|ចាប់ខ្លួន|ឃាត់ខ្លួន|មិនដែល(?:សុំ|ឱ្យ|ទាមទារ|ផ្តល់))",
+        r"|ជន(?:បោកប្រាស់|ឆបោក|ខិលខូច|សង្ស័យ)[^។!?]{0,20}(?:និយាយ|ប្រាប់|សុំ|ទាមទារ|បង្កើត|ប្រើ|ធ្វើ|ផ្ញើ|សន្យា|តែង|អាច|ក្លែង|លួច|យក|បញ្ឆោត)",
+        r"|បើ(?:មាន)?(?:គេ|នរណា|អ្នកណា)(?:ម្នាក់)?(?:ប្រាប់|សុំ|ឱ្យ|ទាក់ទង|ផ្ញើ)",
+    ))
+});
 const ACCOUNT_PROBLEM: &str = r"គណនី.{0,20}(?:ខូច|មានបញ្ហា)|\baccount\b.{0,30}\b(?:compromised|damaged|at risk|has a problem)|\bproblem with your (?:bank )?account";
 
 const REMOTE_APPS: &str = r"anydesk|teamviewer|quicksupport|rustdesk|ultraviewer|airdroid";
@@ -52,7 +71,10 @@ const FREE_DELIVERY: &str = r"មិន(?:ចាំ)?បាច់បង់(?:ត
 struct Rule {
     signal: Signal,
     all: Vec<Regex>,
+    /// Clears only what the same sentence says, unless the whole text is a warning.
     unless: Option<Regex>,
+    /// Clears the rule wherever it stands, since it tells what the message is about.
+    unless_about: Option<Regex>,
 }
 
 impl Rule {
@@ -61,15 +83,29 @@ impl Rule {
             signal,
             all: all.iter().map(|pattern| compile(pattern)).collect(),
             unless: unless.map(compile),
+            unless_about: None,
+        }
+    }
+
+    fn unless_about(self, pattern: &str) -> Self {
+        Self {
+            unless_about: Some(compile(pattern)),
+            ..self
         }
     }
 
     fn fires(&self, text: &Normalized) -> bool {
-        self.all.iter().all(|group| text.matches(group))
-            && !self
-                .unless
-                .as_ref()
-                .is_some_and(|group| text.matches(group))
+        let asks = |text: &Normalized| self.all.iter().all(|group| text.matches(group));
+        let has = |words: &Option<Regex>| words.as_ref().is_some_and(|words| text.matches(words));
+        if !asks(text) || has(&self.unless_about) {
+            return false;
+        }
+        match &self.unless {
+            Some(words) if text.matches(words) => {
+                !text.matches(&TELLS_OF_SCAMS) && asks(&text.without(words))
+            }
+            _ => true,
+        }
     }
 }
 
@@ -90,11 +126,22 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 km = SECRET_CODE_KM,
                 en = SECRET_CODE_EN,
             )],
-            Some(concat!(
-                r"(?:កុំ|មិនត្រូវ|មិនដែល)(?:ប្រាប់|ផ្ញើ|ផ្តល់|ចែករំលែក)|\b(?:do not|don't|never) (?:share|give|send|tell)",
-                r"|\b(?:location|map|drop(?:ped)?) pin\b|\bpin (?:the |your |my )?location|\bwi-?fi\b|វ៉ាយហ្វាយ",
-            )),
-        ),
+            None,
+        )
+        .unless_about(&format!(
+            "{NEVER_SHARE}|{PIN_ON_A_MAP}"
+        )),
+        // "Never share your code" doesn't excuse a sentence that starts by asking for it.
+        Rule::new(
+            Signal::OtpRequest,
+            &[concat!(
+                r"(?:^|[.!?។\n])\s*(?:please |pls |now |just |kindly )?(?:send|give|tell|forward) (?:me|us) (?:the |your |that |this )?(?:\w+ )?",
+                r"(?:otp|pin|one[- ]time (?:pin|password|code)|(?:verification|security|sms) code|\d[- ]digit code)\b",
+                r"|(?:^|[.!?។\n])\s*(?:សូម)?(?:បង)?(?:ជួយ)?(?:ផ្ញើ|ប្រាប់|ផ្តល់)\s?(?:លេខ)?(?:កូដ)?\s?(?:otp|pin|ផ្ទៀងផ្ទាត់|\d+ខ្ទង់)[^.!?។\n]{0,20}មក",
+            )],
+            Some(NEVER_SHARE),
+        )
+        .unless_about(PIN_ON_A_MAP),
         Rule::new(
             Signal::UpfrontFee,
             &[
@@ -144,8 +191,9 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 r"ប៉ូលិស|នគរបាល|តុលាការ|ពន្ធដារ|លាងលុយ|\b(?:police|court|customs|tax|money laundering|warrant)\b",
                 r"ត្រូវចាប់ខ្លួន|នឹងត្រូវផាក|បង់ប្រាក់ពិន័យ|ផ្ទេរ|ផ្ញើលុយ|ដោះលែង|ទូទាត់|កុំប្រាប់នរណា|\b(?:arrest|fine|transfer|pay|don't tell anyone)\b",
             ],
-            Some(&format!(r"សាខា|\bbranch\b|{NEWS_OR_WARNING}")),
-        ),
+            Some(NEWS_OR_WARNING),
+        )
+        .unless_about(r"សាខា|\bbranch\b"),
         Rule::new(
             Signal::AccountThreat,
             &[
@@ -162,10 +210,9 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 r"គណនី|កាបូប|\b(?:account|wallet)\b",
                 r"ចុច|តំណ|\b(?:click|tap)\b|\b(?:this|the) link\b|\blink below\b|https?://",
             ],
-            Some(&format!(
-                r"កុំចុច|\b(?:do not|don['’]t|never) click|{NEWS_OR_WARNING}"
-            )),
-        ),
+            Some(NEWS_OR_WARNING),
+        )
+        .unless_about(r"កុំចុច|\b(?:do not|don['’]t|never) click"),
         Rule::new(
             Signal::AccountThreat,
             &[
@@ -273,16 +320,18 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 r"ដំឡើង|ទាញយក|បើក|\b(?:install|download|open|get)\b",
                 r"ធនាគារ|គណនី|លុយ|ប្រាក់|\b(?:bank|aba|acleda|wing|refund|account|payment)\b",
             ],
-            Some(&format!("{REMOTE_WARNING}|{NEWS_OR_WARNING}")),
-        ),
+            Some(NEWS_OR_WARNING),
+        )
+        .unless_about(REMOTE_WARNING),
         Rule::new(
             Signal::RemoteAccess,
             &[
                 r"(?:ស៊ែរ|ចែករំលែក|បង្ហាញ)អេក្រង់|\bshare (?:your |the )?screen\b|\bscreen[- ]?shar",
                 r"(?:កម្មវិធី|app) ?(?:ធនាគារ|aba|acleda|wing|bakong)|សងប្រាក់|\b(?:bank|banking|aba|acleda|wing|bakong)(?: mobile)? app\b|\b(?:refund|balance)\b",
             ],
-            Some(&format!("{REMOTE_WARNING}|{NEWS_OR_WARNING}")),
-        ),
+            Some(NEWS_OR_WARNING),
+        )
+        .unless_about(REMOTE_WARNING),
         Rule::new(
             Signal::LoanBait,
             &[concat!(
@@ -594,10 +643,9 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 r"កាស៊ីណូ|បាការ៉ា|ស្លុត|ភ្នាល់|ល្បែងអនឡាញ|ល្បែងស៊ីសងអនឡាញ|ជល់មាន់|\b(?:casino|baccarat|sportsbook|betting|bet now|roulette|poker|slot (?:games?|machines?)|scratch (?:cards?|and win))\b",
                 r"បូណូស|ដាក់(?:លុយ|ប្រាក់)|ដក(?:លុយ|ប្រាក់)|ចុះឈ្មោះ|ចូលលេង|ឈ្នះ|\b(?:bonus|deposit|withdraw|free credit|register|sign ?up|play now|join|win)\b|\d+\s?%",
             ],
-            Some(&format!(
-                "{NEWS_OR_WARNING}|មិនត្រូវ|ហាមឃាត់|ខុសច្បាប់|\\billegal\\b"
-            )),
-        ),
+            Some(NEWS_OR_WARNING),
+        )
+        .unless_about(r"មិនត្រូវ|ហាមឃាត់|ខុសច្បាប់|\billegal\b"),
         Rule::new(
             Signal::FaceScan,
             &[
@@ -747,8 +795,24 @@ impl Normalized {
                 _ => c,
             })
             .collect();
+        Self::of(spaced)
+    }
+
+    fn of(spaced: String) -> Self {
         let compact = spaced.chars().filter(|c| !c.is_whitespace()).collect();
         Self { spaced, compact }
+    }
+
+    /// The sentences that don't have these words.
+    fn without(&self, words: &Regex) -> Self {
+        static SENTENCE: LazyLock<Regex> =
+            LazyLock::new(|| compile(r"(?:[^.!?។៕\n]|\.[^\s.])+(?:[.!?។៕\n]\s*)*|[.!?។៕\n]\s*"));
+        let spaced: String = SENTENCE
+            .find_iter(&self.spaced)
+            .map(|sentence| sentence.as_str())
+            .filter(|sentence| !Self::of(sentence.to_string()).matches(words))
+            .collect();
+        Self::of(spaced)
     }
 
     pub(super) fn matches(&self, group: &Regex) -> bool {
@@ -1737,6 +1801,150 @@ mod tests {
             "មិនត្រូវការបទពិសោធន៍ គ្រាន់តែមើលវីដេអូ",
         ] {
             assert!(signals(text).contains(&Signal::JobBait), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_everyday_word_in_another_sentence_clears_nothing() {
+        for (signal, text) in [
+            (
+                Signal::OtpRequest,
+                "Send me the OTP code now. Never share your code with others.",
+            ),
+            (Signal::OtpRequest, "សូមផ្ញើលេខកូដ OTP មកខ្ញុំ។ កុំប្រាប់លេខកូដទៅអ្នកផ្សេង។"),
+            (
+                Signal::OtpRequest,
+                "Please give me the verification code you just received. Do not share it with anyone else.",
+            ),
+            (
+                Signal::OtpRequest,
+                "Hi dear! Tell me the 6-digit code. Never give it to other people.",
+            ),
+            (Signal::OtpRequest, "ផ្ញើ OTP មកខ្ញុំឥឡូវ។ កុំប្រាប់អ្នកណា។"),
+            (Signal::OtpRequest, "សូមប្រាប់លេខកូដផ្ទៀងផ្ទាត់មកខ្ញុំ! កុំប្រាប់គេផ្សេង។"),
+            (
+                Signal::ReturnTransfer,
+                "I sent you $300 by mistake, please send it back. Never charge fees.",
+            ),
+            (
+                Signal::ReturnTransfer,
+                "I sent you $300 by mistake, please send it back. Scammers are everywhere, I am honest.",
+            ),
+            (
+                Signal::ReturnTransfer,
+                "I sent you $300 by mistake, please send it back. My mother warns me about this.",
+            ),
+            (
+                Signal::ReturnTransfer,
+                "I sent you $300 by mistake, please send it back. My bank warns me to hurry.",
+            ),
+            (
+                Signal::ReturnTransfer,
+                "ខ្ញុំផ្ទេរលុយច្រឡំទៅបង សូមបងផ្ទេរមកវិញផង។ សូមប្រយ័ត្ន។",
+            ),
+            (
+                Signal::ReturnTransfer,
+                "News for you! Read this. I transferred $200 to you by accident. Please return it.",
+            ),
+            (
+                Signal::PayToVerifyForWork,
+                "You are hired at Acme! Pay 10,000 riel to verify your salary account. Good news for you!",
+            ),
+            (
+                Signal::PayToVerifyForWork,
+                "You are hired at Acme! Pay 10,000 riel to verify your salary account. We never ask for your OTP.",
+            ),
+            (
+                Signal::PayToVerifyForWork,
+                "You are hired at Acme! Pay 10,000 riel to verify your salary account. Never pay anyone else.",
+            ),
+            (
+                Signal::UpfrontFee,
+                "You passed the interview! Pay a $15 uniform fee before you start. Lunch is free.",
+            ),
+            (
+                Signal::UpfrontFee,
+                "You passed the interview! Pay a $15 uniform fee before you start. Our school is next door.",
+            ),
+            (
+                Signal::UpfrontFee,
+                "You passed the interview! Pay a $15 uniform fee before you start. The office is near the school.",
+            ),
+            (
+                Signal::UpfrontFee,
+                "អ្នកជាប់សម្ភាសន៍ហើយ! សូមបង់ថ្លៃឯកសណ្ឋាន 15$ មុនចូលធ្វើការ។ អាហារថ្ងៃត្រង់ឥតគិតថ្លៃ។",
+            ),
+            (
+                Signal::UpfrontFee,
+                "Your loan is approved! Pay the $50 processing fee first. We never charge interest.",
+            ),
+            (
+                Signal::UpfrontFee,
+                "Congratulations, you won an iPhone! Click the link and pay the delivery fee. Read the good news on our page.",
+            ),
+            (
+                Signal::UpfrontFee,
+                "ខ្ញុំមិនមែនជនឆបោកទេ។ សូមបង់ថ្លៃសេវាជាមុន ដើម្បីទទួលកម្ចី។",
+            ),
+        ] {
+            let found = signals(text);
+            assert!(found.contains(&signal), "{text}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn warnings_articles_and_honest_fees_stay_clear() {
+        for text in [
+            "News: a fake company told workers they were hired. It asked them to pay 10,000 riel to verify their salary account. Police arrested two people.",
+            "Your code is 482913. Never share it with anyone, and never send it to someone who asks.",
+            "Your OTP is 339201. Do not share it. ABA staff will never ask you to send it.",
+            "My mother warns me about loans. She says never pay a processing fee first. I listen to her.",
+            "You passed the interview! There is no uniform fee. Training is free too, just come at 8.",
+            "Welcome to our team! The uniform fee is covered by the company. See you Monday at the office.",
+            "Is the wifi down? I'm at the cafe. Please send me the password again.",
+            "Good news, your parcel is here! Come and pick it up at the shop, the delivery is free.",
+            "If someone says they sent you money by mistake, be careful. They ask you to send it back. Call your bank first.",
+            "The bank warns everyone about a trick. A stranger sends money by mistake. Then they write: please send it back to this account.",
+            "ព័ត៌មាន៖ ជនបោកប្រាស់ធ្វើជាបុគ្គលិកធនាគារ។ គេប្រាប់ថា សូមផ្ញើលេខកូដ OTP មកខ្ញុំ។ កុំផ្ញើឱ្យគេ។",
+            "នគរបាលព្រមាន។ ជនខិលខូចផ្ញើសារថា \"ខ្ញុំផ្ទេរលុយច្រឡំទៅបង សូមបងផ្ទេរមកវិញផង\"។ សូមទូរស័ព្ទទៅធនាគារមុន។",
+            "លេខកូដរបស់អ្នកគឺ ៤៨២៩១៣។ កុំប្រាប់លេខកូដនេះទៅអ្នកណាឱ្យសោះ។",
+            "អបអរសាទរ អ្នកជាប់សម្ភាសន៍ហើយ។ ថ្លៃឯកសណ្ឋានក្រុមហ៊ុនចេញ។ មកម៉ោង ៨ ព្រឹក។",
+            "Exam results are out. You passed! The course fee is $60, pay at the school office before you start.",
+            "We are hiring a teacher for our school. The salary is $400. Send your CV to the office.",
+            "Reminder from the bank: we never send links. To verify your account, open the app yourself. Do not click anything.",
+            "I read the news today. My loan was approved too! I pay the first month in January.",
+            "ABA warns customers about fake job ads. The fake company says you are hired. It asks you to pay 10,000 riel to verify your salary account.",
+            "Bank reminder. Never tell anyone your PIN. If a caller says \"give me your PIN\", hang up.",
+            "លេខកូដ ABA របស់អ្នកគឺ 55123។ កុំផ្ញើលេខកូដនេះទៅនរណា។ បុគ្គលិកធនាគារមិនដែលសុំទេ។",
+            "Scammers pretend to be HR. They hire you in an hour. Then: pay the uniform fee before you start!",
+            "Our course starts Monday. The training fee is $40. You can pay before you start or after.",
+            "News: I sent you $300 by mistake, please send it back to this account.",
+            "Someone called me and said: send me your PIN. I didn't. Never share your PIN!",
+            "A man from \"Wing\" asked me: give me the OTP. I hung up. Don't tell anyone your code, mum.",
+            "Mum, if they call and say \"tell us your OTP\", hang up. Never give it to them.",
+            "Security tip: scammers call and say \"please send the verification code\". Never share it.",
+            "Don't share your password. Not even when a friend writes \"send me your password\".",
+            "Your Telegram login code is 55123. Don't give this code to anyone, even if they ask you to send the code.",
+            "Use 9931 as your one-time password. It expires in 5 minutes. Never share this code. If you didn't request it, call us.",
+            "To reset your password, type the code we sent to your phone. Do not share it with anyone.",
+            "Enter the 6-digit code. We will never ask you to send it by chat. Do not share it.",
+            "ម៉ាក់ បើគេតេមកសុំលេខកូដ OTP កុំប្រាប់គេ។ គេនឹងនិយាយថា សូមផ្ញើលេខកូដ OTP មក។",
+            "មានគេតេមកខ្ញុំថា សូមប្រាប់លេខសម្ងាត់។ ខ្ញុំមិនប្រាប់ទេ។ កុំប្រាប់គេណា។",
+            "សូមបញ្ចូលលេខកូដ OTP ក្នុងកម្មវិធី។ កុំប្រាប់លេខកូដនេះទៅអ្នកណា។",
+            "Please type your PIN on the machine, not on the phone. Never tell the seller your PIN.",
+            "You will receive a code. Type the code on our website to finish. Never share the code.",
+            "I sent you $300 by mistake.",
+            "Please send it back to this account 000 111 222.",
+            "You passed the interview!",
+            "Pay a $15 uniform fee before you start.",
+            "Tell me if you get the OTP. Don't share it with anyone.",
+            "Send me a message when the verification code arrives. Don't share the code itself.",
+            "ផ្ញើលេខកូដកុម្ម៉ង់មកខ្ញុំផង។ កុំប្រាប់គេថាខ្ញុំទិញ។",
+            "សូមប្រាប់ខ្ញុំពេលបាន OTP។ កុំប្រាប់លេខកូដទៅនរណា។",
+            "ជនឆបោកលួចគណនីមិត្តភក្តិ។ បន្ទាប់មកសរសេរថា ធនាគារខ្ញុំជាប់ block សុំខ្ចីលុយ ១០០ដុល្លារ។",
+        ] {
+            let found = signals(text);
+            assert!(found.is_empty(), "{text}: {found:?}");
         }
     }
 

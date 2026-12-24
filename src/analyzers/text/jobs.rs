@@ -160,7 +160,7 @@ pub(super) static PAY_TO_VERIFY: LazyLock<Vec<Rule>> = LazyLock::new(|| {
     .into_iter()
     .flat_map(|(all, unless)| {
         let mut all: Vec<&str> = all.iter().map(String::as_str).collect();
-        let other = Rule::new(Signal::PayToVerify, &all, Some(&format!("{WORK}|{unless}")));
+        let other = Rule::new(Signal::PayToVerify, &all, Some(&unless)).unless_about(WORK);
         all.push(WORK);
         [
             Rule::new(Signal::PayToVerifyForWork, &all, Some(&unless)),
@@ -186,9 +186,10 @@ pub(super) static BOT_INTERVIEW: LazyLock<Rule> = LazyLock::new(|| {
             ),
             bot = r"(?:@|t\.me/)\w*bot\b",
         )],
-        Some(&format!(
-            r"\b(?:developer|programmer|develop|build|maintain|practi[cs]e|mock|prepar\w+|tips)\b|ហាត់|អនុវត្ត|ត្រៀម|អ្នកសរសេរ|បង្កើត ?bot|{NEWS_OR_WARNING}"
-        )),
+        Some(NEWS_OR_WARNING),
+    )
+    .unless_about(
+        r"\b(?:developer|programmer|develop|build|maintain|practi[cs]e|mock|prepar\w+|tips)\b|ហាត់|អនុវត្ត|ត្រៀម|អ្នកសរសេរ|បង្កើត ?bot",
     )
 });
 
