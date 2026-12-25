@@ -830,11 +830,14 @@ mod tests {
         let (bot, calls) = team(private_group(), taken).await;
         let alerts = Alerts::new(Some(ChatId(TEAM)), Utc::now());
         tokio::spawn(async move { alerts.keep_watch(bot, Readings::default).await });
-        tokio::task::yield_now().await;
-        tokio::time::advance(Duration::from_secs(59)).await;
+        for seconds in [0, 58] {
+            tokio::time::advance(Duration::from_secs(seconds)).await;
+            tokio::time::resume();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert!(calls.methods().is_empty(), "{seconds}");
+            tokio::time::pause();
+        }
         tokio::time::resume();
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert!(calls.methods().is_empty());
         while calls.of("sendMessage").is_empty() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -1218,6 +1221,11 @@ mod tests {
             .collect();
         assert!(used.iter().flatten().count() == 34);
         let guard = &services.guard;
+        let unsent = COUNTS.of(Problem::Replies);
+        errors::note_unsent(&teloxide::ApiError::BotBlocked.into());
+        assert_eq!(COUNTS.of(Problem::Replies), unsent);
+        guest::tests::answer_a_tag(bot.clone(), &services).await;
+        assert_eq!(COUNTS.of(Problem::Replies), unsent + 1);
         let person = || assert!(!guard.admit_press(WHO));
         assert!((0..30).all(|_| guard.admit_press(WHO)));
         (0..19).for_each(|_| person());
@@ -1230,6 +1238,9 @@ mod tests {
         assert_eq!(COUNTS.of(Problem::OneGroup), 0);
         group();
         assert_eq!(COUNTS.of(Problem::OneGroup), 100);
+        let tags = COUNTS.of(Problem::Tags);
+        guest::tests::tags(guard, 300);
+        assert_eq!(COUNTS.of(Problem::Tags), tags + 300);
         for new in 0..500 {
             guard.admit(WHO + 1_000 + new);
             guard.admit(WHO + 1_000 + new);
@@ -1299,6 +1310,7 @@ mod tests {
             "One group or more keeps going over a limit\\nSince",
             "Unusually many new people",
             "Unusually many new groups",
+            "Unusually many tags in other chats",
         ] {
             assert!(told.contains(what), "{what}: {told}");
         }

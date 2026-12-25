@@ -461,7 +461,6 @@ pub mod tests {
 
     use crate::guard::ModelCall;
     use crate::store::{REPORT_THRESHOLD, Store};
-    use checksen::alerts::COUNTS;
     use checksen::analyzers::indicators;
     use checksen::analyzers::intent::{self, Intent};
     use checksen::analyzers::llm::{Media, ScamCategory, Transcriber};
@@ -831,18 +830,18 @@ pub mod tests {
             .await;
     }
 
-    #[test]
-    fn every_tag_is_counted_once() {
-        let guard = Guard::new();
-        let before = COUNTS.of(Problem::Tags);
-        for id in 0..300 {
+    /// Tags the bot this often, each delivered twice.
+    pub fn tags(guard: &Guard, times: usize) {
+        for id in 0..times {
             for _ in 0..2 {
-                admit(guest(&id.to_string(), tag("@CheckSen_bot hi")), &guard);
+                admit(guest(&format!("t{id}"), tag("@CheckSen_bot hi")), guard);
             }
         }
-        let counted = COUNTS.of(Problem::Tags) - before;
-        // Other tests tag it at the same time.
-        assert!((300..500).contains(&counted), "{counted}");
+    }
+
+    pub async fn answer_a_tag(bot: Bot, services: &Arc<Services>) {
+        let guest = guest("q", tag("@CheckSen_bot hi"));
+        handle(bot, guest, bot::tests::me(), services.clone()).await;
     }
 
     #[tokio::test]

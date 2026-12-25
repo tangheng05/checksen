@@ -892,6 +892,19 @@ mod tests {
     }
 
     #[test]
+    fn an_end_that_could_not_be_told_for_an_hour_is_dropped() {
+        for (minutes, told) in [(30, true), (72, false)] {
+            let mut team = Team::new();
+            team.minute(&[(Problem::Database, 5)]);
+            for _ in 0..minutes {
+                team.now += TimeDelta::minutes(1);
+                team.watch.look(&team.counts, team.now);
+            }
+            assert_eq!(team.minute(&[]).is_some(), told, "{minutes}");
+        }
+    }
+
+    #[test]
     fn problems_that_begin_together_are_one_message() {
         let mut team = Team::new();
         let told = team.minute(&[(Problem::Panic, 1), (Problem::ClamAv, 3)]);
@@ -904,7 +917,8 @@ mod tests {
         let mut team = Team::new();
         let mut told = vec![team.minute(&all).unwrap()];
         told.extend(team.minutes(5, &[]));
-        assert!(told.iter().all(|text| text.encode_utf16().count() <= 4_096));
+        assert!(told.len() > 1, "one message can't hold them all");
+        assert!(told.iter().all(|text| text.len() <= MAX_CHARS));
         for rule in RULES {
             let parts = told.iter().filter(|text| text.contains(rule.what));
             assert_eq!(parts.count(), 1, "{}", rule.what);
@@ -957,7 +971,8 @@ mod tests {
         assert_eq!(noted(Problem::FilesDisk), 0, "half of a small one is free");
         assert_eq!(noted(Problem::Memory), 1);
         assert!(!space(3 * GIB, 20 * GIB).unwrap().is_low_disk());
-        assert!(space(3 * GIB, 40 * GIB).unwrap().is_low_disk());
+        assert!(space(GIB, 5 * GIB).unwrap().is_low_disk(), "under 2 GB");
+        assert!(!space(GIB, 3 * GIB).unwrap().is_low_disk());
     }
 
     #[test]
