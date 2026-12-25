@@ -37,12 +37,18 @@ pub fn any(error: &anyhow::Error) -> String {
         .map_or_else(|| error.to_string(), telegram)
 }
 
-/// Notes a reply that can't be sent, unless only its chat is why, like a person who blocked the bot.
 pub fn note_unsent(error: &RequestError) {
+    if !is_the_chats(error) {
+        alerts::note(Problem::Replies);
+    }
+}
+
+/// Whether only the chat is why a reply can't be sent, like a person who blocked the bot.
+fn is_the_chats(error: &RequestError) -> bool {
     use ApiError::{
         CantParseEntities, InvalidToken, MessageIsTooLong, MessageTextIsEmpty, Unknown,
     };
-    let only_there = match error {
+    match error {
         RequestError::Api(Unknown(words)) => {
             words.starts_with("Bad Request") || words.starts_with("Forbidden")
         }
@@ -51,9 +57,6 @@ pub fn note_unsent(error: &RequestError) {
             CantParseEntities(_) | InvalidToken | MessageIsTooLong | MessageTextIsEmpty
         ),
         error => matches!(error, RequestError::MigrateToChatId(_)),
-    };
-    if !only_there {
-        alerts::note(Problem::Replies);
     }
 }
 
@@ -116,6 +119,28 @@ mod tests {
             }
         }
         assert_eq!(any(&anyhow::anyhow!("photo too large")), "photo too large");
+    }
+
+    #[test]
+    fn people_who_block_the_bot_are_no_reason_for_an_alert() {
+        let unknown = |words: &str| RequestError::Api(ApiError::Unknown(words.to_owned()));
+        for theirs in [
+            ApiError::BotBlocked.into(),
+            ApiError::ChatNotFound.into(),
+            unknown("Bad Request: not enough rights to send text messages to the chat"),
+            unknown("Forbidden: bot is not a member of the channel chat"),
+        ] {
+            assert!(is_the_chats(&theirs), "{theirs}");
+        }
+        for ours in [
+            unreadable(),
+            RequestError::RetryAfter(Seconds::from_seconds(7)),
+            ApiError::CantParseEntities("Bad Request: can't parse entities".to_owned()).into(),
+            ApiError::InvalidToken.into(),
+            unknown("Internal Server Error"),
+        ] {
+            assert!(!is_the_chats(&ours));
+        }
     }
 
     #[test]
