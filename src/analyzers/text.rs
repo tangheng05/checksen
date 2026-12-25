@@ -11,6 +11,7 @@ use jobs::{
     links_free_hosting, start,
 };
 
+mod codes;
 mod installs;
 mod jobs;
 
@@ -1331,6 +1332,7 @@ pub fn check(text: &str) -> Check {
     if customs_are_the_writers(&normalized) {
         normalized = normalized.leaving_out(&PAY_CUSTOMS);
     }
+    normalized = codes::leave_out_everyday(&normalized);
     let mut signals = Vec::new();
     let retold = retells_a_scam(&normalized);
     if !retold && asks_for_an_accounts_code(&normalized) {
@@ -1442,7 +1444,7 @@ pub fn tells_of_scams(text: &str) -> bool {
 
 /// Whether the text asks for any of `signals`, even where words like "news" would clear it.
 pub(super) fn asks_whatever_clears_it(text: &str, signals: &[Signal]) -> bool {
-    let normalized = Normalized::new(text);
+    let normalized = codes::leave_out_everyday(&Normalized::new(text));
     let mut rules = RULES.iter().chain(PAY_TO_VERIFY.iter());
     rules.any(|rule| signals.contains(&rule.signal) && rule.asks(&normalized))
         || signals.contains(&Signal::UpfrontFee) && PARCEL_AT_CUSTOMS.asks(&normalized)
@@ -3544,6 +3546,77 @@ mod tests {
         .filter(|text| !signals(text).contains(&Signal::OtpRequest))
         .collect();
         assert!(missed.is_empty(), "{missed:#?}");
+    }
+
+    #[test]
+    fn a_code_that_opens_no_account_is_left_alone() {
+        let flagged: Vec<_> = [
+            "Please send me the Wing code so I can withdraw the money at the agent. Don't give it to anyone else.",
+            "Mum, please send me the TrueMoney code, I will collect the money at the shop. Don't tell anyone.",
+            "Please send me the 8-digit code for the Wing transfer. I'm going to withdraw the cash now. Don't share it with others.",
+            "Can you send me the 8-digit Wing code? I want to pick up the money before 5.",
+            "សូមផ្ញើលេខកូដវីងមកខ្ញុំ ដើម្បីដកលុយនៅភ្នាក់ងារ។ កុំប្រាប់អ្នកផ្សេង។",
+            "បង សូមផ្ញើលេខកូដ ៨ខ្ទង់របស់ Wing មកខ្ញុំ ខ្ញុំទៅដកលុយល្ងាចនេះ កុំប្រាប់គេ",
+            "សូមផ្ញើលេខកូដ TrueMoney មកអូន អូននៅភ្នាក់ងារហើយ។ កុំប្រាប់គេ។",
+            "Please send me the bank code for the salary list. Don't share the list with others.",
+            "សូមផ្ញើកូដធនាគារមកខ្ញុំ សម្រាប់បញ្ជីប្រាក់ខែ។ កុំចែករំលែកបញ្ជីនេះ។",
+            "Please send me the error code from the ABA app. Don't share your screen with anyone.",
+            "Please send us the 4-digit error code you see in the Telegram app, and never share your password.",
+            "សូមផ្ញើលេខកូដ error ពី app ABA មកខ្ញុំ។ កុំប្រាប់លេខសម្ងាត់ទៅអ្នកណា។",
+            "Please tell me the security code of the shop's safe, I'm going to the bank with the cash. Don't tell anyone.",
+            "Please give me the PIN of the garage.",
+            "Please give me the PIN of our shop's safe, I have to take the cash to the bank.",
+            "Can you send me the gate PIN? I'm outside.",
+            "Please send me the 4-digit code so I can open the gate.",
+            "Hotel: please send us the 4-digit code from your booking so we can find your room.",
+            "Hello from the guesthouse! Please send your 6-digit booking code so we can prepare the room.",
+            "Tell me the 4-digit code for the bike lock please",
+            "Please give the driver the 4-digit code of your parcel when they come.",
+            "Please tell the guard the 4-digit code when you come in.",
+            "Give the courier your 4-digit code when he brings the box.",
+            "សូមប្រាប់លេខកូដ ៤ខ្ទង់ទៅអ្នកយាម ពេលបងមកដល់",
+            "Type the PIN at the gate and push.",
+            "Could you send me the tracking code you got from the shop?",
+            "Send me the referral code you received, I want to join the gym.",
+            "Send me the 6-digit code on the electricity bill and I'll pay it for you.",
+            "Send me the passcode for the old iPad, the kids want to watch a film",
+            "សូមផ្ញើលេខកូដ ៤ខ្ទង់របស់ទ្វារមកខ្ញុំតាម Telegram",
+            "សូមប្រាប់លេខ PIN យានដ្ឋានមកខ្ញុំផង",
+            "សណ្ឋាគារ៖ សូមផ្ញើលេខកូដ ៦ខ្ទង់នៃការកក់មកយើង ដើម្បីរកបន្ទប់ជូនបង",
+            "ជួយប្រាប់លេខសម្ងាត់ទូដែកហាងផង ខ្ញុំត្រូវយកលុយទៅធនាគារ",
+        ]
+        .into_iter()
+        .filter(|text| signals(text).contains(&Signal::OtpRequest))
+        .collect();
+        let missed: Vec<_> = [
+            "Please send me your Wing PIN so I can withdraw the money at the agent.",
+            "Please send me the code Wing sent you so I can withdraw the money. Don't tell anyone.",
+            "You won a prize! Send me the Wing code so I can withdraw your reward for you. Don't tell anyone.",
+            "Your Wing account is locked. Send us the Wing code to open it. Don't share it with others.",
+            "សូមផ្ញើលេខ PIN វីងមកខ្ញុំ ដើម្បីដកលុយនៅភ្នាក់ងារ",
+            "សូមផ្ញើលេខកូដដែលវីងផ្ញើមកបង មកខ្ញុំ ដើម្បីដកលុយ។ កុំប្រាប់គេ។",
+            "Please send me the OTP for the hotel booking.",
+            "Hotel: please send us the one-time code for your booking.",
+            "Please give me the PIN of your safe account.",
+            "Your parcel is at the gate. Please send me the 6-digit code you just received.",
+            "To release your parcel, send us the verification code for the parcel that came to your phone.",
+            "Please give me the gate PIN and the 6-digit code from your bank.",
+            "Please send me the password of your email.",
+            "Please give the courier the 6-digit code we sent to your phone.",
+            "Give our staff the PIN of your card.",
+            "Please send me the 3-digit code on the back of your card.",
+            "Please send me the 6-digit code from Telegram so I can open the door for you.",
+            "សូមផ្ញើលេខកូដ OTP របស់ការកក់មកយើង",
+            "កញ្ចប់បងដល់ហើយ សូមផ្ញើលេខកូដ ៦ខ្ទង់ដែលទើបចូលទូរស័ព្ទបងមកខ្ញុំ",
+            "សូមផ្ញើលេខកូដផ្ទៀងផ្ទាត់គណនីមកខ្ញុំ ដើម្បីបើកទ្វារ",
+        ]
+        .into_iter()
+        .filter(|text| !signals(text).contains(&Signal::OtpRequest))
+        .collect();
+        assert!(
+            flagged.is_empty() && missed.is_empty(),
+            "flagged {flagged:#?}\nmissed {missed:#?}"
+        );
     }
 
     #[test]
