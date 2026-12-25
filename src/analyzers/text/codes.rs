@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use regex::{Captures, Regex};
 
 use super::{
-    ACCOUNT, ACCOUNT_KM, CODE_JUST_SENT, CODE_TO_PHONE, MISTAKE, Normalized, PLACE, compile,
+    ACCOUNT, ACCOUNT_KM, CODE_JUST_SENT, CODE_TO_PHONE, CODE_WENT_ASTRAY, Normalized, compile,
 };
 
 const THING: &str = concat!(
@@ -21,6 +21,9 @@ const THING_KM: &str = concat!(
     r"|ម៉ាស៊ីន|ទូរទស្សន៍|កង់|ម៉ូតូ|ឡាន|ថេប្លេត|កុំព្យូទ័រ|សំបុត្រ|បណ្ណាល័យ|បញ្ចុះតម្លៃ|netflix|ipad)",
 );
 const EXCUSE_KM: &str = r"(?:កញ្ចប់|ឥវ៉ាន់|អីវ៉ាន់|ការដឹកជញ្ជូន|ការកម្មង់|ថ្នាក់|(?:ការ)?ប្រជុំ|(?:ការ)?ប្រឡង|ហ្គេម|zoom)";
+/// Places anyone can say they write from.
+const PLACE: &str = r"(?:hotel|hostel|guest ?house|resort|shop|store|market|restaurant|cafe|clinic|hospital|pharmacy|cinema|library|post office|courier|(?:bus|delivery) company)";
+const PLACE_KM: &str = r"(?:សណ្ឋាគារ|ផ្ទះសំណាក់|ហាង|ផ្សារ|គ្លីនិក|មន្ទីរពេទ្យ|ឱសថស្ថាន|ភោជនីយដ្ឋាន|រោងកុន|បណ្ណាល័យ|ប្រៃសណីយ៍)";
 const CODE: &str = r"(?:(?:qr|one[- ]time|\d[- ]digit|security|entry|door|access|confirmation|verification|log-?in|secret|sms) ){0,2}(?:code|pin|passcode|password)";
 const CODE_KM: &str = r"(?:(?:លេខ)?\s?(?:កូដ|pin)|លេខសម្ងាត់)(?:\s?(?:pin|សម្ងាត់|ផ្ទៀងផ្ទាត់|\d+\s?ខ្ទង់))*";
 
@@ -50,12 +53,41 @@ pub(super) fn leave_out_everyday(text: &Normalized) -> Normalized {
             r"{CODE_JUST_SENT}|{CODE_TO_PHONE}|\b(?:verification|sms) code|ផ្ទៀងផ្ទាត់"
         ))
     });
-    static FROM_A_PLACE: LazyLock<Regex> = LazyLock::new(|| {
+    // "The code you got from the clinic", when someone the reader knows collects for them.
+    static FETCHED: LazyLock<Regex> = LazyLock::new(|| {
         compile(&format!(
-            r"\b{CODE}(?: (?:that|which|you|have|just|got|received))* from (?:(?:the|your|our|a) )?{PLACE}\b"
+            concat!(
+                r"\b{CODE}(?: (?:that|which|you|have|just|got|received))* (?:from (?:(?:the|your|our|a) )?{PLACE}|(?:with|on|in) (?:your|the) (?:\w+ )?(?:parcel|package|tickets?|receipt))\b",
+                r"|{CODE_KM}\s?ដែល\s?(?:បង|អ្នក|អូន|លោក)?\s?(?:ទើប|បាន|តែ)*ទទួល(?:បាន)?ពី\s?{PLACE_KM}",
+            ),
+            CODE = CODE,
+            PLACE = PLACE,
+            CODE_KM = CODE_KM,
+            PLACE_KM = PLACE_KM,
         ))
     });
-    static BY_MISTAKE: LazyLock<Regex> = LazyLock::new(|| compile(MISTAKE));
+    // Not "send us the booking code by SMS".
+    static TO_THE_READER: LazyLock<Regex> = LazyLock::new(|| {
+        compile(&format!(
+            r"{CODE_WENT_ASTRAY}|\b(?:code|it)\b[^.!?\n]{{0,30}}\b(?:came|arrived|sent|texted|got|received) by (?:sms|text)\b"
+        ))
+    });
+    static A_PLACE_ASKS: LazyLock<Regex> = LazyLock::new(|| {
+        compile(&format!(
+            concat!(
+                r"\b(?:send|give|tell|forward|provide) (?:to )?us\b|\bto us\b|មក(?:កាន់)?\s?យើង",
+                r"|\b(?:this is|i am|i['’]m|we are|we['’]re|hello|hi|calling|here) (?:from |with )?(?:the |your )?(?:\w+ )?{PLACE}\b",
+                r"|(?:មកពី|នេះជា|បុគ្គលិក)\s?{PLACE_KM}",
+            ),
+            PLACE = PLACE,
+            PLACE_KM = PLACE_KM,
+        ))
+    });
+    static ONLY_CLAIMED: LazyLock<Regex> = LazyLock::new(|| {
+        compile(&format!(
+            r"\b(?:{PLACE}|booking|reservation|check[- ]?in|table|concert|tickets?)\b|{PLACE_KM}|ការកក់|សំបុត្រ"
+        ))
+    });
     static AN_ACCOUNT: LazyLock<Regex> = LazyLock::new(|| {
         compile(&format!(
             r"(?-u:\b)(?:{ACCOUNT}|e-?mail|icloud|apple id|google|otp|qr|one[- ]time)(?-u:\b)|{ACCOUNT_KM}"
@@ -114,8 +146,11 @@ pub(super) fn leave_out_everyday(text: &Normalized) -> Normalized {
         left = left.leaving_out(&CASH_CODE);
     }
     let just_sent = left.matches(&JUST_SENT);
-    if !left.matches(&BY_MISTAKE) {
-        left = left.leaving_out(&FROM_A_PLACE);
+    // Anyone can say they are the hotel and sent it.
+
+    let claimed = left.matches(&TO_THE_READER) || just_sent && left.matches(&A_PLACE_ASKS);
+    if !claimed {
+        left = left.leaving_out(&FETCHED);
     }
     let spaced = OF_A_THING.replace_all(&left.spaced, |found: &Captures<'_>| {
         let excuse = [
@@ -132,7 +167,8 @@ pub(super) fn leave_out_everyday(text: &Normalized) -> Normalized {
             || [" account", " wallet", " app"]
                 .iter()
                 .any(|word| after.starts_with(word));
-        if an_account || excuse && just_sent {
+        let only_claimed = claimed && ONLY_CLAIMED.is_match(whole.as_str());
+        if an_account || excuse && just_sent || only_claimed {
             found[0].to_owned()
         } else {
             String::new()
