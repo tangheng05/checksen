@@ -22,7 +22,7 @@ const MAX_NESTED_APP_BYTES: u64 = 150 * 1024 * 1024;
 const MAX_HTML_BYTES: usize = 20 * 1024 * 1024;
 /// Unpacked for nothing, from pages that turn out broken.
 const MAX_WASTED_BYTES: usize = 5 * MAX_HTML_BYTES;
-/// For everything inside one archive.
+/// For everything inside one archive, or a PDF's pictures.
 pub(super) const ARCHIVE_BUDGET: Duration = Duration::from_secs(5);
 const MAX_STREAM_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_INFLATED_BYTES: u64 = 64 * 1024 * 1024;

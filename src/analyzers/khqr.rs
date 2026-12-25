@@ -30,13 +30,13 @@ pub fn looks_like_khqr(text: &str) -> bool {
 
 pub fn payloads_from_image(bytes: &[u8]) -> Vec<String> {
     pictures::open(bytes, &mut Instant::now())
-        .map(|(picture, _room)| payloads_from_framed(picture))
+        .map(|(picture, _room)| payloads_from_framed(picture, Instant::now() + SEARCH_BUDGET))
         .unwrap_or_default()
 }
 
 /// Also tries the picture with black and white swapped, as some PDFs store it.
-pub(super) fn payloads_from_framed(mut picture: GrayImage) -> Vec<String> {
-    let until = Instant::now() + SEARCH_BUDGET;
+pub(super) fn payloads_from_framed(mut picture: GrayImage, until: Instant) -> Vec<String> {
+    let until = until.min(Instant::now() + SEARCH_BUDGET);
     let found = search(&picture, until);
     if !found.is_empty() {
         return found;
@@ -325,7 +325,7 @@ pub(crate) mod tests {
             let mut picture = GrayImage::from_pixel(width, height, image::Luma([230]));
             let (left, top) = (i64::from(width), i64::from(height));
             image::imageops::replace(&mut picture, &code, left / 3, top / 3);
-            let found = payloads_from_framed(framed(picture));
+            let found = payloads_from_framed(framed(picture), Instant::now() + SEARCH_BUDGET);
             assert_eq!(found, [ABA_MERCHANT], "{width}x{height}, {side}");
         }
     }

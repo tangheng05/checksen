@@ -2,13 +2,14 @@
 
 use std::io::Read;
 use std::sync::LazyLock;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use flate2::read::ZlibDecoder;
 use image::{DynamicImage, GrayImage, ImageDecoder};
 use regex::bytes::Regex;
 use tokio::sync::{Semaphore, SemaphorePermit};
 
+use super::inside::ARCHIVE_BUDGET;
 use super::khqr;
 
 const MAX_HEADER: usize = 2_000;
@@ -25,7 +26,6 @@ const MB: u64 = 1024 * 1024;
 const MIN_SIDE: u32 = 21;
 /// Below this a picture is likely an icon, so failing to open it isn't worth a mention.
 const ICON_SIDE: u32 = 100;
-const BUDGET: Duration = Duration::from_secs(15);
 
 static STREAM_START: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?-u)>>\s*stream\r?\n").expect("valid regex"));
@@ -359,17 +359,19 @@ pub(super) fn qr_codes(bytes: &[u8]) -> (Vec<String>, Pictures) {
         if side < MIN_SIDE {
             continue;
         }
-        let picture = (started.elapsed() < BUDGET)
+        let picture = (started.elapsed() < ARCHIVE_BUDGET)
             .then(|| stream.picture(&mut started))
             .flatten();
         match picture {
             Some((picture, _room)) => {
-                for payload in khqr::payloads_from_framed(picture) {
+                for payload in khqr::payloads_from_framed(picture, started + ARCHIVE_BUDGET) {
                     if !found.contains(&payload) {
                         found.push(payload);
                     }
                 }
-                if side >= ICON_SIDE && state == Pictures::None {
+                if started.elapsed() > ARCHIVE_BUDGET {
+                    state = Pictures::Unread;
+                } else if side >= ICON_SIDE && state == Pictures::None {
                     state = Pictures::Searched;
                 }
             }
@@ -384,6 +386,7 @@ pub(super) fn qr_codes(bytes: &[u8]) -> (Vec<String>, Pictures) {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::io::Write;
+    use std::time::Duration;
 
     use super::*;
     use crate::analyzers::khqr::tests::ABA_MERCHANT;

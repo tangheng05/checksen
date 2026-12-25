@@ -1015,7 +1015,8 @@ struct Opened {
     links: Mutex<HashMap<Url, Arc<OnceCell<Visited>>>>,
 }
 
-type Place<'a> = (OwnedMutexGuard<()>, Option<SemaphorePermit<'a>>);
+type Turns = [OwnedMutexGuard<()>; 3];
+type Place<'a> = (Turns, Option<SemaphorePermit<'a>>);
 
 impl Opened {
     fn by_someone_asking(bot: &Bot, msg: &Message, services: &Services) -> Self {
@@ -1103,23 +1104,45 @@ impl<'a> Progress<'a> {
     }
 
     fn chat(&self, services: &Services) -> u64 {
-        // The bot may know another chat with the id of one it only gets a tag from.
-        match self.silent && self.care == Care::Asked {
-            true => self.asker,
-            false => services.guard.key(self.to.chat.id),
+        match self.care {
+            // The bot may know another chat with the id of one it only gets a tag from.
+            Care::Asked if self.silent => self.asker,
+            // Only the contact's id, which is the same for everyone they write to.
+            Care::Private => services.guard.key((self.asker, self.to.chat.id)),
+            Care::Asked | Care::Group => services.guard.key(self.to.chat.id),
         }
     }
 
-    /// Held while a file is fetched and checked. A chat has one place in each line, so one that
-    /// sends many files doesn't fill it.
+    /// Who asked, or else who sent it.
+    fn person(&self) -> u64 {
+        match self.care {
+            Care::Asked => self.asker,
+            Care::Group | Care::Private => sender_id(self.to),
+        }
+    }
+
+    /// One place for each person and one for each chat. The first of these is for this person in
+    /// this chat, so they join the line for the next only once from each chat, and nobody holds
+    /// the chat's place while waiting for the person's.
+    async fn turns(&self, line: &str, services: &Services) -> Turns {
+        let (chat, person) = (self.chat(services), self.person());
+        let (guard, quiet) = (&services.guard, self.nobody_asked());
+        [
+            guard.turn((line, quiet, chat, person)).await,
+            guard.turn((line, quiet, "person", person)).await,
+            guard.turn((line, quiet, "chat", chat)).await,
+        ]
+    }
+
+    /// Held while a file is fetched and checked, so nobody who sends many fills a line. No two
+    /// checks wait for each other, since all take the same order: `turns`, a line, `heavy`, `room`.
     async fn place<'s>(&self, big: bool, services: &'s Services) -> Place<'s> {
-        let quiet = self.nobody_asked();
-        let line = match (quiet, big) {
-            (true, _) => &services.quiet_files,
-            (false, true) => &services.big_files,
-            (false, false) => &services.small_files,
+        let (name, line) = match (self.nobody_asked(), big) {
+            (true, _) => ("file", &services.quiet_files),
+            (false, true) => ("big file", &services.big_files),
+            (false, false) => ("file", &services.small_files),
         };
-        let own = services.guard.turn((self.chat(services), quiet, big)).await;
+        let own = self.turns(name, services).await;
         (own, line.acquire().await.ok())
     }
 
@@ -2914,7 +2937,9 @@ async fn check_pictures(
     progress: &Progress<'_>,
 ) -> (Outcome, Option<MessageKind>) {
     progress.step(Step::FindQr).await;
+    let turns = progress.turns("picture", services).await;
     let decoded = decode(pictures, services, progress).await;
+    drop(turns);
     check_decoded(decoded, complete, msg, lang, services, progress).await
 }
 
@@ -6781,6 +6806,7 @@ pub mod tests {
             msg.as_object_mut().unwrap().remove("text");
             msg["message_id"] = id.into();
             msg["chat"]["id"] = chat.into();
+            msg["from"]["id"] = chat.unsigned_abs().into();
             msg["document"] = serde_json::json!({"file_id": file, "file_size": 8,
                 "file_unique_id": id.to_string(), "file_name": "a.pdf"});
             read(&serde_json::json!({"update_id": id, "message": msg}))
@@ -6804,6 +6830,51 @@ pub mod tests {
         services.running.wait().await;
         assert!(both.is_ok());
         assert_eq!(slow, 1, "one at a time");
+    }
+
+    #[tokio::test]
+    async fn a_file_waits_for_its_sender_and_its_chat_but_for_nobody_else() {
+        use futures::FutureExt;
+        let services = Services {
+            quiet_files: tokio::sync::Semaphore::new(9),
+            small_files: tokio::sync::Semaphore::new(9),
+            ..services()
+        };
+        let bot = Bot::new("0:test");
+        let sent = |chat: i64, from: u64| {
+            let mut msg = serde_json::to_value(message("group", "x", None)).unwrap();
+            msg["chat"]["id"] = chat.into();
+            msg["from"]["id"] = from.into();
+            serde_json::from_value::<Message>(msg).unwrap()
+        };
+        let quiet = |to| Progress::quiet(&bot, to, Lang::En);
+        let private = |to, owner| Progress::private(&bot, to, Lang::En, owner);
+        let asked = |to, who| Progress::new(&bot, to, Lang::En).asked_by(who);
+        let free = |progress: Progress<'_>| {
+            let place = progress.place(false, &services).now_or_never();
+            place.is_some()
+        };
+        let (here, there) = (sent(-1, 5), sent(-2, 5));
+        let (here_too, elsewhere) = (sent(-1, 6), sent(-2, 6));
+
+        let held = quiet(&here).place(false, &services).await;
+        assert!(!free(quiet(&here_too)) && !free(quiet(&there)));
+        assert!(free(quiet(&elsewhere)) && free(asked(&here, 5)));
+        // One that waits for its sender's file doesn't keep its own chat waiting.
+        let progress = quiet(&there);
+        let mut waiting = Box::pin(progress.place(false, &services));
+        assert!((&mut waiting).now_or_never().is_none());
+        assert!(free(quiet(&elsewhere)));
+        drop((held, waiting));
+
+        let _held = asked(&here, 7).place(false, &services).await;
+        assert!(!free(asked(&there, 7)) && !free(asked(&here, 8)));
+        assert!(free(asked(&there, 8)));
+
+        // The same contact id is another chat for every owner.
+        let (contact, other) = (sent(5, 5), sent(5, 6));
+        let _held = private(&contact, 71).place(false, &services).await;
+        assert!(!free(private(&other, 71)) && free(private(&other, 72)));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -6840,7 +6911,7 @@ pub mod tests {
             let done = tokio::time::timeout(Duration::from_secs(20), waiting).await;
             assert!(done.is_ok());
         };
-        let own = (services.guard.key(ChatId(7)), false, true);
+        let own = ("big file", false, "chat", services.guard.key(ChatId(7)));
         let in_work = services.guard.turn(own).await;
         ask(7).await;
         until(&|| site.downloads().len() == 1).await;
