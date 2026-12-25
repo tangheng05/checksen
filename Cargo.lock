@@ -236,6 +236,7 @@ dependencies = [
  "psl",
  "regex",
  "reqwest",
+ "rustix",
  "rxing",
  "serde",
  "serde_json",

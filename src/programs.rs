@@ -17,7 +17,7 @@ use checksen::analyzers::Check;
 use checksen::analyzers::file::Unread;
 use checksen::analyzers::link::{Download, LinkChecker, Program};
 
-use crate::guard::Guard;
+use crate::guard::{Guard, PROGRAM_BYTES};
 
 const AT_ONCE: usize = 2;
 /// Files in memory, on their way or waiting to be looked into.
@@ -71,7 +71,7 @@ impl Default for Programs {
     fn default() -> Self {
         Self {
             limits: Limits {
-                bytes: 60 * 1024 * 1024,
+                bytes: PROGRAM_BYTES,
                 turn: Duration::from_secs(20),
                 time: Duration::from_secs(20),
                 patience: Duration::from_secs(3),

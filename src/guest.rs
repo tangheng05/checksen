@@ -23,6 +23,7 @@ use teloxide::update_listeners::{AsUpdateStream, UpdateListener};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::task::{Id, JoinHandle, JoinSet};
 
+use checksen::alerts::{self, Problem};
 use checksen::verdict::{self, Lang};
 
 use crate::bot::{self, Services};
@@ -159,6 +160,7 @@ pub async fn listen(
     let allowed = allow_with_retries(bot, ALLOW_TIMEOUT, ALLOW_PAUSE).await;
     if let Err(error) = &allowed {
         tracing::warn!(%error, "could not ask for guest updates; tags in other chats go unanswered");
+        alerts::note(Problem::GuestRefused);
     }
     Listener {
         inner,
@@ -225,6 +227,7 @@ fn readable<E>(
 /// Unlike teloxide's own handler, never logs the updates in an unreadable answer.
 pub async fn log_poll_error(error: RequestError) {
     tracing::error!(error = errors::telegram(&error), "could not get updates");
+    alerts::note(Problem::Updates);
 }
 
 /// Unlike teloxide's own handler, never logs the update itself.
@@ -343,6 +346,7 @@ async fn answer(bot: Bot, tag: Tag, me: Me, services: Arc<Services>) {
     let body = json!({"guest_query_id": query_id, "result": result});
     if let Err(error) = call(&bot, "answerGuestQuery", &body).await {
         tracing::warn!(%error, "could not answer a tag");
+        alerts::note(Problem::Replies);
     }
 }
 

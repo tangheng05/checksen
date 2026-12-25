@@ -157,6 +157,7 @@ For systemd, ClamAV and files up to 150 MB, see [docs/self-hosting.md](docs/self
 | `HASH_SECRET` | with `DATABASE_URL` | At least 32 random characters, used to hash reporter IDs |
 | `ADMIN_IDS` | | Telegram user IDs who get `/review`, `/export`, `/stats` and the weekly numbers |
 | `ALERT_CHANNEL` | | Channel where reviewers can post the weekly numbers with one tap |
+| `TEAM_GROUP` | | Chat id of the team's private group with the bot in it. It is told when something breaks, a daily limit is nearly used up or someone floods the bot: only what, since when and how often, never a message, name, id or link |
 | `SAFE_BROWSING_API_KEY` | | [Google Safe Browsing](https://developers.google.com/safe-browsing/v4/get-started) for links |
 | `ABUSECH_AUTH_KEY` | | [abuse.ch](https://auth.abuse.ch/) key for URLhaus and MalwareBazaar (at most 5,000 lookups a day) |
 | `CLAMD_ADDRESS` | | ClamAV socket path or `host:port` |

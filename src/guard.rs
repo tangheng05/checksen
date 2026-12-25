@@ -11,6 +11,7 @@ use tokio::time::Instant;
 use tokio_util::task::TaskTracker;
 use tokio_util::task::task_tracker::TaskTrackerToken;
 
+use checksen::alerts::{Daily, Use};
 use checksen::analyzers::indicators::Indicator;
 use checksen::verdict::{Context, Lang, Scam};
 
@@ -42,6 +43,8 @@ const FILE_LOOKUPS_PER_DAY: u32 = 450;
 /// Programs behind links: how many one person has downloaded, and how much everyone together.
 const PROGRAMS_PER_DAY: u32 = 5;
 const PROGRAM_BYTES_PER_DAY: u64 = 2 * 1024 * 1024 * 1024;
+/// The biggest program that is downloaded.
+pub const PROGRAM_BYTES: u32 = 60 * 1024 * 1024;
 /// One person gets at most a tenth of a day's budget.
 const SHARES_PER_BUDGET: u32 = 10;
 const LANGUAGE_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -556,6 +559,33 @@ impl Guard {
             .shares
             .get_with(self.key(("programs", day, sender)), Arc::default);
         (own.fetch_add(1, Ordering::Relaxed) < PROGRAMS_PER_DAY).then_some(allowance)
+    }
+
+    /// How much of each daily limit everyone together has used.
+    pub fn used_today(&self) -> Vec<Use> {
+        let day = today();
+        let calls = [
+            (ModelCall::Text, Daily::Text),
+            (ModelCall::Screenshot, Daily::Screenshots),
+            (ModelCall::Voice, Daily::Voice),
+            (ModelCall::Page, Daily::Pages),
+            (ModelCall::FileLookup, Daily::FileLookups),
+        ];
+        let used = |count: Arc<AtomicU32>| count.load(Ordering::Relaxed).into();
+        let calls = calls.map(|(call, daily)| Use {
+            daily,
+            used: self.model_calls.get(&(call, day)).map_or(0, used),
+            limit: call.daily_limit().into(),
+            next: 1,
+        });
+        let bytes = self.program_bytes.get(&day);
+        let programs = Use {
+            daily: Daily::Programs,
+            used: bytes.map_or(0, |bytes| bytes.load(Ordering::Relaxed)),
+            limit: PROGRAM_BYTES_PER_DAY,
+            next: PROGRAM_BYTES.into(),
+        };
+        calls.into_iter().chain([programs]).collect()
     }
 
     /// Replies follow what the sender types, never what they forward, and default to Khmer.

@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::intent::Intent;
 use super::{Check, Signal};
+use crate::alerts::{self, Problem};
 use crate::verdict::{self, Level};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
@@ -222,7 +223,9 @@ pub async fn transcribe(
 ) -> anyhow::Result<Option<String>> {
     let transcript = tokio::time::timeout(timeout, transcriber.transcribe(media, kind))
         .await
-        .map_err(|_| anyhow!("transcription timed out"))??;
+        .map_err(|_| anyhow!("transcription timed out"))
+        .flatten()
+        .inspect_err(|_| alerts::note(Problem::Model))?;
     Ok(transcript
         .map(|text| {
             text.trim()
@@ -402,6 +405,7 @@ pub async fn ask(
         .await
         .map_err(|_| tracing::warn!("classifier timed out"))
         .and_then(|answer| answer.map_err(|error| tracing::warn!(%error, "classifier failed")))
+        .inspect_err(|()| alerts::note(Problem::Model))
         .map_err(|()| Unavailable)?;
     let category = classification.category;
     let cited = classification

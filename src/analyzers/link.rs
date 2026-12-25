@@ -21,6 +21,7 @@ use super::page::{self, PageText};
 use super::reputation::{SafeBrowsing, Threat};
 use super::sites::{self, Kind, Site};
 use super::{Check, Signal, Subject, khqr};
+use crate::alerts::{self, Problem};
 
 const MAX_REDIRECTS: usize = 5;
 const NEW_DOMAIN_DAYS: i64 = 30;
@@ -599,10 +600,12 @@ impl Outside {
                     Ok(Ok(threat)) => threat,
                     Ok(Err(error)) => {
                         tracing::warn!(%error, "Safe Browsing lookup failed");
+                        alerts::note(Problem::SafeBrowsing);
                         None
                     }
                     Err(_) => {
                         tracing::warn!("Safe Browsing lookup timed out");
+                        alerts::note(Problem::SafeBrowsing);
                         None
                     }
                 }
@@ -617,10 +620,12 @@ impl Outside {
                     Ok(Ok(listed)) => Some(listed),
                     Ok(Err(error)) => {
                         tracing::warn!(%error, "URLhaus lookup failed");
+                        alerts::note(Problem::UrlHaus);
                         None
                     }
                     Err(_) => {
                         tracing::warn!("URLhaus lookup timed out");
+                        alerts::note(Problem::UrlHaus);
                         None
                     }
                 }

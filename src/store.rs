@@ -4,6 +4,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context as _, ensure};
+use checksen::alerts::{self, Problem};
 use checksen::analyzers::indicators::{Indicator, IndicatorKind};
 use checksen::analyzers::llm::ScamCategory;
 use checksen::analyzers::text::RULES_VERSION;
@@ -194,7 +195,8 @@ impl Store {
         if done.is_err() {
             *self.hung.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
         }
-        done.context("took too long")?
+        let done = done.context("took too long").flatten();
+        done.inspect_err(|_| alerts::note(Problem::Database))
     }
 
     /// Fails at once soon after a call took too long, so one message doesn't wait twice.

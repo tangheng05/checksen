@@ -19,6 +19,7 @@ use tokio_util::task::TaskTracker;
 use tokio_util::task::task_tracker::TaskTrackerToken;
 use url::Url;
 
+use checksen::alerts::{self, Problem};
 use checksen::analyzers::abusech::AbuseCh;
 use checksen::analyzers::contacts;
 use checksen::analyzers::file::{self, Content, FileKind, Packed, Scans, Unread, VirusTotal};
@@ -1473,16 +1474,16 @@ pub async fn send_if<R>(
 where
     R: Request<Err = RequestError> + Clone,
 {
-    let sent = request.clone().send().await;
+    let mut sent = request.clone().send().await;
     if let Err(RequestError::RetryAfter(wait)) = &sent
         && wait.duration() <= MAX_WAIT
     {
         tokio::time::sleep(wait.duration()).await;
         if wanted.await {
-            return request.send().await;
+            sent = request.send().await;
         }
     }
-    sent
+    sent.inspect_err(errors::note_unsent)
 }
 
 /// Removes the row of buttons the tapped one is in, and keeps the rest (🚩 and 👍/👎).
@@ -2740,6 +2741,7 @@ async fn inspect_file(
         Ok(check) => (check, true),
         Err(error) => {
             tracing::warn!(error = panics::ended(&error), "file inspection failed");
+            alerts::note(Problem::Inspection);
             let unread = Content::Unread(Unread::DownloadFailed);
             (file::inspect(name, mime, unread, Scans::default()), false)
         }
@@ -2804,10 +2806,12 @@ async fn scan(bytes: &[u8], services: &Services, progress: &Progress<'_>) -> (Sc
             Ok(Ok(clean)) => Some(Ok(clean)),
             Ok(Err(error)) => {
                 tracing::warn!(%error, "ClamAV scan failed");
+                alerts::note(Problem::ClamAv);
                 Some(Err(()))
             }
             Err(_) => {
                 tracing::warn!("ClamAV scan timed out");
+                alerts::note(Problem::ClamAv);
                 Some(Err(()))
             }
         }
@@ -2855,10 +2859,12 @@ async fn lookups(
             Ok(Ok(report)) => Some(Ok(report)),
             Ok(Err(error)) => {
                 tracing::warn!(%error, "VirusTotal lookup failed");
+                alerts::note(Problem::VirusTotal);
                 Some(Err(()))
             }
             Err(_) => {
                 tracing::warn!("VirusTotal lookup timed out");
+                alerts::note(Problem::VirusTotal);
                 Some(Err(()))
             }
         }
@@ -2869,10 +2875,12 @@ async fn lookups(
             Ok(Ok(known)) => Some(Ok(known)),
             Ok(Err(error)) => {
                 tracing::warn!(%error, "MalwareBazaar lookup failed");
+                alerts::note(Problem::MalwareBazaar);
                 Some(Err(()))
             }
             Err(_) => {
                 tracing::warn!("MalwareBazaar lookup timed out");
+                alerts::note(Problem::MalwareBazaar);
                 Some(Err(()))
             }
         }
@@ -2881,6 +2889,16 @@ async fn lookups(
 }
 
 async fn download(
+    bot: &Bot,
+    id: &FileId,
+    services: &Services,
+    progress: &Progress<'_>,
+) -> anyhow::Result<Vec<u8>> {
+    let file = fetch(bot, id, services, progress).await;
+    file.inspect_err(|_| alerts::note(Problem::Downloads))
+}
+
+async fn fetch(
     bot: &Bot,
     id: &FileId,
     services: &Services,
@@ -3020,6 +3038,7 @@ async fn check_decoded(
             }
             Err(error) => {
                 tracing::warn!(error = panics::ended(&error), "QR decoding failed");
+                alerts::note(Problem::Inspection);
                 complete = false;
             }
         }

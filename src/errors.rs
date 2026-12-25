@@ -1,6 +1,7 @@
 //! What a log may say about a failed call to Telegram. Its raw answer can hold a whole message, and
 //! its own words can quote one.
 
+use checksen::alerts::{self, Problem};
 use teloxide::{ApiError, RequestError};
 
 pub fn telegram(error: &RequestError) -> String {
@@ -34,6 +35,26 @@ pub fn any(error: &anyhow::Error) -> String {
         .chain()
         .find_map(|cause| cause.downcast_ref())
         .map_or_else(|| error.to_string(), telegram)
+}
+
+/// Notes a reply that can't be sent, unless only its chat is why, like a person who blocked the bot.
+pub fn note_unsent(error: &RequestError) {
+    use ApiError::{
+        CantParseEntities, InvalidToken, MessageIsTooLong, MessageTextIsEmpty, Unknown,
+    };
+    let only_there = match error {
+        RequestError::Api(Unknown(words)) => {
+            words.starts_with("Bad Request") || words.starts_with("Forbidden")
+        }
+        RequestError::Api(error) => !matches!(
+            error,
+            CantParseEntities(_) | InvalidToken | MessageIsTooLong | MessageTextIsEmpty
+        ),
+        error => matches!(error, RequestError::MigrateToChatId(_)),
+    };
+    if !only_there {
+        alerts::note(Problem::Replies);
+    }
 }
 
 /// For the errors handlers return, which teloxide's own handler logs whole.

@@ -27,7 +27,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
+use chrono::Utc;
 
+use checksen::alerts::{self, Alerts, Readings, Space};
 use checksen::analyzers::abusech::AbuseCh;
 use checksen::analyzers::link::{self, LinkChecker};
 use checksen::analyzers::llm::anthropic::AnthropicClassifier;
@@ -117,6 +119,12 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(stats::keep_flushing(stats.clone(), store));
     }
     let alert_channel = stats::channel_from_env()?;
+    let team = alerts::group_from_env()?;
+    anyhow::ensure!(
+        !is_public(team, &alert_channel),
+        "TEAM_GROUP and ALERT_CHANNEL must be different, since alerts aren't for the public"
+    );
+    let alerts = Arc::new(Alerts::new(team, Utc::now()));
     let admins = admin::Admins::from_env()?;
     anyhow::ensure!(
         admins.is_empty() || store.is_some(),
@@ -140,6 +148,10 @@ async fn main() -> anyhow::Result<()> {
         None => (Bot::new(token), 20),
     };
     let me = who_am_i(&bot).await?;
+    anyhow::ensure!(
+        team.is_none() || alerts.may_start(&bot).await,
+        "TEAM_GROUP must be a private group, since alerts aren't for the public"
+    );
     let inline = me.supports_inline_queries;
     if !inline {
         tracing::warn!("inline mode is off; no \"Warn my family\" button (see /setinline)");
@@ -192,6 +204,10 @@ async fn main() -> anyhow::Result<()> {
     });
     tokio::spawn(downloads::keep_clear(services.clone()));
     tokio::spawn(stats::send_weekly_drafts(bot.clone(), services.clone()));
+    if team.is_some() {
+        let (bot, services) = (bot.clone(), services.clone());
+        tokio::spawn(async move { alerts.keep_watch(bot, || readings(&services)).await });
+    }
 
     let stopped = stop_signal()?;
     run(bot, me, services, stopped, STOP_LIMIT).await;
@@ -200,6 +216,19 @@ async fn main() -> anyhow::Result<()> {
         stats.flush(store).await;
     }
     Ok(())
+}
+
+fn is_public(team: Option<ChatId>, channel: &Option<Recipient>) -> bool {
+    team.is_some_and(|team| *channel == Some(Recipient::Id(team)))
+}
+
+fn readings(services: &bot::Services) -> Readings {
+    Readings {
+        daily: services.guard.used_today(),
+        system_disk: Space::of_disk("/".as_ref()),
+        files_disk: services.downloads.space(),
+        memory: Space::of_memory(),
+    }
 }
 
 /// Answers updates until `stopped`, and then finishes the checks already running, but not for
@@ -474,11 +503,14 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Instant;
 
+    use checksen::alerts::{COUNTS, Counts, Problem};
+    use chrono::{DateTime, TimeDelta};
     use serde_json::{Value, json};
 
     use super::*;
     use crate::bot::tests::{me, services};
-    use crate::guest::tests::{Calls, ok, telegram};
+    use crate::guard::ModelCall;
+    use crate::guest::tests::{Calls, dispatch, ok, read, telegram};
 
     /// Hands out one check of each kind, whose files take `wait`, and stops once they are taken.
     /// Returns how many tags were answered by then, and how long stopping took, too.
@@ -700,5 +732,372 @@ mod tests {
         assert!(!ai_off(Some("on")).unwrap());
         assert!(ai_off(Some("of")).is_err());
         assert!(parse_switch("GEMINI_PAID", Some("yes"), "false", "true").is_err());
+    }
+
+    const TEAM: i64 = -77;
+
+    /// A stand-in for Telegram where the team's group is `kind` and `answer` takes its messages.
+    async fn team(kind: Value, answer: impl Fn() -> Value + Send + Sync + 'static) -> (Bot, Calls) {
+        telegram(move |method, _| match method {
+            "getChat" => ok(kind.clone()),
+            _ => answer(),
+        })
+        .await
+    }
+
+    fn private_group() -> Value {
+        json!({"id": TEAM, "type": "group", "title": "Team"})
+    }
+
+    fn taken() -> Value {
+        ok(json!({"message_id": 1, "date": 0, "text": "sent", "chat": private_group()}))
+    }
+
+    fn texts(calls: &Calls) -> Vec<String> {
+        let sent = calls.of("sendMessage");
+        let texts = sent.iter().map(|body| body["text"].as_str().unwrap());
+        texts.map(str::to_owned).collect()
+    }
+
+    /// Looks once a minute, with `noted` before each look.
+    async fn look(
+        alerts: &Alerts,
+        bot: &Bot,
+        counts: &Counts,
+        now: &mut DateTime<Utc>,
+        minutes: usize,
+        noted: &[(Problem, u32)],
+    ) {
+        for _ in 0..minutes {
+            *now += TimeDelta::minutes(1);
+            for (problem, times) in noted {
+                counts.add(*problem, *times);
+            }
+            alerts.look(bot, counts, &Readings::default(), *now).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn after_an_hour_without_telegram_the_team_hears_how_things_are_now() {
+        let up = Arc::new(AtomicBool::new(false));
+        let is_up = up.clone();
+        let (bot, calls) = team(private_group(), move || {
+            match is_up.load(Ordering::SeqCst) {
+                true => taken(),
+                false => {
+                    json!({"ok": false, "error_code": 500, "description": "Internal Server Error"})
+                }
+            }
+        })
+        .await;
+        let (counts, mut now) = (Counts::new(), Utc::now());
+        let alerts = Alerts::new(Some(ChatId(TEAM)), now);
+        look(&alerts, &bot, &counts, &mut now, 1, &[(Problem::Panic, 1)]).await;
+        look(
+            &alerts,
+            &bot,
+            &counts,
+            &mut now,
+            60,
+            &[(Problem::Updates, 1)],
+        )
+        .await;
+        let tried = calls.of("sendMessage").len();
+        assert_eq!(tried, 61, "none arrived, so none counts against the hour's");
+        up.store(true, Ordering::SeqCst);
+        look(
+            &alerts,
+            &bot,
+            &counts,
+            &mut now,
+            1,
+            &[(Problem::Updates, 1)],
+        )
+        .await;
+        let told = &texts(&calls)[tried..];
+        assert_eq!(told.len(), 1);
+        assert!(
+            told[0].contains("Telegram gives no updates\nSince"),
+            "{}",
+            told[0]
+        );
+        assert!(told[0].contains("61 times"), "{}", told[0]);
+        // Both were over by then, or an hour old.
+        assert!(!told[0].contains("crashed") && !told[0].contains("started"));
+        look(&alerts, &bot, &counts, &mut now, 30, &[]).await;
+        assert_eq!(calls.of("sendMessage").len(), tried + 2);
+        assert!(texts(&calls)[tried + 1].starts_with("🟢 Working again"));
+        assert_eq!(calls.of("getChat").len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_bot_that_keeps_crashing_says_nothing_in_its_first_minute() {
+        let (bot, calls) = team(private_group(), taken).await;
+        let alerts = Alerts::new(Some(ChatId(TEAM)), Utc::now());
+        tokio::spawn(async move { alerts.keep_watch(bot, Readings::default).await });
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_secs(59)).await;
+        tokio::time::resume();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(calls.methods().is_empty());
+        while calls.of("sendMessage").is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(texts(&calls)[0].contains("CheckSen started"));
+    }
+
+    #[tokio::test]
+    async fn alerts_go_on_in_a_group_with_a_new_id_and_say_so_once() {
+        let (bot, calls) = telegram(|method, body| match (method, body["chat_id"].as_i64()) {
+            (_, Some(TEAM)) => json!({
+                "ok": false, "error_code": 400, "parameters": {"migrate_to_chat_id": -1001},
+                "description": "Bad Request: group chat was upgraded to a supergroup chat",
+            }),
+            ("getChat", _) => ok(json!({"id": -1001, "type": "supergroup", "title": "Team"})),
+            _ => taken(),
+        })
+        .await;
+        let (counts, mut now) = (Counts::new(), Utc::now());
+        let alerts = Alerts::new(Some(ChatId(TEAM)), now);
+        assert!(alerts.may_start(&bot).await);
+        look(&alerts, &bot, &counts, &mut now, 90, &[(Problem::Panic, 1)]).await;
+        let sent = calls.of("sendMessage");
+        assert!(sent.iter().all(|body| body["chat_id"] == -1001), "{sent:?}");
+        let texts = texts(&calls).concat();
+        assert!(texts.contains("started") && texts.contains("A check crashed"));
+        assert_eq!(texts.matches("a new id").count(), 1, "{texts}");
+        assert!(!texts.contains("1001"));
+    }
+
+    #[tokio::test]
+    async fn alerts_never_go_where_others_can_read_them() {
+        assert!(is_public(
+            Some(ChatId(-1)),
+            &Some(Recipient::Id(ChatId(-1)))
+        ));
+        assert!(!is_public(
+            Some(ChatId(-1)),
+            &Some(Recipient::Id(ChatId(-2)))
+        ));
+        assert!(!is_public(None, &None));
+        for public in [
+            json!({"id": TEAM, "type": "channel", "title": "News"}),
+            json!({"id": TEAM, "type": "supergroup", "title": "Fans", "username": "fans"}),
+            json!({"id": TEAM, "type": "private", "first_name": "Sok"}),
+        ] {
+            let (bot, calls) = team(public, taken).await;
+            let mut now = Utc::now();
+            let alerts = Alerts::new(Some(ChatId(TEAM)), now);
+            assert!(!alerts.may_start(&bot).await);
+            look(
+                &alerts,
+                &bot,
+                &Counts::new(),
+                &mut now,
+                5,
+                &[(Problem::Panic, 1)],
+            )
+            .await;
+            assert!(calls.of("sendMessage").is_empty());
+        }
+        let (bot, _) = team(private_group(), taken).await;
+        assert!(
+            Alerts::new(Some(ChatId(TEAM)), Utc::now())
+                .may_start(&bot)
+                .await
+        );
+    }
+
+    /// Finds no names, so nothing outside is ever asked.
+    struct NoNames;
+
+    impl reqwest::dns::Resolve for NoNames {
+        fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
+            Box::pin(async { Err("not in tests".into()) })
+        }
+    }
+
+    /// Fails or panics with the message in its words.
+    struct Broken;
+
+    impl Classifier for Broken {
+        fn classify<'a>(
+            &'a self,
+            text: &'a str,
+            _: &'a [checksen::analyzers::Signal],
+        ) -> futures::future::BoxFuture<'a, anyhow::Result<checksen::analyzers::llm::Classification>>
+        {
+            Box::pin(async move {
+                assert!(!text.contains("panic"), "cannot read {text}");
+                anyhow::bail!("cannot read {text}")
+            })
+        }
+    }
+
+    const CHILD: &str = "CHECKSEN_TEST_FAILS_HERE";
+
+    /// Runs itself as another process, where no other test's failures are counted.
+    #[test]
+    fn every_failure_is_told_without_anything_private() {
+        if std::env::var_os(CHILD).is_some() {
+            logs::start();
+            panics::hide_messages();
+            let tokio = tokio::runtime::Runtime::new().unwrap();
+            return tokio.block_on(fail_everywhere());
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--nocapture"])
+            .arg("tests::every_failure_is_told_without_anything_private")
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let said = [output.stdout, output.stderr].concat();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&said)
+        );
+    }
+
+    async fn fail_everywhere() {
+        const WHO: u64 = 424_242_424;
+        let refused =
+            || json!({"ok": false, "error_code": 500, "description": "zebra 424242424 failed"});
+        let (bot, calls) = telegram(move |method, body| match method {
+            "getMe" => ok(serde_json::to_value(me()).unwrap()),
+            "getChat" => ok(private_group()),
+            "getFile" if body["file_id"] != "lost" => ok(json!({
+                "file_id": "f", "file_unique_id": "u", "file_size": 8, "file_path": "zebra/1",
+            })),
+            "getWebhookInfo" => ok(json!({
+                "url": "", "has_custom_certificate": false, "pending_update_count": 0,
+            })),
+            "sendMessage" if body["chat_id"] == TEAM => taken(),
+            "sendMessage" | "editMessageText" => json!(["zebra 424242424"]),
+            _ => refused(),
+        })
+        .await;
+        let client = || {
+            let client = reqwest::Client::builder().no_proxy();
+            client.dns_resolver(Arc::new(NoNames)).build().unwrap()
+        };
+        let abusech = Arc::new(AbuseCh::with_client_for_tests(client()));
+        let links = LinkChecker::with_resolver_for_tests(NoNames).unwrap();
+        let services = Arc::new(bot::Services {
+            links: Arc::new(
+                links
+                    .with_safe_browsing(Some(SafeBrowsing::with_client_for_tests(client())))
+                    .with_abusech(Some(abusech.clone())),
+            ),
+            classifier: Some(Arc::new(Broken)),
+            store: Some(Arc::new(store::Store::down())),
+            clamav: Some(ClamAv::at("127.0.0.1:1".to_owned())),
+            virustotal: Some(VirusTotalClient::with_client_for_tests(client())),
+            abusech: Some(abusech),
+            max_file_bytes: 1024 * 1024,
+            ..services()
+        });
+
+        let file = |id: &str| {
+            json!({"document": {"file_id": id, "file_unique_id": id, "file_size": 8,
+                                "file_name": "zebra.pdf"}})
+        };
+        let mut sent = vec![json!({"text": "zebra panic: call 012 345 678 about your parcel now"})];
+        for n in 0..5 {
+            let link = format!("https://zebra{n}.example/zebra");
+            sent.push(json!({"text": link, "entities":
+                [{"type": "url", "offset": 0, "length": link.len()}]}));
+            sent.push(json!({"text": format!("zebra {n} says please confirm the address today")}));
+            let mut document = file(&format!("f{n}"));
+            document["document"]["file_name"] = format!("zebra{n}.pdf").into();
+            sent.extend([document, file("lost")]);
+        }
+        let updates = sent.into_iter().enumerate().map(|(id, mut message)| {
+            message["message_id"] = id.into();
+            message["date"] = 0.into();
+            message["chat"] = json!({"id": WHO, "type": "private", "first_name": "Zebra"});
+            message["from"] = json!({"id": WHO, "is_bot": false, "first_name": "Zebra",
+                                     "username": "zebra"});
+            read(&json!({"update_id": id, "message": message}))
+        });
+        dispatch(&bot, &services, updates.collect()).await;
+
+        let store = services.store.as_deref().unwrap();
+        let lookups = (0..5).map(|_| store.save_language(WHO, verdict::Lang::En));
+        futures::future::join_all(lookups).await;
+        let (guests, _queue) = tokio::sync::mpsc::unbounded_channel();
+        guest::listen(&bot, None, guests).await;
+        for _ in 0..5 {
+            guest::log_poll_error(bot.get_updates().await.unwrap_err()).await;
+        }
+        for call in [
+            ModelCall::Text,
+            ModelCall::Screenshot,
+            ModelCall::Voice,
+            ModelCall::Page,
+            ModelCall::FileLookup,
+        ] {
+            for person in WHO..WHO + 12 {
+                while services.guard.allow_model_call(call, person) {}
+            }
+        }
+        let used: Vec<_> = (WHO..WHO + 34)
+            .map(|person| services.guard.allow_program(person, 60 * 1024 * 1024))
+            .collect();
+        assert!(used.iter().flatten().count() == 34);
+        // No file is known to break the parsers, so this one is only noted.
+        for _ in 0..3 {
+            alerts::note(Problem::Inspection);
+        }
+
+        let mut now = Utc::now();
+        let alerts = Alerts::new(Some(ChatId(TEAM)), now);
+        let low = Some(Space {
+            free: 1,
+            total: 100,
+        });
+        for _ in 0..5 {
+            now += TimeDelta::minutes(1);
+            let readings = Readings {
+                system_disk: low,
+                files_disk: low,
+                memory: low,
+                ..readings(&services)
+            };
+            alerts.look(&bot, &COUNTS, &readings, now).await;
+        }
+        let sent = calls.of("sendMessage");
+        let sent: Vec<_> = sent.iter().filter(|body| body["chat_id"] == TEAM).collect();
+        let told = serde_json::to_string(&sent).unwrap();
+        for what in [
+            "CheckSen started",
+            "The database fails",
+            "Telegram gives no updates",
+            "Replies can't be sent",
+            "Tags in other chats aren't answered",
+            "A check crashed",
+            "can't be downloaded",
+            "Looking into files",
+            "ClamAV fails",
+            "The AI (Gemini or Claude) fails",
+            "VirusTotal fails",
+            "MalwareBazaar fails",
+            "Safe Browsing fails",
+            "URLhaus fails",
+            "AI checks of text are used up",
+            "AI readings of pictures are used up",
+            "AI readings of voice messages are used up",
+            "AI readings of web pages are used up",
+            "VirusTotal lookups are used up",
+            "Downloads of apps behind links are used up",
+            "The server's disk",
+            "The disk for files people send",
+            "out of memory",
+        ] {
+            assert!(told.contains(what), "{what}: {told}");
+        }
+        for private in ["zebra", "Zebra", "4242", "NOT-A-REAL", "012", "example"] {
+            assert!(!told.contains(private), "{private}: {told}");
+        }
     }
 }

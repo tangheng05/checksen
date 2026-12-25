@@ -3,11 +3,14 @@
 
 use std::collections::HashMap;
 use std::io::{self, ErrorKind};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tokio::time::Instant;
+
+use checksen::alerts::Space;
 
 use crate::bot::Services;
 
@@ -49,6 +52,17 @@ impl Downloads {
             }
         }
         bytes
+    }
+
+    /// What is left where the server saves files, as far as the bot has seen, if that isn't the
+    /// system's own disk.
+    pub fn space(&self) -> Option<Space> {
+        let disk = |path: &Path| std::fs::metadata(path).ok().map(|found| found.dev());
+        let system = disk(Path::new("/"));
+        let folders = self.folders();
+        let others = folders.keys().filter(|folder| disk(folder) != system);
+        let spaces = others.filter_map(|folder| Space::of_disk(folder));
+        spaces.min_by_key(|space| space.free)
     }
 
     /// Clears the folders seen since the start.

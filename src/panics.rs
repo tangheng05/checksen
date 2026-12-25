@@ -4,10 +4,12 @@
 use std::backtrace::{Backtrace, BacktraceStatus};
 use std::panic::Location;
 
+use checksen::alerts::{self, Problem};
 use tokio::task::JoinError;
 
 pub fn hide_messages() {
     std::panic::set_hook(Box::new(|panic| {
+        alerts::note(Problem::Panic);
         let place = place(panic.location());
         let backtrace = Backtrace::capture();
         match backtrace.status() {
