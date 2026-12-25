@@ -13,7 +13,7 @@ use teloxide::types::{
     InlineKeyboardButtonKind, InlineKeyboardMarkup, Me, MediaGroupId, MessageEntityKind, MessageId,
     MessageOrigin, ParseMode, PhotoSize, Recipient, ReplyParameters, Voice,
 };
-use tokio::sync::{Mutex, OnceCell};
+use tokio::sync::{Mutex, OnceCell, SemaphorePermit};
 use tokio_util::task::TaskTracker;
 use tokio_util::task::task_tracker::TaskTrackerToken;
 use url::Url;
@@ -23,7 +23,7 @@ use checksen::analyzers::contacts;
 use checksen::analyzers::file::{self, Content, FileKind, Packed, Scans, Unread, VirusTotal};
 use checksen::analyzers::indicators::{self, Indicator, IndicatorKind};
 use checksen::analyzers::intent::{self, FollowUp, Intent};
-use checksen::analyzers::link::{self, LinkChecker, Visited};
+use checksen::analyzers::link::{self, LinkChecker, Program, Visited};
 use checksen::analyzers::llm::{
     self, AudioFormat, Classifier, Media, MessageKind, Reading, ScamCategory, Transcriber,
 };
@@ -39,6 +39,7 @@ use crate::admin::{self, Admins};
 use crate::downloads::Downloads;
 use crate::guard::{Admission, Guard, ModelCall, Reply, Summary};
 use crate::private::Owners;
+use crate::programs::{Ask, Programs};
 use crate::protect::{self, Protected};
 use crate::reports;
 use crate::share;
@@ -121,16 +122,19 @@ pub struct Services {
     pub inline: bool,
     pub owners: Owners,
     pub downloads: Downloads,
+    pub programs: Programs,
     /// Checks off the update queue, which are finished before stopping.
     pub running: TaskTracker,
 }
 
+#[derive(Clone)]
 enum Body {
     Checks(Vec<Check>),
     Text(String),
     AskDevice,
 }
 
+#[derive(Clone)]
 struct Outcome {
     body: Body,
     /// Fixed advice shown above the verdict, for people who were already scammed.
@@ -435,10 +439,11 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         opened,
     };
     let protected = services.protected.contains(target.chat.id);
-    if !protected || !guard.is_running(sent_as(target)) {
+    let slow = || guard.is_running(sent_as(target)) || !urls_in(target).is_empty();
+    if !protected || !slow() {
         return respond(&bot, target, &[], key, asked, &services).await;
     }
-    // Off the queue, so the group's next messages don't wait for that check too.
+    // Off the queue, so the group's next messages don't wait for that check, or a download, too.
     let (target, running) = (target.clone(), services.running.clone());
     running.spawn(async move {
         if let Err(error) = respond(&bot, &target, &[], key, asked, &services).await {
@@ -605,7 +610,8 @@ async fn respond(
     let progress = Progress::new(bot, target, lang)
         .asked_by(sender)
         .adding(asked.added)
-        .opening(asked.opened);
+        .opening(asked.opened)
+        .at_least(asked.quiet.clone());
     let mut reply = cached_or_checked(target, album, key, services, &progress).await;
     let mut quiet = asked.quiet;
     if services.protected.contains(target.chat.id) && severity(&reply) < 2 {
@@ -1012,12 +1018,16 @@ struct Progress<'a> {
     silent: bool,
     added: Option<Added>,
     opened: Arc<Opened>,
+    /// What the group's own check found.
+    quiet: Option<Arc<Reply>>,
     shown: Mutex<Shown>,
 }
 
 #[derive(Default)]
 struct Shown {
     message: Option<MessageId>,
+    /// The answer so far, which stays above the steps that may still change it.
+    answer: Option<String>,
     done: Vec<Step>,
     current: Option<Step>,
 }
@@ -1033,6 +1043,7 @@ impl<'a> Progress<'a> {
             silent: false,
             added: None,
             opened: Arc::default(),
+            quiet: None,
             shown: Mutex::default(),
         }
     }
@@ -1071,6 +1082,19 @@ impl<'a> Progress<'a> {
 
     fn opening(self, opened: Arc<Opened>) -> Self {
         Self { opened, ..self }
+    }
+
+    fn at_least(self, quiet: Option<Arc<Reply>>) -> Self {
+        Self { quiet, ..self }
+    }
+
+    /// The program behind one of the message's own links, and that link.
+    async fn program(&self, msg: &Message) -> Option<(Url, Program)> {
+        let links = self.opened.links.lock().await;
+        urls_in(msg).into_iter().find_map(|url| {
+            let program = links.get(&url)?.get()?.program.clone()?;
+            Some((url, program))
+        })
     }
 
     /// Checks a link, and reads its page for the model if `read`.
@@ -1155,6 +1179,14 @@ impl<'a> Progress<'a> {
         }
     }
 
+    /// Only for someone who asked, since a download tells its server that the link was opened.
+    fn programs<'s>(&self, services: &'s Services) -> Option<&'s Programs> {
+        match self.care {
+            Care::Asked => Some(&services.programs),
+            Care::Group | Care::Private => None,
+        }
+    }
+
     /// Sends the status message on the first step, and edits it on the next ones.
     async fn step(&self, step: Step) {
         if self.silent {
@@ -1167,7 +1199,30 @@ impl<'a> Progress<'a> {
         if let Some(previous) = shown.current.replace(step) {
             shown.done.push(previous);
         }
-        let text = verdict::progress(&shown.done, step, self.lang);
+        self.show(&mut shown, step).await;
+    }
+
+    /// Shows the answer so far while a slow step goes on. The last one replaces it.
+    async fn show_answer(&self, reply: &Reply) {
+        if self.silent {
+            return;
+        }
+        let quiet = self.quiet.as_deref();
+        let reply = quiet
+            .filter(|quiet| severity(quiet) > severity(reply))
+            .unwrap_or(reply);
+        let mut shown = self.shown.lock().await;
+        shown.answer = Some(reply.text.clone());
+        let step = *shown.current.get_or_insert(Step::Download);
+        self.show(&mut shown, step).await;
+    }
+
+    async fn show(&self, shown: &mut Shown, step: Step) {
+        let steps = verdict::progress(&shown.done, step, self.lang);
+        let text = match &shown.answer {
+            Some(answer) => format!("{answer}\n\n{steps}"),
+            None => steps,
+        };
         let result = match shown.message {
             Some(id) => self
                 .bot
@@ -1193,7 +1248,9 @@ impl<'a> Progress<'a> {
         keyboard: Option<InlineKeyboardMarkup>,
     ) -> ResponseResult<Option<MessageId>> {
         let chat = self.to.chat.id;
-        if let Some(id) = self.shown.into_inner().message {
+        let shown = self.shown.into_inner();
+        let answered = shown.message.filter(|_| shown.answer.is_some());
+        if let Some(id) = shown.message {
             let mut edit = self.bot.edit_message_text(chat, id, reply.text.as_str());
             if reply.html {
                 edit = edit.parse_mode(ParseMode::Html);
@@ -1208,7 +1265,9 @@ impl<'a> Progress<'a> {
                         error = errors::telegram(&error),
                         "could not turn the status message into the reply"
                     );
-                    if let Err(error) = self.bot.delete_message(chat, id).await {
+                    if answered.is_none()
+                        && let Err(error) = self.bot.delete_message(chat, id).await
+                    {
                         tracing::debug!(
                             error = errors::telegram(&error),
                             "could not delete the status message"
@@ -1229,6 +1288,9 @@ impl<'a> Progress<'a> {
             Err(error) => {
                 // Usually a reply over Telegram's length limit; the person still needs an answer.
                 tracing::warn!(error = errors::telegram(&error), "could not send the reply");
+                if answered.is_some() {
+                    return Ok(answered);
+                }
                 send(answer(
                     self.bot,
                     self.to,
@@ -1839,12 +1901,72 @@ async fn check(
         asked: progress.care == Care::Asked,
     };
     let bank_account = about.official.is_none() && indicators::names_bank_account(text);
-    let (reply, cacheable) = outcome.finish(about, lang);
-    let reply = Reply {
-        bank_account,
-        ..reply
+    let finish = |outcome: Outcome| {
+        let (reply, cacheable) = outcome.finish(about, lang);
+        let reply = Reply {
+            bank_account,
+            ..reply
+        };
+        (reply, cacheable)
     };
-    (reply, cacheable)
+    let answer = finish(outcome.clone());
+    let Body::Checks(checks) = &mut outcome.body else {
+        return answer;
+    };
+    let inside = Box::pin(behind_link(msg, &answer.0, services, progress)).await;
+    let Some(inside) = inside else {
+        return answer;
+    };
+    let mut inside = inside.to_vec();
+    join_install(checks, &mut inside);
+    checks.extend(inside);
+    let stricter = finish(outcome);
+    match severity(&stricter.0) < severity(&answer.0) {
+        true => answer,
+        false => stricter,
+    }
+}
+
+/// What the program behind the message's link shows. If that takes a while, the link's own
+/// `answer` is shown first.
+async fn behind_link(
+    msg: &Message,
+    answer: &Reply,
+    services: &Services,
+    progress: &Progress<'_>,
+) -> Option<Arc<Vec<Check>>> {
+    let programs = progress.programs(services)?;
+    let (link, program) = progress.program(msg).await?;
+    let ask = Ask {
+        link,
+        program,
+        // The bot may know another chat with the id of one it only gets a tag from.
+        chat: match progress.silent {
+            true => progress.asker,
+            false => services.guard.key(msg.chat.id),
+        },
+        asker: progress.asker,
+        max_file_bytes: progress.max_file_bytes(services),
+        links: progress.links(services),
+        guard: &services.guard,
+    };
+    let look = programs.check(ask, async |file: link::Download| {
+        // Counts as a big file whatever its size, but only once it is here.
+        let turn = match file.bytes {
+            Ok(_) => services.big_files.acquire().await.ok(),
+            Err(_) => None,
+        };
+        let mime = Some(file.mime.as_str());
+        inspect_file(&file.name, mime, file.bytes, turn, services, progress).await
+    });
+    tokio::pin!(look);
+    match tokio::time::timeout(programs.limits.patience, &mut look).await {
+        Ok(inside) => inside,
+        Err(_) => {
+            progress.show_answer(answer).await;
+            look.await
+        }
+    }
 }
 
 /// Marks the check of a link whose visible text is the address of another site.
@@ -2282,6 +2404,43 @@ async fn check_file(
         return (outcome, kind);
     }
 
+    let (mut checks, complete) = inspect_file(name, mime, bytes, turn, services, progress).await;
+    let mut reportable = Vec::new();
+    if let Some(caption) = msg.caption() {
+        let (mut caption_checks, _, found) = text_checks(
+            caption,
+            urls_in(msg),
+            false,
+            services,
+            progress,
+            progress.model(CLASSIFIER_BUDGET),
+        )
+        .await;
+        join_install(&mut caption_checks, &mut checks);
+        checks.extend(caption_checks);
+        reportable = found;
+    }
+    let outcome = Outcome::of(checks).reporting(reportable);
+    let cacheable = outcome.cacheable && complete;
+    (
+        Outcome {
+            cacheable,
+            ..outcome
+        },
+        None,
+    )
+}
+
+/// Scans a file and looks inside it, sent to the bot or behind a link. Gives up its `turn` once it
+/// is read. The flag is false when a scan or the inspection failed.
+async fn inspect_file(
+    name: &str,
+    mime: Option<&str>,
+    bytes: Result<Vec<u8>, Unread>,
+    turn: Option<SemaphorePermit<'_>>,
+    services: &Services,
+    progress: &Progress<'_>,
+) -> (Vec<Check>, bool) {
     let (scans, scanned) = match &bytes {
         Ok(bytes) => {
             if progress.clamav(services).is_some()
@@ -2348,30 +2507,7 @@ async fn check_file(
                 .filter(|check| check.signals.iter().any(|signal| signal.weight() > 0.0)),
         );
     }
-    let mut reportable = Vec::new();
-    if let Some(caption) = msg.caption() {
-        let (mut caption_checks, _, found) = text_checks(
-            caption,
-            urls_in(msg),
-            false,
-            services,
-            progress,
-            progress.model(CLASSIFIER_BUDGET),
-        )
-        .await;
-        join_install(&mut caption_checks, &mut checks);
-        checks.extend(caption_checks);
-        reportable = found;
-    }
-    let outcome = Outcome::of(checks).reporting(reportable);
-    let cacheable = outcome.cacheable && scanned && inspected;
-    (
-        Outcome {
-            cacheable,
-            ..outcome
-        },
-        None,
-    )
+    (checks, scanned && inspected)
 }
 
 fn clamav_budget(bytes: usize) -> Duration {
@@ -4427,6 +4563,7 @@ pub mod tests {
             inline: false,
             owners: Owners::default(),
             downloads: Downloads::default(),
+            programs: Programs::default(),
             running: TaskTracker::new(),
         }
     }
@@ -5452,7 +5589,9 @@ pub mod tests {
             let (mut services, site) = answering(parts).await;
             let judges = judging_as(ScamCategory::None, &mut services);
             let started = std::time::Instant::now();
-            let (reply, _) = reply_to(&links(&[site.url("acme-hr.example")]), &services).await;
+            // Boxed, as an array of whole checks is more than a thread's stack.
+            let link = links(&[site.url("acme-hr.example")]);
+            let (reply, _) = Box::pin(reply_to(&link, &services)).await;
             assert!(started.elapsed() < Duration::from_millis(4_800), "{name}");
             assert_eq!(
                 reply.summary.unwrap().level,
@@ -5863,6 +6002,7 @@ pub mod tests {
             clamav: _,
             virustotal: _,
             abusech: _,
+            programs: _,
             // The rest stay on this server.
             offline_links: _,
             guard: _,
@@ -5905,6 +6045,7 @@ pub mod tests {
             "clamav",
             "virustotal",
             "abusech",
+            "programs",
         ] {
             let used = format!("services.{service}");
             assert!(gates.contains(&used), "{service} has no gate");

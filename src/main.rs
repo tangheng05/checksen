@@ -13,6 +13,7 @@ mod lines;
 mod panics;
 mod press;
 mod private;
+mod programs;
 mod protect;
 mod quiz;
 mod reports;
@@ -185,6 +186,7 @@ async fn main() -> anyhow::Result<()> {
         inline,
         owners: private::Owners::default(),
         downloads: downloads::Downloads::new(local_server),
+        programs: programs::Programs::default(),
         running: TaskTracker::new(),
     });
     tokio::spawn(downloads::keep_clear(services.clone()));
@@ -212,6 +214,7 @@ async fn run(
     let answering = tokio::spawn(guest::answer_all(bot.clone(), me, services.clone(), queue));
     let listener = guest::listen(&bot, services.alert_channel.clone(), guests).await;
     let mut dispatcher = dispatcher(bot, services.clone()).build();
+    let programs = &services.programs;
     let stop = dispatcher.shutdown_token();
     let work = async {
         dispatcher
@@ -226,6 +229,7 @@ async fn run(
         () = &mut work => return,
         () = stopped => tracing::info!("stopping"),
     }
+    programs.stop();
     // An error means that no update was taken yet.
     if stop.shutdown().map(drop).is_ok() && tokio::time::timeout(limit, work).await.is_err() {
         tracing::warn!("stopped before every check was finished");

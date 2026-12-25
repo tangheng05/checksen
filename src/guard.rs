@@ -1,6 +1,6 @@
 use std::hash::{BuildHasher, Hash, RandomState};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context as _;
@@ -38,6 +38,9 @@ const VOICE_CALLS_PER_DAY: u32 = 500;
 const PAGE_CALLS_PER_DAY: u32 = 1_000;
 // VirusTotal's free key allows 500 lookups a day.
 const FILE_LOOKUPS_PER_DAY: u32 = 450;
+/// Programs behind links: how many one person has downloaded, and how much everyone together.
+const PROGRAMS_PER_DAY: u32 = 5;
+const PROGRAM_BYTES_PER_DAY: u64 = 2 * 1024 * 1024 * 1024;
 /// One person gets at most a tenth of a day's budget.
 const SHARES_PER_BUDGET: u32 = 10;
 const LANGUAGE_BUDGET: Duration = Duration::from_secs(2);
@@ -127,6 +130,22 @@ pub struct Claim {
     sent: Arc<AtomicU32>,
 }
 
+/// The right to download one program. What it leaves of its share goes back to the day's total.
+pub struct Allowance {
+    pub received: AtomicU64,
+    share: u64,
+    day: Arc<AtomicU64>,
+}
+
+impl Drop for Allowance {
+    fn drop(&mut self) {
+        // The last piece can go a little over the share, so this may also add.
+        self.day
+            .fetch_add(*self.received.get_mut(), Ordering::Relaxed);
+        self.day.fetch_sub(self.share, Ordering::Relaxed);
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Admission {
     Allowed,
@@ -141,6 +160,7 @@ pub struct Guard {
     replies: Cache<u64, Arc<Reply>>,
     model_calls: Cache<(ModelCall, u64), Arc<AtomicU32>>,
     shares: Cache<u64, Arc<AtomicU32>>,
+    program_bytes: Cache<u64, Arc<AtomicU64>>,
     languages: Cache<u64, Lang>,
     report_buttons: Cache<u64, Arc<Vec<Indicator>>>,
     feedback_buttons: Cache<u64, Arc<Summary>>,
@@ -175,6 +195,10 @@ impl Guard {
                 .build(),
             shares: Cache::builder()
                 .max_capacity(100_000)
+                .time_to_live(Duration::from_secs(25 * 60 * 60))
+                .build(),
+            program_bytes: Cache::builder()
+                .max_capacity(4)
                 .time_to_live(Duration::from_secs(25 * 60 * 60))
                 .build(),
             languages: Cache::builder()
@@ -461,9 +485,7 @@ impl Guard {
     /// Counts against the day's budget, and against this person's share of it, so nobody can use
     /// up everyone's.
     pub fn allow_model_call(&self, call: ModelCall, sender: u64) -> bool {
-        let day = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs() / 86_400);
+        let day = today();
         let own = self.shares.get_with(self.key((call, day, sender)), || {
             Arc::new(AtomicU32::new(0))
         });
@@ -474,6 +496,24 @@ impl Guard {
             .model_calls
             .get_with((call, day), || Arc::new(AtomicU32::new(0)));
         calls.fetch_add(1, Ordering::Relaxed) < call.daily_limit()
+    }
+
+    /// For a program of at most `most` bytes, all of which count until it is known to be smaller.
+    pub fn allow_program(&self, sender: u64, most: u64) -> Option<Allowance> {
+        let day = today();
+        let allowance = Allowance {
+            received: AtomicU64::new(0),
+            share: most,
+            day: self.program_bytes.get_with(day, Arc::default),
+        };
+        let before = allowance.day.fetch_add(most, Ordering::Relaxed);
+        if before + most > PROGRAM_BYTES_PER_DAY {
+            return None;
+        }
+        let own = self
+            .shares
+            .get_with(self.key(("programs", day, sender)), Arc::default);
+        (own.fetch_add(1, Ordering::Relaxed) < PROGRAMS_PER_DAY).then_some(allowance)
     }
 
     /// Replies follow what the sender types, never what they forward, and default to Khmer.
@@ -555,6 +595,12 @@ impl Guard {
     }
 }
 
+fn today() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() / 86_400)
+}
+
 async fn save_language(store: &Store, sender: u64, lang: Lang) -> anyhow::Result<()> {
     tokio::time::timeout(LANGUAGE_BUDGET, store.save_language(sender, lang))
         .await
@@ -564,6 +610,33 @@ async fn save_language(store: &Store, sender: u64, lang: Lang) -> anyhow::Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn programs_have_a_limit_for_each_person_and_for_the_day() {
+        const MB: u64 = 1024 * 1024;
+        let guard = Guard::new();
+        for _ in 0..PROGRAMS_PER_DAY {
+            assert!(guard.allow_program(1, 60 * MB).is_some());
+        }
+        assert!(guard.allow_program(1, 60 * MB).is_none());
+
+        // 34 files of 60 MB fit in the day while they are on their way.
+        let running: Vec<_> = (10..60)
+            .map_while(|person| guard.allow_program(person, 60 * MB))
+            .collect();
+        assert_eq!(running.len(), 34);
+        for allowance in running {
+            allowance.received.store(MB, Ordering::Relaxed);
+        }
+        // Only what arrived is counted: 34 MB, and then 33 whole files.
+        let mut whole = 0;
+        while let Some(allowance) = guard.allow_program(100 + whole, 60 * MB) {
+            allowance.received.store(60 * MB, Ordering::Relaxed);
+            whole += 1;
+        }
+        assert_eq!(whole, 33);
+        assert!(guard.allow_program(500, 20 * MB).is_some());
+    }
 
     #[test]
     fn a_group_message_is_warned_about_once() {
