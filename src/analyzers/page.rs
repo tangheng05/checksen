@@ -15,8 +15,9 @@ use super::{Check, Signal, file, link, text};
 pub(super) type Offer = (Url, Option<FileKind>);
 
 /// Rule signals that mean a page wants a code, password, money, ID papers or remote access.
-pub const ASKS: [Signal; 10] = [
+pub const ASKS: [Signal; 11] = [
     Signal::OtpRequest,
+    Signal::EverydayCode,
     Signal::UpfrontFee,
     Signal::HiringFee,
     Signal::MoveMoneyOut,

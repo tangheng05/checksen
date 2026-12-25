@@ -1254,7 +1254,7 @@ fn is_only_the_tax(check: &Check, signal: Signal) -> bool {
 
 fn rule_category(signal: Signal) -> Option<ScamCategory> {
     Some(match signal {
-        Signal::OtpRequest => ScamCategory::Otp,
+        Signal::OtpRequest | Signal::EverydayCode => ScamCategory::Otp,
         Signal::LoanBait => ScamCategory::Loan,
         Signal::JobBait | Signal::PayToVerifyForWork | Signal::FakeHiring | Signal::HiringFee => {
             ScamCategory::Job
@@ -2242,7 +2242,7 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "គេហទំព័រនេះទើបបង្កើតថ្មី មិនទាន់បាន ៣០ ថ្ងៃផង។",
             "This site was created less than 30 days ago.",
         ),
-        Signal::OtpRequest => (
+        Signal::OtpRequest | Signal::EverydayCode => (
             "សារនេះសុំលេខកូដ OTP ឬលេខសម្ងាត់។ ធនាគារ និងក្រុមហ៊ុនពិតប្រាកដ មិនដែលសុំលេខទាំងនេះទេ។ សូមកុំប្រាប់នរណាម្នាក់ឱ្យសោះ។",
             "This message asks for an OTP code or password. Real banks and companies never ask for these. Don't tell anyone.",
         ),

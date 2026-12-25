@@ -46,24 +46,37 @@ fn codes_of(things: &str, things_km: &str) -> Regex {
     ))
 }
 
-/// Whether the text is after a code that has just come to the reader, whatever it says it's for.
-fn wants_what_came(text: &Normalized) -> bool {
+static WIFI: LazyLock<Regex> = LazyLock::new(|| compile(r"wi-?fi ?|វ៉ាយហ្វាយ"));
+
+/// Whether the code came to the reader's phone, number, SMS or Telegram.
+fn came(text: &Normalized) -> bool {
     // Not "send us the booking code by SMS".
     static CAME: LazyLock<Regex> = LazyLock::new(|| {
         compile(&format!(
             r"{CODE_WENT_ASTRAY}|\b(?:code|it)\b[^.!?\n]{{0,30}}\b(?:came|arrived|sent|texted|got|received) by (?:sms|text)\b"
         ))
     });
+    text.matches(&CAME)
+}
+
+/// The text without its word for wifi, whose password may be asked for, when the code came to the
+/// reader's phone and is new or to be kept secret.
+pub(super) fn sent_to_the_reader(text: &Normalized) -> Option<Normalized> {
+    static SIGN: LazyLock<Regex> =
+        LazyLock::new(|| compile(&format!(r"{NEVER_SHARE}|\bjust\b|ទើប")));
+    (came(text) && text.matches(&SIGN)).then(|| text.leaving_out(&WIFI))
+}
+
+/// Whether a stranger asks for a code that has just come, whatever it's said to be for.
+fn a_stranger_asks(text: &Normalized) -> bool {
     static JUST_SENT: LazyLock<Regex> = LazyLock::new(|| compile(CODE_JUST_SENT));
-    static SECRET: LazyLock<Regex> = LazyLock::new(|| compile(NEVER_SHARE));
     // Anyone can say they are the hotel, or that it was a mistake.
     static A_PRETEXT: LazyLock<Regex> = LazyLock::new(|| {
         compile(
-            r"\b(?:send|give|tell|forward|provide) (?:to )?us\b|\bto us\b|\bwe (?:(?:have|just) )*(?:sent|texted)\b|\b(?:i am|i['’]m) from\b|មក(?:កាន់)?\s?យើង|មកពី|\bby (?:mistake|accident)\b|ច្រឡំ|ច្រលំ",
+            r"\b(?:send|give|tell|forward|provide) (?:to )?us\b|\bto us\b|\bwe (?:(?:have|just) )*(?:sent|texted)\b|\b(?:i am|i['’]m) from\b|មក(?:កាន់)?\s?យើង|យើង\s?(?:បាន|ទើប)?\s?ផ្ញើ|មកពី|\bby (?:mistake|accident)\b|ច្រឡំ|ច្រលំ",
         )
     });
-    let came = text.matches(&CAME);
-    came && text.matches(&SECRET) || (came || text.matches(&JUST_SENT)) && text.matches(&A_PRETEXT)
+    text.matches(&A_PRETEXT) && (came(text) || text.matches(&JUST_SENT))
 }
 
 /// Leaves out the codes that open no account, such as a door's or a booking's.
@@ -71,17 +84,14 @@ pub(super) fn leave_out_everyday(text: &Normalized) -> Normalized {
     static AN_ACCOUNTS: LazyLock<Regex> = LazyLock::new(|| {
         compile(&format!(
             concat!(
-                r"\b{account}(?:['’]s)? (?:\w+ ){{0,2}}?{CODE}\b|\b{CODE}{TOLD}{OF}(?:\w+ ){{0,1}}?{account}\b",
-                r"|\b{CODE}[^.!?\n]{{0,20}}\b{account} (?:(?:has|have|just) )*(?:sent|sends?|texted|gave)\b",
+                r"\b{ACCOUNT}(?:['’]s)? (?:\w+ ){{0,2}}?{CODE}\b|\b{CODE}{TOLD}{OF}(?:\w+ ){{0,1}}?{ACCOUNT}\b",
+                r"|\b{CODE}[^.!?\n]{{0,20}}\b{ACCOUNT} (?:(?:has|have|just) )*(?:sent|sends?|texted|gave)\b",
                 r"|\b(?:otp|qr|one[- ]time|verification|log-?in)\b|ផ្ទៀងផ្ទាត់",
-                r"|{CODE_KM}\s?(?:(?:របស់|ពី|នៃ|ដែល|សម្រាប់|ចូល)\s?)*(?:{account}|{ACCOUNT_KM})",
             ),
-            account = format_args!("(?:{ACCOUNT}|icloud|apple id|google|app)"),
+            ACCOUNT = ACCOUNT,
             CODE = CODE,
             TOLD = TOLD,
             OF = OF,
-            CODE_KM = CODE_KM,
-            ACCOUNT_KM = ACCOUNT_KM,
         ))
     });
     static ARRIVED: LazyLock<Regex> =
@@ -131,8 +141,8 @@ pub(super) fn leave_out_everyday(text: &Normalized) -> Normalized {
         ))
     });
 
-    if wants_what_came(text) {
-        return text.clone();
+    if a_stranger_asks(text) {
+        return text.leaving_out(&WIFI);
     }
     let arrived = text.matches(&ARRIVED);
     let mut left = text.leaving_out(&AN_ERROR);

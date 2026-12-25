@@ -79,6 +79,8 @@ pub enum Signal {
     ReportedScam(IndicatorKind, u32),
     ConfirmedScam(IndicatorKind),
     OtpRequest,
+    /// Asked for a door's or a ticket's code that came to the reader's phone, as relatives do too.
+    EverydayCode,
     UpfrontFee,
     /// A fee asked of someone who was just told they got a job.
     HiringFee,
@@ -226,6 +228,7 @@ impl Signal {
             | Self::FaceScan
             | Self::InstallFromLink
             | Self::PastTheWarning
+            | Self::EverydayCode
             | Self::IdPhotoRequest
             | Self::VoteLure
             | Self::ReturnTransfer
@@ -278,8 +281,9 @@ impl Signal {
     }
 }
 
-const TEXT_RULE_SIGNALS: [(Signal, &str); 36] = [
+const TEXT_RULE_SIGNALS: [(Signal, &str); 37] = [
     (Signal::OtpRequest, "otp_request"),
+    (Signal::EverydayCode, "everyday_code_request"),
     (Signal::UpfrontFee, "upfront_fee"),
     (Signal::HiringFee, "hiring_fee"),
     (Signal::MoveMoneyOut, "move_money_out"),

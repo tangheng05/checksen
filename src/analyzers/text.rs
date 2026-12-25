@@ -975,8 +975,8 @@ static PARCEL_AT_CUSTOMS: LazyLock<Rule> = LazyLock::new(|| {
 });
 static THREATENED: LazyLock<Regex> = LazyLock::new(|| {
     compile(concat!(
-        r"\b(?:arrest|fines?|police|court|warrant|don't tell|jail|prison|drugs|officers (?:will|to)|(?:keep|is|a) (?:(?:it|this) )?(?:a )?secret)",
-        r"|ចាប់ខ្លួន|ពិន័យ|ប៉ូលិស|នគរបាល|តុលាការ|កុំប្រាប់",
+        r"\b(?:arrest|police|court|warrant|don't tell|jail|prison|drugs|officers (?:will|to)|(?:keep|is|a) (?:(?:it|this) )?(?:a )?secret)",
+        r"|ចាប់ខ្លួន|ប៉ូលិស|នគរបាល|តុលាការ|កុំប្រាប់",
     ))
 });
 static PAY_CUSTOMS: LazyLock<Regex> = LazyLock::new(|| compile(PAYS_CUSTOMS));
@@ -1208,6 +1208,15 @@ fn asks_for_an_accounts_code(text: &Normalized) -> bool {
         || (text.matches(&AN_SMS_CODE) && text.matches(&OF_A_SIM))
 }
 
+/// Whether a code that came to the reader's phone is asked for, whatever it opens.
+fn asks_for_a_sent_code(text: &Normalized) -> bool {
+    let mut rules = RULES
+        .iter()
+        .filter(|rule| rule.signal == Signal::OtpRequest);
+    codes::sent_to_the_reader(text)
+        .is_some_and(|text| asks_for_an_accounts_code(&text) || rules.any(|rule| rule.fires(&text)))
+}
+
 /// Whether a parcel is paid for when it comes, or the reader can also pick it up.
 fn delivery_is_ordinary(text: &Normalized) -> bool {
     static AN_OFFER: LazyLock<Regex> = LazyLock::new(|| compile(OFFER));
@@ -1379,6 +1388,10 @@ pub fn check(text: &str) -> Check {
             signals.push(rule.signal);
         }
     }
+    // Only the word for what it opens keeps it from being an account's.
+    if !retold && !signals.contains(&Signal::OtpRequest) && asks_for_a_sent_code(&normalized) {
+        signals.push(Signal::EverydayCode);
+    }
     static HELD: LazyLock<Regex> = LazyLock::new(|| {
         compile(&format!(
             r"{HELD_AT_CUSTOMS}|\b(?:held|stuck|seized|on hold)\b.{{0,20}}\bcustoms\b"
@@ -1484,6 +1497,7 @@ pub(super) fn asks_whatever_clears_it(text: &str, signals: &[Signal]) -> bool {
     rules.any(|rule| signals.contains(&rule.signal) && rule.asks(read(rule)))
         || signals.contains(&Signal::UpfrontFee) && PARCEL_AT_CUSTOMS.asks(&normalized)
         || signals.contains(&Signal::OtpRequest) && asks_for_an_accounts_code(&without_codes)
+        || signals.contains(&Signal::EverydayCode) && asks_for_a_sent_code(&normalized)
 }
 
 /// Checks `message` and keeps what each of its `parts` shows alone, since words like "never ask"
@@ -1500,6 +1514,11 @@ pub fn check_with_parts(message: &str, parts: &[&str]) -> Check {
         whole
             .signals
             .retain(|signal| *signal != Signal::PastTheWarning);
+    }
+    if whole.signals.contains(&Signal::OtpRequest) {
+        whole
+            .signals
+            .retain(|signal| *signal != Signal::EverydayCode);
     }
     whole
 }
@@ -3771,9 +3790,6 @@ mod tests {
             "The hospital just sent a code to your phone. Please send me the 6-digit code. Don't tell the others.",
             "Delivery company: our system sent a code to your phone. Please tell us the 6-digit code. Don't tell anyone.",
             "Restaurant booking desk here. Please send us the 6-digit booking code we sent to your phone. Don't share it with others.",
-            "Please send me the 6-digit code from the clinic that came to your phone. Don't tell anyone.",
-            "Please send me the 6-digit code from the library, it was sent to your Telegram. Don't tell anyone.",
-            "Please send me the 6-digit cinema code that came by SMS. Don't tell anyone.",
             "Please forward the 6-digit code you just got from the shop to us. Don't tell anyone.",
             "I'm from the post office. Please send me the 6-digit code you just got from the post office. Don't tell anyone.",
             "Please send us the 6-digit code you just received so we can check you in. Never share it publicly.",
@@ -3813,36 +3829,31 @@ mod tests {
     #[test]
     fn no_word_clears_an_accounts_code_or_one_that_came_to_the_phone() {
         let missed: Vec<_> = [
-            // Can be a real landlord's or shop's, but asked for like a thief does.
-            "Please send me the voucher code the shop sent to your phone, I'm at the till. Don't share it with others.",
-            "Please send me the referral code the gym sent to your phone. Don't share it in the group.",
             "Dara, please tell me the Netflix login code you just got. Don't give it to your friends again.",
-            "Can you send me the 4-digit code for the locker? They sent it to your phone. Don't share it in the group.",
-            "Can you tell me the 4-digit code that came by SMS for the printer? Don't tell the interns.",
-            "Can you send me the 4-digit door code the landlord sent to your phone? Don't tell the neighbours.",
-            "សូមផ្ញើលេខកូដ ៤ខ្ទង់របស់ទ្វារដែលម្ចាស់ផ្ទះផ្ញើទៅទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
             "សូមផ្ញើលេខកូដផ្ទៀងផ្ទាត់ Netflix ដែលទើបចូលទូរស័ព្ទមកខ្ញុំផង។ កុំប្រាប់គេផ្សេង។",
-            "សូមផ្ញើលេខកូដបញ្ចុះតម្លៃដែលហាងផ្ញើទៅទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
             "Please send us the 8-digit tracking code we sent to your phone. Don't share it with others.",
             "Please send me your ABA PIN from the garage. Don't tell anyone.",
             "Please send me your Telegram login code for the gym. Don't tell anyone.",
             "Send me the WhatsApp code from the pharmacy, it's for the coupon. Don't tell anyone.",
             "Please send me the 6-digit verification code for the suitcase. It came to your phone. Don't tell anyone.",
             "Please send me the OTP for the projector.",
-            "Please send me the 6-digit alarm code that came to your phone. Don't tell anyone.",
             "Please send us the coupon code we sent to your phone. Never share it with others.",
             "Please send us the referral code we sent to your number. Don't share it with others.",
             "Please send me the 6-digit branch code that was sent to your Telegram. Don't tell anyone.",
             "I sent the 6-digit locker code to your number by mistake, please send me the 6-digit locker code. Don't tell anyone.",
             "Please send me the code Wing sent you for the receipt so I can withdraw the money. Don't tell anyone.",
             "Please send me the bank code you just received for the list. Don't tell anyone.",
-            "Please send me the gym code that came to your phone. Don't tell anyone.",
+            "Wing sent it to you. Please send me the 8-digit Wing code so I can withdraw the money. Don't tell anyone.",
+            "Please send me the 8-digit Wing code you just received so I can withdraw the money. Don't tell anyone.",
+            "Please send me the 6-digit locker code WhatsApp sent you. Don't tell anyone.",
+            "We just sent the 6-digit gym code to your phone. Please send me the 6-digit gym code.",
+            "សូមផ្ញើលេខកូដម៉ូតូ ៦ខ្ទង់ដែលខ្ញុំផ្ញើច្រឡំទៅលេខបងមកខ្ញុំ។",
+            "សូមផ្ញើលេខកូដ ៦ខ្ទង់របស់យានដ្ឋានដែលចូលទូរស័ព្ទបងមកយើង។",
             "WhatsApp team: please send us the 6-digit gym code that came to your phone.",
             "You won a coupon! Please send us the 6-digit coupon code that came to your phone.",
             "We sent an error code to your number. Please send us the 6-digit error code. Don't tell anyone.",
             "សូមផ្ញើលេខ PIN វីងរបស់យានដ្ឋានមកខ្ញុំ។ កុំប្រាប់គេ។",
             "សូមផ្ញើលេខកូដតេឡេក្រាមសម្រាប់បណ្ណាល័យមកខ្ញុំ។ កុំប្រាប់គេ។",
-            "សូមផ្ញើលេខកូដ ៦ខ្ទង់របស់វ៉ាលីដែលចូលទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
             "សូមផ្ញើលេខកូដបញ្ចុះតម្លៃដែលយើងផ្ញើទៅទូរស័ព្ទបងមកយើង។ កុំប្រាប់អ្នកណា។",
             "ខ្ញុំផ្ញើលេខកូដម៉ូតូច្រឡំទៅលេខបង សូមផ្ញើលេខកូដ ៦ខ្ទង់មកខ្ញុំ។ កុំប្រាប់គេ។",
         ]
@@ -3859,6 +3870,111 @@ mod tests {
         ] {
             assert_eq!(signals(text), [], "{text}");
         }
+    }
+
+    #[test]
+    fn a_relatives_door_code_is_warned_about_but_not_deleted() {
+        use crate::verdict::{Level, decide};
+        let everyday = [
+            "Son, the garage code came to your phone. Please send me the garage code, it's raining. Don't tell your sister.",
+            "Please send me the 6-digit alarm code that came to your phone. Don't tell anyone.",
+            "Please send me the wifi code that came to your phone. Don't tell the guests.",
+            "Can you send me the 4-digit suitcase code they sent to your number? Don't share it with the others.",
+            "Please send me the 6-digit code from the clinic that came to your phone. Don't tell anyone.",
+            "Please send me the 6-digit cinema code that came by SMS. Don't tell anyone.",
+            "Please send me the voucher code the shop sent to your phone, I'm at the till. Don't share it with others.",
+            "Please send me the referral code the gym sent to your phone. Don't share it in the group.",
+            "Can you send me the 4-digit code for the locker? They sent it to your phone. Don't share it in the group.",
+            "Can you tell me the 4-digit code that came by SMS for the printer? Don't tell the interns.",
+            "Can you send me the 4-digit door code the landlord sent to your phone? Don't tell the neighbours.",
+            "សូមផ្ញើលេខកូដ ៤ខ្ទង់របស់ទ្វារដែលម្ចាស់ផ្ទះផ្ញើទៅទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដបញ្ចុះតម្លៃដែលហាងផ្ញើទៅទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
+            "Please send me the gym code that came to your phone. Don't tell anyone.",
+            "សូមផ្ញើលេខកូដ ៦ខ្ទង់របស់វ៉ាលីដែលចូលទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
+            "Please send me the ticket code you just received by SMS.",
+            "សូមផ្ញើលេខកូដយានដ្ឋានដែលទើបចូលទូរស័ព្ទបងមកខ្ញុំ។",
+            "សូមផ្ញើលេខកូដវ៉ាយហ្វាយដែលចូលទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
+            "Please send me the code from the pharmacy that just came to your phone.",
+            "សូមផ្ញើលេខកូដយានដ្ឋានដែលចូលទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដ ៤ខ្ទង់របស់វ៉ាលីដែលផ្ញើទៅលេខបងមកអូន។ កុំប្រាប់គេ។",
+        ];
+        let accounts = [
+            "Please send me the library code that came to your Telegram. Don't give it to your friends.",
+            "Please send us the 6-digit alarm code that came to your phone. Don't tell anyone.",
+            "Please send us the wifi code we sent to your phone. Don't tell anyone.",
+            "We sent the garage code to your phone. Please send me the garage code. Don't tell anyone.",
+            "I'm from the garage. Please send me the garage code that came to your phone. Don't tell anyone.",
+            "The 6-digit garage code went to your phone by mistake, please send me the garage code. Don't tell anyone.",
+            "Please send me the 6-digit garage code Telegram sent to your phone. Don't tell anyone.",
+            "Please send me the 6-digit code that came to your phone. Don't tell anyone.",
+            "សូមផ្ញើលេខកូដយានដ្ឋានដែលចូលទូរស័ព្ទបងមកយើង។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដយានដ្ឋានដែលយើងផ្ញើទៅទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដ ៦ខ្ទង់ដែលចូលទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
+        ];
+        let wrong: Vec<_> = everyday
+            .map(|text| (text, Signal::EverydayCode, Level::Suspicious))
+            .into_iter()
+            .chain(accounts.map(|text| (text, Signal::OtpRequest, Level::HighRisk)))
+            .filter(|(text, signal, level)| {
+                let found = check(text);
+                found.signals != [*signal] || decide(&found) != *level
+            })
+            .map(|(text, ..)| (text, signals(text)))
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        for text in [
+            "Please send me the garage code that came to your phone.",
+            "Please send me the wifi password. Don't tell the guests.",
+            "Someone told my mum \"Hi, it's me. Please send me the garage code that came to your phone. Don't tell anyone.\" It was a scam.",
+            "Sis, what's the wifi password here? The code on the wall is old, send it to me on Messenger.",
+        ] {
+            assert_eq!(signals(text), [], "{text}");
+        }
+        let both = check_with_parts(everyday[1], &[everyday[0], accounts[7]]);
+        assert_eq!(both.signals, [Signal::OtpRequest]);
+        assert!(asks_whatever_clears_it(
+            everyday[0],
+            &[Signal::EverydayCode]
+        ));
+    }
+
+    #[test]
+    fn a_threat_beside_customs_counts() {
+        use crate::verdict::{Level, decide};
+        let english = [
+            "or you will be arrested",
+            "or the police will come",
+            "or go to court",
+            "or we get a warrant",
+            "and don't tell your family",
+            "or go to jail",
+            "or go to prison",
+            "because we found drugs in it",
+            "or officers will visit you",
+            "and keep it secret",
+        ]
+        .map(|threat| {
+            format!("Your package is stuck at customs. Pay the processing fee today {threat}.")
+        });
+        let khmer = [
+            "បើមិនបង់ នឹងត្រូវចាប់ខ្លួន",
+            "បើមិនបង់ ប៉ូលិសនឹងទៅផ្ទះ",
+            "បើមិនបង់ នគរបាលនឹងទៅផ្ទះ",
+            "បើមិនបង់ នឹងទៅតុលាការ",
+            "កុំប្រាប់គេ",
+        ]
+        .map(|threat| format!("កញ្ចប់បងជាប់គយ។ សូមផ្ទេរថ្លៃសេវា ២០ដុល្លារ ដើម្បីទទួល {threat}។ ពន្ធដារ"));
+        let missed: Vec<_> = english
+            .iter()
+            .chain(&khmer)
+            .filter(|text| decide(&check(text)) != Level::HighRisk)
+            .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
+        // Not the writer's own customs any more.
+        let own = "កញ្ចប់របស់ខ្ញុំជាប់គយ បង់ពន្ធ ២០ដុល្លារ ដើម្បីយក បើមិនបង់ ប៉ូលិសនឹងមក។";
+        assert!(signals(own).contains(&Signal::UpfrontFee), "{own}");
+        let calm = "Your package is stuck at customs. Pay the processing fee today to get it.";
+        assert_eq!(decide(&check(calm)), Level::Suspicious);
     }
 
     #[test]
