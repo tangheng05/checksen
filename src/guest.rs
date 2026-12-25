@@ -441,7 +441,8 @@ fn content(reply: &Reply, lang: Lang) -> InputMessageContentText {
     if !reply.html {
         return InputMessageContentText::new(reply.text.as_str());
     }
-    match verdict::fit(&reply.text) {
+    let link_only = || verdict::fit(&reply.link_only.as_ref()?.text);
+    match verdict::fit(&reply.text).or_else(link_only) {
         Some(html) => InputMessageContentText::new(html).parse_mode(ParseMode::Html),
         None => InputMessageContentText::new(verdict::REPLY_FAILED.get(lang)),
     }

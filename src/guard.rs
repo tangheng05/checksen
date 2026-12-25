@@ -75,6 +75,8 @@ pub struct Reply {
     pub android_app: bool,
     /// That app is the only sign found.
     pub only_app: bool,
+    /// The answer without what the program behind the link showed, for when this can't be sent.
+    pub link_only: Option<Arc<Reply>>,
 }
 
 /// A verdict without the message: its level, what was checked, and the signals found.

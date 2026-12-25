@@ -186,7 +186,7 @@ pub mod tests {
     use checksen::analyzers::Signal;
     use checksen::analyzers::link::Visit;
     use checksen::analyzers::llm::{Media, Transcriber};
-    use checksen::verdict::Lang;
+    use checksen::verdict::{self, Lang};
 
     use super::*;
     use crate::bot::{self, Services};
@@ -345,6 +345,67 @@ pub mod tests {
             _ => json!({"ok": false, "error_code": 400, "description": "Bad Request"}),
         })
         .await
+    }
+
+    /// Refuses what is too long for a message, as Telegram does, and what `refused` says.
+    async fn strict(refused: impl Fn(&str, &str) -> bool + Send + Sync + 'static) -> (Bot, Calls) {
+        telegram(move |method, body| match method {
+            "getMe" => ok(serde_json::to_value(bot::tests::me()).unwrap()),
+            "sendMessage" | "editMessageText"
+                if verdict::fits(body["text"].as_str().unwrap())
+                    && !refused(method, body["text"].as_str().unwrap()) =>
+            {
+                ok(sent(77, body["chat_id"].as_i64().unwrap(), 1, "sent"))
+            }
+            _ => json!({"ok": false, "error_code": 400, "description": "Bad Request"}),
+        })
+        .await
+    }
+
+    /// A payment code whose payee takes up much of a reply.
+    fn payment(n: usize) -> String {
+        let tag = |id: &str, value: &str| format!("{id}{:02}{value}", value.len());
+        let dots = |length: usize| "a.".repeat(length / 2) + "a";
+        let account = tag("00", &format!("{}@aba{n}", dots(24))) + &tag("02", &dots(40));
+        let fields = [
+            ("00", "01"),
+            ("01", "11"),
+            ("29", &account),
+            ("52", "5999"),
+            ("53", "116"),
+            ("58", "KH"),
+            ("59", &dots(98)),
+            ("60", &dots(98)),
+        ];
+        let body = fields.map(|(id, value)| tag(id, value)).concat() + "6304";
+        let crc = body.bytes().fold(0xffff_u16, |crc, byte| {
+            (0..8).fold(crc ^ u16::from(byte) << 8, |crc, _| {
+                crc << 1 ^ if crc & 0x8000 == 0 { 0 } else { 0x1021 }
+            })
+        });
+        format!("{body}{crc:04X}")
+    }
+
+    /// A document with `links` to lookalikes, and a payment code for each of `payees`.
+    fn full_pdf(links: usize, payees: usize) -> Vec<u8> {
+        let long = |c: char| String::from(c).repeat(60);
+        let mut pdf = b"%PDF-1.7\n".to_vec();
+        for c in ('d'..).take(links) {
+            let host = [long(c), long(c), long(c)].join(".");
+            let link = format!("1 0 obj << /URI (https://ababank-login.{host}.top/x) >> endobj\n");
+            pdf.extend(link.into_bytes());
+        }
+        for n in 0..payees {
+            let png = khqr_core::to_png(&payment(n), 900).unwrap();
+            let gray = image::load_from_memory(&png).unwrap().into_luma8();
+            let (width, height) = gray.dimensions();
+            let head = format!(
+                "4 0 obj<</Subtype/Image/Width {width}/Height {height}/BitsPerComponent 8\
+                 /ColorSpace/DeviceGray>>stream\n"
+            );
+            pdf.extend([head.as_bytes(), gray.as_raw(), b"\nendstream endobj\n"].concat());
+        }
+        pdf
     }
 
     /// Every text shown, oldest first.
@@ -590,19 +651,163 @@ pub mod tests {
             .await;
             let mut services = services();
             services.downloads = crate::downloads::Downloads::new(true);
-            let mut message = sent(1, 7, 7, "x");
-            message.as_object_mut().unwrap().remove("text");
-            message.as_object_mut().unwrap().remove("entities");
-            let file = json!({"file_id": "f", "file_unique_id": "f", "file_size": 900,
-                              "width": 400, "height": 400, "file_name": "bill.pdf"});
-            message[kind] = match kind {
-                "photo" => json!([file]),
-                _ => file,
-            };
+            let message = sent_file(kind, "");
             dispatch(&bot, &Arc::new(services), vec![update(message)]).await;
             let last = shown(&calls).pop().unwrap();
             assert!(last.contains("app[.]example"), "{kind}: {last}");
             assert_eq!(site.downloads(), Vec::<String>::new(), "{kind}");
+        }
+    }
+
+    /// Someone sending a file or picture, with a caption that is all one link if any.
+    fn sent_file(kind: &str, caption: &str) -> Value {
+        let mut message = sent(1, 7, 7, caption);
+        let fields = message.as_object_mut().unwrap();
+        fields.remove("text");
+        let entities = fields.remove("entities").unwrap();
+        if !caption.is_empty() {
+            message["caption"] = caption.into();
+            message["caption_entities"] = entities;
+        }
+        let file = json!({"file_id": "f", "file_unique_id": "f", "file_size": 900,
+                          "width": 400, "height": 400, "file_name": "bill.pdf"});
+        message[kind] = match kind {
+            "photo" => json!([file]),
+            _ => file,
+        };
+        message
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_reply_too_long_for_a_message_loses_details_and_not_its_warning() {
+        let site = site(|_| {
+            let name = "Content-Disposition: attachment; filename=\"tax.exe\"\r\n";
+            http("200 OK", name, &full_pdf(3, 3))
+        })
+        .await;
+        let folder = crate::downloads::tests::folder("long");
+        let path = folder.join("bill.pdf");
+        // Behind a link, and sent as a file.
+        for link in [Some(site.url("/tax.exe")), None] {
+            std::fs::write(&path, full_pdf(3, 3)).unwrap();
+            let path = path.clone();
+            let (bot, calls) = telegram(move |method, body| match method {
+                "getMe" => ok(serde_json::to_value(bot::tests::me()).unwrap()),
+                "getFile" => ok(json!({"file_id": "f", "file_unique_id": "f",
+                    "file_size": 900, "file_path": path})),
+                "sendMessage" | "editMessageText"
+                    if verdict::fits(body["text"].as_str().unwrap()) =>
+                {
+                    ok(sent(77, 7, 1, "sent"))
+                }
+                _ => json!({"ok": false, "error_code": 400, "description": "Bad Request"}),
+            })
+            .await;
+            let mut services = services();
+            services.downloads = crate::downloads::Downloads::new(true);
+            services.guard.language(7, Some(Lang::En));
+            let words = "ABA Bank: your account will be locked today. Send me the OTP code now \
+                         and pay the fee of $20 first to receive your prize. Install the app: ";
+            let mut message = match &link {
+                Some(link) => {
+                    let mut message = sent(1, 7, 7, link);
+                    message["text"] = format!("{words}{link}").into();
+                    message["entities"][0]["offset"] = words.len().into();
+                    message
+                }
+                None => {
+                    let mut message = sent_file("document", "");
+                    message["caption"] = words.into();
+                    message
+                }
+            };
+            message["forward_origin"] = json!({"type": "hidden_user", "date": 0,
+                "sender_user_name": "ABA Bank Support ".repeat(3)});
+            dispatch(&bot, &Arc::new(services), vec![update(message)]).await;
+            let last = shown(&calls).pop().unwrap();
+            assert!(last.starts_with("<b>🔴"), "{link:?}: {last}");
+            assert!(verdict::fits(&last), "{link:?}: {last}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn when_the_whole_reply_is_refused_the_links_own_is_shown() {
+        for patience in [100, 60_000] {
+            let site = site(|_| [http("200 OK", APK, b""), vec![(400, trojan().into())]].concat());
+            let site = site.await;
+            let (bot, calls) = strict(|_, text| text.contains("🔓")).await;
+            let services = Services {
+                programs: quick(5_000, patience),
+                ..services()
+            };
+            services.guard.language(7, Some(Lang::En));
+            let message = update(sent(1, 7, 7, &site.url("/a.apk")));
+            dispatch(&bot, &Arc::new(services), vec![message]).await;
+            let last = match patience {
+                100 => calls.of("editMessageText").pop(),
+                _ => calls.of("sendMessage").pop(),
+            };
+            let last = last.unwrap()["text"].as_str().unwrap().to_owned();
+            assert!(last.starts_with("<b>🟠"), "{last}");
+            assert!(!last.contains(['⏳', '🔓']), "{last}");
+            assert_eq!(calls.of("deleteMessage").len(), 0);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_first_answer_stays_when_nothing_more_can_be_shown() {
+        let site = site(|_| [http("200 OK", APK, b""), vec![(400, trojan().into())]].concat());
+        let site = site.await;
+        let (bot, calls) = strict(|_, text| !text.contains('⏳')).await;
+        let services = Services {
+            programs: quick(5_000, 100),
+            ..services()
+        };
+        services.guard.language(7, Some(Lang::En));
+        let message = update(sent(1, 7, 7, &site.url("/a.apk")));
+        dispatch(&bot, &Arc::new(services), vec![message]).await;
+        let first = &calls.of("sendMessage")[0]["text"];
+        assert!(first.as_str().unwrap().starts_with("<b>🟠"), "{first}");
+        assert_eq!(calls.of("deleteMessage").len(), 0);
+        let failed = verdict::REPLY_FAILED.get(Lang::En);
+        assert!(!shown(&calls).iter().any(|text| text == failed));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_payee_inside_a_download_is_not_offered_for_reporting() {
+        let site = site(|_| {
+            let name = "Content-Disposition: attachment; filename=\"tax.exe\"\r\n";
+            http("200 OK", name, &full_pdf(0, 1))
+        })
+        .await;
+        let link = site.url("/tax.exe");
+        let folder = crate::downloads::tests::folder("payee");
+        let path = folder.join("qr");
+        std::fs::write(&path, khqr_core::to_png(&payment(5), 900).unwrap()).unwrap();
+        let (bot, _calls) = telegram(move |method, _| match method {
+            "getFile" => ok(json!({"file_id": "f", "file_unique_id": "f",
+                "file_size": 900, "file_path": path})),
+            _ => ok(json!(true)),
+        })
+        .await;
+        let mut services = services();
+        services.downloads = crate::downloads::Downloads::new(true);
+        let own = Some(format!("{}@aba5", "a.".repeat(12) + "a"));
+        for (message, account) in [
+            (sent(1, 7, 7, &link), None),
+            (sent_file("photo", &link), own),
+        ] {
+            let message: Message = serde_json::from_value(message).unwrap();
+            let me = bot::tests::me();
+            let reply = bot::guest_reply(&bot, &message, &me, 7, Lang::En, &services).await;
+            assert!(reply.text.contains("@aba0"), "{}", reply.text);
+            assert_eq!(reply.account, account);
+            assert!(
+                !reply
+                    .reportable
+                    .iter()
+                    .any(|found| found.value.contains("aba0"))
+            );
         }
     }
 

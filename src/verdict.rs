@@ -1657,7 +1657,7 @@ pub fn fit(html: &str) -> Option<String> {
     let mut fitted = html.to_owned();
     if let Some((verdict, fold)) = html.split_once(FOLD.0) {
         let mut details: Vec<&str> = fold.trim_end_matches(FOLD.1).split("\n\n").collect();
-        while shown_utf16(&fitted) > MAX_MESSAGE_UTF16
+        while !fits(&fitted)
             && let Some(longest) = (0..details.len())
                 .filter(|&at| !is_reminder(details[at]))
                 .max_by_key(|&at| details[at].len())
@@ -1666,7 +1666,11 @@ pub fn fit(html: &str) -> Option<String> {
             fitted = format!("{verdict}{}{}{}", FOLD.0, details.join("\n\n"), FOLD.1);
         }
     }
-    (shown_utf16(&fitted) <= MAX_MESSAGE_UTF16).then_some(fitted)
+    fits(&fitted).then_some(fitted)
+}
+
+pub fn fits(html: &str) -> bool {
+    shown_utf16(html) <= MAX_MESSAGE_UTF16
 }
 
 fn is_reminder(html: &str) -> bool {

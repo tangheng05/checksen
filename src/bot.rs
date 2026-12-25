@@ -303,6 +303,7 @@ impl Outcome {
                     only_name,
                     android_app,
                     only_app,
+                    link_only: None,
                 }
             }
         };
@@ -636,7 +637,7 @@ async fn respond(
     {
         guard.remember(sender, context.clone());
     }
-    let keyboard = buttons(services, &reply, target.chat.is_private(), lang);
+    let keyboard = |reply: &Reply| buttons(services, reply, target.chat.is_private(), lang);
     let sent = progress.finish(&reply, keyboard).await?;
     if let (Some(context), Some(sent)) = (context, sent) {
         guard.remember_answer(sender, sent, context.clone());
@@ -836,7 +837,7 @@ async fn warn_group(bot: &Bot, msg: &Message, reply: Arc<Reply>, services: &Serv
     if let Some(summary) = &reply.summary {
         services.stats.count(summary);
     }
-    let keyboard = reports::keyboard(services.store.as_deref(), guard, &reply, lang);
+    let keyboard = |reply: &Reply| reports::keyboard(services.store.as_deref(), guard, reply, lang);
     let deleted = removes(&reply, services.protected.deletes(msg.chat.id))
         && match bot.delete_message(msg.chat.id, msg.id).await {
             Ok(_) => true,
@@ -1206,17 +1207,22 @@ impl<'a> Progress<'a> {
         self.show(&mut shown, step).await;
     }
 
+    /// The group's own result instead of a weaker one.
+    fn or_quiet<'r>(&'r self, reply: &'r Reply) -> &'r Reply {
+        let quiet = self.quiet.as_deref();
+        quiet
+            .filter(|quiet| severity(quiet) > severity(reply))
+            .unwrap_or(reply)
+    }
+
     /// Shows the answer so far while a slow step goes on. The last one replaces it.
     async fn show_answer(&self, reply: &Reply) {
         if self.silent {
             return;
         }
-        let quiet = self.quiet.as_deref();
-        let reply = quiet
-            .filter(|quiet| severity(quiet) > severity(reply))
-            .unwrap_or(reply);
+        let reply = self.or_quiet(reply);
         let mut shown = self.shown.lock().await;
-        shown.answer = Some(reply.text.clone());
+        shown.answer = verdict::fit(&reply.text);
         let step = *shown.current.get_or_insert(Step::Download);
         self.show(&mut shown, step).await;
     }
@@ -1224,7 +1230,9 @@ impl<'a> Progress<'a> {
     async fn show(&self, shown: &mut Shown, step: Step) {
         let steps = verdict::progress(&shown.done, step, self.lang);
         let text = match &shown.answer {
-            Some(answer) => format!("{answer}\n\n{steps}"),
+            Some(answer) => Some(format!("{answer}\n\n{steps}"))
+                .filter(|text| verdict::fits(text))
+                .unwrap_or_else(|| answer.clone()),
             None => steps,
         };
         let result = match shown.message {
@@ -1244,18 +1252,48 @@ impl<'a> Progress<'a> {
         }
     }
 
-    /// Turns the status message into the reply, or sends the reply when there was none. Returns
-    /// the message that shows it, unless it couldn't be shown.
+    /// Turns the status message into the reply, or sends the reply when there was none. If that
+    /// can't be shown, does it with the link's own answer. Returns the message that shows it, if any.
     async fn finish(
         self,
         reply: &Reply,
-        keyboard: Option<InlineKeyboardMarkup>,
+        keyboard: impl Fn(&Reply) -> Option<InlineKeyboardMarkup>,
     ) -> ResponseResult<Option<MessageId>> {
-        let chat = self.to.chat.id;
-        let shown = self.shown.into_inner();
+        let shown = self.shown.lock().await;
         let answered = shown.message.filter(|_| shown.answer.is_some());
-        if let Some(id) = shown.message {
-            let mut edit = self.bot.edit_message_text(chat, id, reply.text.as_str());
+        let mut status = shown.message;
+        drop(shown);
+        let link_only = reply.link_only.as_deref().map(|reply| self.or_quiet(reply));
+        for reply in std::iter::once(reply).chain(link_only) {
+            let keyboard = keyboard(reply);
+            let sent = self.show_reply(reply, keyboard, &mut status, answered);
+            if let Some(id) = sent.await {
+                return Ok(Some(id));
+            }
+        }
+        if answered.is_some() {
+            return Ok(answered);
+        }
+        let failed = verdict::REPLY_FAILED.get(self.lang);
+        send(answer(self.bot, self.to, failed)).await?;
+        Ok(None)
+    }
+
+    /// Shows a reply in the `status` message, or in a new one when that fails.
+    async fn show_reply(
+        &self,
+        reply: &Reply,
+        keyboard: Option<InlineKeyboardMarkup>,
+        status: &mut Option<MessageId>,
+        answered: Option<MessageId>,
+    ) -> Option<MessageId> {
+        let chat = self.to.chat.id;
+        let text = match reply.html {
+            true => verdict::fit(&reply.text)?,
+            false => reply.text.clone(),
+        };
+        if let Some(id) = *status {
+            let mut edit = self.bot.edit_message_text(chat, id, text.as_str());
             if reply.html {
                 edit = edit.parse_mode(ParseMode::Html);
             }
@@ -1263,47 +1301,38 @@ impl<'a> Progress<'a> {
                 edit = edit.reply_markup(keyboard);
             }
             match send(edit).await {
-                Ok(_) => return Ok(Some(id)),
+                Ok(_) => return Some(id),
                 Err(error) => {
                     tracing::warn!(
                         error = errors::telegram(&error),
                         "could not turn the status message into the reply"
                     );
-                    if answered.is_none()
-                        && let Err(error) = self.bot.delete_message(chat, id).await
-                    {
-                        tracing::debug!(
-                            error = errors::telegram(&error),
-                            "could not delete the status message"
-                        );
+                    if answered.is_none() {
+                        *status = None;
+                        if let Err(error) = self.bot.delete_message(chat, id).await {
+                            tracing::debug!(
+                                error = errors::telegram(&error),
+                                "could not delete the status message"
+                            );
+                        }
                     }
                 }
             }
         }
-        let mut request = answer(self.bot, self.to, reply.text.as_str());
+        let mut request = answer(self.bot, self.to, text);
         if reply.html {
             request = request.parse_mode(ParseMode::Html);
         }
         if let Some(keyboard) = keyboard {
             request = request.reply_markup(keyboard);
         }
-        match send(request).await {
-            Ok(sent) => Ok(Some(sent.id)),
-            Err(error) => {
-                // Usually a reply over Telegram's length limit; the person still needs an answer.
-                tracing::warn!(error = errors::telegram(&error), "could not send the reply");
-                if answered.is_some() {
-                    return Ok(answered);
-                }
-                send(answer(
-                    self.bot,
-                    self.to,
-                    verdict::REPLY_FAILED.get(self.lang),
-                ))
-                .await?;
-                Ok(None)
-            }
-        }
+        send(request)
+            .await
+            .inspect_err(|error| {
+                tracing::warn!(error = errors::telegram(error), "could not send the reply");
+            })
+            .ok()
+            .map(|sent| sent.id)
     }
 }
 
@@ -1924,11 +1953,17 @@ async fn check(
     let mut inside = inside.to_vec();
     join_install(checks, &mut inside);
     checks.extend(inside);
-    let stricter = finish(outcome);
-    match severity(&stricter.0) < severity(&answer.0) {
-        true => answer,
-        false => stricter,
+    let (stricter, cacheable) = finish(outcome);
+    if severity(&stricter) < severity(&answer.0) {
+        return answer;
     }
+    let reply = Reply {
+        // A payee inside the download isn't who the message asks to pay.
+        account: answer.0.account.clone(),
+        link_only: Some(Arc::new(answer.0)),
+        ..stricter
+    };
+    (reply, cacheable)
 }
 
 /// What the program behind the message's link shows. If that takes a while, the link's own
