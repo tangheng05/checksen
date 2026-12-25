@@ -420,7 +420,10 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 &format!(
                     r"{ACCOUNT_PROBLEM}|គណនីបណ្តោះអាសន្ន|គណនីសុវត្ថិភាព|\bsafe account|\btemporary account|\bnew account\b.{{0,40}}\btransfer your"
                 ),
-                r"ផ្ទេរ|\btransfer|\bmove (?:your )?(?:money|funds|balance)",
+                concat!(
+                    r"ផ្ទេរ|\btransfer|\bmove (?:all )?(?:your )?(?:money|funds|balance)|\bmove (?:all )?your savings",
+                    r"|វេរ.{0,40}គណនីសុវត្ថិភាព|គណនីសុវត្ថិភាព.{0,40}វេរ",
+                ),
             ],
             None,
         ),
@@ -3595,6 +3598,9 @@ mod tests {
             "Your Wing account is locked. Send us the Wing code to open it. Don't share it with others.",
             "សូមផ្ញើលេខ PIN វីងមកខ្ញុំ ដើម្បីដកលុយនៅភ្នាក់ងារ",
             "សូមផ្ញើលេខកូដដែលវីងផ្ញើមកបង មកខ្ញុំ ដើម្បីដកលុយ។ កុំប្រាប់គេ។",
+            "Please send me the Wing code. Don't tell anyone.",
+            "Please send us your bank code to keep your card. Never share it with others.",
+            "Please send me your Telegram code for the room. Don't tell anyone.",
             "Please send me the OTP for the hotel booking.",
             "Hotel: please send us the one-time code for your booking.",
             "Please give me the PIN of your safe account.",
@@ -3617,6 +3623,102 @@ mod tests {
             flagged.is_empty() && missed.is_empty(),
             "flagged {flagged:#?}\nmissed {missed:#?}"
         );
+    }
+
+    #[test]
+    fn what_clears_a_code_is_needed() {
+        for text in [
+            "Please send me the 4-digit code you made. Don't tell the staff of the bank.",
+            "Please send me the 4-digit code on Telegram. Don't tell Dara.",
+            "Please send me the 4-digit code you made, I'm waiting at the bank. Don't tell Dara.",
+            "Please send me the 4-digit code you made. We are beside the ACLEDA bank. Don't tell Dara.",
+            "Please send me the 4-digit code you made, then I'm going to Wing. Don't tell Dara.",
+            "Please send me the 4-digit code you made. I paid with ABA. Don't tell Dara.",
+            "សូមផ្ញើលេខកូដ ៤ខ្ទង់មកខ្ញុំតាម Telegram។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដ ៤ខ្ទង់មកខ្ញុំ ខ្ញុំនៅធនាគារ។ កុំប្រាប់គេ។",
+            "គណនីហាងនៅដដែល។ សូមផ្ញើលេខកូដ ៤ខ្ទង់របស់កាបូបមកខ្ញុំ។ កុំប្រាប់គេ។",
+            "Please send me the location pin, the bank moved. Don't share it in the group.",
+            "If someone calls you like this, hang up. Hello. Please send me your Telegram code. Don't tell anyone.",
+            "ABA warns customers about this text. Dear customer. Please send us your ABA PIN. Never share it with others.",
+            "ប្រយ័ត្នសារនេះ។ សូមផ្ញើលេខកូដ Telegram មកខ្ញុំ។ កុំប្រាប់គេ។",
+        ] {
+            assert_eq!(signals(text), [], "{text}");
+        }
+        let missed: Vec<_> = [
+            "Your Wing account is closed. Send me the 6-digit code for verification. Don't tell anyone.",
+            "Your bank account is on hold. Give us the 6-digit code for the refund. Never share it with others.",
+            "គណនី ABA ត្រូវបានចាក់សោ។ សូមផ្ញើលេខកូដ ៦ខ្ទង់របស់បងមកយើង។ កុំប្រាប់គេ។",
+            "A 6-digit code came to you by mistake. Please send me the 6-digit code. Don't tell anyone.",
+            "សូមផ្ញើលេខកូដអ៊ីនស្តាក្រាមមកខ្ញុំ។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដទីកតុកមកខ្ញុំ។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដតិកតុកមកខ្ញុំ។ កុំប្រាប់គេ។",
+        ]
+        .into_iter()
+        .filter(|text| !signals(text).contains(&Signal::OtpRequest))
+        .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
+    }
+
+    #[test]
+    fn a_code_beside_something_else_is_not_an_accounts() {
+        let asks = |about: &str| {
+            format!("Please send me the 6-digit code you just got, {about}. Don't tell Dara.")
+        };
+        assert!(signals(&asks("I need it")).contains(&Signal::OtpRequest));
+        for about in [
+            "the guesthouse asks for it",
+            "the hostel asks for it",
+            "they want it to check you in",
+            "the restaurant asks for it",
+            "we want a table",
+            "the taxi is here",
+            "the concert starts soon",
+            "the cinema asks for it",
+            "I can't open the suitcase",
+            "zoom asks for it",
+            "it gives a discount",
+            "it's on the voucher",
+            "it's on the coupon",
+            "it's for the class",
+            "it's for our team meeting",
+            "it's for today's call",
+            "it's for my exam",
+            "it's for the quiz",
+            "it's for the game",
+            "it's for the event",
+            "it's for your party",
+        ] {
+            assert_eq!(signals(&asks(about)), [], "{about}");
+        }
+        let asks = |about: &str| format!("សូមផ្ញើលេខកូដ ៦ខ្ទង់ដែលបងទើបទទួលបានមកខ្ញុំ {about}។ កុំប្រាប់គេ។");
+        assert!(signals(&asks("ខ្ញុំត្រូវការ")).contains(&Signal::OtpRequest));
+        for about in ["ផ្ទះសំណាក់ត្រូវការ", "ដើម្បីបានបញ្ចុះតម្លៃ"]
+        {
+            assert_eq!(signals(&asks(about)), [], "{about}");
+        }
+    }
+
+    #[test]
+    fn a_safe_account_is_never_where_savings_go() {
+        use crate::verdict::{Level, decide};
+        for text in [
+            "You must move your savings to our safe account today.",
+            "Please move all your savings into the safe account we opened for you",
+            "សូមវេរលុយទៅគណនីសុវត្ថិភាពរបស់យើង",
+            "បងត្រូវវេរប្រាក់ទាំងអស់ចូលគណនីសុវត្ថិភាពថ្ងៃនេះ",
+            "យើងបើកគណនីសុវត្ថិភាពឱ្យបងហើយ សូមវេរលុយចូលឥឡូវ",
+        ] {
+            assert!(signals(text).contains(&Signal::MoveMoneyOut), "{text}");
+        }
+        for text in [
+            "I want to move my savings to a bank with better interest.",
+            "Move your savings plan talk to Monday, the bank is closed.",
+            "គណនីខ្ញុំមានបញ្ហា កុំទាន់វេរលុយមក",
+            "ខ្ញុំវេរលុយទៅម៉ាក់ហើយ",
+        ] {
+            assert_ne!(decide(&check(text)), Level::HighRisk, "{text}");
+            assert!(!signals(text).contains(&Signal::MoveMoneyOut), "{text}");
+        }
     }
 
     #[test]
