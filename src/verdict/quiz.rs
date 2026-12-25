@@ -27,7 +27,7 @@ const fn ordinary(message: Text, reason: Text) -> Question {
 pub const QUESTIONS: [Question; 12] = [
     scam(
         text(
-            "សួស្តី នេះជាបុគ្គលិកធនាគារ។ គណនីរបស់អ្នកមានបញ្ហា សូមផ្ញើលេខកូដ ៦ ខ្ទង់ ដែលទើបចូលទូរស័ព្ទមកខ្ញុំ។",
+            "សួស្តី ខ្ញុំជាបុគ្គលិកធនាគារ។ គណនីរបស់អ្នកមានបញ្ហា សូមផ្ញើលេខកូដ ៦ ខ្ទង់ ដែលទើបចូលទូរស័ព្ទអ្នក មកឱ្យខ្ញុំ។",
             "Hello, this is bank staff. There's a problem with your account. Please send me the 6-digit code that just arrived on your phone.",
         ),
         text(
@@ -37,11 +37,11 @@ pub const QUESTIONS: [Question; 12] = [
     ),
     ordinary(
         text(
-            "អ្នកកំពុងចូលគណនីរបស់អ្នក ហើយទទួលបានសារ៖ លេខកូដរបស់អ្នកគឺ 482913។ កុំប្រាប់លេខនេះទៅអ្នកណាឡើយ។",
+            "អ្នកកំពុងចូលគណនីខ្លួនឯង ហើយទទួលបានសារ៖ លេខកូដរបស់អ្នកគឺ 482913។ កុំប្រាប់លេខនេះទៅអ្នកណា។",
             "You're signing in to your own account and get this: Your code is 482913. Don't share it with anyone.",
         ),
         text(
-            "លេខកូដនេះធម្មតា ព្រោះអ្នកកំពុងចូលគណនីខ្លួនឯង។ បើអ្នកមិនបានសុំលេខកូដទេ អាចមានគេកំពុងព្យាយាមចូលគណនីអ្នក។",
+            "លេខកូដនេះជារឿងធម្មតាទេ ព្រោះអ្នកកំពុងចូលគណនីខ្លួនឯង។ បើអ្នកមិនបានសុំលេខកូដទេ អាចមានគេកំពុងព្យាយាមចូលគណនីអ្នក។",
             "The code is ordinary because you're signing in yourself. If you didn't ask for one, someone may be trying to get into your account.",
         ),
     ),
@@ -61,7 +61,7 @@ pub const QUESTIONS: [Question; 12] = [
             "Your parcel will arrive this afternoon. The driver will call you before arriving, and you pay when you receive it.",
         ),
         text(
-            "សារនេះមិនសុំលុយមុន មិនសុំលេខកូដ ហើយគ្មាន link ឱ្យចុចទេ។ ប៉ុន្តែបង់លុយតែពេលវាជារបស់ដែលអ្នកបានកុម្ម៉ង់។",
+            "សារនេះមិនសុំលុយមុន មិនសុំលេខកូដ ហើយគ្មាន link ឱ្យចុចទេ។ ប៉ុន្តែបង់លុយ តែបើជារបស់ដែលអ្នកបានកុម្ម៉ង់ប៉ុណ្ណោះ។",
             "It doesn't ask for money up front or for a code, and there's no link to tap. But pay only if it's something you ordered.",
         ),
     ),
@@ -71,7 +71,7 @@ pub const QUESTIONS: [Question; 12] = [
             "Congratulations! You've won an iPhone. Pay the $15 delivery fee today to get your prize.",
         ),
         text(
-            "រង្វាន់ពិតមិនសុំលុយមុនទេ។ បង់ហើយ គេនឹងបាត់ ឬសុំថែមទៀត។",
+            "រង្វាន់ពិតមិនសុំលុយមុនទេ។ បង់ហើយ គេនឹងបាត់ខ្លួន ឬសុំថែមទៀត។",
             "A real prize never asks you to pay first. Once you pay, the scammer disappears or asks for more.",
         ),
     ),
@@ -91,7 +91,7 @@ pub const QUESTIONS: [Question; 12] = [
             "Here's my wedding invitation, take a look 👉 wedding-card.apk",
         ),
         text(
-            "ឯកសារ .apk ជាកម្មវិធី មិនមែនសំបុត្រការទេ។ វាអាចលួចលេខកូដពីទូរស័ព្ទរបស់អ្នក។",
+            "ឯកសារ .apk ជា app មិនមែនសំបុត្រការទេ។ វាអាចលួចលេខកូដពីទូរស័ព្ទរបស់អ្នក។",
             "An .apk file is an app, not an invitation. It can steal codes from your phone.",
         ),
     ),
@@ -121,27 +121,27 @@ pub const QUESTIONS: [Question; 12] = [
             "Please vote for my niece! Tap this link, then enter your phone number and Telegram code.",
         ),
         text(
-            "Link បោះឆ្នោតបែបនេះលួចគណនី Telegram។ កុំបញ្ចូលលេខកូដលើគេហទំព័រណាឡើយ។",
+            "Link បោះឆ្នោតបែបនេះលួចគណនី Telegram។ កុំបញ្ចូលលេខកូដលើគេហទំព័រណាទាំងអស់។",
             "Voting links like this steal Telegram accounts. Never type your code into any website.",
         ),
     ),
     ordinary(
         text(
-            "សាខាធនាគារនឹងបិទនៅថ្ងៃបុណ្យជាតិ។ អ្នកនៅតែអាចប្រើកម្មវិធីធនាគារលើទូរស័ព្ទបានធម្មតា។",
+            "សាខាធនាគារនឹងបិទនៅថ្ងៃបុណ្យជាតិ។ អ្នកនៅតែអាចប្រើ app ធនាគារលើទូរស័ព្ទបានធម្មតា។",
             "Bank branches will be closed on the national holiday. You can still use the bank app on your phone as usual.",
         ),
         text(
-            "សារនេះមិនឱ្យអ្នកចុច link ផ្ញើលេខកូដ ឬផ្ទេរលុយទេ។",
+            "សារនេះមិនសុំឱ្យអ្នកចុច link ផ្ញើលេខកូដ ឬផ្ទេរលុយទេ។",
             "It doesn't ask you to tap a link, send a code or move money.",
         ),
     ),
     scam(
         text(
-            "នេះជានគរបាល។ គណនីរបស់អ្នកពាក់ព័ន្ធនឹងការលាងលុយ។ ផ្ទេរលុយមកគណនីពិនិត្យនេះ បើមិនចង់ឱ្យចាប់ខ្លួន។",
+            "នេះខាងនគរបាល។ គណនីរបស់អ្នកពាក់ព័ន្ធនឹងការលាងលុយ។ ផ្ទេរលុយមកគណនីត្រួតពិនិត្យនេះ បើមិនចង់ត្រូវចាប់ខ្លួន។",
             "This is the police. Your account is linked to money laundering. Transfer your money to this account for inspection, or you'll be arrested.",
         ),
         text(
-            "នគរបាលមិនឱ្យផ្ទេរលុយតាមទូរស័ព្ទ ឬ Telegram ទេ។ ឈប់និយាយ ហើយតេទៅលេខ 117។",
+            "នគរបាលមិនដែលប្រាប់ឱ្យផ្ទេរលុយតាមទូរស័ព្ទ ឬ Telegram ទេ។ ឈប់និយាយ ហើយតេទៅលេខ 117។",
             "Police never ask you over the phone or Telegram to transfer money. Stop talking to them and call 117.",
         ),
     ),
@@ -155,7 +155,7 @@ pub const CHALLENGE_BUTTON: Text = text("📣 អញ្ជើញមិត្ត�
 
 const HEADING: Text = text("❓ បោក ឬអត់?", "❓ Scam or not?");
 const ASK: Text = text(
-    "បើអ្នកទទួលសារនេះ តើវាជាសារបោក ឬសារធម្មតា?",
+    "បើអ្នកទទួលបានសារនេះ តើជាសារបោក ឬសារធម្មតា?",
     "If you got this message, is it a scam or an ordinary one?",
 );
 const RIGHT: Text = text("✅ ត្រូវហើយ!", "✅ That's right!");
@@ -175,7 +175,7 @@ const HARD: Text = text(
     "Don't worry, these are hard to spot. Read more at /scams",
 );
 const SEND_IT: Text = text(
-    "សង្ស័យសារណា ផ្ញើមកខ្ញុំពិនិត្យសិន។",
+    "សង្ស័យសារណា ផ្ញើមកខ្ញុំឆែកសិន។",
     "Not sure about a message? Send it to me first.",
 );
 

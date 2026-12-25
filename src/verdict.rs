@@ -76,7 +76,7 @@ const fn text(km: &'static str, en: &'static str) -> Text {
 
 /// What CheckSen does; `help` adds what it keeps and which AI sees messages.
 const HELP_BODY: Text = text(
-    "សូមផ្ញើសារ តំណ (link) កូដ KHQR រូបថតអេក្រង់ ឬឯកសារ ដែលអ្នកសង្ស័យ មកទីនេះ។ ខ្ញុំនឹងប្រាប់ថា QR បង់ប្រាក់ទៅអ្នកណា តំណនាំទៅគេហទំព័រណា ឯកសារនោះជាអ្វីពិតប្រាកដ និងសារនោះមានសញ្ញាបោកប្រាស់ឬអត់។\n\nបើអ្នកដឹងថាវាជាការបោកប្រាស់ ចុច 🚩 នៅក្រោមចម្លើយរបស់ខ្ញុំ។ ពេលមានអ្នក ៣ នាក់រាយការណ៍ CheckSen នឹងព្រមានអ្នកដទៃ ហើយក្រុមការងាររបស់យើងនឹងពិនិត្យវា។ បើខ្ញុំឆ្លើយខុស សូមចុច 👎។\n\nក្នុងក្រុម admin អាចផ្ញើ /protect ហើយខ្ញុំនឹងព្រមានក្រុមដោយស្ងាត់ៗ ពេលឃើញសារបោកប្រាស់។\n\nផ្ញើ /guard ដើម្បីឱ្យខ្ញុំជួយមើលឆាតឯកជនរបស់អ្នក ហើយប្រាប់តែអ្នក ពេលឃើញសញ្ញាបោកប្រាស់។\n\nក្នុងឆាតណាក៏បាន ឆ្លើយតបសារមួយ ហើយវាយ @CheckSen_bot ខ្ញុំនឹងពិនិត្យវានៅទីនោះ។\n\nផ្ញើ /scams ដើម្បីស្គាល់ល្បិចបោកប្រាស់ទូទៅ និងរបៀបសម្គាល់វា។",
+    "សូមផ្ញើសារ តំណ (link) កូដ KHQR រូបថតអេក្រង់ ឬឯកសារ ដែលអ្នកសង្ស័យ មកទីនេះ។ ខ្ញុំនឹងប្រាប់ថា QR បង់ប្រាក់ទៅអ្នកណា តំណនាំទៅគេហទំព័រណា ឯកសារនោះជាអ្វីពិតប្រាកដ និងសារនោះមានសញ្ញាបោកប្រាស់ឬអត់។\n\nបើអ្នកដឹងថាវាជាការបោកប្រាស់ ចុច 🚩 នៅក្រោមចម្លើយរបស់ខ្ញុំ។ ពេលមានអ្នក ៣ នាក់រាយការណ៍ CheckSen នឹងព្រមានអ្នកដទៃ ហើយក្រុមការងាររបស់យើងនឹងពិនិត្យវា។ បើខ្ញុំឆ្លើយខុស សូមចុច 👎។\n\nក្នុងក្រុម admin អាចផ្ញើ /protect ហើយខ្ញុំនឹងព្រមានក្រុមដោយស្ងាត់ៗ ពេលឃើញសារបោកប្រាស់។\n\nផ្ញើ /guard ដើម្បីឱ្យខ្ញុំជួយមើលឆាតឯកជនរបស់អ្នក ហើយប្រាប់តែអ្នក ពេលឃើញសញ្ញាបោកប្រាស់។\n\nក្នុងឆាតណាក៏បាន ឆ្លើយតបទៅសារណាមួយ ហើយវាយ @CheckSen_bot ខ្ញុំនឹងឆែកវានៅទីនោះ។\n\nផ្ញើ /scams ដើម្បីស្គាល់ល្បិចបោកប្រាស់ទូទៅ និងរបៀបសម្គាល់វា។",
     "Send me a message, link, KHQR code, screenshot or file you're unsure about. I'll tell you who a QR really pays, where a link goes, what a file really is, and whether a message has scam signs.\n\nIf you know it's a scam, tap 🚩 under my reply. Once 3 people report it, CheckSen warns others, and our team reviews it. If I got something wrong, tap 👎.\n\nIn a group, an admin can send /protect and I'll quietly warn the group about scams.\n\nSend /guard and I'll watch your private chats and tell only you when something has scam signs.\n\nIn any chat, reply to a message with @CheckSen_bot and I'll check it there.\n\nSend /scams to learn the most common scams and how to spot them.",
 );
 pub const WELCOME: Text = text(
@@ -160,7 +160,7 @@ const HOW_TO_REPORT: Text = text(
 );
 /// The rest of the privacy answer, after what CheckSen keeps and which AI sees messages.
 const PRIVACY_REST: Text = text(
-    "តំណភ្ជាប់ត្រូវបានពិនិត្យជាមួយបញ្ជីគេហទំព័រគ្រោះថ្នាក់របស់ Google និង URLhaus។ ឯកសារត្រូវបានពិនិត្យក្នុងអង្គចងចាំ ហើយលុបចោលភ្លាម។ មានតែលេខសម្គាល់ឯកសារ (hash) ប៉ុណ្ណោះ ដែលត្រូវផ្ញើទៅ VirusTotal និង MalwareBazaar មិនមែនឯកសារខ្លួនឯងទេ។ បើអ្នករាយការណ៍ការបោកប្រាស់ CheckSen រក្សាទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ ជាមួយលេខ Telegram របស់អ្នកដែលបានបំប្លែងជាកូដ (hash)។ បើអ្នកបើក /guard សារក្នុងឆាតឯកជនត្រូវបានពិនិត្យតែនៅលើម៉ាស៊ីនមេរបស់ CheckSen មិនទៅ AI ឬសេវាខាងក្រៅ ហើយមិនរក្សាទុកទេ។ ចុច /forget ដើម្បីលុបការរាយការណ៍ សារដែលអ្នកបានចែករំលែក និងភាសាដែលខ្ញុំចងចាំ។",
+    "តំណភ្ជាប់ត្រូវបានពិនិត្យជាមួយបញ្ជីគេហទំព័រគ្រោះថ្នាក់របស់ Google និង URLhaus។ ឯកសារត្រូវបានពិនិត្យក្នុងអង្គចងចាំ ហើយលុបចោលភ្លាម។ មានតែលេខសម្គាល់ឯកសារ (hash) ប៉ុណ្ណោះ ដែលត្រូវផ្ញើទៅ VirusTotal និង MalwareBazaar មិនមែនឯកសារខ្លួនឯងទេ។ បើអ្នករាយការណ៍ការបោកប្រាស់ CheckSen រក្សាទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ ជាមួយលេខ Telegram របស់អ្នកដែលបានបំប្លែងជាកូដ (hash)។ បើអ្នកបើក /guard សារក្នុងឆាតឯកជនរបស់អ្នកត្រូវឆែកតែនៅលើម៉ាស៊ីនមេរបស់ CheckSen ប៉ុណ្ណោះ មិនផ្ញើទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកដែរ។ ចុច /forget ដើម្បីលុបការរាយការណ៍ សារដែលអ្នកបានចែករំលែក និងភាសាដែលខ្ញុំចងចាំ។",
     "Links are checked against Google's and URLhaus's lists of dangerous sites. Files are checked in memory and deleted; only a file's fingerprint (hash) is sent to VirusTotal and MalwareBazaar, never the file itself. If you report a scam, CheckSen stores only that phone number, username, website or QR account, with your Telegram ID hashed. If you turn on /guard, messages in your private chats are checked only on CheckSen's server: they never go to AI or outside services, and aren't saved. Tap /forget to delete your reports, anything you shared, and your saved language.",
 );
 const KEEPS: Text = text(
@@ -168,11 +168,11 @@ const KEEPS: Text = text(
     "CheckSen doesn't keep your messages, images or voice messages, unless you choose to share one after tapping 👎. It remembers only the language you use, for 30 days, under a hashed Telegram ID.",
 );
 const AI_SHARED: Text = text(
-    "ដើម្បីពិនិត្យ អត្ថបទ រូបភាព (រួមទាំងរូបដែលមានកូដ QR) សារសំឡេង ឯកសារសំឡេងខ្លីៗ និងអត្ថបទលើទំព័រនៃតំណដែលអ្នកផ្ញើ អាចត្រូវបានផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ ដែលអាចយកទៅកែលម្អសេវារបស់គេ ហើយមនុស្សអាចមើលឃើញ។ សូមបិទលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
+    "ដើម្បីឆែក អត្ថបទ រូបភាព (រួមទាំងរូបដែលមានកូដ QR) សារសំឡេង ឯកសារសំឡេងខ្លីៗ និងអត្ថបទលើទំព័រក្នុង link ដែលអ្នកផ្ញើ អាចត្រូវផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ។ គេអាចយកវាទៅកែលម្អសេវារបស់គេ ហើយមនុស្សក៏អាចមើលឃើញដែរ។ សូមបិទលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុននឹងផ្ញើ។",
     "To check them, text, images (including ones with a QR code), voice messages, short audio files and the text of a page behind a link you send may be sent to an outside company's AI service, which may use them to improve its service and let people see them. Please hide account numbers and personal details before sending.",
 );
 const AI_PRIVATE: Text = text(
-    "ដើម្បីពិនិត្យ អត្ថបទ រូបភាព (រួមទាំងរូបដែលមានកូដ QR) សារសំឡេង ឯកសារសំឡេងខ្លីៗ និងអត្ថបទលើទំព័រនៃតំណដែលអ្នកផ្ញើ អាចត្រូវបានផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ ដែលមិនយកវាទៅបង្វឹក AI របស់គេទេ។ ទោះយ៉ាងណា សូមបិទលេខគណនីសិន មុនផ្ញើ។",
+    "ដើម្បីឆែក អត្ថបទ រូបភាព (រួមទាំងរូបដែលមានកូដ QR) សារសំឡេង ឯកសារសំឡេងខ្លីៗ និងអត្ថបទលើទំព័រក្នុង link ដែលអ្នកផ្ញើ អាចត្រូវផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ ដែលមិនយកវាទៅបង្វឹក AI របស់គេទេ។ ទោះយ៉ាងណា សូមបិទលេខគណនីសិន មុនផ្ញើ។",
     "To check them, text, images (including ones with a QR code), voice messages, short audio files and the text of a page behind a link you send may be sent to an outside company's AI service, which doesn't use them to train its AI. Please still hide account numbers before sending.",
 );
 const AI_OFF: Text = text(
@@ -411,7 +411,7 @@ pub const PROTECT_FAILED: Text = text(
     "Couldn't change that right now. Please try again.",
 );
 pub const GUARD_HOW: Text = text(
-    "🛡 ឱ្យ CheckSen ជួយមើលឆាតឯកជនរបស់អ្នក\n\n1. ក្នុង Telegram ចូល Settings → Chat Automation (លើ iPhone៖ Settings → Edit → Chat Automation)។\n2. វាយ @CheckSen_bot រួចចុច Add។\n3. ជ្រើសរើសឆាតដែលឱ្យខ្ញុំពិនិត្យ។ ខ្ញុំមិនត្រូវការសិទ្ធិអ្វីទេ អ្នកអាចបិទសិទ្ធិទាំងអស់បាន។\n\nពេលមានគេផ្ញើសារ link កូដ QR ឬឯកសារ ដែលមានសញ្ញាបោកប្រាស់ច្បាស់ៗមកអ្នក ខ្ញុំនឹងប្រាប់អ្នកនៅទីនេះ។ អ្នកផ្ញើមើលមិនឃើញអ្វីទេ ហើយខ្ញុំមិនដែលឆ្លើយជំនួសអ្នកឡើយ។\n\nសារទាំងនេះត្រូវបានពិនិត្យតែនៅលើម៉ាស៊ីនមេរបស់ CheckSen ប៉ុណ្ណោះ។ ខ្ញុំមិនផ្ញើវាទៅ AI ឬសេវាខាងក្រៅ ហើយមិនរក្សាទុកវាទេ។ បើចង់ឈប់ សូមដកខ្ញុំចេញនៅកន្លែងដដែល។",
+    "🛡 ឱ្យ CheckSen ជួយមើលឆាតឯកជនរបស់អ្នក\n\n1. ក្នុង Telegram ចូល Settings → Chat Automation (លើ iPhone៖ Settings → Edit → Chat Automation)។\n2. វាយ @CheckSen_bot រួចចុច Add។\n3. ជ្រើសរើសឆាតដែលឱ្យខ្ញុំឆែក។ ខ្ញុំមិនត្រូវការសិទ្ធិអ្វីទេ អ្នកអាចបិទសិទ្ធិទាំងអស់បាន។\n\nពេលមានគេផ្ញើសារ link QR ឬឯកសារដែលមានសញ្ញាបោកប្រាស់ច្បាស់ៗមកអ្នក ខ្ញុំនឹងប្រាប់អ្នកនៅទីនេះ។ អ្នកផ្ញើមើលមិនឃើញអ្វីទេ ហើយខ្ញុំមិនដែលឆ្លើយជំនួសអ្នកទេ។\n\nសារទាំងនេះត្រូវឆែកតែលើម៉ាស៊ីនមេផ្ទាល់របស់ CheckSen ប៉ុណ្ណោះ។ ខ្ញុំមិនផ្ញើវាទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកវាដែរ។ បើចង់ឈប់ សូមដកខ្ញុំចេញនៅកន្លែងដដែល។",
     "🛡 Let CheckSen watch your private chats\n\n1. In Telegram, open Settings → Chat Automation (on iPhone: Settings → Edit → Chat Automation).\n2. Type @CheckSen_bot and tap Add.\n3. Choose which chats I may check. I don't need any permissions, so you can turn them all off.\n\nWhen someone sends you a message, link, QR code or file with clear scam signs, I'll tell you here. The other person sees nothing, and I never reply for you.\n\nThese messages are checked only on CheckSen's own server. They never go to AI or any outside service, and I don't save them. To stop, remove me in the same place.",
 );
 pub const GUARD_IN_GROUP: Text = text(
@@ -419,7 +419,7 @@ pub const GUARD_IN_GROUP: Text = text(
     "Send me /guard in our own chat (@CheckSen_bot) and I'll show you how to turn it on.",
 );
 pub const GUARD_ON: Text = text(
-    "🛡 រួចរាល់! ខ្ញុំកំពុងជួយមើលឆាតដែលអ្នកបានជ្រើសរើស។ បើឃើញសញ្ញាបោកប្រាស់ ខ្ញុំនឹងប្រាប់អ្នកនៅទីនេះ។ អ្នកផ្ញើមើលមិនឃើញទេ។ សារទាំងនោះមិនទៅ AI ឬសេវាខាងក្រៅ ហើយខ្ញុំមិនរក្សាទុកទេ។",
+    "🛡 បើករួចហើយ! ខ្ញុំកំពុងជួយមើលឆាតដែលអ្នកបានជ្រើសរើស។ បើឃើញសញ្ញាបោកប្រាស់ ខ្ញុំនឹងប្រាប់អ្នកនៅទីនេះ ហើយអ្នកផ្ញើមិនដឹងទេ។ ខ្ញុំមិនផ្ញើសារទាំងនោះទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកដែរ។",
     "🛡 It's on. I'm watching the chats you chose. If I see scam signs, I'll tell you here, and the sender won't know. Those messages never go to AI or outside services, and I don't save them.",
 );
 pub const GUARD_OFF: Text = text(
@@ -441,7 +441,7 @@ pub fn guard_warning(name: &str, verdict: &str, only_app: bool, lang: Lang) -> S
     };
     let why = match only_app {
         true => lang.pick(
-            "គេទើបផ្ញើកម្មវិធី Android មកអ្នក។ គណនីដែលត្រូវគេលួច តែងផ្ញើឯកសារបែបនេះ។ សូមតេសួរគេសិន មុនពេលដំឡើង។",
+            "គេទើបផ្ញើ app Android មកអ្នក។ គណនីដែលត្រូវគេលួច ច្រើនតែផ្ញើឯកសារបែបនេះ។ សូមតេសួរគេសិន មុនពេលដំឡើង។",
             "They just sent you an Android app. Stolen accounts often send files like this. Call them before you install it.",
         ),
         false => lang.pick(
@@ -503,7 +503,7 @@ pub const PAGE_UNREAD: Text = text(
 );
 /// Added under a payment QR on a poster that asks for donations and shows no other sign.
 pub const DONATION: Text = text(
-    "🙏 បើអ្នកចង់បរិច្ចាគ សូមពិនិត្យឈ្មោះលើ QR សិន ថាពិតជារបស់ទីកន្លែងនោះមែន។ បើមិនច្បាស់ សូមសួរទៅកន្លែងនោះផ្ទាល់។",
+    "🙏 បើអ្នកចង់បរិច្ចាគ សូមឆែកឈ្មោះលើ QR សិន ថាពិតជារបស់កន្លែងនោះមែនឬអត់។ បើមិនច្បាស់ សូមសួរទៅកន្លែងនោះផ្ទាល់។",
     "🙏 If you want to donate, first check that the name on the QR really belongs to that place. If you're not sure, ask them directly.",
 );
 pub const OPENED_FILE: Text = text(
@@ -602,7 +602,7 @@ const SCAMS_REPORT: Text = text(
     "🚩 To report a scam: call your bank on the official number in its app or on your card, and report it to the National Police in the Kapea Scams app.",
 );
 const SCAMS_QUIZ: Text = text(
-    "🎮 ចង់សាកល្បងខ្លួនឯង? ផ្ញើ /quiz",
+    "🎮 ចង់សាកល្បងមើលទេ? ផ្ញើ /quiz",
     "🎮 Want to test yourself? Send /quiz",
 );
 const SCAMS_POINTER: Text = text(
@@ -688,7 +688,7 @@ const JOBS_CARD: Card = Card {
         "💼 Easy jobs and jobs abroad",
     ),
     how: text(
-        "គេផ្តល់លុយងាយៗ សម្រាប់ចុច like វីដេអូ ដាក់ពិន្ទុសណ្ឋាគារ ឬ «ជួយបង្កើនការកម្ម៉ង់»។ ការងារដំបូងៗបានលុយបន្តិច បន្ទាប់មកអ្នកត្រូវដាក់លុយបន្ថែម ដើម្បីបើកការងារធំជាងនេះ ហើយដកលុយមិនចេញ។ ខ្លះទៀតផ្តល់ការងារប្រាក់ខែខ្ពស់នៅបរទេស ធ្វើដំណើរឥតគិតថ្លៃ ហើយមនុស្សត្រូវជាប់ក្នុងទីតាំងបោកប្រាស់ (compound) ដោយត្រូវបង្ខំឱ្យធ្វើការ។ ថ្មីៗនេះ អ្នកក្លែងធ្វើជាក្រុមហ៊ុនល្បីៗ ឱ្យសម្ភាសន៍ជាមួយ bot ក្នុង Telegram រួចសុំអត្តសញ្ញាណប័ណ្ណ និងឱ្យស្កេន QR បង់លុយ «ផ្ទៀងផ្ទាត់គណនី»។",
+        "គេផ្តល់លុយងាយៗ សម្រាប់ចុច like វីដេអូ ដាក់ពិន្ទុសណ្ឋាគារ ឬ «ជួយបង្កើនការកម្ម៉ង់»។ ការងារដំបូងៗបានលុយបន្តិច បន្ទាប់មកអ្នកត្រូវដាក់លុយបន្ថែម ដើម្បីបើកការងារធំជាងនេះ ហើយដកលុយមិនចេញ។ ខ្លះទៀតផ្តល់ការងារប្រាក់ខែខ្ពស់នៅបរទេស ធ្វើដំណើរឥតគិតថ្លៃ ហើយមនុស្សត្រូវជាប់ក្នុងទីតាំងបោកប្រាស់ (compound) ដោយត្រូវបង្ខំឱ្យធ្វើការ។ ថ្មីៗនេះ ជនឆបោកក្លែងធ្វើជាក្រុមហ៊ុនល្បីៗ ឱ្យសម្ភាសន៍តាម bot ក្នុង Telegram រួចសុំអត្តសញ្ញាណប័ណ្ណ និងឱ្យស្កេន QR បង់លុយ «ផ្ទៀងផ្ទាត់គណនី»។",
         "You're offered easy money for liking videos, rating hotels or \"boosting orders\". The first tasks pay a little, then you must deposit more to unlock bigger ones, and you can't withdraw. Others offer well-paid jobs abroad with free travel, and people end up trapped in scam compounds, forced to work. Lately, scammers pose as well-known companies, hold the interview through a Telegram bot, then ask for your ID and a QR payment to \"verify your account\".",
     ),
     spot: text(
@@ -729,7 +729,7 @@ const APPS_CARD: Card = Card {
         "Apps sent in a chat or from sites other than Google Play or the App Store, and apps that ask for Accessibility or SMS access.",
     ),
     act: text(
-        "ដំឡើងកម្មវិធីតែពី Google Play ឬ App Store ប៉ុណ្ណោះ។ ផ្ញើឯកសារទៅ CheckSen ពិនិត្យសិន មុនបើក។ បើបានដំឡើងរួចហើយ សូមបិទអ៊ីនធឺណិត ហើយតេទៅធនាគារ។",
+        "ដំឡើង app តែពី Google Play ឬ App Store ប៉ុណ្ណោះ។ ផ្ញើឯកសារឱ្យ CheckSen ឆែកសិន មុនបើក។ បើបានដំឡើងរួចហើយ សូមបិទអ៊ីនធឺណិត ហើយតេទៅធនាគារ។",
         "Only install apps from Google Play or the App Store. Send the file to CheckSen before you open it. If you installed one, turn off the internet and call your bank.",
     ),
 };
@@ -787,7 +787,7 @@ const SEXTORTION_CARD: Card = Card {
 const LINKS_CARD: Card = Card {
     title: text("🔗 Link និងគេហទំព័រក្លែងក្លាយ", "🔗 Fake links and websites"),
     how: text(
-        "គេផ្ញើ link ដែលមើលទៅដូចគេហទំព័រធនាគារ ក្រុមហ៊ុន ឬរដ្ឋ។ ពេលអ្នកវាយលេខសម្ងាត់ ឬលេខកាតចូល គេយកវាទៅដកលុយ ឬចូលគណនីរបស់អ្នក។",
+        "គេផ្ញើ link ដែលមើលទៅដូចគេហទំព័រធនាគារ ក្រុមហ៊ុន ឬស្ថាប័នរដ្ឋ។ បើអ្នកវាយលេខសម្ងាត់ ឬលេខកាតចូលក្នុងនោះ គេនឹងយកទៅដកលុយ ឬយកគណនីរបស់អ្នក។",
         "You're sent a link that looks like a bank, company or government site. If you type a password or card number there, the scammer uses it to take your money or your account.",
     ),
     spot: text(
@@ -795,7 +795,7 @@ const LINKS_CARD: Card = Card {
         "The address has a letter changed or an extra word, and the message pushes you to tap right away.",
     ),
     act: text(
-        "កុំចុច link ក្នុងសារ។ បើកកម្មវិធី ឬវាយអាសយដ្ឋានផ្លូវការដោយខ្លួនឯង។ បើបានវាយលេខសម្ងាត់រួចហើយ ប្តូរវាភ្លាម ហើយតេទៅធនាគារ។",
+        "កុំចុច link ក្នុងសារ។ បើក app ឬវាយអាសយដ្ឋានផ្លូវការដោយខ្លួនឯង។ បើបានវាយលេខសម្ងាត់រួចហើយ ប្តូរភ្លាម ហើយតេទៅធនាគារ។",
         "Don't tap links in messages. Open the app, or type the official address yourself. If you already typed a password, change it now and call your bank.",
     ),
 };
@@ -806,7 +806,7 @@ const LOANS_CARD: Card = Card {
         "You're offered a fast loan with no guarantor, then told to pay a fee or deposit first. Once you pay, they ask for more or disappear. Some use your ID card or private photos to threaten you.",
     ),
     spot: text(
-        "សុំលុយមុនឱ្យកម្ចី ឬសុំរូបផ្ទាល់ខ្លួន ហើយនិយាយគ្នាតែតាម Telegram ឬ Facebook។",
+        "សុំលុយមុនពេលឱ្យខ្ចី ឬសុំរូបផ្ទាល់ខ្លួន ហើយនិយាយគ្នាតែតាម Telegram ឬ Facebook។",
         "They want money before the loan, or private photos, and only talk on Telegram or Facebook.",
     ),
     act: text(
@@ -817,11 +817,11 @@ const LOANS_CARD: Card = Card {
 const INVESTMENT_CARD: Card = Card {
     title: text("📈 វិនិយោគចំណេញខ្ពស់", "📈 High-return investments"),
     how: text(
-        "គេអួតថាដាក់លុយតិច ចំណេញច្រើនក្នុងពេលខ្លី តាម crypto ឬការជួញដូរ។ ដំបូងគេឱ្យដកលុយបានបន្តិច ដើម្បីឱ្យអ្នកជឿ។ ពេលដាក់លុយច្រើន ដកមិនបានវិញទេ។",
+        "គេសន្យាថាចំណេញច្រើនក្នុងពេលខ្លី តាម crypto ឬការជួញដូរ។ ដំបូងគេឱ្យដកលុយបានបន្តិច ដើម្បីឱ្យអ្នកជឿ។ ពេលដាក់លុយច្រើន ដកមិនបានវិញទេ។",
         "You're promised big, quick profits from crypto or trading. At first you can take out a little, so you trust them. Once you put in more, you can't get it back.",
     ),
     spot: text(
-        "ធានាថាចំណេញ ជំរុញឱ្យដាក់លុយថែម ហើយសុំបង់ពន្ធ ឬថ្លៃសេវា មុនឱ្យដកលុយ។",
+        "ធានាថាចំណេញ ជំរុញឱ្យដាក់លុយថែម ហើយសុំឱ្យបង់ពន្ធ ឬថ្លៃសេវា មុនឱ្យដកលុយ។",
         "Guaranteed profit, pressure to add more, and a tax or fee before you can withdraw.",
     ),
     act: text(
@@ -992,22 +992,22 @@ fn spreads_malware(signal: &Signal) -> bool {
 }
 
 pub const OWN_PAGE: Text = text(
-    "📣 នេះជាសាររបស់ CheckSen ផ្ទាល់ សម្រាប់ចែកឱ្យគ្រួសារ និងមិត្តភក្តិ។ បើមានសារ link ឬឯកសារណាដែលអ្នកសង្ស័យ ផ្ញើមកខ្ញុំពិនិត្យបាន។",
+    "📣 នេះជាសាររបស់ CheckSen ផ្ទាល់ សម្រាប់ចែកឱ្យគ្រួសារ និងមិត្តភក្តិ។ បើមានសារ link ឬឯកសារណាដែលអ្នកសង្ស័យ ផ្ញើមកខ្ញុំឆែកបាន។",
     "📣 This is CheckSen's own message, made to share with family and friends. If you're not sure about a message, link or file, send it to me to check.",
 );
 
 pub const OWN_ANSWER: Text = text(
-    "នេះជាចម្លើយរបស់ខ្ញុំ។ ចង់ឱ្យខ្ញុំពិនិត្យម្តងទៀត សូមឆ្លើយតបទៅសារដើម ហើយវាយ @CheckSen_bot។",
+    "នេះជាចម្លើយរបស់ខ្ញុំ។ ចង់ឱ្យខ្ញុំឆែកសារណាមួយ សូមឆ្លើយតបទៅសារនោះ ហើយវាយ @CheckSen_bot។",
     "That's my own answer. To have a message checked, reply to that message with @CheckSen_bot.",
 );
 
 /// For words typed under the bot's answer that have no signs. They may be a stranger's.
 pub const NEW_WORDS_UNKNOWN: Text = text(
-    "ខ្ញុំមិនអាចប្រាប់អ្វីបានពីពាក្យទាំងនេះទេ។ បើមានគេផ្ញើវាមកអ្នក សូមបញ្ជូនបន្តសារទាំងមូលរបស់គេមកខ្ញុំ។",
+    "បើមើលតែពាក្យទាំងនេះ ខ្ញុំមិនអាចប្រាប់អ្វីបានទេ។ បើមានគេផ្ញើមកអ្នក សូមផ្ញើសារទាំងមូលរបស់គេបន្តមកខ្ញុំ។",
     "I can't tell anything from these words alone. If someone sent them to you, forward me their whole message.",
 );
 pub const AI_IS_DOWN: Text = text(
-    "ពេលនេះ AI មិនអាចពិនិត្យបានទេ។ សូមសាកម្តងទៀតនៅពេលក្រោយ។",
+    "ពេលនេះ AI មិនអាចឆែកបានទេ។ សូមសាកម្តងទៀតពេលក្រោយ។",
     "The AI can't check right now. Please try again later.",
 );
 
@@ -1906,7 +1906,7 @@ fn action(check: &Check, level: Level, kind: Option<MessageKind>, lang: Lang) ->
             "Check through an official number or app before you do what it asks.",
         ),
         (Subject::Khqr(_), Level::NoKnownSignals) => lang.pick(
-            "ឈ្មោះលើ QR អាចក្លែងបាន។ ពេលស្កេន សូមមើលឈ្មោះម្ចាស់គណនីក្នុងកម្មវិធីធនាគារ។ បើ QR ដាក់ឈ្មោះអ្នកផ្ទាល់ តែគេឱ្យអ្នកបង់ នោះជាការបោក។",
+            "ឈ្មោះលើ QR អាចក្លែងបាន។ ពេលស្កេន សូមមើលឈ្មោះម្ចាស់គណនីក្នុង app ធនាគារ។ បើ QR ដាក់ឈ្មោះអ្នកផ្ទាល់ តែគេឱ្យអ្នកបង់លុយ នោះជាការបោកប្រាស់ហើយ។",
             "The name in a QR can be faked. When you scan it, check the account owner's name in your bank app. If the QR has your own name but someone tells you to pay, it's a scam.",
         ),
         (Subject::Link(link), Level::NoKnownSignals) => {
@@ -2318,11 +2318,11 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "This message says your payment went to the wrong account or the shop's account is blocked, and asks you to pay again to fix it. Real shops don't make you pay twice. Call the shop on a number you know, or ask your bank.",
         ),
         Signal::ReturnTransfer => (
-            "សារនេះប្រាប់ថាគេផ្ទេរលុយច្រឡំមកអ្នក ហើយសុំឱ្យអ្នកផ្ទេរត្រឡប់ទៅវិញ។ លុយនោះអាចជាលុយដែលគេបោកពីអ្នកដទៃ។ កុំផ្ទេរទៅវិញដោយខ្លួនឯង។ សូមតេទៅធនាគាររបស់អ្នក ហើយឱ្យធនាគារជាអ្នកដោះស្រាយ។",
+            "សារនេះប្រាប់ថាគេផ្ទេរលុយច្រឡំមកអ្នក ហើយសុំឱ្យអ្នកផ្ទេរត្រឡប់ទៅវិញ។ លុយនោះអាចជាលុយដែលគេលួចពីអ្នកដទៃ។ កុំផ្ទេរទៅវិញដោយខ្លួនឯង។ សូមតេទៅធនាគារ ហើយឱ្យខាងធនាគារជាអ្នកផ្ទេរទៅវិញ។",
             "This message says money was sent to you by mistake and asks you to send it back. It may be money stolen from someone else. Don't send it back yourself. Call your bank and let them return it.",
         ),
         Signal::PayToVerify | Signal::PayToVerifyForWork => (
-            "សារនេះឱ្យអ្នកបង់លុយ ដើម្បីផ្ទៀងផ្ទាត់គណនី ឬទទួលប្រាក់ខែ។ ធនាគារ និងក្រុមហ៊ុនពិតមិនឱ្យបង់លុយដើម្បីផ្ទៀងផ្ទាត់ទេ។ ឈ្មោះលើ QR អាចជាឈ្មោះអ្នក តែលុយចូលគណនីអ្នកផ្សេង។",
+            "សារនេះឱ្យអ្នកបង់លុយ ដើម្បីផ្ទៀងផ្ទាត់គណនី ឬទទួលប្រាក់ខែ។ ធនាគារ និងក្រុមហ៊ុនពិតប្រាកដ មិនឱ្យបង់លុយដើម្បីផ្ទៀងផ្ទាត់ទេ។ ឈ្មោះលើ QR អាចជាឈ្មោះអ្នក តែលុយចូលគណនីអ្នកផ្សេង។",
             "This asks you to pay to verify an account or get your salary. Real banks and employers don't charge you to verify. The QR may show your own name, but the money goes to someone else.",
         ),
         Signal::FakeHiring => (
@@ -3678,7 +3678,7 @@ mod tests {
         for (lang, says) in [
             (
                 Lang::Km,
-                "\nគេទើបផ្ញើកម្មវិធី Android មកអ្នក។ គណនីដែលត្រូវគេលួច តែងផ្ញើឯកសារបែបនេះ។ សូមតេសួរគេសិន មុនពេលដំឡើង។\n\nverdict",
+                "\nគេទើបផ្ញើ app Android មកអ្នក។ គណនីដែលត្រូវគេលួច ច្រើនតែផ្ញើឯកសារបែបនេះ។ សូមតេសួរគេសិន មុនពេលដំឡើង។\n\nverdict",
             ),
             (
                 Lang::En,
@@ -3728,7 +3728,7 @@ mod tests {
         for (lang, advice) in [
             (
                 Lang::Km,
-                "ឈ្មោះលើ QR អាចក្លែងបាន។ ពេលស្កេន សូមមើលឈ្មោះម្ចាស់គណនីក្នុងកម្មវិធីធនាគារ។ បើ QR ដាក់ឈ្មោះអ្នកផ្ទាល់ តែគេឱ្យអ្នកបង់ នោះជាការបោក។",
+                "ឈ្មោះលើ QR អាចក្លែងបាន។ ពេលស្កេន សូមមើលឈ្មោះម្ចាស់គណនីក្នុង app ធនាគារ។ បើ QR ដាក់ឈ្មោះអ្នកផ្ទាល់ តែគេឱ្យអ្នកបង់លុយ នោះជាការបោកប្រាស់ហើយ។",
             ),
             (
                 Lang::En,
@@ -4540,7 +4540,7 @@ mod tests {
         for lang in [Lang::Km, Lang::En] {
             for notice in [&AI_SHARED, &AI_PRIVATE] {
                 assert!(notice.get(lang).contains("QR"));
-                let page = lang.pick("អត្ថបទលើទំព័រនៃតំណ", "the text of a page behind a link");
+                let page = lang.pick("អត្ថបទលើទំព័រក្នុង link", "the text of a page behind a link");
                 assert!(notice.get(lang).contains(page));
             }
         }
