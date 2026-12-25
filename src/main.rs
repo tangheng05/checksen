@@ -29,7 +29,7 @@ use std::time::Duration;
 use anyhow::Context;
 use chrono::Utc;
 
-use checksen::alerts::{self, Alerts, Readings, Space};
+use checksen::alerts::{self, Alerts};
 use checksen::analyzers::abusech::AbuseCh;
 use checksen::analyzers::link::{self, LinkChecker};
 use checksen::analyzers::llm::anthropic::AnthropicClassifier;
@@ -193,6 +193,7 @@ async fn main() -> anyhow::Result<()> {
         admins,
         stats: stats.clone(),
         alert_channel,
+        alerts: alerts.clone(),
         protected: protect::Protected::load(store.as_deref()).await?,
         ai,
         listener,
@@ -206,7 +207,7 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(stats::send_weekly_drafts(bot.clone(), services.clone()));
     if team.is_some() {
         let (bot, services) = (bot.clone(), services.clone());
-        tokio::spawn(async move { alerts.keep_watch(bot, || readings(&services)).await });
+        tokio::spawn(async move { alerts.keep_watch(bot, || services.readings()).await });
     }
 
     let stopped = stop_signal()?;
@@ -220,15 +221,6 @@ async fn main() -> anyhow::Result<()> {
 
 fn is_public(team: Option<ChatId>, channel: &Option<Recipient>) -> bool {
     team.is_some_and(|team| *channel == Some(Recipient::Id(team)))
-}
-
-fn readings(services: &bot::Services) -> Readings {
-    Readings {
-        daily: services.guard.used_today(),
-        system_disk: Space::of_disk("/".as_ref()),
-        files_disk: services.downloads.space(),
-        memory: Space::of_memory(),
-    }
 }
 
 /// Answers updates until `stopped`, and then finishes the checks already running, but not for
@@ -503,7 +495,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Instant;
 
-    use checksen::alerts::{COUNTS, Counts, Problem};
+    use checksen::alerts::{COUNTS, Counts, Problem, Readings, Space};
     use chrono::{DateTime, TimeDelta};
     use serde_json::{Value, json};
 
@@ -908,6 +900,117 @@ mod tests {
         );
     }
 
+    /// What the bot sends after someone (7) or a reviewer (1) writes `text` in a chat.
+    async fn said_after(
+        services: &Arc<bot::Services>,
+        chat: i64,
+        from: u64,
+        extra: Value,
+    ) -> Vec<String> {
+        let (bot, calls) = telegram(|method, _| match method {
+            "getMe" => ok(serde_json::to_value(me()).unwrap()),
+            _ => taken(),
+        })
+        .await;
+        let kind = if chat < 0 { "group" } else { "private" };
+        let mut message = json!({
+            "message_id": 5, "date": 0,
+            "chat": {"id": chat, "type": kind, "title": "Family", "first_name": "Sok"},
+            "from": {"id": from, "is_bot": false, "first_name": "Sok"},
+        });
+        for (field, value) in extra.as_object().unwrap() {
+            message[field] = value.clone();
+        }
+        let edited = json!({"update_id": 2, "edited_message": message});
+        let sent = json!({"update_id": 1, "message": message});
+        dispatch(&bot, services, vec![read(&sent), read(&edited)]).await;
+        texts(&calls)
+    }
+
+    #[tokio::test]
+    async fn only_reviewers_in_a_group_get_an_answer_to_alerts() {
+        let services = Arc::new(bot::Services {
+            admins: admin::Admins::of(vec![UserId(1)]),
+            alerts: Arc::new(Alerts::new(Some(ChatId(TEAM)), Utc::now())),
+            ..services()
+        });
+        let alerts = json!({"text": "/alerts"});
+        for (chat, from) in [(-5, 7), (TEAM, 7), (7, 7), (1, 1)] {
+            let said = said_after(&services, chat, from, alerts.clone()).await;
+            assert!(said.is_empty(), "{chat} {from}: {said:?}");
+        }
+        let other = said_after(&services, -5, 1, alerts.clone()).await;
+        assert_eq!(
+            other,
+            ["To get alerts in this group, set TEAM_GROUP=-5 and restart the bot."]
+        );
+        services.guard.allow_model_call(ModelCall::Voice, 7);
+        let status = said_after(&services, TEAM, 1, json!({"text": "/alerts@CheckSen_bot"})).await;
+        assert_eq!(status.len(), 1);
+        for part in [
+            "CheckSen runs since",
+            "Nothing is wrong now.",
+            "\nAI, voice messages: 1 of 500",
+            "\nApps behind links, MB: 0 of 2048",
+        ] {
+            assert!(status[0].contains(part), "{part}: {}", status[0]);
+        }
+        assert!(!status[0].contains("77"));
+        // Something hidden behind the word is still checked.
+        let link = json!({"text": "/alerts", "entities":
+            [{"type": "text_link", "offset": 0, "length": 7, "url": "https://ababank-verify.top/"}]});
+        assert!(!said_after(&services, 7, 7, link).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_team_group_is_never_checked_or_answered() {
+        let services = Arc::new(bot::Services {
+            alerts: Arc::new(Alerts::new(Some(ChatId(TEAM)), Utc::now())),
+            ..services()
+        });
+        let scam = "Send me the OTP code now";
+        let alert = json!({"message_id": 4, "date": 0, "text": "🔴 ClamAV fails",
+            "chat": private_group(), "from": me().user});
+        let messages = [
+            json!({"text": scam}),
+            json!({"text": scam, "reply_to_message": alert}),
+            json!({"text": format!("/check {scam}")}),
+            json!({"text": "/protect"}),
+            json!({"caption": scam, "photo": [{"file_id": "f", "file_unique_id": "u",
+                   "file_size": 8, "width": 9, "height": 9}]}),
+        ];
+        for (id, mut extra) in messages.into_iter().enumerate() {
+            // A group is warned about each message once.
+            extra["message_id"] = (id + 10).into();
+            for chat in [TEAM, -5] {
+                services.protected.set(ChatId(chat), true, Some(true));
+                let said = said_after(&services, chat, 7, extra.clone()).await;
+                assert_eq!(said.is_empty(), chat == TEAM, "{chat} {extra}: {said:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_team_groups_new_id_is_taken_from_its_update() {
+        let services = Arc::new(bot::Services {
+            admins: admin::Admins::of(vec![UserId(1)]),
+            alerts: Arc::new(Alerts::new(Some(ChatId(TEAM)), Utc::now())),
+            ..services()
+        });
+        let moved = |to: i64| json!({"migrate_to_chat_id": to});
+        said_after(&services, -5, 7, moved(-1005)).await;
+        assert!(services.alerts.is_team(ChatId(TEAM)), "another group's");
+        said_after(&services, TEAM, 7, moved(-1001)).await;
+        assert!(services.alerts.is_team(ChatId(-1001)));
+        let status = said_after(&services, -1001, 1, json!({"text": "/alerts"})).await;
+        assert!(status[0].contains("CheckSen runs since"));
+        assert!(
+            status[0].contains("a new id: set TEAM_GROUP=-1001 and"),
+            "{}",
+            status[0]
+        );
+    }
+
     /// Finds no names, so nothing outside is ever asked.
     struct NoNames;
 
@@ -1092,7 +1195,7 @@ mod tests {
                 system_disk: low,
                 files_disk: low,
                 memory: low,
-                ..readings(&services)
+                ..services.readings()
             };
             alerts.look(&bot, &COUNTS, &readings, now).await;
         }

@@ -3,6 +3,7 @@ use std::future::ready;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use chrono::Utc;
 use futures::future::join_all;
 use teloxide::RequestError;
 use teloxide::net::Download;
@@ -19,7 +20,7 @@ use tokio_util::task::TaskTracker;
 use tokio_util::task::task_tracker::TaskTrackerToken;
 use url::Url;
 
-use checksen::alerts::{self, Problem};
+use checksen::alerts::{self, Alerts, Problem, Readings, Space};
 use checksen::analyzers::abusech::AbuseCh;
 use checksen::analyzers::contacts;
 use checksen::analyzers::file::{self, Content, FileKind, Packed, Scans, Unread, VirusTotal};
@@ -116,6 +117,7 @@ pub struct Services {
     pub admins: Admins,
     pub stats: Arc<Stats>,
     pub alert_channel: Option<Recipient>,
+    pub alerts: Arc<Alerts>,
     pub protected: Protected,
     pub ai: verdict::Ai,
     /// The transcriber for voice, with a longer timeout than screenshots need.
@@ -127,6 +129,18 @@ pub struct Services {
     pub programs: Programs,
     /// Checks off the update queue, which are finished before stopping.
     pub running: TaskTracker,
+}
+
+impl Services {
+    /// How full the limits, the disks and the memory are, for the team's alerts.
+    pub fn readings(&self) -> Readings {
+        Readings {
+            daily: self.guard.used_today(),
+            system_disk: Space::of_disk("/".as_ref()),
+            files_disk: self.downloads.space(),
+            memory: Space::of_memory(),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -315,8 +329,12 @@ impl Outcome {
 
 pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> ResponseResult<()> {
     if let Some(to) = msg.migrate_to_chat_id() {
+        services.alerts.migrate(msg.chat.id, *to);
         protect::migrate(services, msg.chat.id, *to);
         return Ok(());
+    }
+    if let Some(answered) = team_command(&bot, &msg, &me, &services).await {
+        return answered;
     }
     let command = command(&msg, &me);
     let Some(target) = target(&msg, &me, command) else {
@@ -462,6 +480,27 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         line.cancelled().await;
     }
     Ok(())
+}
+
+/// A reviewer's `/alerts` in a group, and everything in the team's own group, where nothing else
+/// is answered or checked. `None` for any other message.
+async fn team_command(
+    bot: &Bot,
+    msg: &Message,
+    me: &Me,
+    services: &Services,
+) -> Option<ResponseResult<()>> {
+    // With more than the command it is checked, since a scam can start with one.
+    let asks = command_word(msg, me) == Some("alerts")
+        && msg.text().and_then(after_command).is_none()
+        && urls_in(msg).is_empty();
+    let in_group = msg.chat.is_group() || msg.chat.is_supergroup();
+    if asks && in_group && services.admins.contains(msg.from.as_ref()) {
+        let readings = services.readings();
+        let text = services.alerts.answer(msg.chat.id, &readings, Utc::now());
+        return Some(bot.send_message(msg.chat.id, text).await.map(drop));
+    }
+    (asks || services.alerts.is_team(msg.chat.id)).then_some(Ok(()))
 }
 
 /// What is checked as one: a message, or the album it's part of.
@@ -744,7 +783,7 @@ pub async fn watch_protected(
     me: Me,
     services: Arc<Services>,
 ) -> ResponseResult<()> {
-    if services.protected.contains(msg.chat.id) {
+    if services.protected.contains(msg.chat.id) && !services.alerts.is_team(msg.chat.id) {
         let running = services.running.clone();
         running.spawn(watch(bot, msg, me, services));
     }
@@ -1537,14 +1576,17 @@ async fn keep_typing(bot: Bot, chat: ChatId) {
 
 /// A command meant for this bot, without the slash or the @username suffix.
 fn command<'a>(msg: &'a Message, me: &Me) -> Option<&'a str> {
-    let word = msg.text()?.strip_prefix('/')?.split_whitespace().next()?;
-    let name = match word.split_once('@') {
-        Some((name, bot)) if bot.eq_ignore_ascii_case(me.username()) => name,
-        Some(_) => return None,
-        None => word,
-    };
     // Other bots' commands (/roll) in a group aren't meant for us.
-    COMMANDS.contains(&name).then_some(name)
+    command_word(msg, me).filter(|name| COMMANDS.contains(name))
+}
+
+fn command_word<'a>(msg: &'a Message, me: &Me) -> Option<&'a str> {
+    let word = msg.text()?.strip_prefix('/')?.split_whitespace().next()?;
+    match word.split_once('@') {
+        Some((name, bot)) if bot.eq_ignore_ascii_case(me.username()) => Some(name),
+        Some(_) => None,
+        None => Some(word),
+    }
 }
 
 /// In groups the bot only answers when asked, so it never replies to every message.
@@ -4886,6 +4928,7 @@ pub mod tests {
             admins: Admins::default(),
             stats: Arc::default(),
             alert_channel: None,
+            alerts: Arc::new(Alerts::new(None, Utc::now())),
             protected: Protected::default(),
             ai: verdict::Ai::Off,
             listener: None,
@@ -6486,6 +6529,8 @@ pub mod tests {
             virustotal: _,
             abusech: _,
             programs: _,
+            // Telegram gets only counts from it.
+            alerts: _,
             // The rest stay on this server.
             offline_links: _,
             guard: _,

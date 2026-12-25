@@ -188,6 +188,17 @@ impl Daily {
             Self::Programs => (Problem::ProgramsNear, Problem::ProgramsUsedUp),
         }
     }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Text => "AI, text",
+            Self::Screenshots => "AI, pictures",
+            Self::Voice => "AI, voice messages",
+            Self::Pages => "AI, web pages",
+            Self::FileLookups => "VirusTotal",
+            Self::Programs => "Apps behind links, MB",
+        }
+    }
 }
 
 /// How much of a daily limit is gone today.
@@ -511,6 +522,33 @@ impl Watch {
             }
         }
     }
+
+    fn status(&self, daily: &[Use], now: DateTime<Utc>) -> String {
+        let mut text = format!("CheckSen runs since {}.\n", clock(self.started, now));
+        let states = self.states.iter().zip(RULES);
+        let wrong: Vec<String> = states
+            .filter_map(|(state, rule)| {
+                let spell = state.spell.as_ref().filter(|spell| !spell.over)?;
+                let (from, often) = (clock(spell.from, now), times(spell.times));
+                Some(format!("\n🔴 {}, since {from}, {often}", rule.what))
+            })
+            .collect();
+        text += match wrong.is_empty() {
+            true => "\nNothing is wrong now.",
+            false => "\nWrong now:",
+        };
+        text.extend(wrong);
+        text += "\n\nUsed today, until 7:00 AM:";
+        for today in daily {
+            let unit = match today.daily {
+                Daily::Programs => 1024 * 1024,
+                _ => 1,
+            };
+            let (used, limit) = (today.used.min(today.limit) / unit, today.limit / unit);
+            text += &format!("\n{}: {used} of {limit}", today.daily.name());
+        }
+        text
+    }
 }
 
 fn times(times: u64) -> String {
@@ -557,6 +595,8 @@ enum Sent {
 pub struct Alerts {
     /// 0 without one.
     group: AtomicI64,
+    /// The group has another id than the setting.
+    moved: AtomicBool,
     is_private: AtomicBool,
     watch: Mutex<Watch>,
 }
@@ -565,6 +605,7 @@ impl Alerts {
     pub fn new(group: Option<ChatId>, now: DateTime<Utc>) -> Self {
         Self {
             group: AtomicI64::new(group.map_or(0, |group| group.0)),
+            moved: AtomicBool::new(false),
             is_private: AtomicBool::new(false),
             watch: Mutex::new(Watch::new(now)),
         }
@@ -582,6 +623,7 @@ impl Alerts {
             .compare_exchange(from.0, to.0, order, order)
             .is_ok()
         {
+            self.moved.store(true, order);
             self.watch().say_moved = true;
         }
     }
@@ -656,6 +698,19 @@ impl Alerts {
             Ok(Err(RequestError::Network(error))) if !error.is_connect() => Sent::Maybe,
             Ok(Err(RequestError::InvalidJson { .. })) | Err(_) => Sent::Maybe,
             Ok(Err(_)) => Sent::No,
+        }
+    }
+
+    /// For a reviewer's `/alerts` in a group: how things are, or the id to put in the setting.
+    pub fn answer(&self, chat: ChatId, readings: &Readings, now: DateTime<Utc>) -> String {
+        let set = format!("set TEAM_GROUP={chat} and restart the bot.");
+        if !self.is_team(chat) {
+            return format!("To get alerts in this group, {set}");
+        }
+        let status = self.watch().status(&readings.daily, now);
+        match self.moved.load(Ordering::Relaxed) {
+            true => format!("{status}\n\nThis group has a new id: {set}"),
+            false => status,
         }
     }
 
@@ -765,6 +820,23 @@ mod tests {
         );
         assert!(team.minutes(200, &[]).is_empty());
         assert!(team.minute(&[(Problem::Database, 5)]).is_some());
+    }
+
+    #[test]
+    fn the_status_shows_what_is_wrong_now() {
+        let mut team = Team::new();
+        team.minute(&[(Problem::Database, 5)]);
+        let status = team.watch.status(&[], team.now);
+        assert_eq!(
+            status,
+            "CheckSen runs since 3:30 PM.\n\nWrong now:\n🔴 The database fails or hangs, since 3:31 PM, 5 times\n\nUsed today, until 7:00 AM:"
+        );
+        team.minutes(10, &[]);
+        assert!(
+            team.watch
+                .status(&[], team.now)
+                .contains("Nothing is wrong now.")
+        );
     }
 
     #[test]

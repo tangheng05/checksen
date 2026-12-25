@@ -155,7 +155,7 @@ For systemd, ClamAV and files up to 150 MB, see [docs/self-hosting.md](docs/self
 | `AI_MODE` | | `off` keeps every message away from AI services. Use `off` or a paid tier for sensitive deployments |
 | `DATABASE_URL` | | Postgres for reports; migrations run on start |
 | `HASH_SECRET` | with `DATABASE_URL` | At least 32 random characters, used to hash reporter IDs |
-| `ADMIN_IDS` | | Telegram user IDs who get `/review`, `/export`, `/stats` and the weekly numbers |
+| `ADMIN_IDS` | | Telegram user IDs who get `/review`, `/export`, `/stats` and the weekly numbers. In a group, `/alerts` gives them its id for `TEAM_GROUP`; in the team group, what is wrong now and how much of each daily limit is used |
 | `ALERT_CHANNEL` | | Channel where reviewers can post the weekly numbers with one tap |
 | `TEAM_GROUP` | | Chat id of the team's private group with the bot in it. It is told when something breaks, a daily limit is nearly used up or someone floods the bot: only what, since when and how often, never a message, name, id or link |
 | `SAFE_BROWSING_API_KEY` | | [Google Safe Browsing](https://developers.google.com/safe-browsing/v4/get-started) for links |
