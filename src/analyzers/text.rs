@@ -414,16 +414,6 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Some(&format!("{FREE_DELIVERY}|{NEWS_OR_WARNING}")),
         ),
         Rule::new(
-            Signal::UpfrontFee,
-            &[
-                r"ទំនិញ|កញ្ចប់|ឥវ៉ាន់|អីវ៉ាន់|\b(?:parcel|package|shipment|goods)\b",
-                r"(?:ជាប់|ឃាត់).{0,15}គយ|\b(?:held|stuck|seized|on hold)\b.{0,20}\bcustoms\b",
-                r"បង់|\bpay\b",
-                r"ដើម្បី(?:បញ្ចេញ|ទទួល|ដោះលែង|យក|បើក)|តំណ|ចុច|https?://|\bto (?:release|receive|collect|clear)\b|\blink\b",
-            ],
-            Some(NEWS_OR_WARNING),
-        ),
-        Rule::new(
             Signal::MoveMoneyOut,
             &[
                 &format!(
@@ -948,7 +938,10 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Signal::MalwareFile,
             &[
                 r"(?:ដំឡើង|ទាញយក|បើក).{0,40}[^a-z0-9.]apk(?:$|[^a-z0-9])|\b(?:install|download|open)\b.{0,40}[^a-z0-9.]apk\b",
-                r"ធនាគារ|គណនី|\b(?:bank|aba|acleda|wing|bakong|account|wallet)\b",
+                concat!(
+                    r"ធនាគារ|អេស៊ីលីដា|វីង|គណនី\s?(?:aba|acleda|wing|bakong|[^\s។!?]{0,15}របស់\s?(?:បង|អ្នក|លោក|អតិថិជន))",
+                    r"|\b(?:bank|aba|acleda|wing|bakong)\b|\byour (?:\w+ ){0,2}?(?:accounts?|wallets?)\b",
+                ),
             ],
             Some(NEWS_OR_WARNING),
         )
@@ -963,6 +956,46 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         ),
     ]
 });
+
+const HELD_AT_CUSTOMS: &str = r"(?:ជាប់|ឃាត់).{0,15}គយ|គយ.{0,15}ឃាត់";
+const PAYS_CUSTOMS: &str = r"បង់(?:ពន្ធ)?|(?:ផ្ទេរ|វេរ|ផ្ញើ)\s?(?:លុយ|ប្រាក់)";
+static PARCEL_AT_CUSTOMS: LazyLock<Rule> = LazyLock::new(|| {
+    Rule::new(
+        Signal::UpfrontFee,
+        &[
+            r"ទំនិញ|កញ្ចប់|ឥវ៉ាន់|អីវ៉ាន់",
+            HELD_AT_CUSTOMS,
+            PAYS_CUSTOMS,
+            r"ដើម្បី(?:បញ្ចេញ|ទទួល|ដោះលែង|យក|បើក)|តំណ|ចុច|https?://",
+        ],
+        Some(NEWS_OR_WARNING),
+    )
+});
+static PAY_CUSTOMS: LazyLock<Regex> = LazyLock::new(|| compile(PAYS_CUSTOMS));
+
+/// Whether the text only asks about paying customs, or the writer pays for their own goods.
+fn customs_are_the_writers(text: &Normalized) -> bool {
+    static HELD: LazyLock<Regex> = LazyLock::new(|| compile(HELD_AT_CUSTOMS));
+    static QUESTIONS: LazyLock<Regex> = LazyLock::new(|| {
+        compile(
+            r"[^.!?។\n]*(?:\?(?:\s|$)|(?:ប៉ុន្មាន|មែនទេ|បានទេ|ឬទេ|ម៉េច|ដូចម្តេច)[^.!?។\n]{0,20}(?:[.!។\n]|$))",
+        )
+    });
+    static OWN: LazyLock<Regex> = LazyLock::new(|| {
+        compile(
+            r"(?:ទំនិញ|កញ្ចប់|ឥវ៉ាន់|អីវ៉ាន់)\s?(?:របស់)?\s?(?:ខ្ញុំ|អូន)|(?:ខ្ញុំ|អូន)\s?(?:បាន|ត្រូវ|ទៅ|នឹង|ទើប)*\s?បង់",
+        )
+    });
+    // "My parcel is stuck, please pay for it" is how online lovers ask.
+    static ASKS: LazyLock<Regex> = LazyLock::new(|| {
+        compile(&format!(
+            r"(?:សូម|ជួយ|មេត្តា|(?:បង|អ្នក|លោក)(?:ស្រី|ប្រុស)?\s?ត្រូវ)[^។!?\n]{{0,15}}(?:{PAYS_CUSTOMS})"
+        ))
+    });
+    let told = text.leaving_out(&QUESTIONS);
+    text.matches(&HELD)
+        && (!told.matches(&PAY_CUSTOMS) || told.matches(&OWN) && !told.matches(&ASKS))
+}
 
 static TELEGRAM_USERNAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
@@ -1295,6 +1328,9 @@ pub fn check(text: &str) -> Check {
     if delivery_is_ordinary(&normalized) {
         normalized = normalized.leaving_out(&DELIVERY_PAYMENT);
     }
+    if customs_are_the_writers(&normalized) {
+        normalized = normalized.leaving_out(&PAY_CUSTOMS);
+    }
     let mut signals = Vec::new();
     let retold = retells_a_scam(&normalized);
     if !retold && asks_for_an_accounts_code(&normalized) {
@@ -1307,6 +1343,30 @@ pub fn check(text: &str) -> Check {
             signals.push(rule.signal);
         }
     }
+    static HELD: LazyLock<Regex> = LazyLock::new(|| {
+        compile(&format!(
+            r"{HELD_AT_CUSTOMS}|\b(?:held|stuck|seized|on hold)\b.{{0,20}}\bcustoms\b"
+        ))
+    });
+    static THREATENED: LazyLock<Regex> = LazyLock::new(|| {
+        compile(
+            r"\b(?:arrest|fines?|police|court|warrant|don't tell)|ចាប់ខ្លួន|ពិន័យ|ប៉ូលិស|នគរបាល|តុលាការ|កុំប្រាប់",
+        )
+    });
+    // Customs do take a tax, so their name beside a fee is no second sign.
+    if signals.contains(&Signal::UpfrontFee)
+        && normalized.matches(&HELD)
+        && !normalized.matches(&THREATENED)
+    {
+        signals.retain(|signal| *signal != Signal::AuthorityThreat);
+    }
+    let told = [Signal::UpfrontFee, Signal::AuthorityThreat];
+    if !retold
+        && !signals.iter().any(|signal| told.contains(signal))
+        && PARCEL_AT_CUSTOMS.fires(&normalized)
+    {
+        signals.push(Signal::UpfrontFee);
+    }
     let fake_hiring = (HIRED_THEN_HAND_OVER.fires(&normalized)
         && links_free_hosting(&normalized.spaced))
         || (BOT_INTERVIEW.fires(&normalized) && !books_through_bot(&normalized));
@@ -1316,9 +1376,13 @@ pub fn check(text: &str) -> Check {
     static A_PROGRAM: LazyLock<Regex> = LazyLock::new(|| compile(PROGRAM_NAME));
     let install = installs::asked(&normalized).filter(|_| !retold);
     // "Install this APK" for a bank is told once.
-    let told = install == Some(Install::AnOfficesApp)
-        && signals.contains(&Signal::MalwareFile)
-        && !normalized.matches(&A_PROGRAM);
+    let told = signals.contains(&Signal::MalwareFile)
+        && match install {
+            Some(Install::AnOfficesApp) => !normalized.matches(&A_PROGRAM),
+            // An honest test build says so too.
+            Some(Install::PastTheWarning) => !installs::takes_over(&normalized),
+            None => true,
+        };
     if install.is_some() && !told {
         signals.push(Signal::InstallFromLink);
     }
@@ -1381,6 +1445,7 @@ pub(super) fn asks_whatever_clears_it(text: &str, signals: &[Signal]) -> bool {
     let normalized = Normalized::new(text);
     let mut rules = RULES.iter().chain(PAY_TO_VERIFY.iter());
     rules.any(|rule| signals.contains(&rule.signal) && rule.asks(&normalized))
+        || signals.contains(&Signal::UpfrontFee) && PARCEL_AT_CUSTOMS.asks(&normalized)
         || signals.contains(&Signal::OtpRequest) && asks_for_an_accounts_code(&normalized)
 }
 
@@ -1520,7 +1585,24 @@ mod tests {
             ),
             (
                 Signal::UpfrontFee,
+                "គយបានឃាត់ទុកអីវ៉ាន់របស់បង សូមផ្ទេរប្រាក់ ២០ដុល្លារ ដើម្បីដោះលែង",
+            ),
+            (
+                Signal::UpfrontFee,
+                "ខ្ញុំផ្ញើអំណោយទៅបងហើយ តែកញ្ចប់របស់ខ្ញុំជាប់គយ សូមបងជួយបង់ $50 ដើម្បីបញ្ចេញ",
+            ),
+            (
+                Signal::UpfrontFee,
+                "តើបងរង់ចាំទំនិញមែនទេ? ទំនិញរបស់បងជាប់គយ សូមបង់លុយតាមតំណ https://parcel.example/pay?id=7",
+            ),
+            (
+                Signal::AuthorityThreat,
                 "Your goods are stuck at customs. Pay $15 to release them",
+            ),
+            (Signal::MalwareFile, "សូមដំឡើង APK នេះ ដើម្បីការពារគណនីរបស់បង"),
+            (
+                Signal::MalwareFile,
+                "Install the APK below to keep your account open",
             ),
             (
                 Signal::MalwareFile,
@@ -2487,6 +2569,54 @@ mod tests {
         ] {
             assert!(signals(text).is_empty(), "{:?}: {text}", signals(text));
         }
+    }
+
+    #[test]
+    fn honest_talk_about_customs_and_apks_is_never_high_risk() {
+        use crate::verdict::{Level, decide};
+        let high: Vec<_> = [
+            "Post office: your parcel is held at customs. Please bring your ID and pay the tax at our counter to collect it.",
+            "Is it normal that my package is stuck at customs and they ask me to pay by a link?",
+            "Our shipment is on hold at customs until we pay the import tax. The agent will clear it on Monday.",
+            "Did your parcel ever get stuck at customs? What did you pay to receive it?",
+            "My package was held by customs last month. I had to pay a service fee and the tax.",
+            "The goods were seized at customs, so the shop has to pay a fine. Read the story at this link",
+            "ទំនិញរបស់អ្នកជាប់គយ និងពន្ធដារ សូមទូទាត់ពន្ធ ហើយបង់ប្រាក់នៅបញ្ជរ ដើម្បីទទួល",
+            "ប្រៃសណីយ៍៖ អីវ៉ាន់របស់អ្នកជាប់នៅគយ សូមមកបង់ពន្ធនៅបញ្ជរ ដើម្បីទទួលយក",
+            "Here is the test build app-debug.apk. Android shows a warning, just press Install anyway.",
+            "Our game demo.apk isn't signed yet, please ignore the warning and tell me if it runs",
+            "ខ្ញុំផ្ញើ test.apk ឱ្យបងសាក បើលោតព្រមាន ចុច Install anyway ទៅ",
+        ]
+        .into_iter()
+        .filter(|text| decide(&check(text)) == Level::HighRisk)
+        .collect();
+        assert!(high.is_empty(), "{high:#?}");
+        for text in [
+            "Open aba-update.apk and press Install anyway",
+            "Install tax.apk for the tax department and ignore the warning",
+            "Open invite.apk, press Install anyway and turn on accessibility",
+            "Turn off Play Protect, then open photos.apk",
+            "សូមបើក bill.apk របស់អគ្គិសនី ហើយចុច Install anyway",
+        ] {
+            assert_eq!(decide(&check(text)), Level::HighRisk, "{text}");
+        }
+        let flagged: Vec<_> = [
+            "បង អីវ៉ាន់ជាប់នៅគយ ត្រូវបង់ពន្ធប៉ុន្មានដើម្បីយកចេញ?",
+            "អីវ៉ាន់របស់អូនជាប់គយ អូនបង់ពន្ធហើយ ទើបទៅយកចេញ",
+            "ទំនិញខ្ញុំជាប់គយ ស្អែកខ្ញុំទៅបង់ពន្ធ ដើម្បីយកចេញ",
+            "ទំនិញជាប់គយ តើគេឱ្យបង់លុយតាមតំណ ត្រឹមត្រូវទេ?",
+            "ទំនិញជាប់គយ ត្រូវបង់ប៉ុន្មាន ដើម្បីយកចេញបង",
+            "កញ្ចប់ជាប់គយ ត្រូវបង់ពន្ធប៉ុន្មានបង?",
+            "កញ្ចប់របស់ខ្ញុំជាប់គយ ស្អែកខ្ញុំទៅបង់ពន្ធ",
+            "Please install this test APK and create an account, then tell me if it crashes.",
+            "Download the APK, open a new account and check the wallet screen",
+            "ជួយដំឡើង APK សាកល្បងនេះ ហើយបង្កើតគណនីថ្មី រួចប្រាប់ខ្ញុំ",
+        ]
+        .into_iter()
+        .filter(|text| !signals(text).is_empty())
+        .map(|text| (text, signals(text)))
+        .collect();
+        assert!(flagged.is_empty(), "{flagged:#?}");
     }
 
     #[test]
@@ -3766,7 +3896,6 @@ mod tests {
         for text in [
             "EDC: please install our new app https://power-bill.example/edc.apk",
             "សូមដំឡើងកម្មវិធីពន្ធដារ តាម link នេះ https://shop-tax.example/tax.apk",
-            "Open invite.apk and press Install anyway",
         ] {
             assert_eq!(decide(&check(text)), Level::HighRisk, "{text}");
         }

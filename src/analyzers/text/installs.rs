@@ -241,6 +241,16 @@ pub(super) enum Install {
     PastTheWarning,
 }
 
+/// Whether going past the warning also names an office or bank, or opens the phone to the app.
+pub(super) fn takes_over(text: &Normalized) -> bool {
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+        compile(&format!(
+            r"{GOVERNMENT}|{BANK}|(?-u:\b)(?:accessibility|play protect)(?-u:\b)"
+        ))
+    });
+    text.matches(&NAMED)
+}
+
 /// What the text tells the reader to do about an app.
 pub(super) fn asked(text: &Normalized) -> Option<Install> {
     let text = &text.leaving_out(&NOT_AN_APP);
