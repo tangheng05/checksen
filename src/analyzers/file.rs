@@ -1,5 +1,6 @@
 use std::io::Cursor;
 use std::sync::LazyLock;
+use std::time::Instant;
 
 use regex::bytes::Regex;
 use url::Url;
@@ -156,11 +157,13 @@ fn packed_program(bytes: &[u8]) -> Option<(String, Vec<u8>)> {
     } else {
         return None;
     };
+    let started = Instant::now();
     archive_entries(bytes)?
         .names
         .into_iter()
         .filter(|name| kind_from_name(name).is_some_and(is_program))
         .take(3)
+        .take_while(|_| started.elapsed() < inside::ARCHIVE_BUDGET)
         .find_map(|name| {
             let program = unpack(bytes, &name, MAX_PACKED_BYTES)?;
             Some((name, program))

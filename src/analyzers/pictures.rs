@@ -68,8 +68,9 @@ pub(super) fn streams(bytes: &[u8]) -> impl Iterator<Item = Stream<'_>> {
     std::iter::from_fn(move || {
         let start = STREAM_START.find_at(bytes, from)?;
         let end = STREAM_END.find_at(bytes, start.end())?;
+        let earliest = start.start().saturating_sub(MAX_HEADER).max(from);
         from = end.end();
-        let before = &bytes[start.start().saturating_sub(MAX_HEADER)..start.end()];
+        let before = &bytes[earliest..start.end()];
         let object = before.windows(3).rposition(|part| part == b"obj");
         Some(Stream {
             settings: &before[object.unwrap_or(0)..],
