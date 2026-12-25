@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -257,7 +257,7 @@ pub struct LinkInfo {
     pub unread: bool,
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct Page {
     og_title: Option<String>,
     title: Option<String>,
@@ -703,10 +703,23 @@ impl Outside {
         let whole = whole && status.is_success();
         let offers = status.is_success().then(|| url.clone());
         // A hostile page can take long to read, and must not hold up the other chats.
-        let page = tokio::task::spawn_blocking(move || read_page(body, whole, how, offers));
+        let kept = Arc::new(Mutex::new(nothing));
+        let so_far = kept.clone();
+        let page = tokio::task::spawn_blocking(move || {
+            let keep = |page: &Page| {
+                if let Ok(mut so_far) = so_far.lock() {
+                    *so_far = page.clone();
+                }
+            };
+            read_page(body, whole, how, offers, &keep)
+        });
         match timeout_at(deadline, page).await {
             Ok(Ok(Some(page))) => page,
-            _ => (nothing, None),
+            // Out of time, so only what was read first counts.
+            _ => (
+                kept.lock().map(|kept| kept.clone()).unwrap_or_default(),
+                None,
+            ),
         }
     }
 
@@ -769,12 +782,14 @@ impl Outside {
 }
 
 /// What a page's bytes say, or `None` when they aren't text the bot can read. `whole` is whether
-/// they are all of an ordinary page, and `offers` its address if its links may be followed.
+/// they are all of an ordinary page, and `offers` its address if its links may be followed. The
+/// quickest signs come first, and each step is given to `keep`, for when there is no time for all.
 fn read_page(
     mut body: Vec<u8>,
     whole: bool,
     how: Visit,
     offers: Option<Url>,
+    keep: &dyn Fn(&Page),
 ) -> Option<(Page, Option<PageText>)> {
     // UTF-16 is full of zero bytes; browsers look past a stray one.
     let size = body.len();
@@ -783,18 +798,20 @@ fn read_page(
         return None;
     }
     let html = String::from_utf8_lossy(&body);
+    let (mut page, words) = plain_signs(&html);
+    page.unread = true;
+    keep(&page);
+    if how != Visit::Quiet {
+        page.offers = offers.and_then(|url| page::offered_program(&html, url));
+        keep(&page);
+    }
+    page.tells_to_paste = tells_to_paste(&html, &words);
+    keep(&page);
     let (text, all) = match how {
         Visit::Read => PageText::read(&html),
         _ => (None, true),
     };
-    let asked = matches!(how, Visit::Asked | Visit::Read);
-    let page = Page {
-        offers: offers
-            .filter(|_| asked)
-            .and_then(|url| page::offered_program(&html, url)),
-        unread: !(whole && all),
-        ..parse_page(&html)
-    };
+    page.unread = !(whole && all);
     Some((page, text))
 }
 
@@ -900,6 +917,15 @@ pub(super) fn is_followable(url: &Url) -> bool {
 }
 
 fn parse_page(html: &str) -> Page {
+    let (page, words) = plain_signs(html);
+    Page {
+        tells_to_paste: tells_to_paste(html, &words),
+        ..page
+    }
+}
+
+/// What a page says it is and whether it asks for a password, and the words it shows.
+fn plain_signs(html: &str) -> (Page, String) {
     let capture = |regex: &Regex| {
         regex
             .captures(html)
@@ -908,26 +934,20 @@ fn parse_page(html: &str) -> Page {
             .filter(|text| !text.is_empty())
     };
     let (title, words) = page::shown(html);
-    Page {
+    let page = Page {
         og_title: capture(&OG_TITLE),
         title: title.map(clean_text).filter(|title| !title.is_empty()),
         site_name: capture(&SITE_NAME),
         asks_password: PASSWORD_INPUT.is_match(html),
-        tells_to_paste: tells_to_paste(html, title, &words),
-        program: None,
-        offers: None,
-        unread: false,
-    }
+        ..Page::default()
+    };
+    (page, format!("{} {words}", title.unwrap_or_default()))
 }
 
 /// The fake "prove you're human" page; tutorials mention the same keys without the robot check.
-fn tells_to_paste(html: &str, title: Option<&str>, words: &str) -> bool {
+fn tells_to_paste(html: &str, words: &str) -> bool {
     let words = words.replace("&nbsp;", " ");
-    let visible = title.into_iter().chain([words.as_str()]);
-    let visible = visible
-        .flat_map(str::split_whitespace)
-        .collect::<Vec<_>>()
-        .join(" ");
+    let visible = words.split_whitespace().collect::<Vec<_>>().join(" ");
     ROBOT_CHECK.is_match(&visible) && (PASTE_KEYS.is_match(&visible) || copies_command(html))
 }
 
@@ -1608,6 +1628,24 @@ fn registration_date(body: &[u8]) -> Option<DateTime<Utc>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_pages_plain_signs_are_kept_before_the_slow_ones() {
+        let html = "<title>ABA Bank login</title><p>I am human. Win + R, paste</p>\
+                    <input type=password><a href=/a.apk>App</a>";
+        let kept = std::cell::RefCell::new(Vec::new());
+        let keep = |page: &Page| kept.borrow_mut().push(page.clone());
+        let url = Url::parse("http://evil.example/").unwrap();
+        let read = read_page(html.into(), true, Visit::Read, Some(url), &keep);
+        let (page, _) = read.unwrap();
+        let first = &kept.borrow()[0];
+        assert_eq!(first.title.as_deref(), Some("ABA Bank login"));
+        assert!(first.asks_password && !first.tells_to_paste && first.offers.is_none());
+        let last = kept.borrow().last().unwrap().clone();
+        assert!(last.tells_to_paste && last.offers.is_some());
+        // Until all is read, it says so.
+        assert!(kept.borrow().iter().all(|page| page.unread) && !page.unread);
+    }
+
     #[test]
     fn links_to_programs_are_downloads() {
         let path = |url: &str| program_in_path(&Url::parse(url).unwrap());

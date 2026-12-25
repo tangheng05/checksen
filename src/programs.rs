@@ -187,9 +187,9 @@ pub mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
-    use checksen::analyzers::Signal;
     use checksen::analyzers::link::Visit;
     use checksen::analyzers::llm::{Media, Transcriber};
+    use checksen::analyzers::{Signal, Subject};
     use checksen::verdict::{self, Lang};
 
     use super::*;
@@ -1033,27 +1033,37 @@ pub mod tests {
 
     #[tokio::test]
     async fn a_page_that_is_slow_to_read_holds_up_nobody() {
-        let slow = "<title><title".repeat(40_000);
-        let site = site(move |_| page(&slow)).await;
-        let services = services();
+        let slow = "លេខកូដ មនុស្សពិត win+r ".repeat(2_000);
+        let read = || drop(checksen::analyzers::page::PageText::read(&slow));
+        // The first time also gets the rules ready.
+        read();
         let started = Instant::now();
-        let check = async {
-            let link = Url::parse(&site.url("/")).unwrap();
-            services.links.open(link, Visit::Read).await;
-            started.elapsed()
-        };
-        tokio::pin!(check);
-        let mut late = Duration::ZERO;
-        let took = loop {
-            let before = Instant::now();
-            tokio::select! {
-                biased;
-                took = &mut check => break took,
-                () = tokio::time::sleep(Duration::from_millis(5)) => {}
+        read();
+        let reading = started.elapsed();
+        let site = site(move |_| page(&slow)).await;
+        let link = Url::parse(&site.url("/")).unwrap();
+        let services = services();
+        let done = CancellationToken::new();
+        // Another task on the same and only worker, which must get its turn meanwhile.
+        let ticks = tokio::spawn({
+            let done = done.clone();
+            async move {
+                let mut late = Duration::ZERO;
+                while !done.is_cancelled() {
+                    let before = Instant::now();
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    late = late.max(before.elapsed());
+                }
+                late
             }
-            late = late.max(before.elapsed());
-        };
-        assert!(late < took / 2, "{late:?} of {took:?}");
+        });
+        services.links.open(link, Visit::Read).await;
+        done.cancel();
+        let late = ticks.await.unwrap();
+        assert!(
+            late < reading / 2,
+            "{late:?}, and reading takes {reading:?}"
+        );
     }
 
     #[tokio::test]
@@ -1078,6 +1088,56 @@ pub mod tests {
         let link = Url::parse(&site.url("/held")).unwrap();
         let check = services().links.open(link, Visit::Asked).await.check;
         assert!(check.signals.contains(&Signal::PasswordPage), "{check:?}");
+    }
+
+    #[tokio::test]
+    async fn a_late_and_slow_page_keeps_its_plain_signs() {
+        let slow = "លេខកូដ មនុស្សពិត win+r ".repeat(7_000);
+        let login = format!("<title>ABA Bank login</title><input type=password><p>human {slow}");
+        let site = site(move |path| {
+            let next = |path| {
+                let mut parts = to(path);
+                parts[0].0 = 1_300;
+                parts
+            };
+            match path {
+                "/held" => next("/held/2"),
+                "/held/2" => next("/held/3"),
+                _ => [page(&login), vec![(60_000, Cow::default())]].concat(),
+            }
+        })
+        .await;
+        let link = Url::parse(&site.url("/held")).unwrap();
+        let check = services().links.open(link, Visit::Read).await.check;
+        for sign in [Signal::PasswordPage, Signal::BrandClaim("ABA")] {
+            assert!(check.signals.contains(&sign), "{sign:?}: {check:?}");
+        }
+        let unread = matches!(&check.subject, Subject::Link(link) if link.unread);
+        assert!(unread, "{check:?}");
+    }
+
+    #[tokio::test]
+    async fn a_download_may_take_longer_than_opening_a_link() {
+        // Three seconds, and a page gets two.
+        let site = site(|_| {
+            let app = trojan();
+            let parts = app.chunks(app.len().div_ceil(6));
+            let parts = parts.map(|part| (500, part.to_vec().into()));
+            http("200 OK", APK, b"").into_iter().chain(parts).collect()
+        })
+        .await;
+        let program = Program {
+            url: Url::parse(&site.url("/a.apk")).unwrap(),
+            offered: false,
+            kind: None,
+        };
+        let received = Default::default();
+        let time = Duration::from_secs(30);
+        let download = services()
+            .links
+            .download(program, 9_999, time, &received)
+            .await;
+        assert!(download.unwrap().bytes.is_ok());
     }
 
     #[tokio::test]
