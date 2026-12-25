@@ -1,9 +1,8 @@
 //! Apps and programs behind the links people ask about: read into memory, checked like a file
 //! sent to the bot, and dropped. Never run, saved or named in a log.
 
-use std::collections::HashSet;
 use std::panic::AssertUnwindSafe;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::FutureExt;
@@ -27,7 +26,7 @@ const KEPT: Duration = Duration::from_secs(10 * 60);
 
 pub struct Limits {
     pub bytes: u32,
-    /// For the wait before a download.
+    /// For all the waiting before a download.
     pub turn: Duration,
     /// For the whole download.
     pub time: Duration,
@@ -44,8 +43,6 @@ pub struct Programs {
     pub limits: Limits,
     places: Semaphore,
     room: Semaphore,
-    /// The chats and people with a download, who get no second one meanwhile.
-    busy: Mutex<HashSet<u64>>,
     found: Cache<u64, Arc<OnceCell<Found>>>,
     stopping: CancellationToken,
 }
@@ -54,8 +51,6 @@ pub struct Programs {
 pub struct Found {
     /// `None` when there was no program to be had.
     pub checks: Option<Arc<Vec<Check>>>,
-    /// Nothing failed, so asking again soon would show the same.
-    pub lasting: bool,
     until: Instant,
 }
 
@@ -86,7 +81,6 @@ impl Default for Programs {
             },
             places: Semaphore::new(AT_ONCE),
             room: Semaphore::new(IN_MEMORY),
-            busy: Mutex::default(),
             found: Cache::builder()
                 .max_capacity(1_000)
                 .time_to_live(KEPT)
@@ -136,8 +130,11 @@ impl Programs {
         turn_by: Instant,
         inspect: impl AsyncFnOnce(Download) -> (Vec<Check>, bool),
     ) -> Result<Found, ()> {
-        let asker = ask.guard.key(("asker", ask.asker));
-        let _asking = self.claim([ask.chat, asker]).ok_or(())?;
+        // One at a time for each chat and each person, so nobody's links take both places.
+        let chat = ask.guard.turn(("a download in", ask.chat));
+        let _chat = timeout_at(turn_by, chat).await.map_err(drop)?;
+        let asker = ask.guard.turn(("a download for", ask.asker));
+        let _asker = timeout_at(turn_by, asker).await.map_err(drop)?;
         // Held to the end, so no more than these files are in memory.
         let room = timeout_at(turn_by, self.room.acquire()).await;
         let _room = room.map_err(drop)?.map_err(drop)?;
@@ -164,6 +161,7 @@ impl Programs {
         })
     }
 
+    /// `lasting` when nothing failed, so another try would show the same.
     fn found(&self, checks: Option<Vec<Check>>, lasting: bool) -> Found {
         let kept = match lasting {
             true => self.limits.kept,
@@ -171,38 +169,7 @@ impl Programs {
         };
         Found {
             checks: checks.map(Arc::new),
-            lasting,
             until: Instant::now() + kept,
-        }
-    }
-
-    fn claim(&self, who: [u64; 2]) -> Option<Claim<'_>> {
-        let mut busy = self.busy();
-        if who.iter().any(|who| busy.contains(who)) {
-            return None;
-        }
-        busy.extend(who);
-        Some(Claim {
-            programs: self,
-            who,
-        })
-    }
-
-    fn busy(&self) -> MutexGuard<'_, HashSet<u64>> {
-        self.busy.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-struct Claim<'a> {
-    programs: &'a Programs,
-    who: [u64; 2],
-}
-
-impl Drop for Claim<'_> {
-    fn drop(&mut self) {
-        let mut busy = self.programs.busy();
-        for who in &self.who {
-            busy.remove(who);
         }
     }
 }
@@ -210,6 +177,7 @@ impl Drop for Claim<'_> {
 #[cfg(test)]
 pub mod tests {
     use std::borrow::Cow;
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use futures::future::{BoxFuture, join_all};
@@ -470,6 +438,7 @@ pub mod tests {
     }
 
     const NOT_INSIDE: &str = "look inside";
+    const APP_MISSING: &str = "I couldn't check the app itself.";
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_trojan_behind_a_link_is_found_however_it_is_reached() {
@@ -886,13 +855,13 @@ pub mod tests {
             let site = site(|_| [http("200 OK", APK, b""), vec![(400, trojan().into())]].concat());
             let site = site.await;
             let (bot, calls) = strict(|_, text| text.contains("🔓")).await;
-            let services = Services {
+            let services = Arc::new(Services {
                 programs: quick(5_000, patience),
                 ..services()
-            };
+            });
             services.guard.language(7, Some(Lang::En));
             let message = update(sent(1, 7, 7, &site.url("/a.apk")));
-            dispatch(&bot, &Arc::new(services), vec![message]).await;
+            dispatch(&bot, &services, vec![message]).await;
             let last = match patience {
                 100 => calls.of("editMessageText").pop(),
                 _ => calls.of("sendMessage").pop(),
@@ -900,6 +869,10 @@ pub mod tests {
             let last = last.unwrap()["text"].as_str().unwrap().to_owned();
             assert!(last.starts_with("<b>🟠"), "{last}");
             assert!(!last.contains(['⏳', '🔓']), "{last}");
+            // A question about it is about what was shown.
+            let remembered = services.guard.context(7).unwrap();
+            let recap = remembered.recap(Lang::En);
+            assert!(recap.contains("🟠"), "{recap}");
             assert_eq!(calls.of("deleteMessage").len(), 0);
         }
     }
@@ -1053,6 +1026,7 @@ pub mod tests {
             let mark = if turn == 5 { "🟠" } else { "🔴" };
             assert!(last.starts_with(&format!("<b>{mark}")), "{turn}: {last}");
             assert!(!last.contains(NOT_INSIDE), "{turn}: {last}");
+            assert_eq!(last.contains(APP_MISSING), turn == 5, "{turn}: {last}");
         }
         assert_eq!(site.downloads().len(), 5);
     }
@@ -1192,21 +1166,20 @@ pub mod tests {
         services.programs = quick(5_000, 5_000);
         let checked = async |chat: u64, name: &str| {
             let program = program(&site, name, &services).await;
-            let ask = ask(&site.url(name), chat, program, &services);
+            let ask = Ask {
+                asker: services.guard.key(name),
+                ..ask(&site.url(name), chat, program, &services)
+            };
             let done = async |_: Download| (Vec::new(), true);
             services.programs.check(ask, done).await.is_some()
         };
-        let all = join_all([
-            checked(1, "/a.apk"),
-            checked(1, "/b.apk"),
-            checked(2, "/c.apk"),
-            checked(3, "/d.apk"),
-        ])
-        .await;
-        assert_eq!(all.iter().filter(|had| **had).count(), 3, "{all:?}");
-        assert!(all[2] && all[3]);
+        let both = [checked(1, "/a.apk"), checked(1, "/b.apk")];
+        assert_eq!(join_all(both).await, [true; 2]);
+        assert_eq!(site.at_most.load(Ordering::SeqCst), 1);
+        let more = [(2, "/c.apk"), (3, "/d.apk"), (4, "/e.apk")];
+        let all = join_all(more.map(|(chat, name)| checked(chat, name))).await;
+        assert_eq!(all, [true; 3]);
         assert_eq!(site.at_most.load(Ordering::SeqCst), 2);
-        assert!(checked(1, "/b.apk").await, "the chat's turn is over");
     }
 
     #[tokio::test]
@@ -1223,12 +1196,9 @@ pub mod tests {
             let done = async |_: Download| (Vec::new(), true);
             services.programs.check(ask, done).await.is_some()
         };
-        let (one, other, another) = tokio::join!(
-            checked(1, 7, "/a.apk"),
-            checked(2, 7, "/b.apk"),
-            checked(3, 8, "/c.apk"),
-        );
-        assert!(one != other && another);
+        let both = [checked(1, 7, "/a.apk"), checked(2, 7, "/b.apk")];
+        assert_eq!(join_all(both).await, [true; 2]);
+        assert_eq!(site.at_most.load(Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -1377,7 +1347,6 @@ pub mod tests {
         assert_eq!(site.downloads().len(), 2);
         assert!(!had("/b.apk", || panic!("a crafted file")).await);
         assert!(!had("/b.apk", || unreachable!("kept")).await);
-        assert!(services.programs.busy().is_empty());
         assert_eq!(services.programs.places.available_permits(), AT_ONCE);
         assert_eq!(services.programs.room.available_permits(), IN_MEMORY);
     }
@@ -1388,6 +1357,140 @@ pub mod tests {
         asks["reply_to_message"] = sent(9, chat, 1, "hi");
         asks["reply_to_message"]["from"] = serde_json::to_value(bot::tests::me().user).unwrap();
         asks
+    }
+
+    /// What is shown last under each of two messages with a link, sent right after each other.
+    async fn two_links(services: Services, messages: [Value; 2]) -> [String; 2] {
+        let ids = messages
+            .clone()
+            .map(|message| message["message_id"].clone());
+        for message in &messages {
+            let person = message["from"]["id"].as_u64().unwrap();
+            services.guard.language(person, Some(Lang::En));
+        }
+        let (bot, calls) = telegram(|method, body| match method {
+            "getMe" => ok(serde_json::to_value(bot::tests::me()).unwrap()),
+            "sendMessage" => {
+                let id = body["reply_parameters"]["message_id"].as_i64().unwrap();
+                ok(sent(100 + id, body["chat_id"].as_i64().unwrap(), 1, "sent"))
+            }
+            "editMessageText" => ok(sent(77, 7, 1, "sent")),
+            _ => json!({"ok": false, "error_code": 400, "description": "Bad Request"}),
+        })
+        .await;
+        dispatch(&bot, &Arc::new(services), messages.map(update).into()).await;
+        ids.map(|id| {
+            let id = id.as_i64().unwrap();
+            let edits = calls.of("editMessageText").into_iter();
+            let mut edits = edits.filter(|body| body["message_id"] == 100 + id);
+            let sent = calls.of("sendMessage").into_iter();
+            let mut sent = sent.filter(|body| body["reply_parameters"]["message_id"] == id);
+            let last = edits.next_back().or_else(|| sent.next_back()).unwrap();
+            last["text"].as_str().unwrap().to_owned()
+        })
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_second_app_link_waits_its_turn_or_says_it_was_not_looked_into() {
+        let site = site(|path| {
+            let wait = if path.starts_with("/slow") {
+                60_000
+            } else {
+                300
+            };
+            [http("200 OK", APK, b""), vec![(wait, trojan().into())]].concat()
+        })
+        .await;
+        let private = |id: i64, path: &str| sent(id, 7, 7, &site.url(path));
+        let group = |id: i64, path: &str| asks_in_group(id, -6, 7 + id as u64, &site.url(path));
+        for [first, second] in [
+            [private(1, "/a.apk"), private(2, "/b.apk")],
+            [group(1, "/c.apk"), group(2, "/d.apk")],
+        ] {
+            for text in two_links(services(), [first, second]).await {
+                assert!(text.starts_with("<b>🔴"), "{text}");
+            }
+        }
+        let mut services = services();
+        services.programs = quick(1_500, 100);
+        services.programs.limits.turn = Duration::from_millis(200);
+        let messages = [private(1, "/slow.apk"), private(2, "/b.apk")];
+        let [_, second] = two_links(services, messages).await;
+        assert!(
+            second.starts_with("<b>🟠") && second.contains(APP_MISSING),
+            "{second}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_wait_for_room_has_a_limit() {
+        let site = site(|_| http("200 OK", APK, &trojan())).await;
+        let mut services = services();
+        services.programs = quick(60_000, 60_000);
+        services.programs.limits.turn = Duration::from_millis(100);
+        let _full = services.programs.room.acquire_many(IN_MEMORY as u32).await;
+        let program = program(&site, "/a.apk", &services).await;
+        let ask = ask(&site.url("/a.apk"), 1, program, &services);
+        let done = async |_: Download| (Vec::new(), true);
+        let checked = services.programs.check(ask, done);
+        let had = tokio::time::timeout(Duration::from_secs(5), checked).await;
+        assert!(had.expect("the wait has a limit").is_none());
+        assert_eq!(site.downloads(), Vec::<String>::new());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_download_waits_for_a_big_files_place_only_once_it_is_here() {
+        let site = site(|_| http("200 OK", APK, &trojan())).await;
+        let services = Arc::new(Services {
+            big_files: Semaphore::new(1),
+            ..services()
+        });
+        services.guard.language(7, Some(Lang::En));
+        let taken = services.big_files.acquire().await.unwrap();
+        let (bot, calls) = stand_in().await;
+        let waits = async {
+            while site.downloads().is_empty() || services.programs.places.available_permits() == 1 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let early = shown(&calls);
+            drop(taken);
+            early
+        };
+        let message = update(sent(1, 7, 7, &site.url("/a.apk")));
+        let (early, ()) = tokio::join!(waits, dispatch(&bot, &services, vec![message]));
+        assert!(!early.iter().any(|text| text.contains("🔴")), "{early:?}");
+        assert!(shown(&calls).pop().unwrap().starts_with("<b>🔴"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_answer_without_its_download_is_not_kept() {
+        for path in ["/cut.apk", "/gone.apk"] {
+            let works = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let now = works.clone();
+            let site = site(move |path| match (path, now.load(Ordering::SeqCst)) {
+                ("/cut.apk", false) => {
+                    http("200 OK", &format!("{APK}Content-Length: 99999\r\n"), b"PK")
+                }
+                ("/gone.apk", false) => http("404 Not Found", "", b""),
+                _ => http("200 OK", APK, &trojan()),
+            })
+            .await;
+            let mut services = services();
+            services.programs.limits.failure_kept = Duration::ZERO;
+            let message = serde_json::from_value(sent(1, 7, 7, &site.url(path))).unwrap();
+            let (bot, _calls) = stand_in().await;
+            let me = bot::tests::me();
+            for mark in ["🟠", "🔴"] {
+                let reply = bot::guest_reply(&bot, &message, &me, 7, Lang::En, &services).await;
+                assert!(
+                    reply.text.starts_with(&format!("<b>{mark}")),
+                    "{path}: {}",
+                    reply.text
+                );
+                works.store(true, Ordering::SeqCst);
+            }
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1476,19 +1579,31 @@ pub mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_tag_elsewhere_waits_less_for_its_one_answer() {
-        let site = site(|_| [http("200 OK", APK, b"PK"), vec![(60_000, Cow::default())]].concat());
-        let site = site.await;
+        let site = site(|path| match path {
+            "/held" => {
+                let mut parts = to("/a.apk");
+                parts[0].0 = 1_000;
+                parts
+            }
+            _ => [http("200 OK", APK, b"PK"), vec![(60_000, Cow::default())]].concat(),
+        })
+        .await;
         let mut services = services();
         services.programs = quick(60_000, 60_000);
-        services.programs.limits.one_answer = Duration::from_millis(200);
-        let message = serde_json::from_value(sent(1, 7, 7, &site.url("/a.apk"))).unwrap();
+        services.programs.limits.one_answer = Duration::from_millis(1_500);
+        let message = serde_json::from_value(sent(1, 7, 7, &site.url("/held"))).unwrap();
         let (bot, _calls) = stand_in().await;
         let me = bot::tests::me();
         let reply = bot::guest_reply(&bot, &message, &me, 7, Lang::En, &services);
-        let reply = tokio::time::timeout(Duration::from_secs(20), reply).await;
-        assert!(reply.unwrap().text.starts_with("<b>🟠"));
+        // The second that opening the link takes counts too.
+        let started = Instant::now();
+        let text = &reply.await.text;
+        assert!(started.elapsed() < Duration::from_millis(2_200));
+        assert!(
+            text.starts_with("<b>🟠") && text.contains(APP_MISSING),
+            "{text}"
+        );
         assert_eq!(services.programs.places.available_permits(), AT_ONCE);
-        assert!(services.programs.busy().is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -1972,6 +1972,25 @@ pub mod tests {
         last["text"].as_str().unwrap().to_owned()
     }
 
+    #[test]
+    fn a_tags_answer_that_is_too_long_gives_way_to_the_links_own() {
+        let html = |text: String, link_only: Option<Reply>| Reply {
+            text,
+            html: true,
+            link_only: link_only.map(Arc::new),
+            ..Reply::default()
+        };
+        let own = html("own".to_owned(), None);
+        let long = "x".repeat(5_000);
+        let shown = |reply: &Reply| content(reply, Lang::En).message_text;
+        assert_eq!(shown(&html(long.clone(), Some(own.clone()))), "own");
+        assert_eq!(shown(&html("whole".to_owned(), Some(own))), "whole");
+        assert_eq!(
+            shown(&html(long, None)),
+            verdict::REPLY_FAILED.get(Lang::En)
+        );
+    }
+
     #[tokio::test]
     async fn new_words_the_ai_could_not_check_are_asked_about_again() {
         for (works, asked) in [(false, 2), (true, 1)] {

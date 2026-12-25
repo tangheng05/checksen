@@ -644,17 +644,16 @@ async fn respond(
     if let Some(summary) = &reply.summary {
         services.stats.count(summary);
     }
-    let context = reply.context.as_ref().filter(|_| private);
-    let about_warning = is_typed_remark(target) || target.contact().is_some();
-    if let Some(context) = context
-        && (context.warns() || !about_warning || !guard.just_warned(sender))
-    {
-        progress.remember(guard, context);
-    }
     let keyboard = |reply: &Reply| buttons(services, reply, target.chat.is_private(), lang);
-    let sent = progress.finish(&reply, keyboard).await?;
-    if let (Some(context), Some(sent)) = (context, sent) {
-        guard.remember_answer(sender, sent, context.clone());
+    let Some((sent, context)) = progress.finish(&reply, keyboard).await? else {
+        return Ok(());
+    };
+    let about_warning = is_typed_remark(target) || target.contact().is_some();
+    if let Some(context) = context.filter(|_| private) {
+        if context.warns() || !about_warning || !guard.just_warned(sender) {
+            progress.remember(guard, &context);
+        }
+        guard.remember_answer(sender, sent, context);
     }
     Ok(())
 }
@@ -1041,6 +1040,7 @@ struct Progress<'a> {
     opened: Arc<Opened>,
     /// What the group's own check found.
     quiet: Option<Arc<Reply>>,
+    started: tokio::time::Instant,
     line: CancellationToken,
     /// What was remembered of the link's own result, before its download.
     remembered: OnceCell<Arc<verdict::Context>>,
@@ -1068,6 +1068,7 @@ impl<'a> Progress<'a> {
             added: None,
             opened: Arc::default(),
             quiet: None,
+            started: tokio::time::Instant::now(),
             line: CancellationToken::new(),
             remembered: OnceCell::new(),
             shown: Mutex::default(),
@@ -1345,12 +1346,13 @@ impl<'a> Progress<'a> {
     }
 
     /// Turns the status message into the reply, or sends the reply when there was none. If that
-    /// can't be shown, does it with the link's own answer. Returns the message that shows it, if any.
+    /// can't be shown, does it with the link's own answer. Returns the message that shows an
+    /// answer, if any, and what that answer says.
     async fn finish(
-        self,
+        &self,
         reply: &Reply,
         keyboard: impl Fn(&Reply) -> Option<InlineKeyboardMarkup>,
-    ) -> ResponseResult<Option<MessageId>> {
+    ) -> ResponseResult<Option<(MessageId, Option<Arc<verdict::Context>>)>> {
         let shown = self.shown.lock().await;
         let answered = shown.message.filter(|_| shown.answer.is_some());
         let mut status = shown.message;
@@ -1360,11 +1362,11 @@ impl<'a> Progress<'a> {
             let keyboard = keyboard(reply);
             let sent = self.show_reply(reply, keyboard, &mut status, answered);
             if let Some(id) = sent.await {
-                return Ok(Some(id));
+                return Ok(Some((id, reply.context.clone())));
             }
         }
-        if answered.is_some() {
-            return Ok(answered);
+        if let Some(id) = answered {
+            return Ok(Some((id, self.remembered.get().cloned())));
         }
         let failed = verdict::REPLY_FAILED.get(self.lang);
         send(answer(self.bot, self.to, failed)).await?;
@@ -2059,22 +2061,19 @@ async fn check(
         return answer;
     };
     let inside = Box::pin(behind_link(msg, &answer.0, services, progress)).await;
-    let first = behind.first().map(|(_, app)| app).filter(|app| app.offered);
+    let first = behind.first().map(|(_, app)| app);
     let had = inside.as_ref().and_then(|inside| inside.checks.as_ref());
     let missing = first.is_some_and(|app| app.kind.is_some())
         && had.is_none_or(|inside| inside.iter().any(is_missing));
-    // What another try could show isn't kept as the answer.
-    let lasting = behind.is_empty() || inside.as_ref().is_some_and(|inside| inside.lasting);
     let Some(inside) = inside.and_then(|inside| inside.checks) else {
-        let (answer, cacheable) = match missing {
+        return match missing {
             true => finish(outcome, true),
             false => answer,
         };
-        return (answer, cacheable && lasting);
     };
     let mut inside = inside.to_vec();
     // Only the file showed that the link leads to an app.
-    if first.is_some()
+    if first.is_some_and(|app| app.offered)
         && !first_shows
         && let Some(mut app) = unsure.into_iter().next()
         && let Some(kind) = inside.iter().find_map(program_kind)
@@ -2086,7 +2085,7 @@ async fn check(
     checks.extend(inside);
     let (whole, cacheable) = finish(outcome, missing);
     match with_program(whole, &answer.0) {
-        Some(whole) => (whole, cacheable && lasting),
+        Some(whole) => (whole, cacheable),
         None => answer,
     }
 }
@@ -2169,8 +2168,8 @@ async fn behind_link(
         inspect_file(&file.name, mime, file.bytes, turn, services, progress).await
     });
     if progress.silent {
-        let limit = programs.limits.one_answer;
-        return tokio::time::timeout(limit, look).await.ok().flatten();
+        let limit = progress.started + programs.limits.one_answer;
+        return tokio::time::timeout_at(limit, look).await.ok().flatten();
     }
     tokio::pin!(look);
     match tokio::time::timeout(programs.limits.patience, &mut look).await {
@@ -5724,6 +5723,51 @@ pub mod tests {
             progress.show_answer(&at(Level::Suspicious)).await;
             let text = calls.of("sendMessage").pop().unwrap()["text"].to_string();
             assert!(text.contains(shown), "{quiet:?}: {text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_reply_gives_way_to_a_shorter_one_with_its_own_buttons() {
+        let at = |level: Level, text: &str| Reply {
+            text: text.to_owned(),
+            html: true,
+            summary: Some(Summary {
+                level: level.name(),
+                subject: "",
+                category: "",
+                signals: Vec::new(),
+            }),
+            ..Reply::default()
+        };
+        let whole = Reply {
+            link_only: Some(Arc::new(at(Level::Suspicious, "own"))),
+            ..at(Level::HighRisk, "whole")
+        };
+        for (quiet, refused, shows) in [
+            (None, "", "whole"),
+            (None, "whole", "own"),
+            (Some(Level::Suspicious), "whole", "own"),
+            (Some(Level::HighRisk), "whole", "group"),
+        ] {
+            let (bot, calls) =
+                crate::guest::tests::telegram(move |_, body| match body["text"] == refused {
+                    true => serde_json::json!({"ok": false, "error_code": 400, "description": "x"}),
+                    false => crate::guest::tests::ok(
+                        serde_json::to_value(message("group", "", None)).unwrap(),
+                    ),
+                })
+                .await;
+            let msg = message("group", "", None);
+            let quiet = quiet.map(|level| Arc::new(at(level, "group")));
+            let progress = Progress::new(&bot, &msg, Lang::En).at_least(quiet);
+            let button = |reply: &Reply| {
+                let button = InlineKeyboardButton::callback(reply.text.clone(), "x");
+                Some(InlineKeyboardMarkup::new([[button]]))
+            };
+            assert!(progress.finish(&whole, button).await.unwrap().is_some());
+            let last = calls.of("sendMessage").pop().unwrap();
+            assert_eq!(last["text"], shows);
+            assert!(last["reply_markup"].to_string().contains(shows), "{last}");
         }
     }
 
