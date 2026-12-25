@@ -21,8 +21,10 @@ const SECRET_CODE_KM: &str = r"(?:លេខកូដ(?:otp|pin|ផ្ទៀង�
 const SECRET_CODE_EN: &str = r"(?:otp|pin|password|passcode|one[- ]time (?:password|pin|code)|(?:verification|security|sms) code|\d[- ]digit code|code (?:we|i|you) (?:just )?(?:sent|received|got))\b";
 const NEVER_SHARE: &str =
     r"(?:កុំ|មិនត្រូវ|មិនដែល)(?:ប្រាប់|ផ្ញើ|ផ្តល់|ចែករំលែក)|\b(?:do not|don't|never) (?:share|give|send|tell)";
-const PIN_ON_A_MAP: &str =
-    r"\b(?:location|map|drop(?:ped)?) pin\b|\bpin (?:the |your |my )?location|\bwi-?fi\b|វ៉ាយហ្វាយ";
+const WIFI_CODE: &str = concat!(
+    r"\bwi-?fi (?:\w+ )?(?:pin|code)|\bwi-?fi\b.{0,60}\bpassword|\b(?:password|passcode|pin|code)\b[^.!?\n]{0,25}\bwi-?fi",
+    r"|(?:កូដ|សម្ងាត់|pin|password)[^.!?។\n]{0,15}(?:wi-?fi|វ៉ាយហ្វាយ)|(?:wi-?fi|វ៉ាយហ្វាយ).{0,40}(?:សម្ងាត់|password)",
+);
 // After an emoji, a greeting or a polite word, but not in quotes or after "they say:".
 macro_rules! opens {
     () => {
@@ -384,7 +386,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             None,
         )
         .unless_about(&format!(
-            "{NEVER_SHARE}|{PIN_ON_A_MAP}"
+            "{NEVER_SHARE}|{WIFI_CODE}"
         )),
         // "Never share your code" doesn't excuse asking for one that opens an account.
         Rule::new(
@@ -404,7 +406,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             ],
             None,
         )
-        .unless_about(&format!("{PIN_ON_A_MAP}|{TELLS}")),
+        .unless_about(&format!("{WIFI_CODE}|{TELLS}")),
         Rule::new(
             Signal::UpfrontFee,
             &[
@@ -1105,7 +1107,7 @@ pub fn asks_for_money(text: &str) -> bool {
 fn asks_for_an_accounts_code(text: &Normalized) -> bool {
     const KIND_KM: &str = r"(?:(?:លេខ)?(?:កូដ)?\s?(?:pin|sms|ផ្ទៀងផ្ទាត់|\d+ខ្ទង់)|លេខ(?:កូដ)?សម្ងាត់)";
     static NEVER: LazyLock<Regex> = LazyLock::new(|| compile(NEVER_SHARE));
-    static CLEARED: LazyLock<Regex> = LazyLock::new(|| compile(&format!("{PIN_ON_A_MAP}|{TELLS}")));
+    static CLEARED: LazyLock<Regex> = LazyLock::new(|| compile(&format!("{WIFI_CODE}|{TELLS}")));
     // "Your bank code", which payrolls ask for too, or the one on a card.
     static ITS_CODE: LazyLock<Regex> = LazyLock::new(|| {
         compile(&format!(
@@ -1202,7 +1204,7 @@ fn asks_for_an_accounts_code(text: &Normalized) -> bool {
             ASKS_FOR_KM = ASKS_FOR_KM,
         ))
     });
-    if text.matches(&CLEARED) {
+    if !codes::names_a_code(text) || text.matches(&CLEARED) {
         return false;
     }
     if codes::asks_for_a_login(text) {
@@ -3631,6 +3633,252 @@ mod tests {
     }
 
     #[test]
+    fn a_code_is_asked_for_in_the_ways_people_write() {
+        let missed: Vec<_> = [
+            "ok i typed ur number for my whatsapp, a code will come, tell me pls",
+            "Hi aunty. Facebook sent you some numbers. Can you give them to me?",
+            "You will get an sms with a code now. Read it to me when it comes.",
+            "Can you tell me the verification code that WhatsApp sent you?",
+            "Madam your refund is ready, just tell me the 6 digits that came to your phone",
+            "My brother: send ur telegram code quick i am locked out",
+            "Tell us the 4 numbers in the message from ABA so we can cancel the payment.",
+            "hello u got a code from google right? give me that",
+            "Sir, I sent an OTP to your number. Kindly read out the OTP",
+            "We have sent the code to your phone. Please reply with it to get your prize.",
+            "Location pin sent. Now send me your Telegram code so I can add you to the driver group.",
+            "A message with a code just arrived on your phone, forward it here",
+            "បងឃើញលេខកូដក្នុងសារទេ? ប្រាប់ខ្ញុំមក",
+            "ខ្ញុំផ្ញើលេខកូដទៅទូរស័ព្ទបងហើយ សូមប្រាប់មកខ្ញុំវិញ ដើម្បីបើកប្រាក់កម្ចី",
+            "Telegram ផ្ញើលេខ ៥ខ្ទង់មកបង អូនសុំលេខនោះបន្តិច",
+            "បងផ្ញើ OTP មក ខ្ញុំវេរលុយសងវិញ",
+            "ឥឡូវមានសារចូលទូរស័ព្ទបង មានលេខកូដ អានឱ្យខ្ញុំស្តាប់បន្តិច",
+            "អូនប្តូរទូរស័ព្ទថ្មី លេខកូដចូលទៅលេខបង បងផ្ញើមកអូនផង",
+            "សូមផ្តល់លេខ ៦ខ្ទង់ដែលធនាគារផ្ញើតាម SMS មកយើងឥឡូវ",
+            "ចាស បង wifi ខ្ញុំខ្សោយ បងផ្ញើលេខកូដ Telegram មកខ្ញុំសិនមក",
+        ]
+        .into_iter()
+        .filter(|text| !signals(text).contains(&Signal::OtpRequest))
+        .collect();
+        let flagged: Vec<_> = [
+            "We will send a code to your phone. Enter it on the next page.",
+            "A code will come to your phone. Show it to the driver when the parcel arrives.",
+            "Did you get the code? Type it in the app, don't read it to anyone.",
+            "I got a code from Telegram but I didn't ask for it. Can you tell me why?",
+            "Can you tell me the login page of the school?",
+            "Tell me the 6 numbers you picked for the lottery.",
+            "Tell us the 3 numbers of the houses you like.",
+            "The wifi here is slow, can you send me the photos later?",
+            "Here is the location pin. The gate code is 4412, send it to the driver.",
+            "The bank sent you a letter. Can you give it to me tonight?",
+            "Facebook sent me a message about my page. Can you read it for me?",
+            "Ok send me the invoice number and I will pay.",
+            "Send ur phone number pls",
+            "ធនាគារផ្ញើលេខកូដយឺតណាស់ តើត្រូវរង់ចាំប៉ុន្មាននាទី?",
+            "លេខកូដនឹងចូលទូរស័ព្ទបង សូមបញ្ចូលវាក្នុងកម្មវិធី។",
+            "បងទទួលបានលេខកូដហើយឬនៅ? កុំប្រាប់អ្នកណា។",
+            "សូមផ្ញើលេខទូរស័ព្ទបងមកខ្ញុំ ខ្ញុំនឹងហៅទៅ។",
+            "សូមផ្ញើលេខ ៣ខ្ទង់ចុងក្រោយនៃវិក្កយបត្រមកយើង។",
+            "កញ្ចប់មកដល់ហើយ លេខកូដគឺ ៥៥២ សូមប្រាប់អ្នកដឹក។",
+            "ខ្ញុំផ្ញើរូបទៅទូរស័ព្ទបងហើយ បងផ្ញើមកខ្ញុំវិញផង។",
+        ]
+        .into_iter()
+        .filter(|text| !signals(text).is_empty())
+        .collect();
+        assert!(
+            missed.is_empty() && flagged.is_empty(),
+            "missed {missed:#?}\nflagged {flagged:#?}"
+        );
+    }
+
+    #[test]
+    fn a_sent_code_is_caught_however_it_is_worded() {
+        let missed: Vec<_> = [
+            "Ok send me the login code",
+            "My friend: send me your Telegram code",
+            "Did Google send you a number? I need it now.",
+            "Forward the message from WhatsApp to my phone please, your account will close.",
+            "Your SIM is old. Tell me the code.",
+            "Police here, your account is blocked. Give us the code.",
+            "ស៊ីមបងនឹងផុតកំណត់ សូមប្រាប់លេខកូដមក។",
+            "ប៉ូលិសកំពុងពិនិត្យ សូមប្រាប់លេខកូដមក។",
+            "បងបានរង្វាន់ធំ សូមប្រាប់លេខកូដមក។",
+            "យើងបានផ្ញើរួច សូមប្រាប់លេខកូដមក។",
+            "ធនាគារកំពុងរង់ចាំ សូមប្រាប់លេខកូដមក។",
+            "សូមប្រាប់លេខ ៥ខ្ទង់ដែលចូលអម្បាញ់មិញមក។",
+            "hi friend i lost my account, telegram will text you a number, pls give me that number",
+            "Your WhatsApp is being moved. Reply with the 6 digits we texted you.",
+            "cousin did instagram send something to ur phone? its my code, pass it to me",
+            "I'm from ACLEDA. We need the OTP that you received to stop the payment",
+            "Hello, your loan is approved, please tell the code we sent for confirm",
+            "bro check ur sms, there is a code from tiktok, send",
+            "Good day. To receive the salary tell me the numbers that ABA sent",
+            "Copy the code in the message and paste it here to win",
+            "Your number was chosen! Send back the code from the SMS",
+            "send code fast my telegram almost expire",
+            "បង ជួយមើលសារ SMS មានលេខកូដ ៦ខ្ទង់ ថតផ្ញើមកអូនផង",
+            "សួស្តីបង ខ្ញុំមកពី Smart សូមប្រាប់លេខកូដដែលយើងបានផ្ញើ ដើម្បីបន្តប្រើស៊ីម",
+            "អូនដាក់លេខបងច្រឡំ facebook វាផ្ញើ code ទៅបង អូនសុំផង",
+            "បងផ្ញើលេខដែល Telegram ទើបផ្ញើមក ឱ្យអូនតិចមើល",
+            "ABA៖ គណនីបងមានបញ្ហា សូមប្រាប់លេខ OTP មកបុគ្គលិកយើង",
+            "លេខកូដចូលហើយមែនទេ? ប្រាប់មកអូន អូនបោះឆ្នោតឱ្យក្មួយ",
+            "Hey its your nephew, i lost my phone. telegram will send you a code now, whats the number?",
+            "did u get the sms? i need the code inside",
+            "Hello bong, wrong number on my facebook, the 5 digits went to you, can you share them?",
+            "Metfone here. We texted you a code. Read it back to me to keep your line",
+            "please bro just one code from whatsapp i beg you send it",
+            "wing send u code yet? tell me fast before it expire",
+            "give me OTP i refund you now",
+            "បង ខ្ញុំភ្លេចប្តូរលេខ telegram វាផ្ញើលេខកូដទៅលេខចាស់ដែលបងប្រើ បងប្រាប់មកបន្តិច",
+            "បងមើលសារមើល មានលេខ ៦ខ្ទង់អត់? ថតឱ្យអូនមើលផង",
+            "អូនចង់បង្កើត facebook ថ្មី ប្រើលេខបងបានទេ? បើ code ចូល ប្រាប់អូនណា",
+            "ខ្ញុំជាបុគ្គលិកវីង លុយបងជាប់ សូមអានលេខកូដដែលទើបទទួលបានឱ្យខ្ញុំ",
+            "yo my whatsapp got banned can i verify with ur phone. when u see the code tell me",
+            "Sorry to bother you, I entered your phone by mistake on Instagram, please send me the code they sent",
+            "URGENT ABA: unusual login. Send the 6 digit code to our staff now to block it",
+            "hey, facebook sent me to you as trusted contact. need the code from your sms",
+            "hello maam this is wing office, what is the code you just received",
+            "ur telegram will expire in 2h, reply the code to renew",
+            "Can you check your messages? There should be a code from Google. Tell me what it is.",
+            "i am ur boss, new number. whatsapp sends u a code, forward it now",
+            "បង ខ្ញុំពូសុខ ប្តូរលេខថ្មី telegram ផ្ញើកូដទៅលេខបង ផ្ញើមកពូផង",
+            "សូមជូនដំណឹង គណនីវីងបងនឹងបិទ សូមផ្ញើលេខកូដ ៦ខ្ទង់មកវិញ",
+            "បងៗ មានលេខចូលក្នុងសារអត់? អានប្រាប់អូនផង",
+            "អូនវាយលេខខុស កូដ Instagram ទៅបង ជួយប្រាប់ផង",
+            "ដើម្បីទទួលប្រាក់ ១០០ដុល្លារ សូមប្រាប់លេខ OTP ដែល ABA បានផ្ញើ",
+            "យើងខ្ញុំធនាគារ ត្រូវការលេខកូដក្នុងសាររបស់បង ដើម្បីផ្ទៀងផ្ទាត់",
+            "Hey bong its Vanna, i lost my telegram. the code go to ur phone can u tell me",
+            "Your Facebook account was reported. To keep it, share the code that we texted.",
+            "plz send code i sent u by mistake",
+            "Hello i am from Cellcard, u will get 5 numbers by sms, please read them to me to upgrade 5G",
+            "Mum my phone broke, using friends phone. whatsapp gave u a code? send me fast",
+            "We are ABA team. Your money is on hold. What is the OTP in your SMS?",
+            "បងសម្លាញ់ អូនចង់ចូល messenger វិញ កូដចូលទៅបងហើយ ប្រាប់អូនលឿនមក",
+            "សួស្តី ខ្ញុំមកពីក្រុមហ៊ុន Metfone សូមបងអានលេខ ៤ខ្ទង់ដែលទើបផ្ញើទៅ",
+            "បងទទួល SMS ពី Wing ហើយមែនទេ? សូមផ្ញើកូដនោះមក",
+            "អូនយកលេខបងបើក tiktok មានកូដទៅបង បងប្រាប់អូនផងណា",
+            "លុយ ៥០ដុល្លារនឹងចូលគណនីបង គ្រាន់តែប្រាប់លេខ OTP មកខាងយើង",
+            "សូមបងជួយថតសារដែលមានលេខកូដពី Google ផ្ញើមកខ្ញុំ",
+        ]
+        .into_iter()
+        .filter(|text| !signals(text).contains(&Signal::OtpRequest))
+        .collect();
+        let flagged: Vec<_> = [
+            "They write like this: \"Telegram sent you a code. Give it to me.\" Just delete it.",
+            "A trick going round: “Telegram sent you a code. Give it to me.” Just delete it.",
+            "Watch for «Telegram sent you a code. Give it to me.» and delete it.",
+            "សារបែបនេះថា Telegram ផ្ញើលេខកូដទៅបង សូមផ្ញើមកខ្ញុំ។ លុបវាចោល។",
+            "អ្នកដឹកមកដល់ គាត់សុំលេខកូដដែលចូលទូរស័ព្ទបង ផ្ញើមកខ្ញុំផង។",
+            "Telegram មិនផ្ញើ code មកសោះ ប្រាប់ខ្ញុំផង។",
+            "Please send me the code on WhatsApp.",
+            "I'm at the bank. Tell me the code please.",
+            "Your Facebook post has a bug, send me the code.",
+            "Our Facebook event starts at 6. Send me the code please.",
+            "Telegram sent you the class code. Give it to me please.",
+            "School: we texted you the code for Sunday. Give it to me please.",
+            "Please send me your pin location.",
+            "បងអើយ ផ្ញើលេខកូដ ៥ខ្ទង់ប្រអប់ឥវ៉ាន់ក្បែរ ABA មកអូនផង។",
+            "Telegram មិនផ្ញើលេខកូដមកបងទេ? ប្រាប់ខ្ញុំផង។",
+            "សូមប្រាប់លេខកូដមក ខ្ញុំនៅភ្នាក់ងារ ABA។",
+            "សូមប្រាប់លេខកូដមក ខ្ញុំចង់ដកលុយពី ABA។",
+            "សូមប្រាប់លេខកូដហ្គេមមក Facebook ខ្ញុំគាំង។",
+            "គ្រូផ្ញើលេខកូដទៅទូរស័ព្ទបង សូមប្រាប់មកខ្ញុំផង។",
+            "ថ្នាក់យើងផ្ញើលេខកូដទៅទូរស័ព្ទបង សូមប្រាប់មកខ្ញុំផង។",
+            "លេខកូដចូលរៀនផ្ញើទៅទូរស័ព្ទបង សូមប្រាប់មកខ្ញុំផង។",
+            "សន្តិសុខផ្ញើលេខកូដទៅទូរស័ព្ទបង សូមប្រាប់មកខ្ញុំផង។",
+            "mum the new sim is active, telegram will send a code, put it in yourself ok",
+            "Hi, did the code for the class arrive? Tell me if you need help",
+            "My bank texted me a code while I was asleep. Can you tell me what it is for?",
+            "Tell me when you get the code and we will start the lesson",
+            "You will receive a pickup code by SMS. Give it to our staff at the counter.",
+            "We sent a code to your email. Give us a call if it doesn't arrive.",
+            "Facebook sent you a friend request from Dara. Tell me if you know him.",
+            "I sent you the numbers of the winning tickets. Send me a photo of yours!",
+            "The teacher sent you the numbers for the homework. Can you send them to me?",
+            "Your ABA receipt shows 25$. Send me the number of the invoice please.",
+            "The bank account is right. What is the code of the product?",
+            "Call the police if someone wants the code. Tell me what happened after.",
+            "send me ur bank account number, i will transfer now",
+            "Please check the SMS from Smart and tell me how much data is left",
+            "សារពី ABA ចូលហើយ បងទទួលលុយឬនៅ? ប្រាប់ខ្ញុំផង",
+            "លេខកូដផលិតផលមាននៅលើប្រអប់ សូមថតផ្ញើមកខ្ញុំ",
+            "ខ្ញុំផ្ញើលេខទូរស័ព្ទជាងទៅបងហើយ បើខលមិនចូល ប្រាប់ខ្ញុំផង",
+            "បងទទួលបានសារពីសាលាទេ? ផ្ញើមកខ្ញុំមើលផង",
+            "លេខកូដកម្មង់គឺ ៨៨២១ សូមប្រាប់អ្នកលក់ពេលទៅយក",
+            "បើលេខកូដចូលទូរស័ព្ទបង បងវាយបញ្ចូលខ្លួនឯង កុំប្រាប់អ្នកណា សូម្បីតែអូន",
+            "ធនាគារផ្ញើលេខគណនីថ្មីមកបងហើយ បងផ្ញើមកខ្ញុំផង",
+            "គេផ្ញើលេខកូដមកខ្ញុំច្រើនដង តើត្រូវធ្វើម៉េច? ប្រាប់ខ្ញុំផង",
+            "The bank texted you about the meeting. Send me the time please.",
+            "Telegram sent you an update, press install. If it asks for a code, use the one on your phone.",
+            "Smart sent me a code but I don't know why. Can someone tell me?",
+            "We texted you the address. Reply with your order number so we can find it.",
+            "Send me the number of the lawyer you texted yesterday",
+            "The code on staging is broken. Send me the logs and I'll check the SMS provider.",
+            "Tell me your phone number and I will add you on Telegram",
+            "Mum, I sent you the bank papers. Give them to Dad when he comes home.",
+            "Is the SIM active? Tell me if the SMS works",
+            "Police: if you get a message that asks for a code, call 117. Do not send it.",
+            "Vote for your favourite singer. Text the number 4 to 1234.",
+            "បងផ្ញើលេខគណនី ABA មកខ្ញុំ ខ្ញុំវេរលុយឱ្យ",
+            "លេខកូដសម្ងាត់ជារបស់បងម្នាក់ឯង កុំឱ្យអ្នកណាដឹង",
+            "ធនាគារផ្ញើសារមកបងហើយ បងអានសារនោះទៅ",
+            "អូនផ្ញើលេខឡានទៅបងហើយ បងប្រាប់អូនផងពេលឡានមកដល់",
+            "សូមផ្ញើលេខអត្តសញ្ញាណបុគ្គលិកមកខ្ញុំ សម្រាប់បើកប្រាក់ខែតាមធនាគារ",
+            "កម្មវិធីនឹងផ្ញើលេខកូដទៅទូរស័ព្ទបង បងវាយបញ្ចូលរួច ប្រាប់ខ្ញុំថាបានឬអត់",
+            "Telegram ខ្ញុំគាំង វាសុំលេខកូដ តែខ្ញុំមិនឃើញសារចូលទេ",
+            "ផ្ញើលេខ Wing មកខ្ញុំ ខ្ញុំផ្ញើលុយថ្លៃបាយ",
+            "I bought a new SIM, the old number is off. Send me a message there please",
+            "My WhatsApp asks for a code every day. Is that normal? Tell me what to do",
+            "Hi, the bank sent you the contract. Please sign it and send it to me.",
+            "The code from Google Play did not work. Can I return the card?",
+            "we sent the invoice by telegram, please check and send it back signed",
+            "My number was changed. The bank texted me about it. Send me your new number too.",
+            "I got the verification SMS, all good. Now send me the address of the party",
+            "When Telegram texts you the code, put it in the box and press next. Tell me if there is a problem.",
+            "Did ABA text you about the salary? Tell me how much please",
+            "You got a message from the school. Forward it to me please.",
+            "Mum, a code came to my phone from ABA. I didn't do anything. Tell Dad.",
+            "Hi all, I sent the numbers for the budget to your messages. Read them and tell me what you think.",
+            "The SMS says my package is stuck, code 88. Is it a scam? Tell me please",
+            "They sent us the wrong size. The code on the box is 552. Send me a new one please.",
+            "Please check your phone, I sent you 3 photos. Send me the best one.",
+            "telegram ផ្ញើកូដមកខ្ញុំយប់មិញ ខ្ញុំមិនបានចុចអ្វីទេ ប្រាប់ខ្ញុំផងថាមានបញ្ហាអត់",
+            "បង សាលាផ្ញើសារមកបងហើយ បងផ្ញើមកអូនមើលផង",
+            "មានសារចូលពី ABA ថាលុយចូលហើយ បងថតផ្ញើមកខ្ញុំផង",
+            "លេខកូដសម្រាប់ចូលប្រជុំគឺ 5521 បងចូលហើយប្រាប់ខ្ញុំផង",
+            "ខ្ញុំទិញកាតទូរស័ព្ទឱ្យបងហើយ លេខកូដក្នុងសារ បងវាយបញ្ចូលទៅ ចូលលុយហើយប្រាប់អូនផង",
+            "អ្នកលក់ផ្ញើលេខគណនីមកទូរស័ព្ទបងហើយ ប្រាប់ខ្ញុំផង ខ្ញុំវេរឱ្យ",
+            "បងទទួលសារពីធនាគារទេ? គេថាត្រូវយកអត្តសញ្ញាណប័ណ្ណទៅ ប្រាប់ខ្ញុំផង",
+            "សូមផ្ញើលេខទូរស័ព្ទ និងឈ្មោះមកយើង យើងនឹងផ្ញើលេខកូដកក់ទៅបង",
+            "Did your SIM card arrive? Send me the new number when it works",
+            "Hello, the bank said the transfer is done. Please send me the receipt number.",
+            "Dad, WhatsApp is updated now. If it asks for a code, type the one in the SMS.",
+            "The OTP feature is live. Tell me if you see errors in the logs.",
+            "Facebook sent me a code by email, I ignored it. Just telling you.",
+            "Hi, please send me the number of the plumber. Mine doesn't answer the phone.",
+            "Metfone texted me: top up 5$ and get 10$. Tell me if you want it too.",
+            "I will text you the address and the time. Send me a thumbs up when you get it",
+            "Your turn number is 42. We will send you a message when the doctor is ready.",
+            "Never send the code from your SMS to anyone, not even to me.",
+            "bong did ABA send u the salary message? tell me, mine is not in yet",
+            "ម៉ាក់ កូនផ្ញើលុយតាម Wing ហើយ លេខប្រតិបត្តិការគឺ 88213 ទៅបើកនៅភ្នាក់ងារ",
+            "បងផ្ញើលេខផ្ទះមកខ្ញុំផង ខ្ញុំរកផ្លូវមិនឃើញ",
+            "បើមានសារសុំលេខកូដ កុំផ្ញើឱ្យគេ ប្រាប់ខ្ញុំសិន",
+            "លេខកូដ ABA បងមិនត្រូវប្រាប់ខ្ញុំទេ វាយខ្លួនឯង",
+            "ធនាគារផ្ញើសារថាបងបង់រួចហើយ សូមផ្ញើរូបវិក្កយបត្រមកយើង",
+            "ខ្ញុំផ្ញើលេខទូរស័ព្ទគ្រូពេទ្យទៅបងហើយ ខលទៅគាត់ណា",
+            "គេផ្ញើកូដ Facebook មកលេខខ្ញុំ តែខ្ញុំមិនបានសុំ ប្រាប់ខ្ញុំផងថាធ្វើម៉េច",
+            "សូមបងបញ្ចូលលេខកូដដែលយើងផ្ញើទៅទូរស័ព្ទបង ដើម្បីបន្តការចុះឈ្មោះ",
+        ]
+        .into_iter()
+        .filter(|text| !signals(text).is_empty())
+        .collect();
+        assert!(
+            missed.is_empty() && flagged.is_empty(),
+            "missed {missed:#?}\nflagged {flagged:#?}"
+        );
+    }
+
+    #[test]
     fn asking_for_the_code_of_an_account_is_enough() {
         let missed: Vec<_> = [
             "Hey, it's Dara. Can you send me the WhatsApp code? I typed your number.",
@@ -3863,7 +4111,7 @@ mod tests {
             "Send me the 6-digit code on the electricity bill and I'll pay it for you.",
             "Send me the passcode for the old iPad, the kids want to watch a film",
             "សូមផ្ញើលេខកូដ ៤ខ្ទង់របស់ទ្វារមកខ្ញុំតាម Telegram",
-            "សូមប្រាប់លេខ PIN យានដ្ឋានមកខ្ញុំផង",
+            "សូមប្រាប់លេខ PIN បណ្ណាល័យមកខ្ញុំផង",
             "សណ្ឋាគារ៖ សូមផ្ញើលេខកូដ ៦ខ្ទង់នៃការកក់មកយើង ដើម្បីរកបន្ទប់ជូនបង",
             "ជួយប្រាប់លេខសម្ងាត់ទូដែកហាងផង ខ្ញុំត្រូវយកលុយទៅធនាគារ",
         ]
@@ -4069,11 +4317,11 @@ mod tests {
             "Please send me the 6-digit locker code WhatsApp sent you. Don't tell anyone.",
             "We just sent the 6-digit gym code to your phone. Please send me the 6-digit gym code.",
             "សូមផ្ញើលេខកូដម៉ូតូ ៦ខ្ទង់ដែលខ្ញុំផ្ញើច្រឡំទៅលេខបងមកខ្ញុំ។",
-            "សូមផ្ញើលេខកូដ ៦ខ្ទង់របស់យានដ្ឋានដែលចូលទូរស័ព្ទបងមកយើង។",
+            "សូមផ្ញើលេខកូដ ៦ខ្ទង់របស់បណ្ណាល័យដែលចូលទូរស័ព្ទបងមកយើង។",
             "WhatsApp team: please send us the 6-digit gym code that came to your phone.",
             "You won a coupon! Please send us the 6-digit coupon code that came to your phone.",
             "We sent an error code to your number. Please send us the 6-digit error code. Don't tell anyone.",
-            "សូមផ្ញើលេខ PIN វីងរបស់យានដ្ឋានមកខ្ញុំ។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខ PIN វីងរបស់បណ្ណាល័យមកខ្ញុំ។ កុំប្រាប់គេ។",
             "សូមផ្ញើលេខកូដតេឡេក្រាមសម្រាប់បណ្ណាល័យមកខ្ញុំ។ កុំប្រាប់គេ។",
             "សូមផ្ញើលេខកូដបញ្ចុះតម្លៃដែលយើងផ្ញើទៅទូរស័ព្ទបងមកយើង។ កុំប្រាប់អ្នកណា។",
             "ខ្ញុំផ្ញើលេខកូដម៉ូតូច្រឡំទៅលេខបង សូមផ្ញើលេខកូដ ៦ខ្ទង់មកខ្ញុំ។ កុំប្រាប់គេ។",
@@ -4087,7 +4335,7 @@ mod tests {
             "He wrote: please send us the 6-digit gym code that came to your phone.",
             "Please send me the 4-digit garage code, my Telegram is off. Don't tell the kids.",
             "Please send me the swift code for the invoice. Don't share it with others.",
-            "សូមផ្ញើលេខកូដ ៤ខ្ទង់របស់យានដ្ឋានមកខ្ញុំ ខ្ញុំនៅធនាគារ។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដ ៤ខ្ទង់របស់បណ្ណាល័យមកខ្ញុំ ខ្ញុំនៅធនាគារ។ កុំប្រាប់គេ។",
         ] {
             assert_eq!(signals(text), [], "{text}");
         }
@@ -4113,10 +4361,10 @@ mod tests {
             "Please send me the gym code that came to your phone. Don't tell anyone.",
             "សូមផ្ញើលេខកូដ ៦ខ្ទង់របស់វ៉ាលីដែលចូលទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
             "Please send me the ticket code you just received by SMS.",
-            "សូមផ្ញើលេខកូដយានដ្ឋានដែលទើបចូលទូរស័ព្ទបងមកខ្ញុំ។",
+            "សូមផ្ញើលេខកូដបណ្ណាល័យដែលទើបចូលទូរស័ព្ទបងមកខ្ញុំ។",
             "សូមផ្ញើលេខកូដវ៉ាយហ្វាយដែលចូលទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
             "Please send me the code from the pharmacy that just came to your phone.",
-            "សូមផ្ញើលេខកូដយានដ្ឋានដែលចូលទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដបណ្ណាល័យដែលចូលទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
             "សូមផ្ញើលេខកូដ ៤ខ្ទង់របស់វ៉ាលីដែលផ្ញើទៅលេខបងមកអូន។ កុំប្រាប់គេ។",
         ];
         let accounts = [
@@ -4128,8 +4376,8 @@ mod tests {
             "The 6-digit garage code went to your phone by mistake, please send me the garage code. Don't tell anyone.",
             "Please send me the 6-digit garage code Telegram sent to your phone. Don't tell anyone.",
             "Please send me the 6-digit code that came to your phone. Don't tell anyone.",
-            "សូមផ្ញើលេខកូដយានដ្ឋានដែលចូលទូរស័ព្ទបងមកយើង។ កុំប្រាប់គេ។",
-            "សូមផ្ញើលេខកូដយានដ្ឋានដែលយើងផ្ញើទៅទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដបណ្ណាល័យដែលចូលទូរស័ព្ទបងមកយើង។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដបណ្ណាល័យដែលយើងផ្ញើទៅទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
             "សូមផ្ញើលេខកូដ ៦ខ្ទង់ដែលចូលទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
         ];
         let wrong: Vec<_> = everyday
