@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use anyhow::ensure;
+use anyhow::{Context as _, ensure};
 use checksen::analyzers::indicators::{Indicator, IndicatorKind};
 use checksen::analyzers::llm::ScamCategory;
 use checksen::analyzers::text::RULES_VERSION;
@@ -12,6 +13,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use tokio::time::Instant;
 
 use crate::guard::Summary;
 
@@ -24,6 +26,8 @@ const MAX_ACCOUNT_BYTES: usize = 32;
 const TAG_BYTES: usize = 8;
 /// Someone may be waiting for an answer to a button.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const TIME_LIMIT: Duration = Duration::from_secs(2);
+const SKIP_LOOKUPS: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Review {
@@ -144,6 +148,8 @@ pub struct Store {
     pool: PgPool,
     secret: Vec<u8>,
     failed_lookups: AtomicU64,
+    /// When a call last took too long.
+    hung: Mutex<Option<Instant>>,
 }
 
 impl Store {
@@ -166,6 +172,7 @@ impl Store {
             pool,
             secret: secret.as_bytes().to_vec(),
             failed_lookups: AtomicU64::default(),
+            hung: Mutex::default(),
         }
     }
 
@@ -176,6 +183,28 @@ impl Store {
     /// How often reports couldn't be read since the start.
     pub fn failed_lookups(&self) -> u64 {
         self.failed_lookups.load(Ordering::Relaxed)
+    }
+
+    /// Every call goes through here: someone's next message waits for it.
+    async fn timed<T>(&self, call: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+        let done = tokio::time::timeout(TIME_LIMIT, call).await;
+        if done.is_err() {
+            *self.hung.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+        }
+        done.context("took too long")?
+    }
+
+    /// Fails at once soon after a call took too long, so one message doesn't wait twice.
+    async fn looked_up<T>(
+        &self,
+        call: impl Future<Output = anyhow::Result<T>>,
+    ) -> anyhow::Result<T> {
+        let hung = *self.hung.lock().unwrap_or_else(PoisonError::into_inner);
+        ensure!(
+            hung.is_none_or(|hung| hung.elapsed() > SKIP_LOOKUPS),
+            "took too long just now"
+        );
+        self.timed(call).await
     }
 
     fn mac(&self, purpose: &[u8], parts: &[&[u8]]) -> HmacSha256 {
@@ -345,80 +374,89 @@ impl Store {
 
     /// How many people reported each indicator, and what a reviewer decided, in one query.
     pub async fn reporters_of(&self, indicators: &[Indicator]) -> anyhow::Result<Vec<Reports>> {
-        let kinds: Vec<&str> = indicators.iter().map(|found| found.kind.as_str()).collect();
-        let values: Vec<&str> = indicators
-            .iter()
-            .map(|found| found.value.as_str())
-            .collect();
-        let rows: Vec<(i32, String, i64)> = sqlx::query_as(
-            "SELECT wanted.n::int4, i.review,
+        self.looked_up(async {
+            let kinds: Vec<&str> = indicators.iter().map(|found| found.kind.as_str()).collect();
+            let values: Vec<&str> = indicators
+                .iter()
+                .map(|found| found.value.as_str())
+                .collect();
+            let rows: Vec<(i32, String, i64)> = sqlx::query_as(
+                "SELECT wanted.n::int4, i.review,
                     count(DISTINCT r.reporter_hash) FILTER (WHERE r.status <> 'disputed')
              FROM unnest($1::text[], $2::text[]) WITH ORDINALITY AS wanted (kind, value, n)
              JOIN indicators i ON i.kind = wanted.kind AND i.value = wanted.value
              LEFT JOIN reports r ON r.indicator_id = i.id
              GROUP BY wanted.n, i.review",
-        )
-        .bind(&kinds)
-        .bind(&values)
-        .fetch_all(&self.pool)
-        .await?;
-        let mut reports = vec![Reports::default(); indicators.len()];
-        for (position, review, reporters) in rows {
-            if let Some(slot) = usize::try_from(position - 1)
-                .ok()
-                .and_then(|index| reports.get_mut(index))
-            {
-                *slot = Reports {
-                    reporters,
-                    review: Review::parse(&review),
-                };
+            )
+            .bind(&kinds)
+            .bind(&values)
+            .fetch_all(&self.pool)
+            .await?;
+            let mut reports = vec![Reports::default(); indicators.len()];
+            for (position, review, reporters) in rows {
+                if let Some(slot) = usize::try_from(position - 1)
+                    .ok()
+                    .and_then(|index| reports.get_mut(index))
+                {
+                    *slot = Reports {
+                        reporters,
+                        review: Review::parse(&review),
+                    };
+                }
             }
-        }
-        Ok(reports)
+            Ok(reports)
+        })
+        .await
     }
 
     /// The unreviewed contact `skipped` places down the queue, most reported first.
     pub async fn next_to_review(&self, skipped: i64) -> anyhow::Result<Option<ToReview>> {
-        let row: Option<(i64, String, String, i64)> = sqlx::query_as(
-            "SELECT i.id, i.kind, i.value, count(DISTINCT r.reporter_hash) AS reporters
+        self.timed(async {
+            let row: Option<(i64, String, String, i64)> = sqlx::query_as(
+                "SELECT i.id, i.kind, i.value, count(DISTINCT r.reporter_hash) AS reporters
              FROM indicators i
              JOIN reports r ON r.indicator_id = i.id AND r.status <> 'disputed'
              WHERE i.review = 'unreviewed'
              GROUP BY i.id
              ORDER BY reporters DESC, i.id
              OFFSET $1 LIMIT 1",
-        )
-        .bind(skipped)
-        .fetch_optional(&self.pool)
-        .await?;
-        Ok(row.and_then(|(id, kind, value, reporters)| {
-            Some(ToReview {
-                id,
-                indicator: Indicator {
-                    kind: IndicatorKind::parse(&kind)?,
-                    value,
-                },
-                reporters,
-            })
-        }))
+            )
+            .bind(skipped)
+            .fetch_optional(&self.pool)
+            .await?;
+            Ok(row.and_then(|(id, kind, value, reporters)| {
+                Some(ToReview {
+                    id,
+                    indicator: Indicator {
+                        kind: IndicatorKind::parse(&kind)?,
+                        value,
+                    },
+                    reporters,
+                })
+            }))
+        })
+        .await
     }
 
     /// Records a reviewer's decision and returns what was decided on.
     pub async fn set_review(&self, id: i64, review: Review) -> anyhow::Result<Option<Indicator>> {
-        let row: Option<(String, String)> = sqlx::query_as(
-            "UPDATE indicators SET review = $2, reviewed_at = now() WHERE id = $1
+        self.timed(async {
+            let row: Option<(String, String)> = sqlx::query_as(
+                "UPDATE indicators SET review = $2, reviewed_at = now() WHERE id = $1
              RETURNING kind, value",
-        )
-        .bind(id)
-        .bind(review.as_str())
-        .fetch_optional(&self.pool)
-        .await?;
-        Ok(row.and_then(|(kind, value)| {
-            Some(Indicator {
-                kind: IndicatorKind::parse(&kind)?,
-                value,
-            })
-        }))
+            )
+            .bind(id)
+            .bind(review.as_str())
+            .fetch_optional(&self.pool)
+            .await?;
+            Ok(row.and_then(|(kind, value)| {
+                Some(Indicator {
+                    kind: IndicatorKind::parse(&kind)?,
+                    value,
+                })
+            }))
+        })
+        .await
     }
 
     /// Reports each indicator; the outcome is the first that isn't a repeat.
@@ -427,22 +465,21 @@ impl Store {
         indicators: &[Indicator],
         user_id: u64,
     ) -> anyhow::Result<ReportOutcome> {
-        let mut outcome = ReportOutcome::AlreadyReported;
-        for indicator in indicators {
-            match self.report(indicator, user_id).await? {
-                ReportOutcome::DailyLimit => return Ok(ReportOutcome::DailyLimit),
-                ReportOutcome::Recorded => outcome = ReportOutcome::Recorded,
-                ReportOutcome::AlreadyReported => {}
+        self.timed(async {
+            let mut outcome = ReportOutcome::AlreadyReported;
+            for indicator in indicators {
+                match self.report(indicator, user_id).await? {
+                    ReportOutcome::DailyLimit => return Ok(ReportOutcome::DailyLimit),
+                    ReportOutcome::Recorded => outcome = ReportOutcome::Recorded,
+                    ReportOutcome::AlreadyReported => {}
+                }
             }
-        }
-        Ok(outcome)
+            Ok(outcome)
+        })
+        .await
     }
 
-    pub async fn report(
-        &self,
-        indicator: &Indicator,
-        user_id: u64,
-    ) -> anyhow::Result<ReportOutcome> {
+    async fn report(&self, indicator: &Indicator, user_id: u64) -> anyhow::Result<ReportOutcome> {
         let reporter = self.reporter_hash(user_id);
         let mut tx = self.pool.begin().await?;
         let today: i64 = sqlx::query_scalar(
@@ -485,6 +522,7 @@ impl Store {
         helpful: bool,
         summary: &Summary,
     ) -> anyhow::Result<Option<i64>> {
+        self.timed(async {
         let reporter = self.reporter_hash(user_id);
         let today: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM feedback WHERE reporter_hash = $1 AND created_at > now() - interval '1 day'",
@@ -508,6 +546,8 @@ impl Store {
         .fetch_one(&self.pool)
         .await?;
         Ok(Some(id))
+    })
+        .await
     }
 
     /// Keeps a message its sender chose to share, against their own 👎. Repeats change
@@ -519,256 +559,310 @@ impl Store {
         text: Option<&str>,
         photo_file_id: Option<&str>,
     ) -> anyhow::Result<bool> {
-        let kept = sqlx::query(
-            "INSERT INTO shared (feedback_id, text, photo_file_id)
+        self.timed(async {
+            let kept = sqlx::query(
+                "INSERT INTO shared (feedback_id, text, photo_file_id)
              SELECT id, $3, $4 FROM feedback WHERE id = $1 AND reporter_hash = $2
              ON CONFLICT (feedback_id) DO UPDATE SET feedback_id = excluded.feedback_id",
-        )
-        .bind(feedback)
-        .bind(self.reporter_hash(user_id))
-        .bind(text)
-        .bind(photo_file_id)
-        .execute(&self.pool)
-        .await?;
-        Ok(kept.rows_affected() > 0)
+            )
+            .bind(feedback)
+            .bind(self.reporter_hash(user_id))
+            .bind(text)
+            .bind(photo_file_id)
+            .execute(&self.pool)
+            .await?;
+            Ok(kept.rows_affected() > 0)
+        })
+        .await
     }
 
     /// The unlabelled shared message `skipped` places down the queue, oldest first.
     pub async fn next_shared(&self, skipped: i64) -> anyhow::Result<Option<SharedMessage>> {
-        Ok(sqlx::query_as(
-            "SELECT s.id, s.text, s.photo_file_id, f.level, f.signals
+        self.timed(async {
+            Ok(sqlx::query_as(
+                "SELECT s.id, s.text, s.photo_file_id, f.level, f.signals
              FROM shared s JOIN feedback f ON f.id = s.feedback_id
              WHERE s.label IS NULL
              ORDER BY s.id
              OFFSET $1 LIMIT 1",
-        )
-        .bind(skipped)
-        .fetch_optional(&self.pool)
-        .await?)
+            )
+            .bind(skipped)
+            .fetch_optional(&self.pool)
+            .await?)
+        })
+        .await
     }
 
     /// Labels a shared message as a scam or not, or deletes it.
     pub async fn decide_shared(&self, id: i64, decision: Decision) -> anyhow::Result<()> {
-        let query = match decision {
-            Decision::Scam => sqlx::query("UPDATE shared SET label = 'scam' WHERE id = $1"),
-            Decision::NotScam => sqlx::query("UPDATE shared SET label = 'legit' WHERE id = $1"),
-            Decision::Delete => sqlx::query("DELETE FROM shared WHERE id = $1"),
-            Decision::Skip => return Ok(()),
-        };
-        query.bind(id).execute(&self.pool).await?;
-        Ok(())
+        self.timed(async {
+            let query = match decision {
+                Decision::Scam => sqlx::query("UPDATE shared SET label = 'scam' WHERE id = $1"),
+                Decision::NotScam => sqlx::query("UPDATE shared SET label = 'legit' WHERE id = $1"),
+                Decision::Delete => sqlx::query("DELETE FROM shared WHERE id = $1"),
+                Decision::Skip => return Ok(()),
+            };
+            query.bind(id).execute(&self.pool).await?;
+            Ok(())
+        })
+        .await
     }
 
     /// Labelled shared texts, oldest first; photos without a caption have no text to export.
     pub async fn labelled(&self) -> anyhow::Result<Vec<Labelled>> {
-        Ok(sqlx::query_as(
-            "SELECT id, text, label, to_char(created_at, 'YYYY-MM-DD') AS day FROM shared
+        self.timed(async {
+            Ok(sqlx::query_as(
+                "SELECT id, text, label, to_char(created_at, 'YYYY-MM-DD') AS day FROM shared
              WHERE label IS NOT NULL AND text IS NOT NULL ORDER BY id",
-        )
-        .fetch_all(&self.pool)
-        .await?)
+            )
+            .fetch_all(&self.pool)
+            .await?)
+        })
+        .await
     }
 
     pub async fn delete_shared(&self, ids: &[i64]) -> anyhow::Result<()> {
-        sqlx::query("DELETE FROM shared WHERE id = ANY($1)")
-            .bind(ids)
-            .execute(&self.pool)
-            .await?;
-        Ok(())
+        self.timed(async {
+            sqlx::query("DELETE FROM shared WHERE id = ANY($1)")
+                .bind(ids)
+                .execute(&self.pool)
+                .await?;
+            Ok(())
+        })
+        .await
     }
 
     /// Adds checks counted in memory to their day's numbers, in one query.
     pub async fn add_checks(&self, counts: &[(Counted, i64)]) -> anyhow::Result<()> {
-        let days: Vec<NaiveDate> = counts.iter().map(|(key, _)| key.day).collect();
-        let subjects: Vec<&str> = counts.iter().map(|(key, _)| key.subject).collect();
-        let levels: Vec<&str> = counts.iter().map(|(key, _)| key.level).collect();
-        let categories: Vec<&str> = counts.iter().map(|(key, _)| key.category).collect();
-        let checks: Vec<i64> = counts.iter().map(|(_, checks)| *checks).collect();
-        sqlx::query(
-            "INSERT INTO daily_checks (day, subject, level, category, checks)
+        self.timed(async {
+            let days: Vec<NaiveDate> = counts.iter().map(|(key, _)| key.day).collect();
+            let subjects: Vec<&str> = counts.iter().map(|(key, _)| key.subject).collect();
+            let levels: Vec<&str> = counts.iter().map(|(key, _)| key.level).collect();
+            let categories: Vec<&str> = counts.iter().map(|(key, _)| key.category).collect();
+            let checks: Vec<i64> = counts.iter().map(|(_, checks)| *checks).collect();
+            sqlx::query(
+                "INSERT INTO daily_checks (day, subject, level, category, checks)
              SELECT day, subject, level, category, checks
              FROM unnest($1::text[], $2::text[], $3::text[], $4::int8[], $5::date[])
                   AS counted (subject, level, category, checks, day)
              ON CONFLICT (day, subject, level, category)
              DO UPDATE SET checks = daily_checks.checks + EXCLUDED.checks",
-        )
-        .bind(&subjects)
-        .bind(&levels)
-        .bind(&categories)
-        .bind(&checks)
-        .bind(&days)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
+            )
+            .bind(&subjects)
+            .bind(&levels)
+            .bind(&categories)
+            .bind(&checks)
+            .bind(&days)
+            .execute(&self.pool)
+            .await?;
+            Ok(())
+        })
+        .await
     }
 
     /// Checks from `from` up to, not including, `to`, with the three most common scams.
     pub async fn totals(&self, from: NaiveDate, to: NaiveDate) -> anyhow::Result<Totals> {
-        let rows: Vec<(String, String, i64)> = sqlx::query_as(
-            "SELECT level, category, sum(checks)::int8 FROM daily_checks
+        self.timed(async {
+            let rows: Vec<(String, String, i64)> = sqlx::query_as(
+                "SELECT level, category, sum(checks)::int8 FROM daily_checks
              WHERE day >= $1 AND day < $2 GROUP BY level, category",
-        )
-        .bind(from)
-        .bind(to)
-        .fetch_all(&self.pool)
-        .await?;
-        let mut totals = Totals::default();
-        let mut top: HashMap<ScamCategory, i64> = HashMap::new();
-        for (level, category, checks) in rows {
-            totals.checks += checks;
-            match level.as_str() {
-                "high_risk" => totals.high_risk += checks,
-                "suspicious" => totals.suspicious += checks,
-                _ => continue,
+            )
+            .bind(from)
+            .bind(to)
+            .fetch_all(&self.pool)
+            .await?;
+            let mut totals = Totals::default();
+            let mut top: HashMap<ScamCategory, i64> = HashMap::new();
+            for (level, category, checks) in rows {
+                totals.checks += checks;
+                match level.as_str() {
+                    "high_risk" => totals.high_risk += checks,
+                    "suspicious" => totals.suspicious += checks,
+                    _ => continue,
+                }
+                if let Some(category) = ScamCategory::from_name(&category) {
+                    *top.entry(category).or_default() += checks;
+                }
             }
-            if let Some(category) = ScamCategory::from_name(&category) {
-                *top.entry(category).or_default() += checks;
-            }
-        }
-        totals.top = top.into_iter().collect();
-        totals
-            .top
-            .sort_by(|a, b| b.1.cmp(&a.1).then(a.0.name().cmp(b.0.name())));
-        totals.top.truncate(3);
-        Ok(totals)
+            totals.top = top.into_iter().collect();
+            totals
+                .top
+                .sort_by(|a, b| b.1.cmp(&a.1).then(a.0.name().cmp(b.0.name())));
+            totals.top.truncate(3);
+            Ok(totals)
+        })
+        .await
     }
 
     /// True the first time a week is claimed, so its draft is sent once across restarts.
     pub async fn claim_week(&self, week: NaiveDate) -> anyhow::Result<bool> {
-        Ok(
-            sqlx::query("INSERT INTO weekly_posts (week) VALUES ($1) ON CONFLICT DO NOTHING")
-                .bind(week)
-                .execute(&self.pool)
-                .await?
-                .rows_affected()
-                == 1,
-        )
+        self.timed(async {
+            Ok(
+                sqlx::query("INSERT INTO weekly_posts (week) VALUES ($1) ON CONFLICT DO NOTHING")
+                    .bind(week)
+                    .execute(&self.pool)
+                    .await?
+                    .rows_affected()
+                    == 1,
+            )
+        })
+        .await
     }
 
     /// Each protected group, and whether it deletes High risk messages.
     pub async fn protected_chats(&self) -> anyhow::Result<Vec<(i64, bool)>> {
-        Ok(
-            sqlx::query_as("SELECT chat_id, delete_high_risk FROM protected_chats")
-                .fetch_all(&self.pool)
-                .await?,
-        )
+        self.timed(async {
+            Ok(
+                sqlx::query_as("SELECT chat_id, delete_high_risk FROM protected_chats")
+                    .fetch_all(&self.pool)
+                    .await?,
+            )
+        })
+        .await
     }
 
     /// Protects the group too, since only protected groups are checked.
     pub async fn set_delete_high_risk(&self, chat: i64, delete: bool) -> anyhow::Result<()> {
-        sqlx::query(
-            "INSERT INTO protected_chats (chat_id, delete_high_risk) VALUES ($1, $2)
+        self.timed(async {
+            sqlx::query(
+                "INSERT INTO protected_chats (chat_id, delete_high_risk) VALUES ($1, $2)
              ON CONFLICT (chat_id) DO UPDATE SET delete_high_risk = $2",
-        )
-        .bind(chat)
-        .bind(delete)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
+            )
+            .bind(chat)
+            .bind(delete)
+            .execute(&self.pool)
+            .await?;
+            Ok(())
+        })
+        .await
     }
 
     pub async fn set_protected(&self, chat: i64, on: bool) -> anyhow::Result<()> {
-        let query = if on {
-            "INSERT INTO protected_chats (chat_id) VALUES ($1) ON CONFLICT DO NOTHING"
-        } else {
-            "DELETE FROM protected_chats WHERE chat_id = $1"
-        };
-        sqlx::query(query).bind(chat).execute(&self.pool).await?;
-        Ok(())
+        self.timed(async {
+            let query = if on {
+                "INSERT INTO protected_chats (chat_id) VALUES ($1) ON CONFLICT DO NOTHING"
+            } else {
+                "DELETE FROM protected_chats WHERE chat_id = $1"
+            };
+            sqlx::query(query).bind(chat).execute(&self.pool).await?;
+            Ok(())
+        })
+        .await
     }
 
     /// Lets a week be drafted again after its draft couldn't be sent.
     pub async fn unclaim_week(&self, week: NaiveDate) -> anyhow::Result<()> {
-        sqlx::query("DELETE FROM weekly_posts WHERE week = $1 AND posted_at IS NULL")
-            .bind(week)
-            .execute(&self.pool)
-            .await?;
-        Ok(())
+        self.timed(async {
+            sqlx::query("DELETE FROM weekly_posts WHERE week = $1 AND posted_at IS NULL")
+                .bind(week)
+                .execute(&self.pool)
+                .await?;
+            Ok(())
+        })
+        .await
     }
 
     /// Marks a week posted, or not again after a failed post. True when it changed, so a
     /// second tap doesn't post twice.
     pub async fn mark_posted(&self, week: NaiveDate, posted: bool) -> anyhow::Result<bool> {
-        let query = if posted {
-            "UPDATE weekly_posts SET posted_at = now() WHERE week = $1 AND posted_at IS NULL"
-        } else {
-            "UPDATE weekly_posts SET posted_at = NULL WHERE week = $1"
-        };
-        Ok(sqlx::query(query)
-            .bind(week)
-            .execute(&self.pool)
-            .await?
-            .rows_affected()
-            == 1)
+        self.timed(async {
+            let query = if posted {
+                "UPDATE weekly_posts SET posted_at = now() WHERE week = $1 AND posted_at IS NULL"
+            } else {
+                "UPDATE weekly_posts SET posted_at = NULL WHERE week = $1"
+            };
+            Ok(sqlx::query(query)
+                .bind(week)
+                .execute(&self.pool)
+                .await?
+                .rows_affected()
+                == 1)
+        })
+        .await
     }
 
     /// Shared messages are kept for 30 days at most, labelled or not.
     pub async fn purge_shared(&self) -> anyhow::Result<u64> {
-        Ok(
-            sqlx::query("DELETE FROM shared WHERE created_at < now() - interval '30 days'")
-                .execute(&self.pool)
-                .await?
-                .rows_affected(),
-        )
+        self.timed(async {
+            Ok(
+                sqlx::query("DELETE FROM shared WHERE created_at < now() - interval '30 days'")
+                    .execute(&self.pool)
+                    .await?
+                    .rows_affected(),
+            )
+        })
+        .await
     }
 
     /// The language someone chose or writes in, keyed like their reports.
     pub async fn save_language(&self, user_id: u64, lang: Lang) -> anyhow::Result<()> {
-        sqlx::query(
-            "INSERT INTO user_languages (user_hash, lang) VALUES ($1, $2)
+        self.timed(async {
+            sqlx::query(
+                "INSERT INTO user_languages (user_hash, lang) VALUES ($1, $2)
              ON CONFLICT (user_hash) DO UPDATE SET lang = $2, updated_at = now()",
-        )
-        .bind(self.reporter_hash(user_id))
-        .bind(lang.code())
-        .execute(&self.pool)
-        .await?;
-        Ok(())
+            )
+            .bind(self.reporter_hash(user_id))
+            .bind(lang.code())
+            .execute(&self.pool)
+            .await?;
+            Ok(())
+        })
+        .await
     }
 
     pub async fn language(&self, user_id: u64) -> anyhow::Result<Option<Lang>> {
-        let code: Option<String> =
-            sqlx::query_scalar("SELECT lang FROM user_languages WHERE user_hash = $1")
-                .bind(self.reporter_hash(user_id))
-                .fetch_optional(&self.pool)
-                .await?;
-        Ok(code.as_deref().and_then(Lang::from_code))
+        self.looked_up(async {
+            let code: Option<String> =
+                sqlx::query_scalar("SELECT lang FROM user_languages WHERE user_hash = $1")
+                    .bind(self.reporter_hash(user_id))
+                    .fetch_optional(&self.pool)
+                    .await?;
+            Ok(code.as_deref().and_then(Lang::from_code))
+        })
+        .await
     }
 
     /// A saved language is kept 30 days after it was last set.
     pub async fn purge_languages(&self) -> anyhow::Result<u64> {
-        Ok(
-            sqlx::query("DELETE FROM user_languages WHERE updated_at < now() - interval '30 days'")
-                .execute(&self.pool)
-                .await?
-                .rows_affected(),
-        )
+        self.timed(async {
+            Ok(sqlx::query(
+                "DELETE FROM user_languages WHERE updated_at < now() - interval '30 days'",
+            )
+            .execute(&self.pool)
+            .await?
+            .rows_affected())
+        })
+        .await
     }
 
     /// Deletes a person's reports, ratings, shared messages and saved language, and any
     /// unreviewed value nobody else reported.
     pub async fn forget(&self, user_id: u64) -> anyhow::Result<u64> {
-        let mut tx = self.pool.begin().await?;
-        let removed = sqlx::query("DELETE FROM reports WHERE reporter_hash = $1")
-            .bind(self.reporter_hash(user_id))
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
-        sqlx::query("DELETE FROM feedback WHERE reporter_hash = $1")
-            .bind(self.reporter_hash(user_id))
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("DELETE FROM user_languages WHERE user_hash = $1")
-            .bind(self.reporter_hash(user_id))
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query(
-            "DELETE FROM indicators i WHERE i.review = 'unreviewed'
+        self.timed(async {
+            let mut tx = self.pool.begin().await?;
+            let removed = sqlx::query("DELETE FROM reports WHERE reporter_hash = $1")
+                .bind(self.reporter_hash(user_id))
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+            sqlx::query("DELETE FROM feedback WHERE reporter_hash = $1")
+                .bind(self.reporter_hash(user_id))
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM user_languages WHERE user_hash = $1")
+                .bind(self.reporter_hash(user_id))
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query(
+                "DELETE FROM indicators i WHERE i.review = 'unreviewed'
              AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.indicator_id = i.id)",
-        )
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok(removed)
+            )
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            Ok(removed)
+        })
+        .await
     }
 }
 
@@ -783,6 +877,9 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    use futures::FutureExt;
+    use futures::future::{BoxFuture, join_all};
+
     use super::*;
 
     const SECRET: &str = "test-secret-that-is-at-least-32-bytes";
@@ -792,6 +889,100 @@ mod tests {
             .connect_lazy("postgres://unused@localhost/unused")
             .unwrap();
         Store::with_pool(pool, SECRET)
+    }
+
+    /// Its database takes connections and never answers.
+    async fn hanging() -> Store {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = server.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let mut open = Vec::new();
+            while let Ok((socket, _)) = server.accept().await {
+                open.push(socket);
+            }
+        });
+        let pool = PgPoolOptions::new().connect_lazy(&format!("postgres://x@127.0.0.1:{port}/x"));
+        Store::with_pool(pool.unwrap(), SECRET)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_call_waits_long_for_a_database_that_never_answers() {
+        let store = hanging().await;
+        let site = [Indicator::khqr_account("sok@abaa")];
+        let day = NaiveDate::default();
+        let summary = Summary {
+            level: "safe",
+            category: "",
+            subject: "text",
+            signals: Vec::new(),
+        };
+        let calls: [BoxFuture<bool>; 23] = [
+            Box::pin(store.reporters_of(&site).map(|done| done.is_err())),
+            Box::pin(store.next_to_review(0).map(|done| done.is_err())),
+            Box::pin(
+                store
+                    .set_review(1, Review::Cleared)
+                    .map(|done| done.is_err()),
+            ),
+            Box::pin(store.report_all(&site, 1).map(|done| done.is_err())),
+            Box::pin(
+                store
+                    .record_feedback(1, true, &summary)
+                    .map(|done| done.is_err()),
+            ),
+            Box::pin(store.share(1, 1, None, None).map(|done| done.is_err())),
+            Box::pin(store.next_shared(0).map(|done| done.is_err())),
+            Box::pin(
+                store
+                    .decide_shared(1, Decision::Delete)
+                    .map(|done| done.is_err()),
+            ),
+            Box::pin(store.labelled().map(|done| done.is_err())),
+            Box::pin(store.delete_shared(&[1]).map(|done| done.is_err())),
+            Box::pin(store.add_checks(&[]).map(|done| done.is_err())),
+            Box::pin(store.totals(day, day).map(|done| done.is_err())),
+            Box::pin(store.claim_week(day).map(|done| done.is_err())),
+            Box::pin(store.protected_chats().map(|done| done.is_err())),
+            Box::pin(
+                store
+                    .set_delete_high_risk(1, true)
+                    .map(|done| done.is_err()),
+            ),
+            Box::pin(store.set_protected(1, true).map(|done| done.is_err())),
+            Box::pin(store.unclaim_week(day).map(|done| done.is_err())),
+            Box::pin(store.mark_posted(day, true).map(|done| done.is_err())),
+            Box::pin(store.purge_shared().map(|done| done.is_err())),
+            Box::pin(store.save_language(1, Lang::En).map(|done| done.is_err())),
+            Box::pin(store.language(1).map(|done| done.is_err())),
+            Box::pin(store.purge_languages().map(|done| done.is_err())),
+            Box::pin(store.forget(1).map(|done| done.is_err())),
+        ];
+        let start = Instant::now();
+        assert!(join_all(calls).await.into_iter().all(|failed| failed));
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn lookups_soon_after_a_failed_one_are_skipped() {
+        let store = hanging().await;
+        let waited = async |call: BoxFuture<'_, bool>| {
+            let start = Instant::now();
+            assert!(call.await);
+            start.elapsed() > Duration::from_secs(1)
+        };
+        let site = [Indicator::khqr_account("sok@abaa")];
+        let look_up = || Box::pin(store.reporters_of(&site).map(|done| done.is_err()));
+        assert!(waited(look_up()).await);
+        assert!(!waited(look_up()).await);
+        assert!(!waited(Box::pin(store.language(1).map(|done| done.is_err()))).await);
+        let report = store.report_all(&site, 1).map(|done| done.is_err());
+        assert!(waited(Box::pin(report)).await, "a report is always tried");
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert!(waited(look_up()).await, "asked again");
     }
 
     #[tokio::test]

@@ -3,7 +3,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::Context as _;
 use moka::sync::Cache;
 use teloxide::types::MessageId;
 use tokio::sync::{Mutex, OwnedMutexGuard};
@@ -44,7 +43,6 @@ const PROGRAMS_PER_DAY: u32 = 5;
 const PROGRAM_BYTES_PER_DAY: u64 = 2 * 1024 * 1024 * 1024;
 /// One person gets at most a tenth of a day's budget.
 const SHARES_PER_BUDGET: u32 = 10;
-const LANGUAGE_BUDGET: Duration = Duration::from_secs(2);
 const LANGUAGE_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const REPORT_BUTTON_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const CONTEXT_TTL: Duration = Duration::from_secs(30 * 60);
@@ -555,7 +553,7 @@ impl Guard {
         let known = self.languages.get(&key);
         if let Some(lang) = typed {
             if known != Some(lang)
-                && let Err(error) = save_language(store, sender, lang).await
+                && let Err(error) = store.save_language(sender, lang).await
             {
                 tracing::warn!(%error, "could not save a language");
             }
@@ -565,14 +563,10 @@ impl Guard {
         if let Some(lang) = known {
             return lang;
         }
-        let saved = match tokio::time::timeout(LANGUAGE_BUDGET, store.language(sender)).await {
-            Ok(Ok(saved)) => saved,
-            Ok(Err(error)) => {
+        let saved = match store.language(sender).await {
+            Ok(saved) => saved,
+            Err(error) => {
                 tracing::warn!(%error, "could not read a saved language");
-                return Lang::Km;
-            }
-            Err(_) => {
-                tracing::warn!("reading a saved language took too long");
                 return Lang::Km;
             }
         };
@@ -590,7 +584,7 @@ impl Guard {
         store: Option<&Store>,
     ) -> anyhow::Result<()> {
         if let Some(store) = store {
-            save_language(store, sender, lang).await?;
+            store.save_language(sender, lang).await?;
         }
         self.languages.insert(self.key(("lang", sender)), lang);
         Ok(())
@@ -613,12 +607,6 @@ fn today() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() / 86_400)
-}
-
-async fn save_language(store: &Store, sender: u64, lang: Lang) -> anyhow::Result<()> {
-    tokio::time::timeout(LANGUAGE_BUDGET, store.save_language(sender, lang))
-        .await
-        .context("took too long")?
 }
 
 #[cfg(test)]

@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use teloxide::prelude::*;
 use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, User};
@@ -12,8 +11,6 @@ use crate::bot::{self, Services};
 use crate::guard::{Guard, Reply};
 use crate::press;
 use crate::store::{REPORT_THRESHOLD, ReportOutcome, Reports, Review, Store};
-
-const LOOKUP_BUDGET: Duration = Duration::from_secs(2);
 
 /// A KHQR reply asks whether the payee is who they meant to pay; any phone number, username
 /// or unknown site in the message (a QR's caption too) can be reported. Every verdict asks 👍/👎.
@@ -165,14 +162,14 @@ pub async fn with_reports(mut checks: Vec<Check>, store: Option<&Store>) -> Vec<
 
 /// Nothing when the database is slow or down, so the rest of the check still gets an answer.
 async fn look_up(store: &Store, indicators: &[Indicator]) -> Vec<Reports> {
-    let error = match tokio::time::timeout(LOOKUP_BUDGET, store.reporters_of(indicators)).await {
-        Ok(Ok(reports)) => return reports,
-        Ok(Err(error)) => error,
-        Err(_) => anyhow::anyhow!("took too long"),
-    };
-    tracing::warn!(%error, "report lookup failed");
-    store.lookup_failed();
-    Vec::new()
+    store
+        .reporters_of(indicators)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "report lookup failed");
+            store.lookup_failed();
+            Vec::new()
+        })
 }
 
 /// A reviewer's decision wins; until there is one, enough reporters make it suspicious.
