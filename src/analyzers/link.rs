@@ -1407,13 +1407,23 @@ pub fn lookalike_signals(host: &str) -> Vec<Signal> {
     signals
 }
 
-/// Whether a government gives out this address: under gov.sg or go.th, or gov.si itself.
-pub(super) fn is_a_governments(host: &str) -> bool {
+/// Whether only a government can get this address: under gov.sg or go.th, or gov.wales.
+pub(super) fn is_kept_for_governments(host: &str) -> bool {
     let suffix = psl::suffix_str(host).unwrap_or_default();
-    let (kind, country) = (suffix.split('.').next(), suffix.rsplit('.').next());
-    if matches!(kind, Some("gov" | "go")) || psl::domain_str(host) == Some("gov.wales") {
+    // Not go.dyndns.org, nor go.it, which is a province's.
+    let is_public = psl::suffix(host.as_bytes())
+        .is_some_and(|suffix| suffix.typ() == Some(psl::Type::Icann) && suffix != "go.it");
+    is_public && matches!(suffix.split('.').next(), Some("gov" | "go"))
+        || psl::domain_str(host) == Some("gov.wales")
+}
+
+/// The same, or a site like gov.si.
+fn is_a_governments(host: &str) -> bool {
+    if is_kept_for_governments(host) {
         return true;
     }
+    let suffix = psl::suffix_str(host).unwrap_or_default();
+    let country = suffix.rsplit('.').next();
     // gov.si is Slovenia's own site, but anyone could buy gov.cc.
     let is_countrys = country.is_some_and(|country| {
         country.len() == 2 && country != "kh" && !FREELY_SOLD.contains(&country)

@@ -218,7 +218,7 @@ impl Origin {
             // Only registered offices and companies get a .kh name.
             None => {
                 !host.ends_with(".kh")
-                    && !link::is_a_governments(host)
+                    && !link::is_kept_for_governments(host)
                     // A bank's post names the store, then opens it through one of these.
                     && !(in_store && sites::opens_apps(host))
             }

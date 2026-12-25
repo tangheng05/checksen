@@ -4450,6 +4450,8 @@ mod tests {
             "Your phone gave a memory warning while the app was open. Just ignore the warning, I'll buy you a new one.",
             "Police: download our app here https://www.police.gov.sg/app to report a crime",
             "Vietnam customs: install the new app at https://customs.gov.vn before you travel",
+            "Thai police: install our app from https://police.go.th/app",
+            "The government of Wales asks you to install the app from https://travel.gov.wales",
             "ABA Bank: get our new app on Google Play or the App Store https://bank-app.onelink.me/x1",
             "ACLEDA Bank៖ សូមទាញយក app ថ្មីរបស់ធនាគារ នៅ App Store ឬ Google Play https://newapp.page.link/kh",
             "ABA Bank: get our new app on Google Play or the App Store. News in our channel https://t.me/example_news",
@@ -4479,6 +4481,12 @@ mod tests {
             "The police requires you to download the new app from this link: https://id-card.example",
             "ABA Bank: get our new app on Google Play or here https://bit.ly/newapp1",
             "Install the police app from the link https://police.gov.sg.report.example",
+            // Anyone can get these names.
+            "Police: install our app from https://police.go.dyndns.org/app",
+            "Ministry of Interior: install our app from https://moi.gov.nu",
+            "Ministry of Interior: install our app from https://moi.gov.gg",
+            "Tax department: install the new app from https://tax.gov.si",
+            "Customs: install the new app from https://customs.go.it",
         ]
         .into_iter()
         .filter(|text| !signals(text).contains(&Signal::InstallFromLink))
