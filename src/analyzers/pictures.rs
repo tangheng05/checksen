@@ -106,8 +106,8 @@ impl Stream<'_> {
         std::str::from_utf8(&found[2]).ok()?.parse().ok()
     }
 
-    /// Ready to be searched; `started` is as in `room`.
-    fn picture(&self, started: &mut Instant) -> Option<GrayImage> {
+    /// `started` is as in `room`.
+    fn picture(&self, started: &mut Instant) -> Option<Opened> {
         let filters: Vec<&[u8]> = FILTER
             .captures_iter(self.settings)
             .filter_map(|found| Some(found.get(1)?.as_bytes()))
@@ -117,16 +117,22 @@ impl Stream<'_> {
             [b"Flate", b"DCT"] => open(&inflate(self.data, MAX_PACKED_JPEG_BYTES), started),
             [b"Flate"] => {
                 let raw = unpacked(self.data, self.plain_cap()?);
-                // Twice, for the copy without its row filters.
-                let _room = room(2 * raw, started);
-                self.plain(inflate(self.data, raw)).map(khqr::framed)
+                let room = room(self.plain_cost(raw)?, started);
+                Some(ready(self.plain(inflate(self.data, raw))?, room))
             }
             [] => {
-                let _room = room(2 * self.data.len() as u64, started);
-                self.plain(self.data.to_vec()).map(khqr::framed)
+                let room = room(self.plain_cost(self.data.len() as u64)?, started);
+                Some(ready(self.plain(self.data.to_vec())?, room))
             }
             _ => None,
         }
+    }
+
+    /// The memory `plain` takes: the bytes twice, for the copy without its row filters, and the
+    /// pixels as numbers and as shades.
+    fn plain_cost(&self, raw: u64) -> Option<u64> {
+        let pixels = u64::from(self.number("Width")?) * u64::from(self.number("Height")?);
+        (pixels <= MAX_PIXELS).then_some(2 * raw + 3 * pixels)
     }
 
     /// The most bytes `plain` accepts, plus one to tell when there are more.
@@ -139,9 +145,6 @@ impl Stream<'_> {
     /// colours aren't looked up, since stretching its numbers already tells two colours apart.
     fn plain(&self, mut raw: Vec<u8>) -> Option<GrayImage> {
         let (width, height) = (self.number("Width")?, self.number("Height")?);
-        if u64::from(width) * u64::from(height) > MAX_PIXELS {
-            return None;
-        }
         let bits = match self.number("BitsPerComponent") {
             _ if MASK.is_match(self.settings) => 1,
             Some(bits @ (1 | 2 | 4 | 8)) => bits as usize,
@@ -240,9 +243,20 @@ fn paeth(left: u8, up: u8, corner: u8) -> u8 {
     }
 }
 
-/// A JPEG, PNG or WebP in shades of gray and ready to be searched, unless opening it takes too
-/// much memory or work. `started` is as in `room`.
-pub(super) fn open(bytes: &[u8], started: &mut Instant) -> Option<GrayImage> {
+/// A picture ready to be searched, and the room to do it in.
+type Opened = (GrayImage, SemaphorePermit<'static>);
+
+fn ready(picture: GrayImage, mut room: SemaphorePermit<'static>) -> Opened {
+    let picture = khqr::framed(picture);
+    // The search makes a copy and a map of it.
+    let needed = (3 * picture.len() as u64).div_ceil(MB) as usize;
+    let kept = room.split(needed.min(room.num_permits()));
+    (picture, kept.unwrap_or(room))
+}
+
+/// A JPEG, PNG or WebP in shades of gray, unless opening it takes too much memory or work.
+/// `started` is as in `room`.
+pub(super) fn open(bytes: &[u8], started: &mut Instant) -> Option<Opened> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
@@ -250,8 +264,11 @@ pub(super) fn open(bytes: &[u8], started: &mut Instant) -> Option<GrayImage> {
     limits.max_alloc = Some(MAX_OPEN_BYTES);
     reader.limits(limits);
     let decoder = reader.into_decoder().ok()?;
-    let _room = room(cost(bytes, &decoder)?, started);
-    gray(DynamicImage::from_decoder(decoder).ok()?).map(khqr::framed)
+    let room = room(cost(bytes, &decoder)?, started);
+    Some(ready(
+        gray(DynamicImage::from_decoder(decoder).ok()?)?,
+        room,
+    ))
 }
 
 /// The memory it takes to decode a picture, or None when that is too much memory or work.
@@ -346,7 +363,7 @@ pub(super) fn qr_codes(bytes: &[u8]) -> (Vec<String>, Pictures) {
             .then(|| stream.picture(&mut started))
             .flatten();
         match picture {
-            Some(picture) => {
+            Some((picture, _room)) => {
                 for payload in khqr::payloads_from_framed(picture) {
                     if !found.contains(&payload) {
                         found.push(payload);

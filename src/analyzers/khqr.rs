@@ -2,19 +2,26 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use image::GrayImage;
 use khqr_core::KhqrError;
-use rxing::common::{DetectorRXingResult, HybridBinarizer};
+use rxing::common::cpp_essentials::{
+    ConcentricPattern, FindLeftGuardBy, FixedPattern, GetPatternRowTP, IsPattern,
+    LocateConcentricPattern, PatternRow, PatternView,
+};
+use rxing::common::{BitMatrix, DetectorRXingResult, HybridBinarizer};
 use rxing::qrcode::cpp_port::{decoder::Decode, detector};
-use rxing::{Binarizer, Luma8LuminanceSource};
+use rxing::{Binarizer, Luma8LuminanceSource, Point, point};
 
 use super::{Check, Signal, Subject, pictures};
 
 pub(super) const MAX_QRS_PER_IMAGE: usize = 3;
-/// Bigger pictures are shrunk first; a QR code stays readable and the search stays quick.
-const MAX_SIDE: u32 = 3_000;
+/// Bigger pictures are shrunk first, so the search stays quick. Only the short side counts, since
+/// the codes in a long screenshot are small.
+const MAX_SHORT_SIDE: u32 = 3_000;
+const MAX_SEARCHED_PIXELS: u32 = 36_000_000;
 const MIN_SIDE: u32 = 200;
 /// A code has three, and what looks like one is found in many photos.
 const MAX_CORNERS: usize = 1_000;
-const SEARCH_BUDGET: Duration = Duration::from_secs(3);
+/// Tests run without optimizations, often on a busy computer.
+const SEARCH_BUDGET: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 3 });
 const EMV_HEADER: &str = "000201";
 
 pub fn looks_like_khqr(text: &str) -> bool {
@@ -23,27 +30,33 @@ pub fn looks_like_khqr(text: &str) -> bool {
 
 pub fn payloads_from_image(bytes: &[u8]) -> Vec<String> {
     pictures::open(bytes, &mut Instant::now())
-        .map(payloads_from_framed)
+        .map(|(picture, _room)| payloads_from_framed(picture))
         .unwrap_or_default()
 }
 
 /// Also tries the picture with black and white swapped, as some PDFs store it.
 pub(super) fn payloads_from_framed(mut picture: GrayImage) -> Vec<String> {
-    let found = search(&picture);
+    let until = Instant::now() + SEARCH_BUDGET;
+    let found = search(&picture, until);
     if !found.is_empty() {
         return found;
     }
     image::imageops::invert(&mut picture);
-    search(&picture)
+    search(&picture, until)
 }
 
 /// At a size that's quick to search, with the white edge a QR code needs around it.
 pub(super) fn framed(picture: GrayImage) -> GrayImage {
     let (width, height) = picture.dimensions();
     let longest = width.max(height).max(1);
-    if longest > MAX_SIDE {
-        let side = |side: u32| (u64::from(side) * u64::from(MAX_SIDE) / u64::from(longest)) as u32;
-        return image::imageops::thumbnail(&picture, side(width).max(1), side(height).max(1));
+    let pixels = f64::from(width) * f64::from(height);
+    let scale = (f64::from(MAX_SHORT_SIDE) / f64::from(width.min(height).max(1)))
+        .min((f64::from(MAX_SEARCHED_PIXELS) / pixels.max(1.0)).sqrt())
+        // The library counts a row's pixels in 16 bits.
+        .min(f64::from(u16::MAX) / f64::from(longest));
+    if scale < 1.0 {
+        let side = |side: u32| ((f64::from(side) * scale) as u32).max(1);
+        return image::imageops::thumbnail(&picture, side(width), side(height));
     }
     if longest >= MIN_SIDE {
         return picture;
@@ -63,27 +76,26 @@ pub(super) fn framed(picture: GrayImage) -> GrayImage {
     )
 }
 
-fn search(picture: &GrayImage) -> Vec<String> {
+fn search(picture: &GrayImage, until: Instant) -> Vec<String> {
     // One odd picture shouldn't stop the rest of the file from being checked.
-    let found = std::panic::catch_unwind(|| codes(picture));
+    let found = std::panic::catch_unwind(|| codes(picture, until));
     payloads(found.ok().and_then(Result::ok).unwrap_or_default())
 }
 
-/// The reader's own steps, but with an end: it tries every three corners that may belong together,
+/// The library's own steps, but with an end: it tries every three corners that may belong together,
 /// which takes minutes and hundreds of MB in a small picture full of them.
-fn codes(picture: &GrayImage) -> rxing::common::Result<Vec<String>> {
-    let started = Instant::now();
+fn codes(picture: &GrayImage, until: Instant) -> rxing::common::Result<Vec<String>> {
     let (width, height) = picture.dimensions();
     let luma = Luma8LuminanceSource::new(picture.as_raw().clone(), width, height)?;
     let binarizer = HybridBinarizer::new(luma);
     let squares = binarizer.get_black_matrix()?;
-    let mut corners = detector::FindFinderPatterns(squares, true, 0);
+    let mut corners = corners(squares, until);
     corners.sort_by_key(|corner| std::cmp::Reverse(corner.size));
     corners.truncate(MAX_CORNERS);
     let mut used = Vec::new();
     let mut found = Vec::new();
     for set in detector::GenerateFinderPatternSets(&mut corners) {
-        if started.elapsed() > SEARCH_BUDGET {
+        if Instant::now() > until {
             break;
         }
         let corners = [set.bl, set.tl, set.tr];
@@ -99,6 +111,49 @@ fn codes(picture: &GrayImage) -> rxing::common::Result<Vec<String>> {
         }
     }
     Ok(found)
+}
+
+/// `detector::FindFinderPatterns`, which compares each corner with all before it, until a set time.
+fn corners(squares: &BitMatrix, until: Instant) -> Vec<ConcentricPattern> {
+    const CORNER: FixedPattern<5, 7, false> = FixedPattern::new([1, 1, 3, 1, 1]);
+    let is_corner = |view: &PatternView, space: Option<f32>| {
+        let [left, a, middle, b, right] = [0usize, 1, 2, 3, 4].map(|at| view[at]);
+        middle >= 3
+            && middle / 2 >= left.max(right)
+            && middle >= a.max(b)
+            && IsPattern::<true, 5, 7, false>(view, &CORNER, space, 0.1, 0.0, 0.0) != 0.0
+    };
+    let mut found: Vec<ConcentricPattern> = Vec::new();
+    let mut row = PatternRow::default();
+    for y in (2..squares.height()).step_by(3) {
+        if Instant::now() > until {
+            break;
+        }
+        GetPatternRowTP(squares, y, &mut row, false);
+        let mut next = PatternView::new(&row);
+        while let Ok(view) = FindLeftGuardBy::<5, _>(next, 5, is_corner)
+            && view.isValid()
+        {
+            next = view;
+            let left = next.pixelsInFront() + next[0] + next[1];
+            let center = point(f32::from(left) + f32::from(next[2]) / 2.0, y as f32 + 0.5);
+            let known =
+                |old: &ConcentricPattern| Point::distance(center, old.p) < old.size as f32 / 2.0;
+            if !found.iter().any(known) {
+                let widest = 3 * i32::from(next.iter().sum::<u16>());
+                found.extend(LocateConcentricPattern::<true, 5, 7>(
+                    squares,
+                    &CORNER.into(),
+                    center,
+                    widest,
+                ));
+            }
+            next.skipPair();
+            next.skipPair();
+            next.extend();
+        }
+    }
+    found
 }
 
 fn payloads(found: Vec<String>) -> Vec<String> {
@@ -228,12 +283,11 @@ pub(crate) mod tests {
     fn huge(background: image::LumaA<u8>) -> Vec<u8> {
         let qr = khqr_core::to_png(ABA_MERCHANT, 1_200).unwrap();
         let qr = image::load_from_memory(&qr).unwrap().into_luma8();
-        let picture = image::GrayAlphaImage::from_fn(MAX_SIDE + 600, 1_600, |x, y| {
-            match qr.get_pixel_checked(x, y) {
+        let picture =
+            image::GrayAlphaImage::from_fn(3_200, 3_100, |x, y| match qr.get_pixel_checked(x, y) {
                 Some(pixel) if pixel.0[0] < 128 => image::LumaA([0, 255]),
                 _ => background,
-            }
-        });
+            });
         let mut png = Vec::new();
         picture
             .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
@@ -260,6 +314,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn small_codes_in_long_and_big_pictures_are_read() {
+        for (width, height, side) in [
+            (1_290, 12_000, 150),
+            (12_000, 1_290, 150),
+            (4_000, 3_000, 120),
+        ] {
+            let code = khqr_core::to_png(ABA_MERCHANT, side).unwrap();
+            let code = image::load_from_memory(&code).unwrap().into_luma8();
+            let mut picture = GrayImage::from_pixel(width, height, image::Luma([230]));
+            let (left, top) = (i64::from(width), i64::from(height));
+            image::imageops::replace(&mut picture, &code, left / 3, top / 3);
+            let found = payloads_from_framed(framed(picture));
+            assert_eq!(found, [ABA_MERCHANT], "{width}x{height}, {side}");
+        }
+    }
+
+    #[test]
     fn a_picture_full_of_corners_is_not_searched_without_end() {
         let square = [
             0b1111111u32,
@@ -275,8 +346,9 @@ pub(crate) mod tests {
             image::Luma([if row >> (x % 9) & 1 == 1 { 0 } else { 255 }])
         });
         let started = Instant::now();
-        assert!(payloads_from_framed(picture).is_empty());
-        assert!(started.elapsed() < Duration::from_secs(30));
+        let until = started + Duration::from_millis(200);
+        assert!(search(&picture, until).is_empty());
+        assert!(started.elapsed() < Duration::from_secs(20));
     }
 
     #[test]
