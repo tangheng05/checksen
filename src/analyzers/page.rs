@@ -35,7 +35,14 @@ const MAX_PAGE_LINKS: usize = 2_000;
 pub(super) const LINK_LOOKS_BAD: f32 = 0.4;
 
 /// Elements whose end is all a browser looks for, so what looks like a tag inside them is none.
-const WHOLE: [&str; 5] = ["script", "style", "noscript", "title", "textarea"];
+const WHOLE: [&str; 9] = [
+    "script", "style", "noscript", "title", "textarea", "iframe", "noembed", "noframes", "xmp",
+];
+/// Drawings and formulas, in which those are ordinary elements.
+const FOREIGN: [&str; 2] = ["svg", "math"];
+/// What they hold that isn't on the screen.
+const UNDRAWN: [&str; 3] = ["title", "style", "script"];
+static TITLE: LazyLock<Regex> = LazyLock::new(|| compile(r"<title(?:[\s/][^>]*)?>(.*?)</title"));
 /// Where a line ends on screen, so a menu isn't read as part of the sentence after it.
 const BLOCKS: [&str; 16] = [
     "p", "div", "nav", "li", "h1", "h2", "h3", "h4", "h5", "h6", "td", "tr", "form", "header",
@@ -109,7 +116,7 @@ fn words(html: &str) -> (String, bool) {
         .flatten()
         .chain([body])
     {
-        let part = decoded(&part);
+        let part = decoded(&part).replace('\0', " ");
         let line = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
         let lines = part.lines().map(line).filter(|line| !line.is_empty());
         let part = lines.collect::<Vec<_>>().join("\n");
@@ -141,6 +148,8 @@ struct Parts<'a> {
     rest: &'a str,
     /// The element that was just opened, when only its end counts.
     whole: Option<&'static str>,
+    /// How many drawings and formulas it is in.
+    foreign: usize,
 }
 
 impl<'a> Iterator for Parts<'a> {
@@ -149,7 +158,9 @@ impl<'a> Iterator for Parts<'a> {
     fn next(&mut self) -> Option<Part<'a>> {
         match self.whole.take() {
             Some("title") => return Some(Part::Title(self.take(end_of("title", self.rest)))),
-            Some("textarea") => return Some(Part::Text(self.take(end_of("textarea", self.rest)))),
+            Some(shown @ ("textarea" | "xmp")) => {
+                return Some(Part::Text(self.take(end_of(shown, self.rest))));
+            }
             Some(hidden) => drop(self.take(end_of(hidden, self.rest))),
             None => {}
         }
@@ -160,8 +171,29 @@ impl<'a> Iterator for Parts<'a> {
             let end = (1..self.rest.len()).find(|&at| opens(&self.rest.as_bytes()[at..]));
             return Some(Part::Text(self.take(end.unwrap_or(self.rest.len()))));
         }
+        const CDATA: &str = "<![CDATA[";
+        if self.foreign > 0 && self.rest.starts_with(CDATA) {
+            self.take(CDATA.len());
+            let end = self.rest.find("]]>").unwrap_or(self.rest.len());
+            let words = self.take(end);
+            self.rest = self.rest.strip_prefix("]]>").unwrap_or(self.rest);
+            return Some(Part::Text(words));
+        }
         let tag = self.take(tag_end(self.rest));
-        self.whole = WHOLE.into_iter().find(|name| is_tag(tag, name));
+        let is = |name: &&str| is_tag(tag, name);
+        let closes = |name: &&str| tag.starts_with("</") && is_named(&tag[2..], name);
+        let empty = tag.ends_with("/>");
+        if FOREIGN.iter().any(closes) {
+            self.foreign = self.foreign.saturating_sub(1);
+        } else if FOREIGN.iter().any(is) && !empty {
+            self.foreign += 1;
+        } else if self.foreign == 0 {
+            self.whole = WHOLE.into_iter().find(is);
+        } else if UNDRAWN.iter().any(is) && !empty {
+            let bytes = self.rest.as_bytes();
+            let end = (0..bytes.len()).find(|&at| opens(&bytes[at..]));
+            self.take(end.unwrap_or(bytes.len()));
+        }
         Some(Part::Tag(tag))
     }
 }
@@ -212,10 +244,11 @@ fn tag_end(html: &str) -> usize {
         let found = bytes.get(from..)?.iter().position(is)?;
         Some(from + found)
     };
-    if !bytes[1].is_ascii_alphabetic() {
+    let name = 1 + usize::from(bytes[1] == b'/');
+    if !bytes.get(name).is_some_and(u8::is_ascii_alphabetic) {
         return after(next(1, |byte| *byte == b'>'));
     }
-    let mut at = next(1, |byte| is_space(byte) || b"/>".contains(byte));
+    let mut at = next(name, |byte| is_space(byte) || b"/>".contains(byte));
     while let Some(name) = at.and_then(|at| next(at, |byte| !is_space(byte) && *byte != b'/')) {
         if bytes[name] == b'>' {
             return name + 1;
@@ -262,16 +295,17 @@ fn parts(html: &str) -> Parts<'_> {
     Parts {
         rest: html,
         whole: None,
+        foreign: 0,
     }
 }
 
-/// A page's first title, and the words on it.
+/// A page's first title, and the words on it. Browsers leave out null bytes in the words.
 pub(super) fn shown(html: &str) -> (Option<&str>, String) {
     let mut title = None;
     let mut text = String::with_capacity(html.len());
     for part in parts(html) {
         match part {
-            Part::Text(words) => text.push_str(words),
+            Part::Text(words) => text.extend(words.split('\0')),
             Part::Title(words) => title = title.or(Some(words)),
             Part::Tag(tag) => {
                 let end = tag.strip_prefix("</");
@@ -280,7 +314,9 @@ pub(super) fn shown(html: &str) -> (Option<&str>, String) {
             }
         }
     }
-    (title, text)
+    // Hidden or not, a name a page gives itself is never overlooked.
+    let any = || Some(TITLE.captures(html)?.get(1)?.as_str());
+    (title.or_else(any), text)
 }
 
 fn tags<'a>(html: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
@@ -787,6 +823,67 @@ mod tests {
             assert!(has_asking_field(&html), "{before}");
             let signals = link::html_signals(&html);
             assert!(signals.contains(&Signal::PasteCommand), "{before}");
+        }
+    }
+
+    #[test]
+    fn nothing_before_a_page_hides_its_name_or_its_words() {
+        const ASK: &str = "Your account is locked. Send me the OTP code now to keep your money.";
+        let page = format!("<title>ABA Bank login</title><p>{ASK}</p><input type=password>");
+        for before in [
+            "",
+            "<iframe><!--</iframe>",
+            "<iframe><style></iframe>",
+            "<xmp><!--</xmp>",
+            "<noembed><script></noembed>",
+            "<noframes><style></noframes>",
+            "<p></p title=\"><style>\">",
+            "<p></p title='><!--'>",
+            "<svg><style></svg>",
+            "<svg><style/></svg>",
+            "<svg><script/></svg>",
+            "<svg><textarea></svg>",
+            "<svg><title></svg>",
+            "<svg><svg></svg><style></svg>",
+            "<svg/>",
+            "<math><style></math>",
+            "<svg><![CDATA[><style>]]></svg>",
+            "<sty\0le>",
+        ] {
+            let html = format!("{before}{page}");
+            let read = text(&html).unwrap_or_default();
+            assert!(read.contains(ASK), "{before}: {read}");
+            assert!(has_asking_field(&html), "{before}");
+            let check = Check {
+                subject: Subject::Text,
+                signals: link::html_signals(&html),
+            };
+            assert!(
+                check.signals.contains(&Signal::BrandClaim("ABA")),
+                "{before}"
+            );
+            assert_eq!(verdict::decide(&check), Level::Suspicious, "{before}");
+        }
+        // The rest of this one is a comment, and its name still counts.
+        let hidden = format!("<!-- {page}");
+        assert!(link::html_signals(&hidden).contains(&Signal::BrandClaim("ABA")));
+    }
+
+    #[test]
+    fn only_words_on_the_screen_are_read() {
+        for (html, words) in [
+            ("<svg><title>Icon</title><style>.a{}</style></svg>b", "b"),
+            ("<svg><text>A</text></svg>b", "A b"),
+            ("<svg><![CDATA[A > B]]></svg>c", "A > B c"),
+            ("<iframe>old browser</iframe>b", "b"),
+            ("<xmp><b></xmp>c", "<b> c"),
+            ("a</p b='>'>c", "a c"),
+            ("a</ '>c", "a c"),
+            ("O\0TP", "OTP"),
+        ] {
+            let read = shown(html).1;
+            let read = read.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert_eq!(read, words, "{html}");
         }
     }
 

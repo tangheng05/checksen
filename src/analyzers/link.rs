@@ -785,16 +785,15 @@ impl Outside {
 /// they are all of an ordinary page, and `offers` its address if its links may be followed. The
 /// quickest signs come first, and each step is given to `keep`, for when there is no time for all.
 fn read_page(
-    mut body: Vec<u8>,
+    body: Vec<u8>,
     whole: bool,
     how: Visit,
     offers: Option<Url>,
     keep: &dyn Fn(&Page),
 ) -> Option<(Page, Option<PageText>)> {
-    // UTF-16 is full of zero bytes; browsers look past a stray one.
-    let size = body.len();
-    body.retain(|byte| *byte != 0);
-    if (size - body.len()) * 10 > size {
+    // UTF-16 is full of null bytes; browsers look past a stray one.
+    let nulls = body.iter().filter(|byte| **byte == 0).count();
+    if nulls * 10 > body.len() {
         return None;
     }
     let html = String::from_utf8_lossy(&body);
@@ -973,6 +972,7 @@ fn copies_command(html: &str) -> bool {
 
 fn clean_text(text: &str) -> String {
     let text = text
+        .replace('\0', "\u{fffd}")
         .replace("&amp;", "&")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
@@ -1628,6 +1628,24 @@ fn registration_date(body: &[u8]) -> Option<DateTime<Utc>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn null_bytes_do_not_make_a_tag_out_of_another() {
+        let read = |html: &str| read_page(html.into(), true, Visit::Asked, None, &|_| {});
+        let (page, _) = read("<sty\0le><title>ABA Bank login</title><p>x</p>").unwrap();
+        assert_eq!(page.title.as_deref(), Some("ABA Bank login"));
+        let robot = "<p>I am hu\0man. Win + R, paste, and some more words to read</p>";
+        assert!(read(robot).unwrap().0.tells_to_paste);
+        assert_eq!(
+            read("<title>A\0BA</title>this page is long enough")
+                .unwrap()
+                .0
+                .title
+                .as_deref(),
+            Some("A\u{fffd}BA")
+        );
+        assert!(read("<\0p\0>\0").is_none());
+    }
+
     #[test]
     fn a_pages_plain_signs_are_kept_before_the_slow_ones() {
         let html = "<title>ABA Bank login</title><p>I am human. Win + R, paste</p>\
