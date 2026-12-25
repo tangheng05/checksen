@@ -1,3 +1,5 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use image::GrayImage;
@@ -8,7 +10,9 @@ use rxing::common::cpp_essentials::{
 };
 use rxing::common::{BitMatrix, DetectorRXingResult, HybridBinarizer};
 use rxing::qrcode::cpp_port::{decoder::Decode, detector};
-use rxing::{Binarizer, Luma8LuminanceSource, Point, point};
+use rxing::qrcode::decoder::qrcode_decoder::decode_bitmatrix_with_hints;
+use rxing::qrcode::detector::Detector;
+use rxing::{Binarizer, DecodeHints, Luma8LuminanceSource, Point, point};
 
 use super::{Check, Signal, Subject, pictures};
 
@@ -110,7 +114,29 @@ fn codes(picture: &GrayImage, until: Instant) -> rxing::common::Result<Vec<Strin
             found.push(code.text());
         }
     }
+    if found.is_empty() && Instant::now() < until {
+        found.push(second_reader(squares, until)?);
+    }
     Ok(found)
+}
+
+/// The library's older reader finds fewer codes, but some that are noisy or low in contrast.
+fn second_reader(squares: &BitMatrix, until: Instant) -> rxing::common::Result<String> {
+    let seen = AtomicUsize::new(0);
+    // It compares every three corners and can only be stopped from in here; `search` catches it.
+    let on_corner = move |_| {
+        if seen.fetch_add(1, Ordering::Relaxed) >= MAX_CORNERS || Instant::now() > until {
+            std::panic::resume_unwind(Box::new("too many corners"));
+        }
+    };
+    let hints = DecodeHints {
+        TryHarder: Some(true),
+        NeedResultPointCallback: Some(Arc::new(on_corner)),
+        ..DecodeHints::default()
+    };
+    let code = Detector::new(squares).detect_with_hints(&hints)?;
+    let code = decode_bitmatrix_with_hints(code.getBits(), &hints)?;
+    Ok(code.getText().to_owned())
 }
 
 /// `detector::FindFinderPatterns`, which compares each corner with all before it, until a set time.
@@ -328,6 +354,33 @@ pub(crate) mod tests {
             let found = payloads_from_framed(framed(picture), Instant::now() + SEARCH_BUDGET);
             assert_eq!(found, [ABA_MERCHANT], "{width}x{height}, {side}");
         }
+    }
+
+    #[test]
+    fn a_noisy_code_that_only_the_second_reader_sees_is_read() {
+        let code = khqr_core::to_png(ABA_MERCHANT, 300).unwrap();
+        let mut picture = image::load_from_memory(&code).unwrap().into_luma8();
+        let mut seed = 8u32;
+        for pixel in picture.pixels_mut() {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let noise = (seed >> 16) as i32 % 181 - 90;
+            pixel.0[0] = (i32::from(pixel.0[0]) + noise).clamp(0, 255) as u8;
+        }
+        let until = Instant::now() + SEARCH_BUDGET;
+        assert_eq!(payloads_from_framed(picture, until), [ABA_MERCHANT]);
+    }
+
+    #[test]
+    fn the_second_reader_stops_in_time() {
+        let code = khqr_core::to_png(ABA_MERCHANT, 300).unwrap();
+        let picture = image::load_from_memory(&code).unwrap().into_luma8();
+        let (width, height) = picture.dimensions();
+        let luma = Luma8LuminanceSource::new(picture.into_raw(), width, height).unwrap();
+        let binarizer = HybridBinarizer::new(luma);
+        let squares = binarizer.get_black_matrix().unwrap();
+        let read = |until| std::panic::catch_unwind(|| second_reader(squares, until));
+        assert!(read(Instant::now() + SEARCH_BUDGET).is_ok());
+        assert!(read(Instant::now()).is_err());
     }
 
     #[test]
