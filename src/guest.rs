@@ -802,6 +802,10 @@ pub mod tests {
     /// Runs these updates through the dispatcher `main` uses, until all are handled.
     pub async fn dispatch(bot: &Bot, services: &Arc<Services>, updates: Vec<Update>) {
         feed(crate::dispatcher(bot.clone(), services.clone()), updates).await;
+        finish_running(services).await;
+    }
+
+    async fn finish_running(services: &Services) {
         services.running.close();
         services.running.wait().await;
         services.running.reopen();
@@ -1961,6 +1965,7 @@ pub mod tests {
         })
         .await;
         let _ = bot::handle(bot, message, bot::tests::me(), services.clone()).await;
+        finish_running(services).await;
         let mut shown = calls.of("sendMessage");
         shown.extend(calls.of("editMessageText"));
         let last = shown.last().expect("an answer");

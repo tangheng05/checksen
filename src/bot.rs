@@ -14,6 +14,7 @@ use teloxide::types::{
     MessageOrigin, ParseMode, PhotoSize, Recipient, ReplyParameters, Voice,
 };
 use tokio::sync::{Mutex, OnceCell, SemaphorePermit};
+use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use tokio_util::task::task_tracker::TaskTrackerToken;
 use url::Url;
@@ -39,7 +40,7 @@ use crate::admin::{self, Admins};
 use crate::downloads::Downloads;
 use crate::guard::{Admission, Guard, ModelCall, Reply, Summary};
 use crate::private::Owners;
-use crate::programs::{Ask, Programs};
+use crate::programs::{Ask, Found, Programs};
 use crate::protect::{self, Protected};
 use crate::reports;
 use crate::share;
@@ -438,19 +439,28 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
             .into_iter()
             .collect(),
         opened,
+        line: CancellationToken::new(),
     };
     let protected = services.protected.contains(target.chat.id);
-    let slow = || guard.is_running(sent_as(target)) || !urls_in(target).is_empty();
-    if !protected || !slow() {
+    let links = !urls_in(target).is_empty();
+    if !links && !(protected && guard.is_running(sent_as(target))) {
         return respond(&bot, target, &[], key, asked, &services).await;
     }
-    // Off the queue, so the group's next messages don't wait for that check, or a download, too.
+    // Off the queue, so the chat's next messages don't wait for that check, or a download, too.
+    let line = asked.line.clone();
+    let done = line.clone().drop_guard();
     let (target, running) = (target.clone(), services.running.clone());
+    let private = target.chat.is_private();
     running.spawn(async move {
+        let _done = done;
         if let Err(error) = respond(&bot, &target, &[], key, asked, &services).await {
             errors::log_unanswered(error).await;
         }
     });
+    if private {
+        // "Is it real?" right after a link is about that link, so it waits for its own result.
+        line.cancelled().await;
+    }
     Ok(())
 }
 
@@ -472,6 +482,8 @@ struct Asked {
     /// What the group should be warned about, for when they are over the limit.
     warnings: Vec<(Message, Arc<Reply>)>,
     opened: Arc<Opened>,
+    /// Cancelled once the person's next messages needn't wait for this answer.
+    line: CancellationToken,
 }
 
 /// Whether an answer that checks nothing is within the limit; in a private chat, says once when not.
@@ -556,6 +568,7 @@ async fn answer_album(
         quiet,
         warnings,
         opened,
+        line: CancellationToken::new(),
     };
     let result = if parts.len() == 1 || parts.iter().all(|part| part.photo().is_none()) {
         match cache_key(guard, lead, lang, Care::Asked) {
@@ -612,7 +625,8 @@ async fn respond(
         .asked_by(sender)
         .adding(asked.added)
         .opening(asked.opened)
-        .at_least(asked.quiet.clone());
+        .at_least(asked.quiet.clone())
+        .holding(asked.line);
     let mut reply = cached_or_checked(target, album, key, services, &progress).await;
     let mut quiet = asked.quiet;
     if services.protected.contains(target.chat.id) && severity(&reply) < 2 {
@@ -635,7 +649,7 @@ async fn respond(
     if let Some(context) = context
         && (context.warns() || !about_warning || !guard.just_warned(sender))
     {
-        guard.remember(sender, context.clone());
+        progress.remember(guard, context);
     }
     let keyboard = |reply: &Reply| buttons(services, reply, target.chat.is_private(), lang);
     let sent = progress.finish(&reply, keyboard).await?;
@@ -1021,6 +1035,9 @@ struct Progress<'a> {
     opened: Arc<Opened>,
     /// What the group's own check found.
     quiet: Option<Arc<Reply>>,
+    line: CancellationToken,
+    /// What was remembered of the link's own result, before its download.
+    remembered: OnceCell<Arc<verdict::Context>>,
     shown: Mutex<Shown>,
 }
 
@@ -1045,6 +1062,8 @@ impl<'a> Progress<'a> {
             added: None,
             opened: Arc::default(),
             quiet: None,
+            line: CancellationToken::new(),
+            remembered: OnceCell::new(),
             shown: Mutex::default(),
         }
     }
@@ -1087,6 +1106,36 @@ impl<'a> Progress<'a> {
 
     fn at_least(self, quiet: Option<Arc<Reply>>) -> Self {
         Self { quiet, ..self }
+    }
+
+    fn holding(self, line: CancellationToken) -> Self {
+        Self { line, ..self }
+    }
+
+    /// Keeps what the answer says for follow-up questions, unless a newer one came during a
+    /// download.
+    fn remember(&self, guard: &Guard, context: &Arc<verdict::Context>) {
+        let newest = guard.context(self.asker);
+        let is = |own: &Arc<_>| {
+            newest
+                .as_ref()
+                .is_some_and(|newest| Arc::ptr_eq(own, newest))
+        };
+        if self.remembered.get().is_none_or(is) {
+            guard.remember(self.asker, context.clone());
+        }
+    }
+
+    /// Lets the chat's next messages go ahead of a download, which can be asked about already.
+    fn let_go(&self, answer: &Reply, guard: &Guard) {
+        if self.to.chat.is_private()
+            && !self.silent
+            && let Some(context) = &answer.context
+        {
+            self.remember(guard, context);
+            let _ = self.remembered.set(context.clone());
+        }
+        self.line.cancel();
     }
 
     /// The programs behind the message's own links, each with that link.
@@ -1969,15 +2018,17 @@ async fn check(
     };
     let inside = Box::pin(behind_link(msg, &answer.0, services, progress)).await;
     let first = behind.first().map(|(_, app)| app).filter(|app| app.offered);
+    let had = inside.as_ref().and_then(|inside| inside.checks.as_ref());
     let missing = first.is_some_and(|app| app.kind.is_some())
-        && inside
-            .as_ref()
-            .is_none_or(|inside| inside.iter().any(is_missing));
-    let Some(inside) = inside else {
-        return match missing {
+        && had.is_none_or(|inside| inside.iter().any(is_missing));
+    // What another try could show isn't kept as the answer.
+    let lasting = behind.is_empty() || inside.as_ref().is_some_and(|inside| inside.lasting);
+    let Some(inside) = inside.and_then(|inside| inside.checks) else {
+        let (answer, cacheable) = match missing {
             true => finish(outcome, true),
             false => answer,
         };
+        return (answer, cacheable && lasting);
     };
     let mut inside = inside.to_vec();
     // Only the file showed that the link leads to an app.
@@ -1993,7 +2044,7 @@ async fn check(
     checks.extend(inside);
     let (whole, cacheable) = finish(outcome, missing);
     match with_program(whole, &answer.0) {
-        Some(whole) => (whole, cacheable),
+        Some(whole) => (whole, cacheable && lasting),
         None => answer,
     }
 }
@@ -2053,9 +2104,10 @@ async fn behind_link(
     answer: &Reply,
     services: &Services,
     progress: &Progress<'_>,
-) -> Option<Arc<Vec<Check>>> {
+) -> Option<Found> {
     let programs = progress.programs(services)?;
     let (link, program) = progress.behind(msg).await.into_iter().next()?;
+    progress.let_go(answer, &services.guard);
     let ask = Ask {
         link,
         program,
@@ -2078,11 +2130,20 @@ async fn behind_link(
         let mime = Some(file.mime.as_str());
         inspect_file(&file.name, mime, file.bytes, turn, services, progress).await
     });
+    if progress.silent {
+        let limit = programs.limits.one_answer;
+        return tokio::time::timeout(limit, look).await.ok().flatten();
+    }
     tokio::pin!(look);
     match tokio::time::timeout(programs.limits.patience, &mut look).await {
         Ok(inside) => inside,
         Err(_) => {
             progress.show_answer(answer).await;
+            let shown = progress.shown.lock().await.message;
+            if let (Some(id), Some(context)) = (shown, progress.remembered.get()) {
+                let guard = &services.guard;
+                guard.remember_answer(progress.asker, id, context.clone());
+            }
             look.await
         }
     }
@@ -4165,6 +4226,7 @@ pub mod tests {
                 quiet: None,
                 warnings: Vec::new(),
                 opened: Arc::default(),
+                line: CancellationToken::new(),
             };
             let ask = || respond(&bot, &private, &[], key, asked(), &services);
             if quiet_first {
@@ -5564,6 +5626,36 @@ pub mod tests {
         let (reply, _) = reply_to(&links(&[site.url(host)]), &services).await;
         let asked = judges.asked.lock().unwrap().clone();
         (reply, asked)
+    }
+
+    #[tokio::test]
+    async fn the_first_answer_is_never_weaker_than_the_groups_own() {
+        let (bot, calls) =
+            crate::guest::tests::telegram(|_, _| serde_json::json!({"ok": false})).await;
+        let msg = message("group", "", None);
+        let at = |level: Level| {
+            let check = Check {
+                subject: Subject::Text,
+                signals: match level {
+                    Level::HighRisk => vec![Signal::OtpRequest],
+                    _ => vec![Signal::JobBait],
+                },
+            };
+            Outcome::of(vec![check])
+                .finish(verdict::About::default(), Lang::En)
+                .0
+        };
+        for (quiet, shown) in [
+            (None, "🟠"),
+            (Some(Level::Suspicious), "🟠"),
+            (Some(Level::HighRisk), "🔴"),
+        ] {
+            let progress = Progress::new(&bot, &msg, Lang::En)
+                .at_least(quiet.map(|level| Arc::new(at(level))));
+            progress.show_answer(&at(Level::Suspicious)).await;
+            let text = calls.of("sendMessage").pop().unwrap()["text"].to_string();
+            assert!(text.contains(shown), "{quiet:?}: {text}");
+        }
     }
 
     #[test]

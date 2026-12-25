@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures::FutureExt;
+use moka::ops::compute::Op;
 use moka::sync::Cache;
 use tokio::sync::{OnceCell, Semaphore};
 use tokio::time::{Instant, timeout_at};
@@ -14,36 +15,48 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use checksen::analyzers::Check;
+use checksen::analyzers::file::Unread;
 use checksen::analyzers::link::{Download, LinkChecker, Program};
 
 use crate::guard::Guard;
 
 const AT_ONCE: usize = 2;
+/// Files in memory, on their way or waiting to be looked into.
+const IN_MEMORY: usize = 4;
 const KEPT: Duration = Duration::from_secs(10 * 60);
 
 pub struct Limits {
     pub bytes: u32,
-    /// For the whole download, and before it at most this long again for its turn.
+    /// For the wait before a download.
+    pub turn: Duration,
+    /// For the whole download.
     pub time: Duration,
     /// How long people wait before they see the link's own result.
     pub patience: Duration,
+    /// For everything, where only one answer can be shown.
+    pub one_answer: Duration,
+    /// How long what was found is kept, and that a download failed.
+    pub kept: Duration,
+    pub failure_kept: Duration,
 }
 
 pub struct Programs {
     pub limits: Limits,
     places: Semaphore,
-    /// The chats with a download, which get no second one meanwhile.
+    room: Semaphore,
+    /// The chats and people with a download, who get no second one meanwhile.
     busy: Mutex<HashSet<u64>>,
     found: Cache<u64, Arc<OnceCell<Found>>>,
     stopping: CancellationToken,
 }
 
 #[derive(Clone)]
-struct Found {
+pub struct Found {
     /// `None` when there was no program to be had.
-    checks: Option<Arc<Vec<Check>>>,
-    /// Every scan was finished.
-    complete: bool,
+    pub checks: Option<Arc<Vec<Check>>>,
+    /// Nothing failed, so asking again soon would show the same.
+    pub lasting: bool,
+    until: Instant,
 }
 
 /// A program someone asked about, and what is needed to get it.
@@ -64,10 +77,15 @@ impl Default for Programs {
         Self {
             limits: Limits {
                 bytes: 60 * 1024 * 1024,
+                turn: Duration::from_secs(20),
                 time: Duration::from_secs(20),
                 patience: Duration::from_secs(3),
+                one_answer: Duration::from_secs(8),
+                kept: KEPT,
+                failure_kept: Duration::from_secs(60),
             },
             places: Semaphore::new(AT_ONCE),
+            room: Semaphore::new(IN_MEMORY),
             busy: Mutex::default(),
             found: Cache::builder()
                 .max_capacity(1_000)
@@ -85,25 +103,30 @@ impl Programs {
     }
 
     /// What `inspect` finds in the program, once for everyone who asks about the same link.
-    /// `None` leaves the link's own result: nothing to be had, over a limit, or stopping.
+    /// `None` leaves the link's own result: over a limit, or stopping.
     pub async fn check(
         &self,
         ask: Ask<'_>,
         inspect: impl AsyncFnOnce(Download) -> (Vec<Check>, bool),
-    ) -> Option<Arc<Vec<Check>>> {
+    ) -> Option<Found> {
         let key = ask.guard.key(("program", ask.link.as_str()));
-        let found = self.found.get_with(key, Arc::default);
-        let turn_by = Instant::now() + self.limits.time;
+        let old =
+            |cell: &OnceCell<Found>| cell.get().is_some_and(|had| had.until <= Instant::now());
+        let entry = self.found.entry(key);
+        let found = entry
+            .and_compute_with(|cell| match cell {
+                Some(cell) if !old(cell.value()) => Op::Nop,
+                _ => Op::Put(Arc::default()),
+            })
+            .into_entry()?
+            .into_value();
+        let turn_by = Instant::now() + self.limits.turn;
         let look = found.get_or_try_init(|| self.look(ask, turn_by, inspect));
-        let found = tokio::select! {
+        tokio::select! {
             biased;
-            () = self.stopping.cancelled() => return None,
-            found = look => found.ok()?.clone(),
-        };
-        if !found.complete {
-            self.found.invalidate(&key);
+            () = self.stopping.cancelled() => None,
+            found = look => found.ok().cloned(),
         }
-        found.checks
     }
 
     /// An error is a limit of the one who asked, so the next one may still try.
@@ -113,10 +136,13 @@ impl Programs {
         turn_by: Instant,
         inspect: impl AsyncFnOnce(Download) -> (Vec<Check>, bool),
     ) -> Result<Found, ()> {
-        let _chat = self.claim(ask.chat).ok_or(())?;
+        let asker = ask.guard.key(("asker", ask.asker));
+        let _asking = self.claim([ask.chat, asker]).ok_or(())?;
         // Held to the end, so no more than these files are in memory.
+        let room = timeout_at(turn_by, self.room.acquire()).await;
+        let _room = room.map_err(drop)?.map_err(drop)?;
         let place = timeout_at(turn_by, self.places.acquire()).await;
-        let _place = place.map_err(drop)?.map_err(drop)?;
+        let place = place.map_err(drop)?.map_err(drop)?;
         let most = self.limits.bytes.min(ask.max_file_bytes);
         let allowed = ask.guard.allow_program(ask.asker, most.into()).ok_or(())?;
         let (time, received) = (self.limits.time, &allowed.received);
@@ -124,34 +150,41 @@ impl Programs {
             .links
             .download(ask.program, most as usize, time, received)
             .await;
-        drop(allowed);
+        drop((allowed, place));
         let Some(file) = file else {
-            return Ok(Found {
-                checks: None,
-                complete: true,
-            });
+            return Ok(self.found(None, false));
         };
+        let failed = matches!(file.bytes, Err(Unread::DownloadFailed));
         let unread = file.bytes.is_err();
         // A file that breaks a parser must not take the link's result with it.
         let inspected = AssertUnwindSafe(inspect(file)).catch_unwind().await;
         Ok(match inspected {
-            Ok((checks, complete)) => Found {
-                checks: Some(Arc::new(checks)),
-                complete: complete || unread,
-            },
-            Err(_) => Found {
-                checks: None,
-                complete: true,
-            },
+            Ok((checks, complete)) => self.found(Some(checks), !failed && (complete || unread)),
+            Err(_) => self.found(None, true),
         })
     }
 
-    fn claim(&self, chat: u64) -> Option<Claim<'_>> {
-        let free = self.busy().insert(chat);
-        // Not `then_some`: a claim made and dropped would let go of the other one's.
-        free.then(|| Claim {
+    fn found(&self, checks: Option<Vec<Check>>, lasting: bool) -> Found {
+        let kept = match lasting {
+            true => self.limits.kept,
+            false => self.limits.failure_kept,
+        };
+        Found {
+            checks: checks.map(Arc::new),
+            lasting,
+            until: Instant::now() + kept,
+        }
+    }
+
+    fn claim(&self, who: [u64; 2]) -> Option<Claim<'_>> {
+        let mut busy = self.busy();
+        if who.iter().any(|who| busy.contains(who)) {
+            return None;
+        }
+        busy.extend(who);
+        Some(Claim {
             programs: self,
-            chat,
+            who,
         })
     }
 
@@ -162,12 +195,15 @@ impl Programs {
 
 struct Claim<'a> {
     programs: &'a Programs,
-    chat: u64,
+    who: [u64; 2],
 }
 
 impl Drop for Claim<'_> {
     fn drop(&mut self) {
-        self.programs.busy().remove(&self.chat);
+        let mut busy = self.programs.busy();
+        for who in &self.who {
+            busy.remove(who);
+        }
     }
 }
 
@@ -316,6 +352,7 @@ pub mod tests {
 
     fn quick(time: u64, patience: u64) -> Programs {
         let mut programs = Programs::default();
+        programs.limits.turn = Duration::from_millis(time);
         programs.limits.time = Duration::from_millis(time);
         programs.limits.patience = Duration::from_millis(patience);
         programs
@@ -1169,14 +1206,166 @@ pub mod tests {
     }
 
     #[tokio::test]
-    async fn a_failed_scan_is_tried_again_and_a_broken_parser_only_loses_the_file() {
+    async fn one_person_has_one_download_at_a_time_in_all_their_chats() {
+        let site = site(|_| [http("200 OK", APK, b"PK"), vec![(300, trojan().into())]].concat());
+        let site = site.await;
+        let services = services();
+        let checked = async |chat: u64, asker: u64, name: &str| {
+            let program = program(&site, name, &services).await;
+            let ask = Ask {
+                asker,
+                ..ask(&site.url(name), chat, program, &services)
+            };
+            let done = async |_: Download| (Vec::new(), true);
+            services.programs.check(ask, done).await.is_some()
+        };
+        let (one, other, another) = tokio::join!(
+            checked(1, 7, "/a.apk"),
+            checked(2, 7, "/b.apk"),
+            checked(3, 8, "/c.apk"),
+        );
+        assert!(one != other && another);
+    }
+
+    #[test]
+    fn the_limits_are_the_agreed_ones() {
+        let limits = Programs::default().limits;
+        assert_eq!(limits.bytes, 60 * 1024 * 1024);
+        let times = [
+            limits.turn,
+            limits.time,
+            limits.patience,
+            limits.one_answer,
+            limits.kept,
+            limits.failure_kept,
+        ];
+        assert_eq!(times.map(|time| time.as_secs()), [20, 20, 3, 8, 600, 60]);
+    }
+
+    #[tokio::test]
+    async fn redirects_and_the_file_share_one_deadline() {
+        let site = site(|path| {
+            let mut parts = match path {
+                "/3.apk" => http("200 OK", APK, &trojan()),
+                "/1.apk" => to("/2.apk"),
+                _ => to("/3.apk"),
+            };
+            parts[0].0 = 200;
+            parts
+        })
+        .await;
+        let services = services();
+        for (budget, had) in [(450, false), (30_000, true)] {
+            let program = Program {
+                url: Url::parse(&site.url("/1.apk")).unwrap(),
+                offered: false,
+                kind: None,
+            };
+            let time = Duration::from_millis(budget);
+            let received = Default::default();
+            let download = services.links.download(program, 9_999, time, &received);
+            assert_eq!(download.await.unwrap().bytes.is_ok(), had, "{budget}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_wait_for_a_place_has_a_limit() {
+        let site = site(|_| [http("200 OK", APK, b"PK"), vec![(60_000, Cow::default())]].concat());
+        let site = site.await;
+        let mut services = services();
+        services.programs = quick(60_000, 60_000);
+        services.programs.limits.turn = Duration::from_millis(100);
+        let checked = async |chat: u64, name: &str| {
+            let program = program(&site, name, &services).await;
+            let ask = ask(&site.url(name), chat, program, &services);
+            let done = async |_: Download| (Vec::new(), true);
+            services.programs.check(ask, done).await.is_some()
+        };
+        let third = async {
+            while site.downloads().len() < AT_ONCE {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let had = tokio::time::timeout(Duration::from_secs(5), checked(3, "/c.apk")).await;
+            services.programs.stop();
+            had
+        };
+        let (_, _, third) = tokio::join!(checked(1, "/a.apk"), checked(2, "/b.apk"), third);
+        assert_eq!(third, Ok(false));
+        assert_eq!(site.downloads().len(), AT_ONCE);
+    }
+
+    #[tokio::test]
+    async fn a_place_is_free_once_the_bytes_are_here_but_the_room_is_not() {
         let site = site(|_| http("200 OK", APK, &trojan())).await;
         let services = services();
+        let inside = tokio::sync::Barrier::new(IN_MEMORY + 1);
+        let done = CancellationToken::new();
+        let checked = async |chat: u64| {
+            let name = format!("/{chat}.apk");
+            let program = program(&site, &name, &services).await;
+            let ask = ask(&site.url(&name), chat, program, &services);
+            let wait = async |_: Download| {
+                inside.wait().await;
+                done.cancelled().await;
+                (Vec::new(), true)
+            };
+            services.programs.check(ask, wait).await.is_some()
+        };
+        let looking = join_all((0..IN_MEMORY as u64).map(checked));
+        let full = async {
+            inside.wait().await;
+            let free = [&services.programs.places, &services.programs.room];
+            let free = free.map(Semaphore::available_permits);
+            done.cancel();
+            free
+        };
+        let both = async { tokio::join!(looking, full) };
+        let (all, free) = tokio::time::timeout(Duration::from_secs(10), both)
+            .await
+            .unwrap();
+        assert_eq!(free, [AT_ONCE, 0]);
+        assert!(all.into_iter().all(|had| had));
+    }
+
+    #[tokio::test]
+    async fn a_failure_is_kept_for_less_time_than_a_result() {
+        let site = site(|path| match path {
+            "/good.apk" => http("200 OK", APK, &trojan()),
+            "/cut.apk" => http("200 OK", "Content-Length: 999\r\n", b"PK"),
+            _ => http("404 Not Found", "", b""),
+        })
+        .await;
+        let mut services = services();
+        services.programs.limits.failure_kept = Duration::ZERO;
+        let downloads = async |services: &Services, path: &str| {
+            let program = program(&site, path, services).await;
+            let before = site.downloads().len();
+            for person in 1..=2 {
+                let ask = ask(&site.url(path), person, program.clone(), services);
+                let done = async |_: Download| (Vec::new(), true);
+                services.programs.check(ask, done).await.unwrap();
+            }
+            site.downloads().len() - before
+        };
+        assert_eq!(downloads(&services, "/good.apk").await, 1);
+        assert_eq!(downloads(&services, "/cut.apk").await, 2);
+        assert_eq!(downloads(&services, "/gone.apk").await, 2);
+        services.programs.limits.kept = Duration::ZERO;
+        services.programs.found.invalidate_all();
+        assert_eq!(downloads(&services, "/good.apk").await, 2);
+    }
+
+    #[tokio::test]
+    async fn a_failed_scan_is_tried_again_and_a_broken_parser_only_loses_the_file() {
+        let site = site(|_| http("200 OK", APK, &trojan())).await;
+        let mut services = services();
+        services.programs.limits.failure_kept = Duration::ZERO;
         let had = async |path: &str, inspect: fn() -> (Vec<Check>, bool)| {
             let program = program(&site, path, &services).await;
             let ask = ask(&site.url(path), 1, program, &services);
             let inspect = async |_: Download| inspect();
-            services.programs.check(ask, inspect).await.is_some()
+            let found = services.programs.check(ask, inspect).await.unwrap();
+            found.checks.is_some()
         };
         assert!(had("/a.apk", || (Vec::new(), false)).await);
         assert!(had("/a.apk", || (Vec::new(), true)).await);
@@ -1186,6 +1375,116 @@ pub mod tests {
         assert!(!had("/b.apk", || unreachable!("kept")).await);
         assert!(services.programs.busy().is_empty());
         assert_eq!(services.programs.places.available_permits(), AT_ONCE);
+        assert_eq!(services.programs.room.available_permits(), IN_MEMORY);
+    }
+
+    /// Someone replying to the bot in a group with a link.
+    fn asks_in_group(id: i64, chat: i64, person: u64, link: &str) -> Value {
+        let mut asks = sent(id, chat, person, link);
+        asks["reply_to_message"] = sent(9, chat, 1, "hi");
+        asks["reply_to_message"]["from"] = serde_json::to_value(bot::tests::me().user).unwrap();
+        asks
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_slow_download_holds_up_no_chat() {
+        let site = site(|path| match path {
+            "/slow.apk" => [http("200 OK", APK, b"PK"), vec![(60_000, Cow::default())]].concat(),
+            _ => page("<title>ABA Bank login</title><input type=password>"),
+        })
+        .await;
+        for chat in [7, -6] {
+            let services = Arc::new(Services {
+                programs: quick(60_000, 60_000),
+                ..services()
+            });
+            let (bot, calls) = stand_in().await;
+            let scam = format!("http://ababank-login.example:{}/", site.port);
+            let messages = match chat {
+                7 => [sent(1, 7, 7, &site.url("/slow.apk")), sent(2, 7, 7, &scam)],
+                _ => [
+                    asks_in_group(1, chat, 7, &site.url("/slow.apk")),
+                    asks_in_group(2, chat, 8, &scam),
+                ],
+            };
+            let answered = async {
+                let answers = |body: &Value| body["reply_parameters"]["message_id"] == 2;
+                while !calls.of("sendMessage").iter().any(answers) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                services.programs.stop();
+            };
+            let all = dispatch(&bot, &services, messages.map(update).into());
+            let both = async { tokio::join!(answered, all) };
+            let ended = tokio::time::timeout(Duration::from_secs(20), both).await;
+            assert!(ended.is_ok(), "{chat} waited for the download");
+            // Letting go of the download still answers the first one.
+            let first = |body: &Value| body["reply_parameters"]["message_id"] == 1;
+            assert!(calls.of("sendMessage").iter().any(first));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_question_during_a_download_is_about_the_newest_answer() {
+        let site = site(|path| match path {
+            "/slow.apk" => [http("200 OK", APK, b"PK"), vec![(60_000, Cow::default())]].concat(),
+            _ => page("<h1>Our garden</h1>"),
+        })
+        .await;
+        for newer in [false, true] {
+            let services = Arc::new(Services {
+                programs: quick(60_000, 60_000),
+                ..services()
+            });
+            services.guard.language(7, Some(Lang::En));
+            let (bot, calls) = stand_in().await;
+            let question = |id: i64| {
+                let mut question = sent(id, 7, 7, "is it real?");
+                question.as_object_mut().unwrap().remove("entities");
+                question
+            };
+            let mut messages = vec![sent(1, 7, 7, &site.url("/slow.apk"))];
+            if newer {
+                messages.push(sent(2, 7, 7, &site.url("/garden")));
+            }
+            messages.push(question(3));
+            let answer = |id: i64| {
+                let sent = calls.of("sendMessage").into_iter();
+                let mut sent = sent.filter(|body| body["reply_parameters"]["message_id"] == id);
+                sent.next()
+                    .map(|body| body["text"].as_str().unwrap().to_owned())
+            };
+            let asked = async {
+                while answer(3).is_none() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                services.programs.stop();
+            };
+            let all = dispatch(&bot, &services, messages.into_iter().map(update).collect());
+            tokio::join!(asked, all);
+            dispatch(&bot, &services, vec![update(question(4))]).await;
+            for id in [3, 4] {
+                let text = answer(id).unwrap();
+                assert_eq!(text.contains("🟠"), !newer, "{newer} {id}: {text}");
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tag_elsewhere_waits_less_for_its_one_answer() {
+        let site = site(|_| [http("200 OK", APK, b"PK"), vec![(60_000, Cow::default())]].concat());
+        let site = site.await;
+        let mut services = services();
+        services.programs = quick(60_000, 60_000);
+        services.programs.limits.one_answer = Duration::from_millis(200);
+        let message = serde_json::from_value(sent(1, 7, 7, &site.url("/a.apk"))).unwrap();
+        let (bot, _calls) = stand_in().await;
+        let me = bot::tests::me();
+        let reply = bot::guest_reply(&bot, &message, &me, 7, Lang::En, &services);
+        let reply = tokio::time::timeout(Duration::from_secs(20), reply).await;
+        assert!(reply.unwrap().text.starts_with("<b>🟠"));
+        assert_eq!(services.programs.places.available_permits(), AT_ONCE);
+        assert!(services.programs.busy().is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1202,9 +1501,7 @@ pub mod tests {
         services.protected.set(ChatId(-5), true, Some(false));
         services.guard.language(8, Some(Lang::En));
         let (bot, calls) = stand_in().await;
-        let mut asks = sent(1, -5, 8, &site.url("/slow.apk"));
-        asks["reply_to_message"] = sent(9, -5, 1, "hi");
-        asks["reply_to_message"]["from"] = serde_json::to_value(bot::tests::me().user).unwrap();
+        let asks = asks_in_group(1, -5, 8, &site.url("/slow.apk"));
         let scam = sent(
             2,
             -5,
