@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::ops::Range;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -25,6 +26,9 @@ pub const ASKS: [Signal; 10] = [
 
 const MAX_CHARS: usize = 4_000;
 const MIN_LETTERS: usize = 40;
+const MAX_PAGE_LINKS: usize = 2_000;
+/// How far tags are read in vain, all together, for the end of a quote that is never closed.
+const MAX_LOST_BYTES: usize = 4 * 1024 * 1024;
 /// The weight one of the link's own signals needs before its page, or its message, can add to it.
 pub(super) const LINK_LOOKS_BAD: f32 = 0.4;
 
@@ -38,8 +42,6 @@ static UNSEEN: LazyLock<Regex> = LazyLock::new(|| {
 });
 static TITLE: LazyLock<Regex> =
     LazyLock::new(|| compile(r"<title(?:[\s/][^>]*)?>(.*?)(?:</title(?:[\s/][^>]*)?>|\z)"));
-static TAG: LazyLock<Regex> =
-    LazyLock::new(|| compile(r#"<[a-z/!?](?:"[^"]*"|'[^']*'|[^'">])*>|<[a-z/!?][^>]*(?:>|\z)"#));
 /// Where a line ends on screen, so a menu isn't read as part of the sentence after it.
 static BLOCK: LazyLock<Regex> =
     LazyLock::new(|| compile(r"</(?:p|div|nav|li|h[1-6]|td|tr|form|header|footer|section)\s*>"));
@@ -109,7 +111,7 @@ fn words(html: &str) -> (String, bool) {
     let described = ["og:title", "description", "og:description"].map(|name| meta(html, name));
     let body = TITLE.replace_all(html, " ");
     let body = BLOCK.replace_all(&body, "\n");
-    let body = TAG.replace_all(&body, " ").into_owned();
+    let body = without_tags(&body);
     for part in std::iter::once(title)
         .chain(described)
         .flatten()
@@ -134,16 +136,56 @@ fn words(html: &str) -> (String, bool) {
     (format!("{start}\n{end}"), false)
 }
 
+/// Where each tag is. A `>` in quotes doesn't end one, unless the quotes are never closed.
+fn all_tags(html: &str) -> impl Iterator<Item = Range<usize>> {
+    let bytes = html.as_bytes();
+    let (mut at, mut lost) = (0, 0);
+    std::iter::from_fn(move || {
+        let opens = |pair: &[u8]| {
+            pair[0] == b'<' && (pair[1].is_ascii_alphabetic() || b"/!?".contains(&pair[1]))
+        };
+        let start = at + bytes.get(at..)?.windows(2).position(opens)?;
+        let rest = &bytes[start..];
+        let mut quote = None;
+        let closes = |byte: &u8| {
+            match (quote, byte) {
+                (None, b'"' | b'\'') => quote = Some(*byte),
+                (None, b'>') => return true,
+                (Some(open), byte) if open == *byte => quote = None,
+                _ => {}
+            }
+            false
+        };
+        let mut end = None;
+        if lost < MAX_LOST_BYTES {
+            end = rest.iter().position(closes);
+            lost += if end.is_none() { rest.len() } else { 0 };
+        }
+        let end = end.or_else(|| rest.iter().position(|byte| *byte == b'>'));
+        at = end.map_or(html.len(), |end| start + end + 1);
+        Some(start..at)
+    })
+}
+
+fn without_tags(html: &str) -> String {
+    let mut text = String::with_capacity(html.len());
+    let mut from = 0;
+    for tag in all_tags(html) {
+        text.push_str(&html[from..tag.start]);
+        text.push(' ');
+        from = tag.end;
+    }
+    text + &html[from..]
+}
+
 fn tags<'a>(html: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
-    TAG.find_iter(html)
-        .map(|tag| tag.as_str())
-        .filter(move |tag| {
-            let start = tag.get(1..=name.len());
-            let ends =
-                |rest: &str| rest.starts_with(['/', '>']) || rest.starts_with(char::is_whitespace);
-            start.is_some_and(|start| start.eq_ignore_ascii_case(name))
-                && tag.get(name.len() + 1..).is_some_and(ends)
-        })
+    all_tags(html).map(|at| &html[at]).filter(move |tag| {
+        let start = tag.get(1..=name.len());
+        let ends =
+            |rest: &str| rest.starts_with(['/', '>']) || rest.starts_with(char::is_whitespace);
+        start.is_some_and(|start| start.eq_ignore_ascii_case(name))
+            && tag.get(name.len() + 1..).is_some_and(ends)
+    })
 }
 
 fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
@@ -183,10 +225,14 @@ fn has_asking_field(html: &str) -> bool {
 }
 
 /// Where the first plain link to a program at a site the bot doesn't know goes.
-pub(super) fn offered_program(html: &str, page: &Url) -> Option<Url> {
+pub(super) fn offered_program(html: &str, mut page: Url) -> Option<Url> {
+    // Only an empty link would need them, and each link copies the page's address.
+    page.set_query(None);
+    page.set_fragment(None);
     let html = UNSEEN.replace_all(html, " ");
-    tags(&html, "a").find_map(|tag| {
-        let to = page.join(decoded(attribute(tag, "href")?).trim()).ok()?;
+    let links = tags(&html, "a").filter_map(|tag| Some((tag, attribute(tag, "href")?)));
+    links.take(MAX_PAGE_LINKS).find_map(|(tag, href)| {
+        let to = page.join(decoded(href).trim()).ok()?;
         let offers = link::program_in_path(&to).is_some() || saves_program(tag, &to);
         Some(to).filter(|to| offers && link::is_followable(to))
     })
@@ -260,7 +306,7 @@ mod tests {
     #[test]
     fn a_page_offers_only_a_plain_link_to_a_program_elsewhere() {
         let page = Url::parse("https://evil.example/tax/index.html").unwrap();
-        let offered = |html: &str| offered_program(html, &page).map(String::from);
+        let offered = |html: &str| offered_program(html, page.clone()).map(String::from);
         for (html, to) in [
             (
                 r#"<a href="app.apk">Get</a>"#,
@@ -508,6 +554,112 @@ mod tests {
     fn what_a_page_may_ask_for_can_be_cited() {
         for signal in ASKS {
             assert!(signal.rule_name().is_some(), "{signal:?}");
+        }
+    }
+
+    /// The slowest pages found so far, each of 512 KB.
+    fn worst_pages() -> Vec<(&'static str, String)> {
+        const SIZE: usize = 512 * 1024;
+        let filled = |with: &str| {
+            let mut page = with.repeat(SIZE / with.len() + 1);
+            page.truncate(SIZE);
+            page
+        };
+        let after = |start: &str, with: &str| start.to_owned() + &filled(with);
+        vec![
+            ("empty links", filled("<a href=\"\">")),
+            ("links to programs", filled("<a href=/a.apk>")),
+            ("downloads", filled("<a href=a download=a.txt>")),
+            ("open quotes", filled("<a \">\"")),
+            ("open quotes 2", filled("<a '>'")),
+            ("scripts without end", filled("<script><style></style>")),
+            ("titles without end", filled("<title><title")),
+            ("one long tag", after("<a ", "a a= b='")),
+            ("entities", filled("&#1;&amp;")),
+            ("metas", filled("<meta property=\"og:title\" ")),
+            ("metas 2", filled("<meta content=\"")),
+            ("open angle", filled("<")),
+            ("keys", after("robot ", "win+r ")),
+            ("keys words", after("robot ", "windows key + r ")),
+            ("copied", after("robot ", "clipboard.writeText")),
+            ("copied 2", after("robot ", "powershell execCommand")),
+            ("copied 3", after("robot ", "powershell ")),
+            ("copied 4", after("robot ", "execCommand ")),
+            ("inputs", filled("<input ")),
+            ("asks", filled("send me the OTP code now $5 ")),
+            ("comments", filled("<!-- -->")),
+            ("lines", filled("a\n")),
+            ("blocks", filled("</p")),
+        ]
+    }
+
+    #[test]
+    fn hostile_pages_are_read_in_one_pass() {
+        let page = Url::parse("http://evil.example/a?b=c").unwrap();
+        for (name, html) in worst_pages() {
+            let started = std::time::Instant::now();
+            PageText::read(&html);
+            offered_program(&html, page.clone());
+            link::html_signals(&html);
+            assert!(started.elapsed().as_secs() < 20, "{name}");
+        }
+    }
+
+    #[test]
+    fn only_so_many_links_of_a_page_are_looked_at() {
+        let page = Url::parse("http://evil.example/").unwrap();
+        let offered = |before: usize| {
+            let html = "<a href=/about>".repeat(before) + "<a href=/a.apk>";
+            offered_program(&html, page.clone())
+        };
+        assert!(offered(MAX_PAGE_LINKS - 1).is_some());
+        assert!(offered(MAX_PAGE_LINKS).is_none());
+    }
+
+    #[test]
+    fn a_page_that_copies_a_command_is_found_as_before() {
+        let pasted = |script: &str| {
+            let html = format!("<p>I am not a robot</p><script>{script}</script>");
+            link::html_signals(&html).contains(&Signal::PasteCommand)
+        };
+        let apart = |n: usize| " ".repeat(n);
+        assert!(pasted("navigator.clipboard.writeText('PowerShell -enc')"));
+        assert!(pasted("x = 'mshta http://a'; document.execCommand('copy')"));
+        assert!(pasted(&format!("execCommand{}cmd /c", apart(2_000))));
+        assert!(pasted(&format!(
+            "execCommand{}curl",
+            "ក".repeat(1_999) + " "
+        )));
+        assert!(!pasted(&format!("execCommand{}cmd /c", apart(2_001))));
+        assert!(!pasted("curl http://a; execCommand('copy')"));
+        assert!(!pasted("powershellish; execCommand('copy')"));
+        assert!(!pasted("execCommand('copy')"));
+    }
+
+    #[test]
+    fn a_tag_ends_outside_its_quotes() {
+        let shown = |html: &str| without_tags(html);
+        assert_eq!(shown("a<b title='x>y'>c</b>d < e<3"), "a c d < e<3");
+        assert_eq!(shown("a<b title='x>y"), "a y");
+        assert_eq!(shown("a<b"), "a ");
+        assert_eq!(shown("ក<!doctype \"'\">ខ<?x>គ<"), "ក ខ គ<");
+        assert_eq!(shown(""), "");
+    }
+
+    #[test]
+    #[ignore = "a measurement"]
+    fn measure_the_worst_pages() {
+        let page = Url::parse("http://evil.example/a?b=c").unwrap();
+        for (name, html) in worst_pages() {
+            let time = |work: &dyn Fn()| {
+                let started = std::time::Instant::now();
+                work();
+                started.elapsed().as_millis()
+            };
+            let text = time(&|| drop(PageText::read(&html)));
+            let offers = time(&|| drop(offered_program(&html, page.clone())));
+            let parse = time(&|| drop(link::html_signals(&html)));
+            eprintln!("{name:22} text {text:6} ms, offers {offers:6} ms, parse {parse:6} ms");
         }
     }
 }

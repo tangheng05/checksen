@@ -183,6 +183,8 @@ pub mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
+    use checksen::analyzers::Signal;
+    use checksen::analyzers::link::Visit;
     use checksen::analyzers::llm::{Media, Transcriber};
     use checksen::verdict::Lang;
 
@@ -240,10 +242,10 @@ pub mod tests {
                     let file = request.starts_with("GET") && !request.contains("text/html");
                     let mut parts = answer(&path);
                     if file {
-                        at.downloads.lock().unwrap().push(path);
+                        at.downloads.lock().unwrap().push(path.clone());
                         let now = at.now.fetch_add(1, Ordering::SeqCst) + 1;
                         at.at_most.fetch_max(now, Ordering::SeqCst);
-                    } else {
+                    } else if !path.starts_with("/held") {
                         // Who opens a link only sees how the answer starts.
                         parts.iter_mut().for_each(|(wait, _)| *wait = 0);
                     }
@@ -700,9 +702,104 @@ pub mod tests {
         assert_eq!(site.downloads().len(), 5);
     }
 
+    #[tokio::test]
+    async fn a_page_that_is_slow_to_read_holds_up_nobody() {
+        let slow = "<title><title".repeat(40_000);
+        let site = site(move |_| page(&slow)).await;
+        let services = services();
+        let started = Instant::now();
+        let check = async {
+            let link = Url::parse(&site.url("/")).unwrap();
+            services.links.open(link, Visit::Read).await;
+            started.elapsed()
+        };
+        tokio::pin!(check);
+        let mut late = Duration::ZERO;
+        let took = loop {
+            let before = Instant::now();
+            tokio::select! {
+                biased;
+                took = &mut check => break took,
+                () = tokio::time::sleep(Duration::from_millis(5)) => {}
+            }
+            late = late.max(before.elapsed());
+        };
+        assert!(late < took / 2, "{late:?} of {took:?}");
+    }
+
+    #[tokio::test]
+    async fn what_arrived_of_a_page_without_an_end_still_counts() {
+        // Redirects use up most of the time, so the deadline comes before the client's timeout.
+        let site = site(|path| {
+            let next = |path| {
+                let mut parts = to(path);
+                parts[0].0 = 1_300;
+                parts
+            };
+            match path {
+                "/held" => next("/held/2"),
+                "/held/2" => next("/held/3"),
+                _ => {
+                    let login = page("<title>ABA Bank login</title><input type=password>");
+                    [login, vec![(60_000, Cow::default())]].concat()
+                }
+            }
+        })
+        .await;
+        let link = Url::parse(&site.url("/held")).unwrap();
+        let check = services().links.open(link, Visit::Asked).await.check;
+        assert!(check.signals.contains(&Signal::PasswordPage), "{check:?}");
+    }
+
+    #[tokio::test]
+    async fn only_who_asks_has_a_pages_links_looked_at() {
+        let site = site(|_| page("<a href=/a.apk>App</a>")).await;
+        let services = services();
+        for (how, offers) in [
+            (Visit::Quiet, false),
+            (Visit::Asked, true),
+            (Visit::Read, true),
+        ] {
+            let link = Url::parse(&site.url("/")).unwrap();
+            let visited = services.links.open(link, how).await;
+            assert_eq!(visited.program.is_some(), offers);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_very_long_address_is_judged_but_not_opened() {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        let site = site(move |path| {
+            seen.lock().unwrap().push(path.to_owned());
+            let port = path.split("p=").nth(1).unwrap_or_default();
+            to(&format!(
+                "http://ababank-login.example:{port}/x?{}",
+                "a&".repeat(4_096)
+            ))
+        })
+        .await;
+        let link = Url::parse(&site.url(&format!("/go?p={}", site.port))).unwrap();
+        let check = services().links.open(link, Visit::Asked).await.check;
+        assert!(
+            check.signals.contains(&Signal::Lookalike("ABA")),
+            "{check:?}"
+        );
+        let asked = asked.lock().unwrap();
+        assert!(
+            asked.iter().all(|path| path.starts_with("/go")),
+            "{asked:?}"
+        );
+    }
+
     async fn program(site: &Site, path: &str, services: &Services) -> Program {
         let link = Url::parse(&site.url(path)).unwrap();
-        services.links.open(link, false).await.program.unwrap()
+        services
+            .links
+            .open(link, Visit::Asked)
+            .await
+            .program
+            .unwrap()
     }
 
     fn ask<'a>(link: &str, chat: u64, program: Program, services: &'a Services) -> Ask<'a> {

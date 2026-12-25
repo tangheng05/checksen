@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
@@ -25,9 +26,13 @@ const MAX_REDIRECTS: usize = 5;
 const NEW_DOMAIN_DAYS: i64 = 30;
 const REDIRECT_BUDGET: Duration = Duration::from_secs(3);
 const TOTAL_BUDGET: Duration = Duration::from_secs(4);
+/// What is left of it to read the page that has arrived by then.
+const READING_BUDGET: Duration = Duration::from_millis(500);
 const RDAP_BOOTSTRAP: &str = "https://data.iana.org/rdap/dns.json";
 const MAX_PAGE_BYTES: usize = 512 * 1024;
 const MAX_TITLE_CHARS: usize = 80;
+/// Longer addresses are judged but never opened.
+const MAX_ADDRESS_BYTES: usize = 8 * 1024;
 /// A longer name keeps its start and its end, where the type is.
 const MAX_NAME_CHARS: usize = 100;
 /// Enough of a file to tell a web page from a program.
@@ -217,7 +222,8 @@ static SITE_NAME: LazyLock<Regex> = LazyLock::new(|| {
         .expect("valid regex")
 });
 static SCRIPT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?is)<script\b.*?</script>|<style\b.*?</style>").expect("valid regex")
+    Regex::new(r"(?is)<script\b.*?(?:</script>|\z)|<style\b.*?(?:</style>|\z)")
+        .expect("valid regex")
 });
 static ROBOT_CHECK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\brobot\b|\bhuman\b|captcha|រ៉ូបូត|មនុស្សយន្ត|មនុស្សពិត").expect("valid regex")
@@ -228,11 +234,11 @@ static PASTE_KEYS: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("valid regex")
 });
-static COPIED_COMMAND: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?is)(?:clipboard\.writeText|execCommand).{0,2000}\b(?:powershell|pwsh|mshta|curl|osascript|cmd(?:\.exe)? /c)\b|\b(?:powershell|pwsh|mshta|osascript)\b.{0,2000}(?:clipboard\.writeText|execCommand)",
-    )
-    .expect("valid regex")
+static COPIES: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)clipboard\.writeText|execCommand").expect("valid regex"));
+static COMMAND: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:powershell|pwsh|mshta|osascript|(?P<common>curl|cmd(?:\.exe)? /c))\b")
+        .expect("valid regex")
 });
 static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]*>").expect("valid regex"));
 static PASSWORD_INPUT: LazyLock<Regex> = LazyLock::new(|| {
@@ -337,10 +343,15 @@ const TUNNELS: &[&str] = &[
     "devtunnels.ms",
 ];
 
+/// How a link is opened.
 #[derive(Clone, Copy, PartialEq)]
-enum Visit {
+pub enum Visit {
     No,
-    Open,
+    /// For a check nobody asked for.
+    Quiet,
+    /// For someone who asked. Also finds the program a page offers.
+    Asked,
+    /// Also takes the text of a page that could be anyone's, since it is meant for the model.
     Read,
 }
 
@@ -418,13 +429,11 @@ impl LinkChecker {
     }
 
     pub async fn check(&self, url: Url) -> Check {
-        self.check_url(url, Visit::Open).await.check
+        self.open(url, Visit::Quiet).await.check
     }
 
-    /// Opens a link someone sent. `read` also takes the text of a page that could be anyone's, only
-    /// for a link someone asked about, since it is meant for the model.
-    pub async fn open(&self, url: Url, read: bool) -> Visited {
-        let how = if read { Visit::Read } else { Visit::Open };
+    /// Opens a link someone sent.
+    pub async fn open(&self, url: Url, how: Visit) -> Visited {
         self.check_url(url, how).await
     }
 
@@ -568,8 +577,11 @@ impl Outside {
                     return None;
                 }
                 let by_anyone = site.is_none_or(|site| site.kind.titles_by_anyone());
-                let read = how == Visit::Read && by_anyone;
-                Some(self.fetch_page(last, read, deadline).await)
+                let how = match how {
+                    Visit::Read if !by_anyone => Visit::Asked,
+                    how => how,
+                };
+                Some(self.fetch_page(last, how, deadline).await)
             },
             async {
                 let safe_browsing = self.safe_browsing.as_ref()?;
@@ -634,7 +646,7 @@ impl Outside {
     async fn fetch_page(
         &self,
         url: &Url,
-        read: bool,
+        how: Visit,
         deadline: Instant,
     ) -> (Page, Option<PageText>) {
         let nothing = Page {
@@ -667,8 +679,9 @@ impl Outside {
             return (nothing, None);
         }
         let mut body = Vec::new();
+        let arrived_by = deadline - READING_BUDGET;
         let whole = loop {
-            match timeout_at(deadline, response.chunk()).await {
+            match timeout_at(arrived_by, response.chunk()).await {
                 Ok(Ok(Some(chunk))) => body.extend_from_slice(&chunk),
                 Ok(Ok(None)) => break true,
                 _ => break false,
@@ -677,23 +690,14 @@ impl Outside {
                 break false;
             }
         };
-        // UTF-16 is full of zero bytes; browsers look past a stray one.
-        let size = body.len();
-        body.retain(|byte| *byte != 0);
-        if (size - body.len()) * 10 > size {
-            return (nothing, None);
+        let whole = whole && status.is_success();
+        let offers = status.is_success().then(|| url.clone());
+        // A hostile page can take long to read, and must not hold up the other chats.
+        let page = tokio::task::spawn_blocking(move || read_page(body, whole, how, offers));
+        match timeout_at(deadline, page).await {
+            Ok(Ok(Some(page))) => page,
+            _ => (nothing, None),
         }
-        let html = String::from_utf8_lossy(&body);
-        let (text, all) = match read {
-            true => PageText::read(&html),
-            false => (None, true),
-        };
-        let page = Page {
-            offers: page::offered_program(&html, url).filter(|_| status.is_success()),
-            unread: !(status.is_success() && whole && all),
-            ..parse_page(&html)
-        };
-        (page, text)
     }
 
     async fn download(
@@ -752,6 +756,36 @@ impl Outside {
         let body = response.error_for_status()?.bytes().await?;
         parse_rdap_bootstrap(&body).ok_or_else(|| anyhow::anyhow!("invalid RDAP bootstrap"))
     }
+}
+
+/// What a page's bytes say, or `None` when they aren't text the bot can read. `whole` is whether
+/// they are all of an ordinary page, and `offers` its address if its links may be followed.
+fn read_page(
+    mut body: Vec<u8>,
+    whole: bool,
+    how: Visit,
+    offers: Option<Url>,
+) -> Option<(Page, Option<PageText>)> {
+    // UTF-16 is full of zero bytes; browsers look past a stray one.
+    let size = body.len();
+    body.retain(|byte| *byte != 0);
+    if (size - body.len()) * 10 > size {
+        return None;
+    }
+    let html = String::from_utf8_lossy(&body);
+    let (text, all) = match how {
+        Visit::Read => PageText::read(&html),
+        _ => (None, true),
+    };
+    let asked = matches!(how, Visit::Asked | Visit::Read);
+    let page = Page {
+        offers: offers
+            .filter(|_| asked)
+            .and_then(|url| page::offered_program(&html, url)),
+        unread: !(whole && all),
+        ..parse_page(&html)
+    };
+    Some((page, text))
 }
 
 async fn read_program(
@@ -880,8 +914,27 @@ fn tells_to_paste(html: &str) -> bool {
     let visible = SCRIPT.replace_all(html, " ");
     let visible = TAG.replace_all(&visible, " ").replace("&nbsp;", " ");
     let visible = visible.split_whitespace().collect::<Vec<_>>().join(" ");
-    ROBOT_CHECK.is_match(&visible)
-        && (PASTE_KEYS.is_match(&visible) || COPIED_COMMAND.is_match(html))
+    ROBOT_CHECK.is_match(&visible) && (PASTE_KEYS.is_match(&visible) || copies_command(html))
+}
+
+/// Whether a page puts a command on the clipboard. One regex for all of it takes seconds on a
+/// hostile page.
+fn copies_command(html: &str) -> bool {
+    const NEAR: usize = 2_000;
+    let copies: Vec<Range<usize>> = COPIES.find_iter(html).map(|found| found.range()).collect();
+    let near = |from: usize, to: usize| {
+        to - from <= NEAR || (to - from <= NEAR * 4 && html[from..to].chars().count() <= NEAR)
+    };
+    COMMAND.captures_iter(html).any(|found| {
+        let command = found.get_match().range();
+        let after = copies.partition_point(|copy| copy.end <= command.start);
+        let before = after.checked_sub(1).map(|at| &copies[at]);
+        before.is_some_and(|copy| near(copy.end, command.start))
+            || found.name("common").is_none()
+                && copies
+                    .get(after)
+                    .is_some_and(|copy| near(command.end, copy.start))
+    })
 }
 
 fn clean_text(text: &str) -> String {
@@ -1401,7 +1454,8 @@ fn starts_with_misspelling(label: &str, name: &str) -> bool {
 }
 
 fn is_fetchable(url: &Url) -> bool {
-    matches!(url.scheme(), "http" | "https")
+    url.as_str().len() <= MAX_ADDRESS_BYTES
+        && matches!(url.scheme(), "http" | "https")
         && match url.host() {
             Some(Host::Domain(_)) => true,
             Some(Host::Ipv4(ip)) => is_public(ip.into()),
@@ -2149,7 +2203,7 @@ mod tests {
             ("https://www.ababank.com/en", vec![], None),
         ] {
             let url = Url::parse(url).unwrap();
-            let visited = offline.open(url.clone(), true).await;
+            let visited = offline.open(url.clone(), Visit::Read).await;
             assert!(visited.text.is_none());
             let read = visited.check;
             for (check, in_file) in [
@@ -2444,7 +2498,9 @@ mod tests {
         })
         .await;
         let program = async |checker: &LinkChecker, address: &str| {
-            let visited = checker.open(Url::parse(address).unwrap(), false).await;
+            let visited = checker
+                .open(Url::parse(address).unwrap(), Visit::Asked)
+                .await;
             visited.program.map(|program| program.0.to_string())
         };
         let online = here();

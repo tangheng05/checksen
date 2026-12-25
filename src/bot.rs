@@ -23,7 +23,7 @@ use checksen::analyzers::contacts;
 use checksen::analyzers::file::{self, Content, FileKind, Packed, Scans, Unread, VirusTotal};
 use checksen::analyzers::indicators::{self, Indicator, IndicatorKind};
 use checksen::analyzers::intent::{self, FollowUp, Intent};
-use checksen::analyzers::link::{self, LinkChecker, Program, Visited};
+use checksen::analyzers::link::{self, LinkChecker, Program, Visit, Visited};
 use checksen::analyzers::llm::{
     self, AudioFormat, Classifier, Media, MessageKind, Reading, ScamCategory, Transcriber,
 };
@@ -1103,8 +1103,12 @@ impl<'a> Progress<'a> {
             let mut links = self.opened.links.lock().await;
             links.entry(url.clone()).or_default().clone()
         };
-        let read = read || self.opened.read;
-        let visit = || self.links(services).open(url, read);
+        let how = match (self.care, read || self.opened.read, self.opened.asked) {
+            (_, true, _) => Visit::Read,
+            (Care::Asked, ..) | (.., true) => Visit::Asked,
+            _ => Visit::Quiet,
+        };
+        let visit = || self.links(services).open(url, how);
         link.get_or_init(visit).await.clone()
     }
 
