@@ -108,8 +108,8 @@ Every change is scored in CI against labelled real-world messages. Recall is the
 
 | Benchmark | Rules only | Rules + Gemini |
 |---|---|---|
-| v1: 87 real messages, mostly English | 87.0% recall, 0% FP | 95.7% recall, 9.8% FP |
-| v2: 162 real Khmer messages | 85.3% recall, 1.6% FP | 97.1% recall, 4.7% FP |
+| v1: 87 real messages, mostly English | 87.0% recall, 0% FP | 95.7% recall, 7.3% FP |
+| v2: 162 real Khmer messages | 85.3% recall, 1.6% FP | 100% recall, 4.7% FP |
 | links: 77 lookalike, 44 official domains | 96.1% caught, 0% FP | no AI |
 
 Data, labels and how they were collected are in [`evals/`](evals/README.md). A pull request that lowers recall or raises false positives fails CI.
