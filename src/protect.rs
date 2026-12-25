@@ -6,6 +6,7 @@ use teloxide::prelude::*;
 
 use teloxide::types::{ChatMemberUpdated, Me, ReplyParameters};
 
+use checksen::alerts::{self, Problem};
 use checksen::verdict::{self, Lang, Text};
 
 use crate::bot::{self, Services};
@@ -128,6 +129,10 @@ pub async fn on_membership(
     services: Arc<Services>,
 ) -> ResponseResult<()> {
     let chat = update.chat.id;
+    let joined = update.new_chat_member.is_present() && !update.old_chat_member.is_present();
+    if joined && (update.chat.is_group() || update.chat.is_supergroup()) {
+        alerts::note(Problem::NewGroups);
+    }
     let protected = &services.protected;
     if !protected.contains(chat) {
         return Ok(());

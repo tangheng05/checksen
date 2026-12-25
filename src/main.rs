@@ -1045,6 +1045,36 @@ mod tests {
             .map(|person| services.guard.allow_program(person, 60 * 1024 * 1024))
             .collect();
         assert!(used.iter().flatten().count() == 34);
+        let guard = &services.guard;
+        let person = || assert!(!guard.admit_press(WHO));
+        assert!((0..30).all(|_| guard.admit_press(WHO)));
+        (0..19).for_each(|_| person());
+        assert_eq!(COUNTS.of(Problem::OnePerson), 0);
+        (0..2).for_each(|_| person());
+        assert_eq!(COUNTS.of(Problem::OnePerson), 21);
+        let group = || assert!(!guard.admit_group(-4_242_424));
+        assert!((0..200).all(|_| guard.admit_group(-4_242_424)));
+        (0..99).for_each(|_| group());
+        assert_eq!(COUNTS.of(Problem::OneGroup), 0);
+        group();
+        assert_eq!(COUNTS.of(Problem::OneGroup), 100);
+        for new in 0..500 {
+            guard.admit(WHO + 1_000 + new);
+            guard.admit(WHO + 1_000 + new);
+        }
+        let people = COUNTS.of(Problem::NewPeople);
+        assert!((500..510).contains(&people), "{people}");
+        let joined = (1..=50).map(|n| {
+            let member = |status| {
+                json!({"status": status, "user": {"id": 99, "is_bot": true, "first_name": "CheckSen"}})
+            };
+            read(&json!({"update_id": n, "my_chat_member": {
+                "chat": {"id": -4_242_424 - n, "type": "group", "title": "zebra"},
+                "from": {"id": WHO, "is_bot": false, "first_name": "Zebra"}, "date": 0,
+                "old_chat_member": member("left"), "new_chat_member": member("member"),
+            }}))
+        });
+        dispatch(&bot, &services, joined.collect()).await;
         // No file is known to break the parsers, so this one is only noted.
         for _ in 0..3 {
             alerts::note(Problem::Inspection);
@@ -1093,6 +1123,10 @@ mod tests {
             "The server's disk",
             "The disk for files people send",
             "out of memory",
+            "One person or more keeps going over a limit\\nSince",
+            "One group or more keeps going over a limit\\nSince",
+            "Unusually many new people",
+            "Unusually many new groups",
         ] {
             assert!(told.contains(what), "{what}: {told}");
         }

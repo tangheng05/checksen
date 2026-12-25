@@ -11,7 +11,7 @@ use tokio::time::Instant;
 use tokio_util::task::TaskTracker;
 use tokio_util::task::task_tracker::TaskTrackerToken;
 
-use checksen::alerts::{Daily, Use};
+use checksen::alerts::{self, Daily, PERSON_REFUSALS, Problem, QUIET_REFUSALS, Use};
 use checksen::analyzers::indicators::Indicator;
 use checksen::verdict::{Context, Lang, Scam};
 
@@ -53,6 +53,9 @@ const CONTEXT_TTL: Duration = Duration::from_secs(30 * 60);
 const JUST_WARNED: Duration = Duration::from_secs(10 * 60);
 /// It started before the check of the person who waits for it, so little of it is left.
 const RUNNING_CHECK_WAIT: Duration = Duration::from_secs(10);
+const REFUSALS_TTL: Duration = Duration::from_secs(10 * 60);
+/// Who writes again after this counts as new.
+const SEEN_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Clone, Default)]
 pub struct Reply {
@@ -180,6 +183,9 @@ pub struct Guard {
     running: Cache<u64, TaskTracker>,
     turns: Cache<u64, Arc<Mutex<()>>>,
     group_checks: Cache<u64, Vec<(MessageId, GroupCheck)>>,
+    /// How often each person or group was refused, and who wrote lately, only to count them.
+    refusals: Cache<u64, Arc<AtomicU32>>,
+    seen: Cache<u64, ()>,
 }
 
 #[derive(Clone)]
@@ -261,7 +267,42 @@ impl Guard {
                 .max_capacity(100_000)
                 .time_to_idle(WINDOW)
                 .build(),
+            refusals: Cache::builder()
+                .max_capacity(100_000)
+                .time_to_live(REFUSALS_TTL)
+                .build(),
+            seen: Cache::builder()
+                .max_capacity(100_000)
+                .time_to_idle(SEEN_TTL)
+                .build(),
         }
+    }
+
+    /// Counts a new person, without keeping who.
+    fn see(&self, person: u64) {
+        let seen = self.seen.entry(self.key(("seen", person)));
+        if seen.or_insert_with(|| ()).is_fresh() {
+            alerts::note(Problem::NewPeople);
+        }
+    }
+
+    /// Tells the team only once someone was refused `often` in 10 minutes.
+    fn refuse(&self, who: impl Hash, problem: Problem, often: u32) {
+        let key = self.key(("refused", who));
+        let refusals = self.refusals.get_with(key, Arc::default);
+        match refusals.fetch_add(1, Ordering::Relaxed) + 1 {
+            times if times < often => {}
+            times if times == often => alerts::add(problem, times),
+            _ => alerts::note(problem),
+        }
+    }
+
+    fn refuse_person(&self, person: u64) {
+        self.refuse(person, Problem::OnePerson, PERSON_REFUSALS);
+    }
+
+    fn refuse_group(&self, chat: i64) {
+        self.refuse(("group", chat), Problem::OneGroup, QUIET_REFUSALS);
     }
 
     /// Keeps what a report button would report, and returns the id the button carries.
@@ -295,10 +336,15 @@ impl Guard {
         let count = self
             .checks
             .get_with(self.key(sender), || Arc::new(AtomicU32::new(0)));
-        match count.fetch_add(1, Ordering::Relaxed) + 1 {
-            checks if checks <= CHECKS_PER_WINDOW => Admission::Allowed,
-            checks if checks == CHECKS_PER_WINDOW + 1 => Admission::LimitReached,
-            _ => Admission::Silent,
+        self.see(sender);
+        let checks = count.fetch_add(1, Ordering::Relaxed) + 1;
+        if checks <= CHECKS_PER_WINDOW {
+            return Admission::Allowed;
+        }
+        self.refuse_person(sender);
+        match checks == CHECKS_PER_WINDOW + 1 {
+            true => Admission::LimitReached,
+            false => Admission::Silent,
         }
     }
 
@@ -459,17 +505,26 @@ impl Guard {
         let count = self
             .checks
             .get_with(self.key(("group", chat)), || Arc::new(AtomicU32::new(0)));
-        count.fetch_add(1, Ordering::Relaxed) < GROUP_CHECKS_PER_WINDOW
+        let allowed = count.fetch_add(1, Ordering::Relaxed) < GROUP_CHECKS_PER_WINDOW;
+        if !allowed {
+            self.refuse_group(chat);
+        }
+        allowed
     }
 
     /// Quiet checks of the private chats `owner` connected; over a limit they go unchecked.
     pub fn admit_private(&self, owner: u64, sender: u64) -> bool {
         let under = |count: Arc<AtomicU32>, limit| count.fetch_add(1, Ordering::Relaxed) < limit;
         // The contact's comes first, so what is over it doesn't use up the owner's.
-        under(
+        let allowed = under(
             self.count(("private", owner, sender)),
             CONTACT_CHECKS_PER_WINDOW,
-        ) && under(self.count(("private", owner)), PRIVATE_CHECKS_PER_WINDOW)
+        ) && under(self.count(("private", owner)), PRIVATE_CHECKS_PER_WINDOW);
+        if !allowed {
+            let who = ("private", owner, sender);
+            self.refuse(who, Problem::OnePerson, QUIET_REFUSALS);
+        }
+        allowed
     }
 
     /// Counts one more for `who` this minute, and says whether it is within `limit`.
@@ -492,19 +547,29 @@ impl Guard {
     }
 
     pub fn admit_press(&self, user: u64) -> bool {
-        self.within_minute(("press", user), PRESSES_PER_MINUTE)
+        let allowed = self.within_minute(("press", user), PRESSES_PER_MINUTE);
+        if !allowed {
+            self.refuse_person(user);
+        }
+        allowed
     }
 
     /// Answers that check nothing, like /help or /quiz. In a group nobody is told about the limit.
     pub fn admit_fixed(&self, sender: u64, group: Option<i64>) -> Admission {
+        self.see(sender);
         let own = self.within_minute(("fixed", sender), FIXED_ANSWERS_PER_MINUTE);
         let allowed = own
             && group.is_none_or(|chat| {
                 self.within_minute(("group fixed", chat), FIXED_ANSWERS_PER_MINUTE)
             });
         if allowed {
-            Admission::Allowed
-        } else if group.is_none() && self.within_minute(("told", sender), 1) {
+            return Admission::Allowed;
+        }
+        match group {
+            Some(chat) if own => self.refuse_group(chat),
+            _ => self.refuse_person(sender),
+        }
+        if group.is_none() && self.within_minute(("told", sender), 1) {
             Admission::LimitReached
         } else {
             Admission::Silent
@@ -516,7 +581,12 @@ impl Guard {
         let count = self
             .checks
             .get_with(self.key(("inline", user)), || Arc::new(AtomicU32::new(0)));
-        count.fetch_add(1, Ordering::Relaxed) < INLINE_CHECKS_PER_WINDOW
+        self.see(user);
+        let allowed = count.fetch_add(1, Ordering::Relaxed) < INLINE_CHECKS_PER_WINDOW;
+        if !allowed {
+            self.refuse(("inline", user), Problem::OnePerson, QUIET_REFUSALS);
+        }
+        allowed
     }
 
     /// Big files take a scanner for a minute or more, so each person gets only a few.
@@ -524,7 +594,11 @@ impl Guard {
         let count = self
             .checks
             .get_with(self.key(("big", sender)), || Arc::new(AtomicU32::new(0)));
-        count.fetch_add(1, Ordering::Relaxed) < BIG_FILES_PER_WINDOW
+        let allowed = count.fetch_add(1, Ordering::Relaxed) < BIG_FILES_PER_WINDOW;
+        if !allowed {
+            self.refuse_person(sender);
+        }
+        allowed
     }
 
     /// Counts against the day's budget, and against this person's share of it, so nobody can use
@@ -879,6 +953,41 @@ pub mod tests {
         assert_eq!(guard.admit(1), Admission::LimitReached);
         assert_eq!(guard.admit(1), Admission::Silent);
         assert_eq!(guard.admit(2), Admission::Allowed);
+    }
+
+    #[test]
+    fn every_limit_counts_who_goes_over_it() {
+        type Ask = fn(&Guard) -> bool;
+        let over: [(u32, Ask); 8] = [
+            (CHECKS_PER_WINDOW, |guard| {
+                guard.admit(1) == Admission::Allowed
+            }),
+            (GROUP_CHECKS_PER_WINDOW, |guard| guard.admit_group(1)),
+            (CONTACT_CHECKS_PER_WINDOW, |guard| guard.admit_private(1, 2)),
+            (PRESSES_PER_MINUTE, |guard| guard.admit_press(1)),
+            (FIXED_ANSWERS_PER_MINUTE, |guard| {
+                guard.admit_fixed(1, None) == Admission::Allowed
+            }),
+            (FIXED_ANSWERS_PER_MINUTE, |guard| {
+                // Someone else each time, so only the group is over its limit.
+                let person = guard.seen.iter().count() as u64;
+                guard.admit_fixed(person, Some(1)) == Admission::Allowed
+            }),
+            (INLINE_CHECKS_PER_WINDOW, |guard| guard.admit_inline(1)),
+            (BIG_FILES_PER_WINDOW, |guard| guard.admit_big_file(1)),
+        ];
+        for (at, (limit, ask)) in over.into_iter().enumerate() {
+            let guard = Guard::new();
+            let refused = || -> Vec<u32> {
+                let refusals = guard.refusals.iter();
+                let times = refusals.map(|(_, times)| times.load(Ordering::Relaxed));
+                times.collect()
+            };
+            assert!((0..limit).all(|_| ask(&guard)), "{at}");
+            assert!(refused().is_empty(), "{at}");
+            assert!(!(0..3).any(|_| ask(&guard)), "{at}");
+            assert_eq!(refused(), [3], "{at}");
+        }
     }
 
     #[test]

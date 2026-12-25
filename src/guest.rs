@@ -258,6 +258,7 @@ fn admit(guest: Guest, guard: &Guard) -> Option<Tag> {
     if bot::sent_by_bot(&guest.message) || !guard.first_guest_query(&guest.query_id) {
         return None;
     }
+    alerts::note(Problem::Tags);
     let asker = asker(&guest.message, guard);
     let over_limit = match guard.admit(asker) {
         Admission::Allowed => false,
@@ -460,6 +461,7 @@ pub mod tests {
 
     use crate::guard::ModelCall;
     use crate::store::{REPORT_THRESHOLD, Store};
+    use checksen::alerts::COUNTS;
     use checksen::analyzers::indicators;
     use checksen::analyzers::intent::{self, Intent};
     use checksen::analyzers::llm::{Media, ScamCategory, Transcriber};
@@ -827,6 +829,20 @@ pub mod tests {
             .build()
             .dispatch_with_listener(updates, Arc::new(log_poll_error))
             .await;
+    }
+
+    #[test]
+    fn every_tag_is_counted_once() {
+        let guard = Guard::new();
+        let before = COUNTS.of(Problem::Tags);
+        for id in 0..300 {
+            for _ in 0..2 {
+                admit(guest(&id.to_string(), tag("@CheckSen_bot hi")), &guard);
+            }
+        }
+        let counted = COUNTS.of(Problem::Tags) - before;
+        // Other tests tag it at the same time.
+        assert!((300..500).contains(&counted), "{counted}");
     }
 
     #[tokio::test]

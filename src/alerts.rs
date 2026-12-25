@@ -18,6 +18,12 @@ use tokio::time::MissedTickBehavior;
 
 use crate::env_var;
 
+/// Refusals of one person in 10 minutes that count as an attack.
+pub const PERSON_REFUSALS: u32 = 20;
+/// The same for checks nobody asked for and inline queries, which a busy group or a long text
+/// uses up quickly.
+pub const QUIET_REFUSALS: u32 = 100;
+
 const EVERY: Duration = Duration::from_secs(60);
 const SEND_LIMIT: Duration = Duration::from_secs(20);
 /// How long failures count together, and how long without any means that it's over.
@@ -119,6 +125,16 @@ problems! {
         "check that the bot can delete files in the Bot API server's folder.";
     Memory, 3, Lasts, "The server is almost out of memory",
         "see what uses it, and restart that.";
+    OnePerson, 1, Lasts, "One person or more keeps going over a limit",
+        "nothing, if the bot still answers others; they get no answers for now.";
+    OneGroup, 1, Lasts, "One group or more keeps going over a limit",
+        "nothing, if the bot still answers others; it may just be a busy group.";
+    NewPeople, 500, Crowd, "Unusually many new people",
+        "look for a post about the bot, and at today's limits with /alerts.";
+    Tags, 300, Crowd, "Unusually many tags in other chats",
+        "look for a post about the bot, and at today's limits with /alerts.";
+    NewGroups, 50, Crowd, "Unusually many new groups",
+        "look for a post about the bot; if there is none, someone may be adding it to spam groups.";
 }
 
 /// How often each problem was noted since the start.
@@ -144,6 +160,10 @@ impl Counts {
 /// Only counts, so failing code can call it anywhere, even while it panics.
 pub fn note(problem: Problem) {
     COUNTS.add(problem, 1);
+}
+
+pub fn add(problem: Problem, times: u32) {
+    COUNTS.add(problem, times);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -824,6 +844,18 @@ mod tests {
         assert_eq!(told.len(), 1, "{told:?}");
         assert!(team.minutes(60, &[]).is_empty());
         assert_eq!(team.minutes(300, &near).len(), 1);
+    }
+
+    #[test]
+    fn a_crowd_is_told_at_most_once_a_day() {
+        let mut team = Team::new();
+        let crowd = [(Problem::NewPeople, 60)];
+        let told = team.minutes(12 * 60, &crowd);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains("\n540 in 10 minutes."), "{}", told[0]);
+        assert!(team.minutes(60, &[(Problem::NewPeople, 40)]).is_empty());
+        assert!(team.minutes(10 * 60, &crowd).is_empty());
+        assert_eq!(team.minutes(3 * 60, &crowd).len(), 1);
     }
 
     #[test]
