@@ -19,7 +19,7 @@ Restart=always
 WantedBy=multi-user.target
 ```
 
-Then `systemctl enable --now checksen`. To update: `git pull && cargo build --release && systemctl restart checksen`.
+Keep the keys in `.env` to yourself with `chmod 600 /opt/checksen/.env`. Then `systemctl enable --now checksen`. To update: `git pull && cargo build --release && systemctl restart checksen`.
 
 ## ClamAV
 
