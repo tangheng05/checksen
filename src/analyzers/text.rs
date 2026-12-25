@@ -12,7 +12,7 @@ use jobs::{
 
 mod jobs;
 
-pub const RULES_VERSION: u32 = 28;
+pub const RULES_VERSION: u32 = 29;
 
 // Bare otp/pin only as whole Latin words, so "pink" or "shipping" don't count.
 const SECRET_CODE_KM: &str = r"(?:លេខកូដ(?:otp|pin|ផ្ទៀងផ្ទាត់|សម្ងាត់|\d+ខ្ទង់|ដែល(?:ទើបតែ)?(?:ទទួល|ផ្ញើ))|លេខសម្ងាត់|(?:^|[^a-z0-9])(?:otp|pin)(?:$|[^a-z0-9]))";
@@ -434,6 +434,16 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Signal::UpfrontFee,
             &[PAYS_DELIVERY_FOR_PRIZE],
             Some(&format!("{FREE_DELIVERY}|{NEWS_OR_WARNING}")),
+        ),
+        Rule::new(
+            Signal::UpfrontFee,
+            &[
+                r"ទំនិញ|កញ្ចប់|ឥវ៉ាន់|អីវ៉ាន់|\b(?:parcel|package|shipment|goods)\b",
+                r"(?:ជាប់|ឃាត់).{0,15}គយ|\b(?:held|stuck|seized|on hold)\b.{0,20}\bcustoms\b",
+                r"បង់|\bpay\b",
+                r"ដើម្បី(?:បញ្ចេញ|ទទួល|ដោះលែង|យក|បើក)|តំណ|ចុច|https?://|\bto (?:release|receive|collect|clear)\b|\blink\b",
+            ],
+            Some(NEWS_OR_WARNING),
         ),
         Rule::new(
             Signal::MoveMoneyOut,
@@ -957,6 +967,15 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             None,
         ),
         Rule::new(
+            Signal::MalwareFile,
+            &[
+                r"(?:ដំឡើង|ទាញយក|បើក).{0,40}[^a-z0-9.]apk(?:$|[^a-z0-9])|\b(?:install|download|open)\b.{0,40}[^a-z0-9.]apk\b",
+                r"ធនាគារ|គណនី|\b(?:bank|aba|acleda|wing|bakong|account|wallet)\b",
+            ],
+            Some(NEWS_OR_WARNING),
+        )
+        .unless_about(&format!("{REMOTE_WARNING}|មិនដែល")),
+        Rule::new(
             Signal::Urgency,
             &[concat!(
                 r"ភ្លាមៗ|ឥឡូវនេះ|បន្ទាន់|ក្នុងរយៈពេល\d+(?:ម៉ោង|នាទី)",
@@ -1353,6 +1372,47 @@ mod tests {
 
     fn signals(text: &str) -> Vec<Signal> {
         check(text).signals
+    }
+
+    #[test]
+    fn goods_stuck_at_customs_and_bank_apks_are_flagged() {
+        for (signal, text) in [
+            (
+                Signal::UpfrontFee,
+                "ទំនិញរបស់អ្នកជាប់គយ សូមបង់ប្រាក់ ១២០០០រៀល តាមតំណនេះដើម្បីបញ្ចេញ",
+            ),
+            (
+                Signal::UpfrontFee,
+                "អីវ៉ាន់របស់បងត្រូវបានឃាត់ទុកនៅគយ បង់លុយ $15 ដើម្បីទទួលយក",
+            ),
+            (
+                Signal::UpfrontFee,
+                "Your goods are stuck at customs. Pay $15 to release them",
+            ),
+            (
+                Signal::MalwareFile,
+                "សូមដំឡើងកម្មវិធី APK នេះដើម្បីធ្វើបច្ចុប្បន្នភាពគណនីធនាគាររបស់អ្នក",
+            ),
+            (
+                Signal::MalwareFile,
+                "Please install this new APK to update your ABA account",
+            ),
+        ] {
+            let found = signals(text);
+            assert!(found.contains(&signal), "{text}: {found:?}");
+        }
+        for text in [
+            "ទំនិញរបស់ខ្ញុំជាប់គយ ៣ថ្ងៃហើយ មិនទាន់បានទេ",
+            "ទំនិញចេញពីគយហើយ អរគុណបង",
+            "My shipment is still stuck at customs, maybe next week",
+            "ធនាគារមិនដែលឱ្យអ្នកដំឡើង APK ដើម្បីធ្វើបច្ចុប្បន្នភាពគណនីទេ",
+            "កុំដំឡើង APK ដែលគេផ្ញើមក ទោះគេថាមកពីធនាគារក៏ដោយ",
+            "Never install an APK someone sends you, even if they say it's from your bank",
+            "Download our game as an APK from our website",
+            "សូមធ្វើបច្ចុប្បន្នភាពកម្មវិធី ABA Mobile ពី App Store ឬ Google Play",
+        ] {
+            assert!(signals(text).is_empty(), "{text}: {:?}", signals(text));
+        }
     }
 
     #[test]
