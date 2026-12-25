@@ -116,16 +116,21 @@ impl VirusTotalClient {
         }
     }
 
+    /// Its errors go to the log, so they never hold the address, which has the hash.
     pub async fn lookup(&self, sha256: &str) -> anyhow::Result<VirusTotal> {
         let response = self
             .http
             .get(format!("https://www.virustotal.com/api/v3/files/{sha256}"))
             .header("x-apikey", &self.api_key)
             .send()
-            .await?;
+            .await
+            .map_err(reqwest::Error::without_url)?;
         match response.status() {
             StatusCode::NOT_FOUND => Ok(VirusTotal::Unknown),
-            status if status.is_success() => parse_report(&response.bytes().await?),
+            status if status.is_success() => {
+                let body = response.bytes().await;
+                parse_report(&body.map_err(reqwest::Error::without_url)?)
+            }
             status => bail!("VirusTotal HTTP {status}"),
         }
     }
@@ -151,6 +156,38 @@ fn parse_report(body: &[u8]) -> anyhow::Result<VirusTotal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::analyzers::abusech::AbuseCh;
+    use crate::analyzers::reputation::SafeBrowsing;
+
+    #[tokio::test]
+    async fn no_failed_lookup_names_what_was_looked_up() {
+        use reqwest::dns::{Name, Resolve, Resolving};
+
+        struct Nowhere;
+        impl Resolve for Nowhere {
+            fn resolve(&self, _: Name) -> Resolving {
+                Box::pin(async { Err("offline".into()) })
+            }
+        }
+        let http = Client::builder()
+            .no_proxy()
+            .dns_resolver(std::sync::Arc::new(Nowhere))
+            .build()
+            .unwrap();
+        let links = [url::Url::parse("https://secret.example/").unwrap()];
+        let abusech = AbuseCh::with_client_for_tests(http.clone());
+        let safe_browsing = SafeBrowsing::with_client_for_tests(http.clone());
+        let virustotal = VirusTotalClient::with_client_for_tests(http);
+        for error in [
+            virustotal.lookup("secret").await.unwrap_err(),
+            abusech.known_file("secret").await.unwrap_err(),
+            abusech.known_link(&links).await.unwrap_err(),
+            safe_browsing.lookup(&links).await.unwrap_err(),
+        ] {
+            let shown = format!("{error} {error:#} {error:?}");
+            assert!(!shown.contains("secret"), "{shown}");
+        }
+    }
 
     #[test]
     fn reads_clamd_replies() {
