@@ -23,8 +23,8 @@ pub const ASKS: [Signal; 10] = [
 
 const MAX_CHARS: usize = 4_000;
 const MIN_LETTERS: usize = 40;
-/// The weight one of the link's own signals needs before its page can add to it.
-const LINK_LOOKS_BAD: f32 = 0.4;
+/// The weight one of the link's own signals needs before its page, or its message, can add to it.
+pub(super) const LINK_LOOKS_BAD: f32 = 0.4;
 
 /// A page that got cut off can end inside any of these.
 static UNSEEN: LazyLock<Regex> = LazyLock::new(|| {

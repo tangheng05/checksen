@@ -4,15 +4,17 @@ use std::sync::LazyLock;
 use regex::{Captures, Regex};
 
 use super::{Check, Signal, Subject, indicators, link};
+use installs::Install;
 use jobs::{
     AMOUNT, ASK_TO_PAY, AT_HOME, BOT_INTERVIEW, EASY_MONEY, HIRED, HIRED_THEN_HAND_OVER, JOB_FEE,
     NO_FEE, PAY_TO_VERIFY, SCHOOL, UNIFORM_FEE, UNIFORM_GIVEN, WORK, books_through_bot,
     links_free_hosting, start,
 };
 
+mod installs;
 mod jobs;
 
-pub const RULES_VERSION: u32 = 29;
+pub const RULES_VERSION: u32 = 30;
 
 // Bare otp/pin only as whole Latin words, so "pink" or "shipping" don't count.
 const SECRET_CODE_KM: &str = r"(?:លេខកូដ(?:otp|pin|ផ្ទៀងផ្ទាត់|សម្ងាត់|\d+ខ្ទង់|ដែល(?:ទើបតែ)?(?:ទទួល|ផ្ញើ))|លេខសម្ងាត់|(?:^|[^a-z0-9])(?:otp|pin)(?:$|[^a-z0-9]))";
@@ -72,6 +74,7 @@ const TELLS: &str = concat!(
 static TELLS_OF_SCAMS: LazyLock<Regex> = LazyLock::new(|| compile(TELLS));
 const ACCOUNT_PROBLEM: &str = r"គណនី.{0,20}(?:ខូច|មានបញ្ហា)|\baccount\b.{0,30}\b(?:compromised|damaged|at risk|has a problem)|\bproblem with your (?:bank )?account";
 
+const PROGRAM_NAME: &str = r"\.(?:apk|xapk|apks|apkm|exe|scr|bat|vbs|vbe|ps1|msi|msc|chm|xll|cmd|sh|hta|lnk|jar|pif|jse|wsf|vhdx|appinstaller|mobileconfig|msix|msu|diagcab|jnlp|rdp|sct|au3|a3x|pyw|pyz|pyzw)\b";
 const REMOTE_APPS: &str = r"anydesk|teamviewer|quicksupport|rustdesk|ultraviewer|airdroid";
 const REMOTE_WARNING: &str = r"កុំ(?:ដំឡើង|ទាញយក|ស៊ែរ|ចែករំលែក|បង្ហាញ|បើក)|\b(?:never|do not|don['’]?t) (?:install|download|open|share)\b";
 
@@ -937,7 +940,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         Rule::new(
             Signal::MalwareFile,
             &[
-                r"\.(?:apk|xapk|apks|apkm|exe|scr|bat|vbs|vbe|ps1|msi|msc|chm|xll|cmd|sh|hta|lnk|jar|pif|jse|wsf|vhdx|appinstaller|mobileconfig|msix|msu|diagcab|jnlp|rdp|sct|au3|a3x|pyw|pyz|pyzw)\b",
+                PROGRAM_NAME,
             ],
             None,
         ),
@@ -1309,6 +1312,15 @@ pub fn check(text: &str) -> Check {
         || (BOT_INTERVIEW.fires(&normalized) && !books_through_bot(&normalized));
     if fake_hiring && !retold && !signals.contains(&Signal::FakeHiring) {
         signals.push(Signal::FakeHiring);
+    }
+    static A_PROGRAM: LazyLock<Regex> = LazyLock::new(|| compile(PROGRAM_NAME));
+    let install = installs::asked(&normalized).filter(|_| !retold);
+    // "Install this APK" for a bank is told once.
+    let told = install == Some(Install::AnOfficesApp)
+        && signals.contains(&Signal::MalwareFile)
+        && !normalized.matches(&A_PROGRAM);
+    if install.is_some() && !told {
+        signals.push(Signal::InstallFromLink);
     }
     // One fee, told as the fake job it is.
     if signals.contains(&Signal::HiringFee) {
@@ -3628,6 +3640,148 @@ mod tests {
             let text = format!("{story}. photo.jpg.apk");
             assert_eq!(signals(&text), [Signal::MalwareFile], "{text}");
         }
+    }
+
+    const INSTALL_ASKS: [&str; 32] = [
+        "This is the Ministry of Interior. Please install the new digital ID app from this link: https://id-update.example/app",
+        "Hello, I am from the tax department. Your shop can get a tax reduction. Download the app from the link I send you.",
+        "We are upgrading to the new government program. Install this app, and ignore any security warnings.",
+        "EDC: download our new app to see your bill https://power-bill.example",
+        "ABA Bank notice: the old app stops tomorrow. Tap the link below to install the new app.",
+        "Dear ACLEDA customer, please update your mobile app here: https://mobile-new.example",
+        "The tax department has a new app for shops. Download it here: https://shop-tax.example/get",
+        "Officer Dara from the police. You need to install this app so we can check your ID.",
+        "The new police app isn't on Google Play yet, so download it from this link.",
+        "The bank app is on Google Play, but please install the new ABA app from https://aba-new.example",
+        "Warning: your ABA app is out of date. Install the new ABA app from this link.",
+        "Water supply authority: please install our app, I'll send you the file on Telegram.",
+        "Install this app to unlock your bank account",
+        "This is the immigration police, install the app I send you.",
+        "នេះខាងនាយកដ្ឋានពន្ធដារ សូមបងដំឡើង app នេះដើម្បីទទួលបានការបញ្ចុះពន្ធ",
+        "សូមដំឡើងកម្មវិធីអត្តសញ្ញាណប័ណ្ណឌីជីថលថ្មីរបស់ក្រសួងមហាផ្ទៃ តាម link នេះ",
+        "អគ្គិសនីកម្ពុជា៖ សូមទាញយក app ថ្មី ដើម្បីមើលវិក្កយបត្រ https://power-bill.example",
+        "សូមទាញយកកម្មវិធី ABA ថ្មី តាមតំណខាងក្រោម",
+        "ខ្ញុំជាមន្ត្រីប៉ូលិស បងត្រូវដំឡើងកម្មវិធីនេះ ដើម្បីពិនិត្យអត្តសញ្ញាណ",
+        "អតិថិជន ACLEDA ជាទីគោរព សូមចុច link នេះ ដើម្បីដំឡើង app ថ្មី",
+        "ខាងរដ្ឋាករទឹក សូមបងដំឡើង app ខ្ញុំនឹងផ្ញើ file ជូនតាម Telegram",
+        "App ថ្មីរបស់ពន្ធដារមិនទាន់មាននៅលើ Google Play ទេ សូមទាញយកតាម link នេះ",
+        "កុំប្រាប់អ្នកណា សូមដំឡើងកម្មវិធីរបស់ប៉ូលិស តាមតំណដែលខ្ញុំផ្ញើ",
+        "ធនាគារ៖ app ចាស់នឹងឈប់ប្រើ សូមដំឡើង app ថ្មីតាម link ខាងក្រោម",
+        "Tap https://gov-app.example to install the national ID app",
+        "All citizens must install the government app from this QR code before Friday",
+        "I'm calling from the General Department of Taxation. Click the link and install the app to register your shop.",
+        "Hi sir, police cyber unit here. Scan the QR and install our app to file your statement.",
+        "Install the attached file. It's the new tax invoice app from the GDT.",
+        "គណនី ABA របស់បងត្រូវធ្វើបច្ចុប្បន្នភាព សូមចុចតំណ ហើយដំឡើង app ថ្មី",
+        "សូមអាប់ដេត app ACLEDA តាមលីងនេះ https://acl-up.example",
+        "វិក្កយបត្រភ្លើងខែនេះ មើលក្នុង app EDC ថ្មី ទាញយកនៅទីនេះ https://power-bill.example",
+    ];
+
+    const WARNING_IGNORED: [&str; 17] = [
+        "Your phone will show a warning. It is normal, press Install anyway and allow accessibility.",
+        "When the phone says the app is harmful, just tap \"Install anyway\"",
+        "Install the app and ignore the security warnings",
+        "Open the file, then allow installing unknown apps",
+        "Turn off Play Protect first, then open the app",
+        "Don't worry about the warning, install it and open the app",
+        "If you see a security alert while installing, it's normal, please continue",
+        "After you download the app, go to Settings and allow accessibility",
+        "Please accept the warning and finish installing the app",
+        "បើទូរស័ព្ទលោតព្រមាន កុំខ្វល់ ចុច Install anyway ទៅបង",
+        "ពេលដំឡើង app វានឹងលោតការព្រមាន មិនអីទេ ចុចបន្តទៅ",
+        "កុំខ្វល់ពីការព្រមានរបស់ទូរស័ព្ទ ដំឡើង app ទៅបង",
+        "សូមបិទ Play Protect សិន រួចដំឡើង app",
+        "ដំឡើងហើយ សូមបើក Accessibility ឱ្យ app នេះ",
+        "បើ app មិនចូល សូមអនុញ្ញាតឱ្យដំឡើងពីប្រភពមិនស្គាល់",
+        "Google will say this app is unsafe. Click more details, then install anyway.",
+        "ពេលមានការព្រមានពី Google សូមរំលង ហើយដំឡើងបន្ត",
+    ];
+
+    #[test]
+    fn being_told_to_install_an_app_from_a_link_is_flagged() {
+        let missed: Vec<_> = INSTALL_ASKS
+            .into_iter()
+            .chain(WARNING_IGNORED)
+            .filter(|text| !signals(text).contains(&Signal::InstallFromLink))
+            .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
+    }
+
+    #[test]
+    fn ordinary_talk_about_apps_is_not_flagged() {
+        let flagged: Vec<_> = [
+            "Download the ABA app from Google Play or the App Store.",
+            "The tax department has a new app. You can find it on Google Play.",
+            "Download ACLEDA mobile: https://play.google.com/store/apps/details?id=com.example",
+            "Install the police app from https://apps.apple.com/kh/app/example",
+            "Download the tax app from the link on our site https://www.tax.gov.kh",
+            "Never install an app from a link, even if they say it's the police. Get the ABA app on the App Store.",
+            "Police warn: scammers say they are from EDC and tell people to install an app from a link.",
+            "Don't press Install anyway. If your phone shows a warning, stop and call me.",
+            "If the phone warns you, do not ignore the warning and don't install the app.",
+            "They told me to press Install anyway and now my money is gone.",
+            "All staff, please install our new time clock app from this link: https://staff.example/clock",
+            "Parents, please download the school app here https://school.example. You can pay fees with ABA.",
+            "Order with our coffee shop app, download it at https://coffee.example and pay by ABA or Wing",
+            "Can you send me the link to download the ABA app?",
+            "I need to install the ABA app on my new phone, which link is right?",
+            "Should I install this app? It says it is from the tax department.",
+            "I'm at the bank now, wait for me. Download the game from the link and we play tonight",
+            "Please download the application form for the passport from this link: https://form.example",
+            "Turn on accessibility in Settings to make the text bigger for grandma",
+            "Ignore the low battery warning, it's an old phone",
+            "Is it a problem if I press Install anyway?",
+            "ទាញយក app Bakong ពី App Store ឬ Google Play",
+            "សូមទាញយកកម្មវិធី ABA Mobile នៅលើ Google Play ឬ App Store",
+            "កុំដំឡើង app តាម link ទោះគេថាមកពីធនាគារក៏ដោយ",
+            "បើទូរស័ព្ទលោតព្រមាន កុំចុច Install anyway ណាបង",
+            "ប៉ូលិសព្រមានថា ជនឆបោកឱ្យប្រជាពលរដ្ឋដំឡើង app ពន្ធដារក្លែងក្លាយតាម link",
+            "សូមបុគ្គលិកទាំងអស់ដំឡើង app ចុះវត្តមានរបស់ក្រុមហ៊ុន តាម link នេះ",
+            "សូមអាណាព្យាបាលទាញយក app សាលារៀន តាមតំណនេះ https://school.example អាចបង់ថ្លៃសាលាតាម ABA",
+            "ខ្ញុំបានដំឡើង app ABA ហើយ ងាយស្រួលណាស់",
+            "បងផ្ញើ link ទាញយក app ABA មកអូនបានទេ?",
+            "អគ្គិសនីកម្ពុជា៖ app ថ្មីមាននៅលើ Google Play ហើយ",
+            "មានគេថាមកពីពន្ធដារ ឱ្យខ្ញុំដំឡើង app តាម link។ ខ្ញុំមិនធ្វើតាមទេ",
+            "ទាញយក app ពន្ធដារ នៅគេហទំព័រផ្លូវការ https://www.tax.gov.kh",
+            "ជាងមកដំឡើងម៉ាស៊ីនត្រជាក់ថ្ងៃស្អែក",
+            "Dad needs you to install the ABA app on his phone, he has the QR for the wifi.",
+            "The app shows a warning when the battery is low, that's normal.",
+            "The police station is next to our shop. Install our delivery app here: https://shop.example/app",
+            "កុំរំលងការព្រមាន ពេលដំឡើង app",
+            "សូមអាប់ដេត app របស់ហាងយើង តាម link នេះ បង់លុយតាម ABA បាន",
+        ]
+        .into_iter()
+        .filter(|text| !signals(text).is_empty())
+        .map(|text| (text, signals(text)))
+        .collect();
+        assert!(flagged.is_empty(), "{flagged:#?}");
+    }
+
+    #[test]
+    fn an_install_ask_is_high_risk_only_with_a_program() {
+        use crate::verdict::{Level, decide};
+        for text in INSTALL_ASKS.into_iter().chain(WARNING_IGNORED) {
+            assert_eq!(decide(&check(text)), Level::Suspicious, "{text}");
+        }
+        for text in [
+            "EDC: please install our new app https://power-bill.example/edc.apk",
+            "សូមដំឡើងកម្មវិធីពន្ធដារ តាម link នេះ https://shop-tax.example/tax.apk",
+            "Open invite.apk and press Install anyway",
+        ] {
+            assert_eq!(decide(&check(text)), Level::HighRisk, "{text}");
+        }
+        // One ask to install an APK for a bank is told once.
+        for text in [
+            "Please install this new APK to update your ABA account",
+            "សូមដំឡើងកម្មវិធី APK នេះដើម្បីធ្វើបច្ចុប្បន្នភាពគណនីធនាគាររបស់អ្នក",
+            "This is ABA Bank. Install this APK app to keep your account",
+        ] {
+            assert_eq!(signals(text), [Signal::MalwareFile], "{text}");
+        }
+        assert_eq!(
+            signals("Tax department: install this APK to see your bill"),
+            [Signal::InstallFromLink]
+        );
     }
 
     #[test]

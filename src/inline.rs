@@ -12,7 +12,7 @@ use teloxide::types::{
 use url::Url;
 
 use checksen::analyzers::indicators;
-use checksen::analyzers::{Check, khqr, text};
+use checksen::analyzers::{self, Check, khqr, text};
 use checksen::verdict;
 
 use crate::bot::{self, Services};
@@ -76,6 +76,7 @@ async fn checks(message: &str, services: &Services) -> Vec<Check> {
     let mut reportable = indicators::in_text(message);
     reportable.extend(link_checks.iter().filter_map(reports::link_domain));
     reports::flag_reported(store, &reportable, &mut text_check, &mut link_checks).await;
+    analyzers::join_install(&mut text_check, &mut link_checks);
     let mut checks = Vec::new();
     if show_text
         || text_check
@@ -161,6 +162,15 @@ mod tests {
         assert!(checks[0].signals.is_empty());
         assert_eq!(site.opened(), 0);
         assert!(judges.asked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_install_ask_and_a_bad_link_are_high_risk_together() {
+        let services = bot::tests::services();
+        let words = "EDC: install our new app from https://ababank-verify.top";
+        let checks = checks(words, &services).await;
+        assert_eq!(checks.len(), 1);
+        assert_eq!(verdict::decide(&checks[0]), verdict::Level::HighRisk);
     }
 
     #[tokio::test]

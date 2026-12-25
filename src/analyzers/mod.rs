@@ -114,6 +114,8 @@ pub enum Signal {
     FakeHiring,
     PasteCommand,
     RemoteAccess,
+    /// Told to install an app from outside the store, or past the phone's warning.
+    InstallFromLink,
     Urgency,
     BrandClaim(&'static str),
     PasswordPage,
@@ -222,6 +224,7 @@ impl Signal {
             | Self::FamilyImpersonation
             | Self::PaymentRedirect
             | Self::FaceScan
+            | Self::InstallFromLink
             | Self::IdPhotoRequest
             | Self::VoteLure
             | Self::ReturnTransfer
@@ -274,7 +277,7 @@ impl Signal {
     }
 }
 
-const TEXT_RULE_SIGNALS: [(Signal, &str); 34] = [
+const TEXT_RULE_SIGNALS: [(Signal, &str); 35] = [
     (Signal::OtpRequest, "otp_request"),
     (Signal::UpfrontFee, "upfront_fee"),
     (Signal::HiringFee, "hiring_fee"),
@@ -305,6 +308,7 @@ const TEXT_RULE_SIGNALS: [(Signal, &str); 34] = [
     (Signal::VoteLure, "vote_lure"),
     (Signal::PasteCommand, "paste_command"),
     (Signal::RemoteAccess, "remote_access"),
+    (Signal::InstallFromLink, "install_from_link"),
     (Signal::PayToVerify, "pay_to_verify"),
     (Signal::PayToVerifyForWork, "pay_to_verify_for_work"),
     (Signal::FakeHiring, "fake_hiring"),
@@ -345,5 +349,23 @@ pub async fn check_link(url: Url, links: &LinkChecker, read: bool) -> (Check, Op
         links.check_and_read(url).await
     } else {
         (links.check(url).await, None)
+    }
+}
+
+/// Moves being told to install an app to the link or file it came with, when that looks bad too,
+/// so together they are High risk.
+pub fn join_install(text: &mut Check, brought: &mut [Check]) {
+    let asks = |signal: &Signal| *signal == Signal::InstallFromLink;
+    if !text.signals.iter().any(asks) {
+        return;
+    }
+    let looks_bad = |check: &&mut Check| {
+        let mut signals = check.signals.iter();
+        matches!(check.subject, Subject::Link(_) | Subject::File(_))
+            && signals.any(|signal| signal.weight() >= page::LINK_LOOKS_BAD)
+    };
+    if let Some(check) = brought.iter_mut().find(looks_bad) {
+        text.signals.retain(|signal| !asks(signal));
+        check.signals.push(Signal::InstallFromLink);
     }
 }

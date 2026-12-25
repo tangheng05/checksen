@@ -2127,6 +2127,7 @@ async fn parted_text_checks(
         &mut link_checks,
     )
     .await;
+    analyzers::join_install(&mut text_check, &mut link_checks);
     read_page(&mut link_checks, pages, services, progress, turn).await;
 
     let mut checks = Vec::new();
@@ -2345,7 +2346,7 @@ async fn check_file(
     }
     let mut reportable = Vec::new();
     if let Some(caption) = msg.caption() {
-        let (caption_checks, _, found) = text_checks(
+        let (mut caption_checks, _, found) = text_checks(
             caption,
             urls_in(msg),
             false,
@@ -2354,6 +2355,7 @@ async fn check_file(
             progress.model(CLASSIFIER_BUDGET),
         )
         .await;
+        join_install(&mut caption_checks, &mut checks);
         checks.extend(caption_checks);
         reportable = found;
     }
@@ -2647,6 +2649,7 @@ async fn check_pictures(
                 donation = Some(own_contacts(&reportable, [caption, &own_text]));
             }
             trim_beside_qr(&mut found, &mut reportable, [caption, &own_text]);
+            join_install(&mut found, &mut checks);
         }
         checks.extend(found);
     }
@@ -2677,6 +2680,15 @@ fn own_contacts(reportable: &[Indicator], own: [&str; 2]) -> Vec<Indicator> {
     let keeps =
         |contact: &&Indicator| contact.kind == IndicatorKind::Domain || own.contains(contact);
     reportable.iter().filter(keeps).cloned().collect()
+}
+
+/// Moves being told to install an app from the words in `found` to the file or QR beside them.
+fn join_install(found: &mut Vec<Check>, beside: &mut [Check]) {
+    let is_text = |check: &Check| matches!(check.subject, Subject::Text);
+    if let Some(text) = found.iter_mut().find(|check| is_text(check)) {
+        analyzers::join_install(text, beside);
+    }
+    found.retain(|check| !is_text(check) || !check.signals.is_empty());
 }
 
 /// Next to a QR code, a picture's text without any signs adds nothing to the reply, and the
@@ -5452,6 +5464,40 @@ pub mod tests {
             .filter(|(_, got, wanted)| got != wanted)
             .collect();
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[tokio::test]
+    async fn an_install_ask_makes_a_bad_link_or_an_app_high_risk() {
+        const ASK: &str = "EDC: please install our new app from this link";
+        let (services, site) = serving("<p>Welcome</p>").await;
+        for (host, words, level) in [
+            ("ababank-verify.top", ASK, Level::HighRisk),
+            ("ababank-verify.top", "Look at this", Level::Suspicious),
+            ("power-bill.example", ASK, Level::Suspicious),
+        ] {
+            let url = site.url(host);
+            let mut msg = serde_json::to_value(links(std::slice::from_ref(&url))).unwrap();
+            msg["text"] = format!("{url}\n{words}").into();
+            let msg = serde_json::from_value(msg).unwrap();
+            let (reply, _) = reply_to(&msg, &services).await;
+            let summary = reply.summary.unwrap();
+            assert_eq!(summary.level, level.name(), "{host} {words}");
+            let told = summary.signals.iter().filter(|s| *s == "InstallFromLink");
+            assert_eq!(told.count(), usize::from(words == ASK), "{host} {words}");
+        }
+        for (caption, level) in [
+            ("EDC: please install this app", Level::HighRisk),
+            ("My first app", Level::Suspicious),
+        ] {
+            let mut msg = serde_json::to_value(message("private", "", None)).unwrap();
+            msg.as_object_mut().unwrap().remove("text");
+            msg["caption"] = caption.into();
+            msg["document"] = serde_json::json!({"file_id": "f", "file_unique_id": "u",
+                "file_size": 3_000_000_000_u32, "file_name": "app.apk"});
+            let msg = serde_json::from_value(msg).unwrap();
+            let (reply, _) = reply_to(&msg, &services).await;
+            assert_eq!(reply.summary.unwrap().level, level.name(), "{caption}");
+        }
     }
 
     #[tokio::test]
