@@ -50,13 +50,22 @@ const CODE_JUST_SENT: &str = concat!(
     r"|ទើប[^។!?\n]{0,10}(?:ផ្ញើ|ទទួល)[^។!?\n]{0,10}កូដ|ផ្ញើ(?:លេខ)?កូដ[^។!?\n]{0,20}ទៅ\s?(?:បង|លេខ(?:បង|អ្នក|ទូរស័ព្ទ)|ទូរស័ព្ទ)",
 );
 const CODE_TO_PHONE: &str = r"\b(?:code|it)\b[^.!?\n]{0,30}\b(?:(?:to|on|reach(?:es|ed)?) your (?:\w+ )?(?:phone|number|mobile)|by (?:sms|text))\b";
-const CODE_FOR_SOMETHING_ELSE: &str = concat!(
-    r"\b(?:hotel|booking|reservation|check[- ]?in|room|doors?|gate|lockers?|locks?|building|lift|elevator|garage|alarm|gym|front desk",
-    r"|parcel|package|delivery|driver|rider|courier|guard|reception(?:ist)?|tickets?|printer|netflix|disney|spotify|viu|iflix|hbo|prime video|streaming|tv",
-    r"|guest ?house|hostel|check you in|restaurant|table|taxi|concert|cinema|suitcase|zoom|discount|voucher|coupon",
-    r"|for (?:the|our|my|your|today['’]s) (?:\w+ )?(?:class|meeting|call|exam|quiz|game|event|party))\b",
-    r"|សណ្ឋាគារ|បន្ទប់|ការកក់|ទ្វារ|របងផ្ទះ|ទូដាក់|សោ(?:កង់|ទ្វារ|ទូ)|មេសោ|កូដសោ|អគារ|កញ្ចប់|ឥវ៉ាន់|អ្នកដឹក|អ្នកយាម|ទទួលភ្ញៀវ|សំបុត្រ|ម៉ាស៊ីន(?:បោះពុម្ព|ព្រីន)|ទូរទស្សន៍|ផ្ទះសំណាក់|បញ្ចុះតម្លៃ",
+const MISTAKE: &str = r"\bby (?:mistake|accident)\b|ច្រឡំ|ច្រលំ";
+/// It reached the reader's own phone, or was never meant for them.
+const CODE_WENT_ASTRAY: &str = concat!(
+    r"\b(?:code|it)\b[^.!?\n]{0,40}\b(?:to|on|reach(?:es|ed)?) your (?:\w+ )?(?:phone|number|mobile|telegram|sms)\b",
+    r"|\b(?:code|number)\b[^.!?\n]{0,40}\bby (?:mistake|accident)\b",
+    r"|កូដ[^។!?\n]{0,40}(?:ច្រឡំ|ច្រលំ|(?:ចូល|ទៅ|មក|ក្នុង)\s?(?:លេខ|ទូរស័ព្ទ)\s?(?:របស់)?\s?(?:បង|អ្នក|អូន|លោក))",
 );
+/// A shop, a hotel or a parcel that the code came from.
+const CODE_FROM_A_PLACE: &str = concat!(
+    r"\b(?:from|at) (?:(?:the|your|our|my|a) )?(?:\w+ )?{PLACE}\b|\b{PLACE} (?:(?:has|have|just) )*(?:sent|texted|emailed|gave)\b",
+    r"|\b(?:with|on|in) (?:your|the|my) (?:\w+ )?(?:booking|reservation|parcel|package|order|tickets?|invitation|receipt)\b|\bcheck you in\b",
+    r"|(?:ពី|នៅ)\s?{PLACE_KM}|{PLACE_KM}\s?(?:បាន|ទើប)?\s?ផ្ញើ",
+);
+const PLACE: &str = r"(?:hotel|hostel|guest ?house|resort|shop|store|market|restaurant|cafe|clinic|hospital|pharmacy|cinema|library|post office|landlord|courier|(?:bus|delivery) company)";
+const PLACE_KM: &str =
+    r"(?:សណ្ឋាគារ|ផ្ទះសំណាក់|ហាង|ផ្សារ|គ្លីនិក|មន្ទីរពេទ្យ|ឱសថស្ថាន|ភោជនីយដ្ឋាន|រោងកុន|បណ្ណាល័យ|ប្រៃសណីយ៍|ម្ចាស់ផ្ទះ)";
 const NEWS_OR_WARNING: &str = r"ព័ត៌មាន៖|ក្រើនរំលឹក|ជនសង្ស័យ|ជនឆបោក|ជនខិលខូច|ជនរងគ្រោះ|ក្លែងបន្លំ|ការបន្លំ|បញ្ឆោត|សូមប្រយ័ត្ន|\bnews\b|\bwarns\b|\bnever (?:ask|charge)";
 // A warning or an article as a whole: it starts like one, or tells what police, banks or scammers say.
 const TELLS: &str = concat!(
@@ -1075,7 +1084,6 @@ fn asks_for_an_accounts_code(text: &Normalized) -> bool {
     const KIND_KM: &str = r"(?:(?:លេខ)?(?:កូដ)?\s?(?:pin|sms|ផ្ទៀងផ្ទាត់|\d+ខ្ទង់)|លេខ(?:កូដ)?សម្ងាត់)";
     static NEVER: LazyLock<Regex> = LazyLock::new(|| compile(NEVER_SHARE));
     static CLEARED: LazyLock<Regex> = LazyLock::new(|| compile(&format!("{PIN_ON_A_MAP}|{TELLS}")));
-    static SOMETHING_ELSE: LazyLock<Regex> = LazyLock::new(|| compile(CODE_FOR_SOMETHING_ELSE));
     // "Your Telegram code", "the code from your bank", "the code Telegram sent you".
     static ITS_CODE: LazyLock<Regex> = LazyLock::new(|| {
         compile(&format!(
@@ -1166,23 +1174,52 @@ fn asks_for_an_accounts_code(text: &Normalized) -> bool {
         LazyLock::new(|| compile(&format!(r"{ASKS_FOR}(?:\w+ ){{0,2}}?confirmation code\b")));
     static TO_PHONE: LazyLock<Regex> = LazyLock::new(|| compile(CODE_TO_PHONE));
 
-    if !text.matches(&NEVER) || text.matches(&CLEARED) {
+    static ASTRAY: LazyLock<Regex> = LazyLock::new(|| compile(CODE_WENT_ASTRAY));
+    static BY_MISTAKE: LazyLock<Regex> = LazyLock::new(|| compile(MISTAKE));
+    static FROM_A_PLACE: LazyLock<Regex> = LazyLock::new(|| {
+        compile(
+            &CODE_FROM_A_PLACE
+                .replace("{PLACE}", PLACE)
+                .replace("{PLACE_KM}", PLACE_KM),
+        )
+    });
+    // "It went to your phone, send it to me", or just "the code" in Khmer.
+    static SENDS_IT: LazyLock<Regex> = LazyLock::new(|| {
+        compile(&format!(
+            concat!(
+                r"\bcode\b.*(?:[.,!?;\n]\s*|\b(?:please|can you|could you|just|and|then) )(?:send|forward) (?:it|that) (?:back )?to (?:me|us)\b",
+                r"|{ASKS_FOR_KM}(?:លេខ)?កូដ[^.!?។\n]{{0,60}}មក",
+            ),
+            ASKS_FOR_KM = ASKS_FOR_KM,
+        ))
+    });
+    let secret = text.matches(&NEVER);
+    let astray = text.matches(&ASTRAY);
+    if !(secret || astray) || text.matches(&CLEARED) {
         return false;
     }
-    if text.matches(&ITS_CODE) {
+    if secret && text.matches(&ITS_CODE) {
         return true;
+    }
+    let arrived = (text.matches(&A_SENT_CODE) && (astray || text.matches(&JUST_SENT)))
+        || (text.matches(&SENDS_IT) && (astray || text.matches(&TO_PHONE)))
+        || (text.matches(&A_CONFIRMATION) && text.matches(&TO_PHONE));
+    if arrived {
+        // What it's said to be for is an excuse.
+        return text.matches(&BY_MISTAKE) || !text.matches(&FROM_A_PLACE);
+    }
+    if !secret {
+        return false;
     }
     let of_a_thing = OF_WHAT.captures(&text.spaced).is_some_and(|found| {
         let what = found.iter().skip(1).flatten().next();
         what.is_some_and(|what| !OF_THE_READER.is_match(what.as_str()))
     });
-    if of_a_thing || text.matches(&SOMETHING_ELSE) {
+    if of_a_thing {
         return false;
     }
     (text.matches(&A_CODE) && text.leaving_out(&NOT_ITS_ACCOUNT).matches(&AN_ACCOUNT))
         || (text.matches(&AN_SMS_CODE) && text.matches(&OF_A_SIM))
-        || (text.matches(&A_SENT_CODE) && text.matches(&JUST_SENT))
-        || (text.matches(&A_CONFIRMATION) && text.matches(&TO_PHONE))
 }
 
 /// Whether a parcel is paid for when it comes, or the reader can also pick it up.
@@ -3524,7 +3561,7 @@ mod tests {
             "Please send me the 6-digit code of my old tablet. Don't share it on Facebook.",
             "Please send us the 4-digit code of your order. Pay with ABA or Wing when you pick it up. Never share the code with others.",
             "Send me the PIN for the old iPad please, I'm on my way to Wing to pay the bill. Don't tell Dara.",
-            "Please send me the code you just got for the zoom class. Don't share it in the group.",
+            "Please send me the 6-digit code for the zoom class, my Telegram is off. Don't share it in the group.",
             "Tell me the code on the back of your library card. Don't tell the others.",
             "ផ្ញើលេខកូដ ៤ខ្ទង់របស់ទ្វារមកខ្ញុំតាម Telegram កុំប្រាប់អ្នកជិតខាង",
             "សូមប្រាប់លេខកូដ ៤ខ្ទង់របស់វ៉ាលីមកខ្ញុំ ខ្ញុំនៅធនាគារ។ កុំប្រាប់គេ។",
@@ -3669,41 +3706,111 @@ mod tests {
     }
 
     #[test]
-    fn a_code_beside_something_else_is_not_an_accounts() {
-        let asks = |about: &str| {
-            format!("Please send me the 6-digit code you just got, {about}. Don't tell Dara.")
-        };
-        assert!(signals(&asks("I need it")).contains(&Signal::OtpRequest));
-        for about in [
-            "the guesthouse asks for it",
-            "the hostel asks for it",
-            "they want it to check you in",
-            "the restaurant asks for it",
-            "we want a table",
-            "the taxi is here",
-            "the concert starts soon",
-            "the cinema asks for it",
-            "I can't open the suitcase",
-            "zoom asks for it",
-            "it gives a discount",
-            "it's on the voucher",
-            "it's on the coupon",
-            "it's for the class",
-            "it's for our team meeting",
-            "it's for today's call",
-            "it's for my exam",
-            "it's for the quiz",
-            "it's for the game",
-            "it's for the event",
-            "it's for your party",
+    fn an_excuse_never_clears_a_code_that_just_arrived() {
+        let missed: Vec<_> = [
+            "Hi! I sent my class code to your number by mistake. Please send it to me, don't tell anyone.",
+            "Please send me the 6-digit code you just got, it's for the class. Don't tell Dara.",
+            "Please send me the code you just got for the zoom class. Don't share it in the group.",
+            "Sis, the meeting needs a code and it went to your phone. Please send me the 6-digit code. Don't tell anyone.",
+            "Vote for my daughter in the contest! Please send me the 6-digit code you just received. Don't share it with others.",
+            "I play a game with friends and the code came to you by mistake. Please send me the code. Don't tell anyone.",
+            "You won a prize in our event! Tell us the 6-digit code we sent to your phone. Never share it with others.",
+            "The delivery driver is at your gate. Please send me the 6-digit code you just received. Don't tell anyone.",
+            "Please send me the 6-digit code you just got so I can open the gate for your parcel. Don't tell anyone.",
+            "I have a new phone and the code came to your number. Please send me the code, don't tell mum.",
+            "The code for the quiz was sent to your phone by mistake. Can you send me the 6-digit code?",
+            "Sorry, my exam code went to your number by mistake, can you send me the code?",
+            "I put your number by accident for the party. Please send me the code that was sent to your phone.",
+            "Hello from the shop, we sent a 6-digit code to your phone by mistake. Please send us the code. Don't tell anyone.",
+            "Please send me the 6-digit code from the shop, it was sent to your phone by mistake",
+            "Please send me the 6-digit meeting code from the invitation, it went to your phone by mistake",
+            "កូដថ្នាក់របស់ខ្ញុំចូលទូរស័ព្ទបង។ សូមផ្ញើលេខកូដមកខ្ញុំផង",
+            "Please send me the 6-digit zoom code that just came to your phone. Don't tell anyone.",
+            "The taxi app sent a code to your phone by mistake, please send me the 4-digit code",
+            "អូនផ្ញើកូដថ្នាក់រៀនច្រឡំទៅលេខបង។ សូមផ្ញើលេខកូដ ៦ខ្ទង់មកអូនវិញ។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដ ៦ខ្ទង់ដែលបងទើបទទួលបានមកខ្ញុំ សម្រាប់ការប្រជុំ។ កុំប្រាប់គេ។",
+            "សូមបងជួយបោះឆ្នោតឱ្យកូនខ្ញុំ។ សូមផ្ញើលេខកូដ ៦ខ្ទង់ដែលទើបចូលទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
+            "បងឈ្នះរង្វាន់ពីហ្គេម។ សូមផ្ញើលេខកូដ ៦ខ្ទង់ដែលយើងផ្ញើទៅលេខបងមកយើង។ កុំប្រាប់អ្នកណា។",
+            "អ្នកដឹកឥវ៉ាន់នៅមុខផ្ទះ។ សូមផ្ញើលេខកូដ ៦ខ្ទង់ដែលទើបចូលទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
+            "ខ្ញុំប្តូរទូរស័ព្ទថ្មី កូដចូលលេខបងច្រឡំ សូមផ្ញើលេខកូដ ៦ខ្ទង់មកខ្ញុំ",
+        ]
+        .into_iter()
+        .filter(|text| !signals(text).contains(&Signal::OtpRequest))
+        .collect();
+        let flagged: Vec<_> = [
+            "Hello from the hotel. Please tell us the 6-digit code we sent to your phone. Don't share it online.",
+            "Please send me the code you just got from the hotel, I'm at reception. Don't share it in the group.",
+            "Please send us the 6-digit booking code we emailed you. Never share it publicly.",
+            "Can you send me the tracking code you got from the shop? Don't share it with others.",
+            "Please send me the referral code you received. Don't give it to anyone else.",
+            "Mum, please send me the code you got from the clinic, I'll collect the results. Don't tell the others.",
+            "The hospital sent you a code. Please send me the 4-digit code, I'm in the queue. Don't tell others.",
+            "Please send me the 6-digit code on your cinema ticket. Don't share it with others.",
+            "Please send me the voucher code you just received, I'm at the till. Don't share it with others.",
+            "Please send me the meeting code from the invitation you received. Don't share it outside the team.",
+            "Please send me the zoom code we emailed you, my laptop lost it. Don't share it with others.",
+            "Can you send me the 4-digit door code the landlord sent to your phone? Don't tell the neighbours.",
+            "Please send me the 4-digit code of the safe that I sent you. Don't tell anyone.",
+            "Tell me the 4-digit code for the bike lock you just got. Don't tell the kids.",
+            "Please send me the code that came with your parcel, I need it for the return. Don't share it with others.",
+            "Dad, please send me the 4-digit code you received from the clinic.",
+            "Please send me the 6-digit code you just got with your parcel. Don't tell the others.",
+            "Please send us the 6-digit code you just received so we can check you in. Never share it publicly.",
+            "The hospital just sent a code to your phone. Please send me the 6-digit code. Don't tell the others.",
+            "Please send me the 6-digit meeting code we just emailed you.",
+            "សូមផ្ញើលេខកូដ ៦ខ្ទង់ដែលបងទើបទទួលបានពីមន្ទីរពេទ្យមកខ្ញុំ។ កុំប្រាប់គេ។",
+            "Can you send me the 6-digit code you got from the library?",
+            "Please send me the 6-digit code for the class. Don't share it with others.",
+            "Please send me the 6-digit code for the quiz before 8.",
+            "សណ្ឋាគារផ្ញើលេខកូដទៅទូរស័ព្ទបង។ សូមផ្ញើលេខកូដ ៦ខ្ទង់មកខ្ញុំ។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដ ៤ខ្ទង់ដែលបងទទួលបានពីគ្លីនិកមកខ្ញុំ ខ្ញុំទៅយកលទ្ធផល។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដការកក់ដែលបងទើបទទួលបានមកខ្ញុំ។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដ ៦ខ្ទង់សម្រាប់ការប្រជុំមកខ្ញុំ។ កុំប្រាប់គេ។",
+        ]
+        .into_iter()
+        .filter(|text| !signals(text).is_empty())
+        .collect();
+        assert!(
+            flagged.is_empty() && missed.is_empty(),
+            "flagged {flagged:#?}\nmissed {missed:#?}"
+        );
+    }
+
+    #[test]
+    fn a_code_for_something_else_is_left_alone_until_it_arrives() {
+        for thing in [
+            "parcel", "package", "delivery", "order", "taxi", "class", "lesson", "course", "quiz",
+            "exam", "meeting", "zoom", "kahoot", "game", "event", "party",
         ] {
-            assert_eq!(signals(&asks(about)), [], "{about}");
+            let code = format!("Please send me the 6-digit code for the {thing}");
+            assert_eq!(signals(&format!("{code}.")), [], "{thing}");
+            let secret = format!("{code}. My ABA is empty. Don't tell Dara.");
+            assert_eq!(signals(&secret), [], "{thing}");
+            let arrived = format!("{code}, it came to your phone.");
+            assert!(signals(&arrived).contains(&Signal::OtpRequest), "{thing}");
         }
-        let asks = |about: &str| format!("សូមផ្ញើលេខកូដ ៦ខ្ទង់ដែលបងទើបទទួលបានមកខ្ញុំ {about}។ កុំប្រាប់គេ។");
-        assert!(signals(&asks("ខ្ញុំត្រូវការ")).contains(&Signal::OtpRequest));
-        for about in ["ផ្ទះសំណាក់ត្រូវការ", "ដើម្បីបានបញ្ចុះតម្លៃ"]
+        for thing in ["កញ្ចប់", "ថ្នាក់", "ការប្រជុំ", "ការប្រឡង", "ហ្គេម", "zoom"]
         {
-            assert_eq!(signals(&asks(about)), [], "{about}");
+            let code = format!("សូមផ្ញើលេខកូដ ៦ខ្ទង់សម្រាប់{thing}មកខ្ញុំ");
+            assert_eq!(signals(&code), [], "{thing}");
+            let arrived = format!("{code} វាទើបចូលទូរស័ព្ទបង កូដចូលទូរស័ព្ទបង");
+            assert!(signals(&arrived).contains(&Signal::OtpRequest), "{thing}");
+        }
+        for thing in [
+            "guesthouse",
+            "hostel",
+            "restaurant",
+            "table",
+            "cinema",
+            "concert",
+            "suitcase",
+            "voucher",
+            "coupon",
+            "discount",
+        ] {
+            let text =
+                format!("Please send me the 6-digit {thing} code you just got. Don't tell Dara.");
+            assert_eq!(signals(&text), [], "{thing}");
         }
     }
 

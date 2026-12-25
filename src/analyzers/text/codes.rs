@@ -4,21 +4,24 @@ use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
 
-use super::{ACCOUNT, ACCOUNT_KM, CODE_JUST_SENT, CODE_TO_PHONE, Normalized, compile};
+use super::{
+    ACCOUNT, ACCOUNT_KM, CODE_JUST_SENT, CODE_TO_PHONE, MISTAKE, Normalized, PLACE, compile,
+};
 
 const THING: &str = concat!(
     r"(?:hotel|hostel|guest ?house|booking|reservation|check[- ]?in|rooms?|doors?|gate|fence|lockers?|padlock|locks?|building|lift|elevator|garage|parking|alarm|gym",
     r"|printer|photocopier|copier|projector|tv|netflix|disney|spotify|suitcase|luggage|safe|safe box|cabinet|cupboard|drawer|box|bike|bicycle|motorbike|scooter|car",
-    r"|tablet|ipad|computer|laptop|house|apartment|flat|condo|warehouse|store ?room|toilet|bathroom|library|classroom|quiz|exam|meeting|zoom|kahoot|tickets?|cinema|concert",
-    r"|scratch card|(?:water|electricity|phone) bill|restaurant|table|taxi|voucher|coupon|discount|machine)",
+    r"|tablet|ipad|computer|laptop|house|apartment|flat|condo|warehouse|store ?room|toilet|bathroom|library|classroom|tickets?|cinema|concert",
+    r"|scratch card|(?:water|electricity|phone) bill|restaurant|table|voucher|coupon|discount|machine)",
 );
-const DELIVERY: &str = r"(?:parcel|package|delivery|order)";
+/// What thieves say a code is for when an app has just sent it.
+const EXCUSE: &str = r"(?:parcel|package|delivery|order|taxi|class|lesson|course|quiz|exam|meeting|zoom|kahoot|game|event|party)";
 const THING_KM: &str = concat!(
     r"(?:សណ្ឋាគារ|ផ្ទះសំណាក់|បន្ទប់|ការកក់|ទ្វារ|របង|ទូ(?:ដាក់|សុវត្ថិភាព|ដែក|ខោអាវ|អីវ៉ាន់)|ហិប|សោ(?:កង់|ទ្វារ|ទូ|ម៉ូតូ|វ៉ាលី|របង)|មេសោ|វ៉ាលី|យានដ្ឋាន|ឃ្លាំង|អគារ|ផ្ទះ|ជណ្តើរយន្ត",
-    r"|ម៉ាស៊ីន|ទូរទស្សន៍|កង់|ម៉ូតូ|ឡាន|ថេប្លេត|កុំព្យូទ័រ|សំបុត្រ|បណ្ណាល័យ|បញ្ចុះតម្លៃ|netflix|zoom|ipad)",
+    r"|ម៉ាស៊ីន|ទូរទស្សន៍|កង់|ម៉ូតូ|ឡាន|ថេប្លេត|កុំព្យូទ័រ|សំបុត្រ|បណ្ណាល័យ|បញ្ចុះតម្លៃ|netflix|ipad)",
 );
-const DELIVERY_KM: &str = r"(?:កញ្ចប់|ឥវ៉ាន់|អីវ៉ាន់|ការដឹកជញ្ជូន|ការកម្មង់)";
-const CODE: &str = r"(?:(?:qr|one[- ]time|\d[- ]digit|security|entry|door|access|confirmation|verification|secret|sms) ){0,2}(?:code|pin|passcode|password)";
+const EXCUSE_KM: &str = r"(?:កញ្ចប់|ឥវ៉ាន់|អីវ៉ាន់|ការដឹកជញ្ជូន|ការកម្មង់|ថ្នាក់|(?:ការ)?ប្រជុំ|(?:ការ)?ប្រឡង|ហ្គេម|zoom)";
+const CODE: &str = r"(?:(?:qr|one[- ]time|\d[- ]digit|security|entry|door|access|confirmation|verification|log-?in|secret|sms) ){0,2}(?:code|pin|passcode|password)";
 const CODE_KM: &str = r"(?:(?:លេខ)?\s?(?:កូដ|pin)|លេខសម្ងាត់)(?:\s?(?:pin|សម្ងាត់|ផ្ទៀងផ្ទាត់|\d+\s?ខ្ទង់))*";
 
 /// Leaves out the codes that open no account, such as a door's or a booking's.
@@ -26,28 +29,33 @@ pub(super) fn leave_out_everyday(text: &Normalized) -> Normalized {
     static OF_A_THING: LazyLock<Regex> = LazyLock::new(|| {
         compile(&format!(
             concat!(
-                r"\b{CODE}(?: (?:that|which|you|they|he|she|the \w+|was|is|just|got|have|gave|sent|printed|written))*",
+                r"\b{CODE}(?: (?:that|which|you|they|he|she|the \w+|was|is|just|got|have|gave|sent|came|by|sms|printed|written))*",
                 r" (?:(?:of|for|from|on|to|at) (?:(?:the|your|my|our|this|that|a|an|his|her|their) )?(?:[\w'’]+ ){{0,2}}?",
-                r"|(?:(?:so|and|then)(?: that)? (?:i|we)(?: can|['’]ll| will)?|to|that|which) (?:opens?|unlocks?|locks?|enter|get into|check|find|print|use|turn off|confirm) (?:(?:the|your|my|our) )?(?:\w+ )?)(?:{THING}|(?P<parcel>{DELIVERY}))\b",
-                r"|\b(?:{THING}|(?P<parcel2>{DELIVERY}))(?:['’]s)? {CODE}\b",
-                r"|\b(?:give|tell|show) (?:the |your |our )?(?:(?P<parcel4>driver|rider|courier|delivery man)|guard|receptionist|reception) (?:the |your |that )?{CODE}\b",
-                r"|{CODE_KM}\s?(?:ទៅ|ឱ្យ)\s?(?:(?P<parcel5>អ្នកដឹក)|អ្នកយាម|អ្នកទទួលភ្ញៀវ)",
-                r"|{CODE_KM}\s?(?:(?:របស់|នៃ|សម្រាប់|ពី|លើ|ដើម្បី|បើក|ចាក់|ចូល)\s?)*(?:{THING_KM}|(?P<parcel3>{DELIVERY_KM}))",
+                r"|(?:(?:so|and|then)(?: that)? (?:i|we)(?: can|['’]ll| will)?|to|that|which) (?:opens?|unlocks?|locks?|enter|get into|check|find|print|use|turn off|confirm) (?:(?:the|your|my|our) )?(?:\w+ )?(?P<excuse6>))(?:{THING}|(?P<excuse>{EXCUSE}))\b",
+                r"|\b(?:{THING}|(?P<excuse2>{EXCUSE}))(?:['’]s)? {CODE}\b",
+                r"|\b(?:give|tell|show) (?:the |your |our )?(?:(?P<excuse4>driver|rider|courier|delivery man)|guard|receptionist|reception) (?:the |your |that )?{CODE}\b",
+                r"|{CODE_KM}\s?(?:ទៅ|ឱ្យ)\s?(?:(?P<excuse5>អ្នកដឹក)|អ្នកយាម|អ្នកទទួលភ្ញៀវ)",
+                r"|{CODE_KM}\s?(?:(?:របស់|នៃ|សម្រាប់|ពី|លើ|ដើម្បី|បើក|ចាក់|ចូល)\s?)*(?:{THING_KM}|(?P<excuse3>{EXCUSE_KM}))",
             ),
             CODE = CODE,
             THING = THING,
-            DELIVERY = DELIVERY,
+            EXCUSE = EXCUSE,
             CODE_KM = CODE_KM,
             THING_KM = THING_KM,
-            DELIVERY_KM = DELIVERY_KM,
+            EXCUSE_KM = EXCUSE_KM,
         ))
     });
-    // Thieves name a parcel to get the code an app has just sent, but nobody's gate.
     static JUST_SENT: LazyLock<Regex> = LazyLock::new(|| {
         compile(&format!(
             r"{CODE_JUST_SENT}|{CODE_TO_PHONE}|\b(?:verification|sms) code|ផ្ទៀងផ្ទាត់"
         ))
     });
+    static FROM_A_PLACE: LazyLock<Regex> = LazyLock::new(|| {
+        compile(&format!(
+            r"\b{CODE}(?: (?:that|which|you|have|just|got|received))* from (?:(?:the|your|our|a) )?{PLACE}\b"
+        ))
+    });
+    static BY_MISTAKE: LazyLock<Regex> = LazyLock::new(|| compile(MISTAKE));
     static AN_ACCOUNT: LazyLock<Regex> = LazyLock::new(|| {
         compile(&format!(
             r"(?-u:\b)(?:{ACCOUNT}|e-?mail|icloud|apple id|google|otp|qr|one[- ]time)(?-u:\b)|{ACCOUNT_KM}"
@@ -106,10 +114,15 @@ pub(super) fn leave_out_everyday(text: &Normalized) -> Normalized {
         left = left.leaving_out(&CASH_CODE);
     }
     let just_sent = left.matches(&JUST_SENT);
+    if !left.matches(&BY_MISTAKE) {
+        left = left.leaving_out(&FROM_A_PLACE);
+    }
     let spaced = OF_A_THING.replace_all(&left.spaced, |found: &Captures<'_>| {
-        let parcel = ["parcel", "parcel2", "parcel3", "parcel4", "parcel5"]
-            .iter()
-            .any(|name| found.name(name).is_some());
+        let excuse = [
+            "excuse", "excuse2", "excuse3", "excuse4", "excuse5", "excuse6",
+        ]
+        .iter()
+        .any(|name| found.name(name).is_some());
         let whole = found.get(0).expect("the whole match");
         let before = &left.spaced[..whole.start()];
         let its = before.trim_end().rsplit(' ').next().unwrap_or_default();
@@ -119,7 +132,7 @@ pub(super) fn leave_out_everyday(text: &Normalized) -> Normalized {
             || [" account", " wallet", " app"]
                 .iter()
                 .any(|word| after.starts_with(word));
-        if an_account || parcel && just_sent {
+        if an_account || excuse && just_sent {
             found[0].to_owned()
         } else {
             String::new()
