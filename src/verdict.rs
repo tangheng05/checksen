@@ -160,8 +160,8 @@ const HOW_TO_REPORT: Text = text(
 );
 /// The rest of the privacy answer, after what CheckSen keeps and which AI sees messages.
 const PRIVACY_REST: Text = text(
-    "Link ត្រូវបានឆែកជាមួយបញ្ជីគេហទំព័រគ្រោះថ្នាក់របស់ Google និង URLhaus។ ឯកសារត្រូវបានឆែកនៅក្នុងអង្គចងចាំ រួចលុបចោលវិញ គឺផ្ញើតែកូដសម្គាល់ឯកសារ (hash) ប៉ុណ្ណោះទៅ VirusTotal និង MalwareBazaar មិនដែលផ្ញើឯកសារនោះទៅទេ។ បើអ្នករាយការណ៍ការបោកប្រាស់ CheckSen រក្សាទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ ជាមួយលេខ Telegram របស់អ្នកដែលបានបំប្លែងជាកូដ (hash)។ បើអ្នកបើក /guard សារក្នុងឆាតឯកជនរបស់អ្នកត្រូវឆែកតែនៅលើម៉ាស៊ីនមេរបស់ CheckSen ប៉ុណ្ណោះ មិនផ្ញើទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកដែរ។ ចុច /forget ដើម្បីលុបការរាយការណ៍របស់អ្នក អ្វីដែលអ្នកបានចែករំលែក និងភាសាដែលបានរក្សាទុក។",
-    "Links are checked against Google's and URLhaus's lists of dangerous sites. Files are checked in memory and deleted; only a file's fingerprint (hash) is sent to VirusTotal and MalwareBazaar, never the file itself. If you report a scam, CheckSen stores only that phone number, username, website or QR account, with your Telegram ID hashed. If you turn on /guard, messages in your private chats are checked only on CheckSen's server: they never go to AI or outside services, and aren't saved. Tap /forget to delete your reports, anything you shared, and your saved language.",
+    "Link ត្រូវបានឆែកជាមួយបញ្ជីគេហទំព័រគ្រោះថ្នាក់របស់ Google និង URLhaus។ បើ link របស់អ្នកនាំទៅរក app ឬកម្មវិធី CheckSen អាចទាញយកវាចូលក្នុង memory ដើម្បីឆែក រួចលុបវាចោលវិញ។ ឯកសារត្រូវបានឆែកនៅក្នុងអង្គចងចាំ រួចលុបចោលវិញ គឺផ្ញើតែកូដសម្គាល់ឯកសារ (hash) ប៉ុណ្ណោះទៅ VirusTotal និង MalwareBazaar មិនដែលផ្ញើឯកសារនោះទៅទេ។ បើអ្នករាយការណ៍ការបោកប្រាស់ CheckSen រក្សាទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ ជាមួយលេខ Telegram របស់អ្នកដែលបានបំប្លែងជាកូដ (hash)។ បើអ្នកបើក /guard សារក្នុងឆាតឯកជនរបស់អ្នកត្រូវឆែកតែនៅលើម៉ាស៊ីនមេរបស់ CheckSen ប៉ុណ្ណោះ មិនផ្ញើទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកដែរ។ ចុច /forget ដើម្បីលុបការរាយការណ៍របស់អ្នក អ្វីដែលអ្នកបានចែករំលែក និងភាសាដែលបានរក្សាទុក។",
+    "Links are checked against Google's and URLhaus's lists of dangerous sites. If a link you send leads to an app or program, CheckSen may download it into memory to check it, then drops it. Files are checked in memory and deleted; only a file's fingerprint (hash) is sent to VirusTotal and MalwareBazaar, never the file itself. If you report a scam, CheckSen stores only that phone number, username, website or QR account, with your Telegram ID hashed. If you turn on /guard, messages in your private chats are checked only on CheckSen's server: they never go to AI or outside services, and aren't saved. Tap /forget to delete your reports, anything you shared, and your saved language.",
 );
 const KEEPS: Text = text(
     "CheckSen មិនរក្សាទុកសារ រូបភាព ឬសារសំឡេងរបស់អ្នកទេ លុះត្រាតែអ្នកជ្រើសរើសចែករំលែកវា ក្រោយពេលចុច 👎។ ខ្ញុំចងចាំតែភាសាដែលអ្នកប្រើ រយៈពេល ៣០ ថ្ងៃ ជាមួយលេខ Telegram របស់អ្នកដែលបានបំប្លែងជាកូដ (hash)។",
@@ -545,6 +545,10 @@ const MAC_STEPS: Text = text(
 const SEND_FILE: Text = text(
     "មិនប្រាកដថាវាជាអ្វី? ផ្ញើឯកសារមកខ្ញុំ។",
     "Not sure what it was? Send me the file.",
+);
+const APP_MISSING: Text = text(
+    "ខ្ញុំមិនអាចឆែក app នោះផ្ទាល់បានទេ។ បើអ្នកមានឯកសារនោះរួចហើយ សូមផ្ញើមកខ្ញុំដោយកុំបើកវា។",
+    "I couldn't check the app itself. If you already have the file, send it to me without opening it.",
 );
 const OPENED_PAGE: Text = text(
     "🆘 បើអ្នកបានបើកវារួចហើយ៖\nសំខាន់គឺអ្វីដែលអ្នកបានវាយចូល។\n• បើបានវាយលេខសម្ងាត់ សូមប្តូរវាភ្លាម។\n• បើបានវាយលេខកូដធនាគារ ឬលេខកាត សូមតេទៅធនាគារ។",
@@ -1414,8 +1418,8 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
     if let Some(action) = &action {
         lines.push(format!("👉 {}", escape(action)));
     }
-    if app_missing {
-        lines.push(escape(SEND_FILE.get(lang)));
+    if app_missing && level != Level::HighRisk {
+        lines.push(escape(APP_MISSING.get(lang)));
     }
     if let Some(contact) = &contact {
         lines.push(escape(contact));

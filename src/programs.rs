@@ -560,7 +560,7 @@ pub mod tests {
             let mark = if unknown { "⚪" } else { "🟠" };
             assert!(text.starts_with(&format!("<b>{mark}")), "{path}: {text}");
             assert_eq!(
-                text.contains("Send me the file."),
+                text.contains("couldn't check the app itself"),
                 !unknown,
                 "{path}: {text}"
             );
@@ -591,6 +591,7 @@ pub mod tests {
             assert!(text.contains("looks like ABA"), "{text}");
             assert!(text.contains("ababank-login[.]example"), "{text}");
             assert!(!text.contains("inside the file"), "{text}");
+            assert!(!text.contains("send it to me"), "{text}");
         }
     }
 
@@ -635,7 +636,10 @@ pub mod tests {
             assert!(text.starts_with("<b>🟠"), "{path}: {text}");
             let first = text.lines().nth(1).unwrap();
             assert!(first.starts_with("This link downloads"), "{path}: {text}");
-            assert!(!text.contains("Send me the file."), "{path}: {text}");
+            assert!(
+                !text.contains("couldn't check the app itself"),
+                "{path}: {text}"
+            );
         }
     }
 

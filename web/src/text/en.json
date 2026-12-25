@@ -25,7 +25,7 @@
     ],
     [
       "Can CheckSen check a file or app for viruses?",
-      "Yes. It looks inside to see what the file really is, so a “PDF” that is really a program gets caught, shows what an Android app is allowed to do, and checks it with ClamAV, VirusTotal and MalwareBazaar. A brand-new virus may not be known yet, so only open files from people you trust."
+      "Yes. It looks inside to see what the file really is, so a “PDF” that is really a program gets caught, shows what an Android app is allowed to do, and checks it with ClamAV, VirusTotal and MalwareBazaar. It can often do the same for an app behind a link you send. A brand-new virus may not be known yet, so only open files from people you trust."
     ],
     [
       "Can I add CheckSen to a family or work group?",
@@ -47,7 +47,7 @@
     ],
     [
       "Links",
-      "CheckSen opens sites it doesn't know to see where they lead, but never banks, email or login pages. The text of a page it opens can go to AI. Links are also checked with Google Safe Browsing and abuse.ch's URLhaus, which say whether they are known phishing or malware sites."
+      "CheckSen opens sites it doesn't know to see where they lead, but never banks, email or login pages. If your link leads to an app or program, CheckSen may download it into memory to check it, then drops it. The text of a page it opens can go to AI. Links are also checked with Google Safe Browsing and abuse.ch's URLhaus, which say whether they are known phishing or malware sites."
     ],
     [
       "Files",
