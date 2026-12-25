@@ -24,22 +24,48 @@ const NEVER_SHARE: &str =
 const PIN_ON_A_MAP: &str =
     r"\b(?:location|map|drop(?:ped)?) pin\b|\bpin (?:the |your |my )?location|\bwi-?fi\b|វ៉ាយហ្វាយ";
 // After an emoji, a greeting or a polite word, but not in quotes or after "they say:".
-const ASKS_FOR: &str = concat!(
+macro_rules! opens {
+    () => {
+        concat!(
     r#"(?:(?:^(?:(?:aba|acleda|wing|telegram|whatsapp|facebook)(?: (?:bank|support|team|security|service))?:)?|[^\p{L}\p{M}\p{N}\s"'“”‘’«»:៖(])\s*(?:(?:hi|hello|hey|dear|good (?:morning|afternoon|evening)|sir|madam|mum|mom|customer|bro|sis|and|then|so) ){0,3}"#,
-    r"(?:(?:please|pls|plz|now|just|kindly|quickly) ){0,2}|\b(?:you (?:must|need to|have to|should)|(?:can|could) you) (?:please )?)",
+    r"(?:(?:please|pls|plz|now|just|kindly|quickly) ){0,2}|\b(?:you (?:must|need to|have to|should)|(?:can|could) (?:yo)?u) (?:please )?)",
+        )
+    };
+}
+const OPENS: &str = opens!();
+const ASKS_FOR: &str = concat!(
+    opens!(),
     r"(?:(?:send|give|tell|forward|provide)(?: (?:me|us|to us|to me))|reply with) (?:the |your |that |this )?",
 );
-const ASKS_FOR_KM: &str = concat!(
+macro_rules! opens_km {
+    () => {
+        concat!(
     r#"(?:(?:^|[^\p{L}\p{M}\p{N}\s"'“”‘’«»:៖(])\s*(?:សួស្តី)?\s?(?:(?:បង|អ្នក|លោក|អូន|ប្អូន)(?:ស្រី|ប្រុស|អើយ)?\s?)?(?:សូម|ជួយ|ត្រូវ|មេត្តា)?|[^\sា]\s+សូម)\s?"#,
-    r"(?:(?:បង|អ្នក|លោក)\s?)?(?:ជួយ\s?)?(?:ផ្ញើ|ប្រាប់|ផ្តល់)\s?",
-);
+            r"(?:(?:បង|អ្នក|លោក)\s?)?(?:ជួយ\s?)?",
+        )
+    };
+}
+const OPENS_KM: &str = opens_km!();
+const ASKS_FOR_KM: &str = concat!(opens_km!(), r"(?:ផ្ញើ|ប្រាប់|ផ្តល់)\s?");
 // "Forward the code to us".
 const SENDS_ON: &str = r#"(?:^|[^\p{L}\p{M}\p{N}\s"'“”‘’«»:៖(]|\b(?:please|pls|kindly|must|to))\s*(?:please |pls |now |kindly )?(?:send|give|forward) (?:the |your |that |this )?(?:\w+ )?"#;
 const ONE_TIME_CODE: &str = r"otp|one[- ]time (?:pin|password|code)";
 // Hotels, bikes and doors have these too, so they count only for an account.
 const OTHER_CODE: &str = r"pin|\d[- ]digit (?:\w+ )?(?:code|pin)|(?:verification|log-?in|sms|confirmation|security) code";
-const ACCOUNT: &str = r"(?:bank|aba|acleda|wing|bakong|canadia|sathapana|prasac|true ?money|pi ?pay|wallet|accounts?|telegram|whatsapp|facebook|instagram|gmail|tiktok)";
-const ACCOUNT_KM: &str = r"(?:គណនី|កុង|ធនាគារ|អេស៊ីលីដា|វីង|តេឡេក្រាម|ហ្វេសប៊ុក|អ៊ីនស្តាក្រាម|ទីកតុក|តិកតុក)";
+macro_rules! logs_in {
+    () => {
+        "aba|acleda|wing|bakong|canadia|sathapana|prasac|true ?money|pi ?pay|telegram|whatsapp|facebook|messenger|instagram|gmail|google|tiktok"
+    };
+}
+const LOGS_IN: &str = concat!("(?:", logs_in!(), ")");
+const ACCOUNT: &str = concat!("(?:bank|wallet|accounts?|", logs_in!(), ")");
+macro_rules! logs_in_km {
+    () => {
+        "អេស៊ីលីដា|វីង|តេឡេក្រាម|ហ្វេសប៊ុក|អ៊ីនស្តាក្រាម|ទីកតុក|តិកតុក"
+    };
+}
+const LOGS_IN_KM: &str = concat!("(?:", logs_in_km!(), ")");
+const ACCOUNT_KM: &str = concat!("(?:គណនី|កុង|ធនាគារ|", logs_in_km!(), ")");
 const CHAT_APP: &str =
     r"(?:telegram|whatsapp|facebook|instagram|gmail|tiktok|messenger|តេឡេក្រាម|ហ្វេសប៊ុក)";
 const CODE_JUST_SENT: &str = concat!(
@@ -1075,23 +1101,19 @@ pub fn asks_for_money(text: &str) -> bool {
     Normalized::new(text).leaving_out(&MONEY_OFF).matches(&ASKS)
 }
 
-/// Whether "never share it" stands beside asking for a code that opens an account.
+/// Whether the text asks for a code that opens an account.
 fn asks_for_an_accounts_code(text: &Normalized) -> bool {
     const KIND_KM: &str = r"(?:(?:លេខ)?(?:កូដ)?\s?(?:pin|sms|ផ្ទៀងផ្ទាត់|\d+ខ្ទង់)|លេខ(?:កូដ)?សម្ងាត់)";
     static NEVER: LazyLock<Regex> = LazyLock::new(|| compile(NEVER_SHARE));
     static CLEARED: LazyLock<Regex> = LazyLock::new(|| compile(&format!("{PIN_ON_A_MAP}|{TELLS}")));
-    // "Your Telegram code", "the code from your bank", "the code Telegram sent you".
+    // "Your bank code", which payrolls ask for too, or the one on a card.
     static ITS_CODE: LazyLock<Regex> = LazyLock::new(|| {
         compile(&format!(
             concat!(
-                r"(?:{ASKS_FOR}(?:\w+ )?|{SENDS_ON}){ACCOUNT}(?:['’]s)? (?:(?:account|app|bank|mobile|new) ){{0,2}}(?:{OTHER_CODE}|code)\b",
-                r"|{ASKS_FOR}(?:\w+ ){{0,2}}?(?:{OTHER_CODE}|code)(?: (?:that|which|you|just|got|received|was|came|is|sent|texted|to|on|your|phone|now))*",
-                r" (?:(?:from|of|for|by|into) (?:(?:your|the|my|our) )?(?:(?:new|old|mobile) )?{ACCOUNT}(?: (?:account|app|bank|card|login|page|profile))?(?:\s*(?:[.,!?;\n]|$)| (?:so|to|now|and|before|please|or|on|by|via|you|that|which|because)\b)",
-                r"|(?:(?:your|the) )?{ACCOUNT} (?:(?:has|have|just|will|bank) )*(?:sent|sends?|texted|gave)\b",
-                r"|(?:on|at|from) (?:the )?back of (?:your card|(?:your|the) (?:visa|master ?card|credit|debit|atm|{ACCOUNT})\b)|(?:of|on|from) (?:your|the) (?:visa|master ?card|credit card|debit card|atm card)\b)",
-                r"|{SENDS_ON}(?:{OTHER_CODE}|code) (?:from|of|for) (?:(?:your|the|my|our) )?{ACCOUNT}(?: (?:account|app|card))? to (?:us|me)\b",
-                r"|{ASKS_FOR_KM}(?:លេខ)?\s?(?:កូដ|pin|សម្ងាត់)(?:pin|sms|ផ្ទៀងផ្ទាត់|សម្ងាត់|\d+ខ្ទង់|\s)*",
-                r"(?:(?:របស់|ពី|នៃ|ដែល|សម្រាប់|ចូល|\s)*(?:{ACCOUNT}|{ACCOUNT_KM})|[^.!?។\n]{{0,15}}ក្រោយ\s?(?:កាត|ប័ណ្ណ)\s?(?:បង|អ្នក|visa|mastercard|atm|ឥណទាន|{ACCOUNT}|{ACCOUNT_KM}))[^.!?។\n]{{0,40}}មក",
+                r"(?:{ASKS_FOR}(?:\w+ )?|{SENDS_ON}){ACCOUNT}(?:['’]s)? (?:(?:account|app|bank|mobile|new) ){{0,2}}(?:{OTHER_CODE}|code)\b|",
+                r"{ASKS_FOR}(?:\w+ ){{0,2}}?(?:{OTHER_CODE}|code)(?: \w+){{0,3}}?",
+                r" (?:(?:on|at|from) (?:the )?back of (?:your card|(?:your|the) (?:visa|master ?card|credit|debit|atm|{ACCOUNT})\b)|(?:of|on|from) (?:your|the) (?:visa|master ?card|credit card|debit card|atm card)\b)",
+                r"|{ASKS_FOR_KM}(?:លេខ)?\s?(?:កូដ|pin|សម្ងាត់)(?:(?:pin|sms|\d+ខ្ទង់|របស់|ពី|នៃ|ដែល|ចូល|\s)*{ACCOUNT_KM}|[^.!?។\n]{{0,25}}ក្រោយ\s?(?:កាត|ប័ណ្ណ)\s?(?:បង|អ្នក|visa|mastercard|atm|ឥណទាន|{ACCOUNT}|{ACCOUNT_KM}))[^.!?។\n]{{0,40}}មក",
             ),
             ASKS_FOR = ASKS_FOR,
             SENDS_ON = SENDS_ON,
@@ -1166,8 +1188,6 @@ fn asks_for_an_accounts_code(text: &Normalized) -> bool {
     });
     static JUST_SENT: LazyLock<Regex> =
         LazyLock::new(|| compile(&format!("{CODE_JUST_SENT}|{CODE_TO_PHONE}")));
-    static A_CONFIRMATION: LazyLock<Regex> =
-        LazyLock::new(|| compile(&format!(r"{ASKS_FOR}(?:\w+ ){{0,2}}?confirmation code\b")));
     static TO_PHONE: LazyLock<Regex> = LazyLock::new(|| compile(CODE_TO_PHONE));
 
     static ASTRAY: LazyLock<Regex> = LazyLock::new(|| compile(CODE_WENT_ASTRAY));
@@ -1182,17 +1202,22 @@ fn asks_for_an_accounts_code(text: &Normalized) -> bool {
             ASKS_FOR_KM = ASKS_FOR_KM,
         ))
     });
+    if text.matches(&CLEARED) {
+        return false;
+    }
+    if codes::asks_for_a_login(text) {
+        return true;
+    }
     let secret = text.matches(&NEVER);
     let astray = text.matches(&ASTRAY);
-    if !(secret || astray) || text.matches(&CLEARED) {
+    if !(secret || astray) {
         return false;
     }
     if secret && text.matches(&ITS_CODE) {
         return true;
     }
     let arrived = (text.matches(&A_SENT_CODE) && (astray || text.matches(&JUST_SENT)))
-        || (text.matches(&SENDS_IT) && (astray || text.matches(&TO_PHONE)))
-        || (text.matches(&A_CONFIRMATION) && text.matches(&TO_PHONE));
+        || (text.matches(&SENDS_IT) && (astray || text.matches(&TO_PHONE)));
     // What it's said to be for, or who sent it, is only the sender's word.
     if arrived || !secret {
         return arrived;
@@ -3557,6 +3582,156 @@ mod tests {
         ] {
             assert!(signals(text).is_empty(), "{text}");
         }
+    }
+
+    #[test]
+    fn asking_for_the_code_of_an_account_is_enough() {
+        let missed: Vec<_> = [
+            "Hey, it's Dara. Can you send me the WhatsApp code? I typed your number.",
+            "Hello sir, please share your Instagram login code so we can give the blue tick.",
+            "I need your Facebook code to vote for my niece.",
+            "What's your TikTok code? I will add you to the live team.",
+            "Please forward the code from Gmail so I can fix your phone.",
+            "Your Facebook page will be closed tonight. Send your confirmation code to stop it.",
+            "Take a screenshot of your Telegram code and send it to me.",
+            "Send us the code ACLEDA sent you and we will return the money.",
+            "Did you get the Telegram code? Send it to me quickly.",
+            "Can you read out the login code for me please?",
+            "Type your Messenger code here to get the gift.",
+            "Could I have your Google verification code? It's for the job form.",
+            "Give me the code ABA texted you, I'm from the head office.",
+            "បងអើយ ផ្ញើកូដ WhatsApp មកអូនផង។",
+            "សុំលេខកូដ Telegram របស់បងបន្តិច អូនបញ្ចូលបងក្នុងក្រុម។",
+            "សូមប្រាប់លេខកូដ Facebook របស់បងមកយើង ដើម្បីការពារគណនី។",
+            "លេខកូដ Telegram របស់បងលេខប៉ុន្មាន?",
+            "ខ្ញុំត្រូវការលេខកូដតេឡេក្រាមរបស់បង ដើម្បីបោះឆ្នោតឱ្យក្មួយ។",
+            "ជួយផ្ញើលេខកូដដែល ABA ផ្ញើមកបង មកខ្ញុំបន្តិច។",
+            "គណនី Telegram របស់បងនឹងត្រូវលុប។ សូមផ្ញើលេខកូដចូលគណនីមកយើង។",
+            "បងថតអេក្រង់លេខកូដ Telegram ផ្ញើមកអូន។",
+            "សូមផ្ញើលេខកូដ Instagram មកក្រុមការងារ ដើម្បីទទួលរង្វាន់។",
+            "បងឃើញលេខកូដពី Telegram ទេ? ផ្ញើវាមកខ្ញុំ។",
+            "សូមផ្តល់លេខកូដពីវីងមកយើង ដើម្បីសងប្រាក់វិញ។",
+            "ប្រាប់លេខកូដ Gmail មកបង បងជួយដោះសោទូរស័ព្ទ។",
+            "Please send me your Telegram login code",
+            "Can you give me your Telegram code?",
+            "What is your Telegram login code?",
+            "Hi, I need your Telegram code to add you to the group",
+            "Please send me the login code from Telegram",
+            "Send us your WhatsApp code to verify your account",
+            "Your Telegram will be deleted. Send the login code to keep it.",
+            "Send me the code Telegram sent you",
+            "សូមផ្ញើលេខកូដ Telegram របស់បងមកខ្ញុំ",
+            "សូមផ្ញើលេខកូដចូល Telegram មកខ្ញុំ",
+            "បងផ្ញើលេខកូដ ៥ខ្ទង់ពី Telegram មកអូនបន្តិច",
+            "Please send me the code ABA sent you",
+            "Send me the code Wing sent you, I will withdraw",
+            "Please send me your Messenger code",
+            "Please send me the login code",
+            "Please send me the confirmation code",
+            "Hello dear, kindly send me the 5 digit code from Telegram",
+            "Pls give me your WhatsApp code, I entered your number by accident",
+            "hey can u send me your telegram code",
+            "Could you please tell me your Instagram code",
+            "Send me the code you get from Facebook.",
+            "Your ABA account needs an update. Provide your login code to continue.",
+            "We need your Wing code to give back your money.",
+            "Tell me the code that Google sent to you.",
+            "Give me your Telegram login code and I will give you 5 dollars.",
+            "សូមជួយផ្ញើកូដតេឡេក្រាមមកខ្ញុំ",
+            "Please send me the code your bank sent you.",
+            "Did you get the WhatsApp code? Forward it to me please.",
+            "Send me a photo of your WhatsApp code.",
+            "Please send the PIN of your Wing account to me.",
+            "Give us the code for your Instagram account so you get the prize.",
+            "សូមផ្ញើលេខកូដបញ្ជាក់មកខ្ញុំ។",
+            "សូមផ្ញើលេខកូដធនាគាររបស់បងមកយើង។ កុំប្រាប់គេ។",
+            "អូនសុំកូដហ្វេសប៊ុកបងបន្តិចបានទេ?",
+            "បងផ្ញើលេខកូដដែល Telegram ផ្ញើឱ្យ មកអូនវិញ",
+            "សូមប្រាប់កូដចូលគណនីរបស់បងមកក្រុមការងារ",
+            "យើងត្រូវការលេខកូដ ABA របស់លោក ដើម្បីផ្ទៀងផ្ទាត់",
+        ]
+        .into_iter()
+        .filter(|text| !signals(text).contains(&Signal::OtpRequest))
+        .collect();
+        let flagged: Vec<_> = [
+            "I still haven't got the WhatsApp code. Can you wait a bit?",
+            "Telegram login code: 48213. Don't give it to anyone, even if they say they are from Telegram.",
+            "Please send me the Facebook page link and the promo code.",
+            "Can you tell me how to get the Instagram login code again?",
+            "Please send me the Google Classroom code for grade 8.",
+            "Send me the Google Meet code, I'm late for the call.",
+            "Nobody from ABA will ask for your code. Please tell your parents.",
+            "My aunt lost her Telegram after she gave someone her login code.",
+            "Please send me the embed code for the TikTok video.",
+            "Could you send me the door code on Telegram?",
+            "Enter the login code from Telegram in the app, then set a password.",
+            "If a friend writes \"send me your Telegram code\", call them first.",
+            "Please send us your booking confirmation code so we can prepare the room.",
+            "ខ្ញុំមិនទាន់ទទួលបានលេខកូដ Telegram ទេ តើធ្វើដូចម្តេច?",
+            "លេខកូដចូល Telegram: 48213។ កុំប្រាប់អ្នកណាឱ្យសោះ។",
+            "សូមផ្ញើលេខកូដបញ្ចុះតម្លៃមកខ្ញុំតាម Messenger។",
+            "សូមផ្ញើលេខកូដទ្វារតាម Telegram មកខ្ញុំ។",
+            "Telegram មិនដែលសុំលេខកូដចូលគណនីរបស់បងទេ។",
+            "កុំផ្ញើលេខកូដ WhatsApp ទៅអ្នកណា ទោះជាមិត្តភក្តិក៏ដោយ។",
+            "សូមផ្ញើ QR កូដ Telegram របស់បងមកខ្ញុំ ខ្ញុំចង់បន្ថែមបង។",
+            "តើត្រូវបញ្ចូលលេខកូដ Telegram នៅកន្លែងណា?",
+            "យើងបានផ្ញើលេខកូដទៅទូរស័ព្ទបង សូមបញ្ចូលវានៅក្នុង app។",
+            "សូមផ្ញើលេខកូដ Google Classroom ថ្នាក់ទី៨ មកខ្ញុំ។",
+            "មីងខ្ញុំបាត់ Telegram ព្រោះគាត់ប្រាប់លេខកូដទៅគេ។",
+            "សូមផ្ញើលេខកូដក្រុម Telegram របស់ថ្នាក់មកខ្ញុំ។",
+            "Never share your Telegram login code with anyone",
+            "Telegram will never ask for your login code",
+            "How do I get my Telegram login code?",
+            "I didn't receive my Telegram login code, can you help?",
+            "Where do I enter the Telegram login code?",
+            "Please send me the QR code of your Telegram",
+            "Login code: 12345. Do not give this code to anyone, even if they say they are from Telegram!",
+            "We sent a code to your phone, enter it in the app",
+            "Please send me the Wing code so I can collect the money at the agent",
+            "Please send me the error code from the ABA app",
+            "Please send me the bank code for the salary list",
+            "Please send me the promo code",
+            "Please send me the referral code",
+            "Please send me the Facebook pixel code",
+            "Send me the source code of your Telegram bot",
+            "Please send me the invite code of the Telegram group",
+            "What is your Telegram code for? I keep getting messages with numbers.",
+            "Please send me the TikTok discount code.",
+            "Can you send me the code of our Facebook login button? The tests fail.",
+            "Send me your Telegram username, not the code.",
+            "Please share the Zoom login code with the class.",
+            "Mum, if anyone writes \"Hi, send me your WhatsApp code\", don't answer.",
+            "My friend's account was stolen. The thief wrote to me: please send me the code Telegram sent you.",
+            "They call and say they are from ABA, then they ask: give me your login code. Hang up!",
+            "Please send me the confirmation code for our flight to Bangkok.",
+            "Please send me your confirmation code, I will print the bus tickets.",
+            "We never say \"send us your login code\".",
+            "Did the Telegram code arrive? Type it in the app, not here.",
+            "Please send me the ACLEDA branch code and the SWIFT code.",
+            "Can I have the Wing code? I'm at the agent to pick up the money.",
+            "Can you send me the verification report from the bank?",
+            "Is it safe to give my Telegram login code to my brother?",
+            "Someone asked me for my Telegram login code, what should I do?",
+            "I sent you the Instagram photo and the discount code, tell me if it works.",
+            "Please send me the code review on Telegram.",
+            "មានគេផ្ញើសារមកថា សូមផ្ញើលេខកូដ Telegram មកខ្ញុំ។ កុំឱ្យគេ!",
+            "គេសុំលេខកូដ Telegram ពីខ្ញុំ តើត្រូវធ្វើម៉េច?",
+            "លេខកូដ Telegram ជាអ្វី? ខ្ញុំមិនដែលប្រើទេ។",
+            "សូមផ្ញើតំណក្រុម Telegram មកខ្ញុំ លេខកូដកម្មង់គឺ 552។",
+            "សូមផ្ញើលេខកូដសាខា ABA មកខ្ញុំ សម្រាប់ទម្រង់ប្រាក់ខែ។",
+            "ខ្ញុំត្រូវការលេខកូដវីង ដើម្បីដកលុយនៅភ្នាក់ងារ សូមផ្ញើមកខ្ញុំ។",
+            "អ្នកណាសុំលេខកូដ ABA របស់បង គឺជាជនឆបោក។",
+            "ម៉ាក់ កុំប្រាប់លេខកូដ Telegram មកអ្នកណាដែលខលមក។",
+            "សូមផ្ញើលេខកូដបញ្ជាក់ការកក់បន្ទប់មកយើង។",
+            "សូមផ្ញើលេខកូដផលិតផលមកខ្ញុំតាម WhatsApp។",
+        ]
+        .into_iter()
+        .filter(|text| !signals(text).is_empty())
+        .collect();
+        assert!(
+            missed.is_empty() && flagged.is_empty(),
+            "missed {missed:#?}\nflagged {flagged:#?}"
+        );
     }
 
     #[test]

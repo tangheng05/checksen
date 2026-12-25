@@ -1,12 +1,12 @@
-//! Codes that open no account: of a door, a booking, a bank branch or cash sent through an agent.
+//! Codes people log in with, and codes that open no account: of a door, a booking, a bank branch or cash sent through an agent.
 
 use std::sync::LazyLock;
 
 use regex::Regex;
 
 use super::{
-    ACCOUNT, ACCOUNT_KM, CODE_JUST_SENT, CODE_TO_PHONE, CODE_WENT_ASTRAY, NEVER_SHARE, Normalized,
-    compile,
+    ACCOUNT, ACCOUNT_KM, CODE_JUST_SENT, CODE_TO_PHONE, CODE_WENT_ASTRAY, LOGS_IN, LOGS_IN_KM,
+    NEVER_SHARE, Normalized, OPENS, OPENS_KM, compile,
 };
 
 const THING: &str = concat!(
@@ -26,7 +26,7 @@ const EXCUSE_KM: &str = r"(?:កញ្ចប់|ឥវ៉ាន់|អីវ៉�
 const CODE: &str = r"(?:(?:\d[- ]digit|security|entry|door|access|confirmation|secret|sms) ){0,2}(?:code|pin|passcode|password)";
 const CODE_KM: &str = r"(?:(?:លេខ)?\s?(?:កូដ|pin)|លេខសម្ងាត់)(?:\s?(?:pin|សម្ងាត់|ផ្ទៀងផ្ទាត់|\d+\s?ខ្ទង់))*";
 /// "The code that you got", up to what it is a code of.
-const TOLD: &str = r"(?: (?:that|which|you|they|he|she|the \w+|was|is|just|got|received|have|gave|sent|came|by|sms|printed|written|a|an|i|need))*";
+const TOLD: &str = r"(?: (?:that|which|you|they|he|she|the \w+|was|is|just|get|got|received|have|gave|sent|came|by|sms|printed|written|a|an|i|need))*";
 const OF: &str =
     r" (?:of|for|from|by|on|to|at|with|in) (?:(?:the|your|my|our|this|that|a|an|his|her|their) )?";
 
@@ -44,6 +44,69 @@ fn codes_of(things: &str, things_km: &str) -> Regex {
         things = things,
         things_km = things_km,
     ))
+}
+
+/// Asking the reader to hand over `code`, in the ways people do.
+fn asks_for(code: &str, code_km: &str) -> String {
+    let to_me_km = r"(?:\s*|\s*[^\sa-z_.!?។][^.!?។\n]{0,40}?)មក";
+    format!(
+        concat!(
+            r"{OPENS}(?:(?:(?:send|give|tell|forward|share|provide|text|show|read)(?: out)? (?:(?:with |to )?(?:me|us))|send|forward|share|provide|read out|reply with|(?:take|send)(?: (?:me|us))? a (?:screenshot|photo|picture) of) (?:(?:the|your|that|this) )?",
+            r"|(?:i|we) (?:(?:just|only|also|still|really) )?(?:need|want) your |(?:can|could|may) (?:i|we) (?:please )?(?:have|get|see) (?:the|your) |what(?:['’]?s| is) your ){code}",
+            r"|(?:^|[^\w\s]\s*|\b(?:the|your|a|that|this) ){code}(?:\s*|.{{0,60}}?(?:[.,!?;\n]\s*|\b(?:please|can you|could you|and|then) ))(?:send|give|forward|tell|share|read|show) (?:it|them|that)(?: back)?(?: to)? (?:me|us)\b",
+            r"|{OPENS_KM}(?:(?:ផ្ញើ|ប្រាប់|ផ្តល់|ចែករំលែក|ថត(?:រូប|អេក្រង់)*)\s?{code_km}{to_me_km}|សុំ\s?{code_km}\s*(?:[^\sa-z0-9_]|$))",
+            r"|(?:ខ្ញុំ|យើង|អូន)\s?ត្រូវការ\s?{code_km}\s?(?:របស់)?\s?(?:បង|អ្នក|លោក)",
+            r"|{code_km}\s?(?:របស់)?\s?(?:បង|អ្នក|លោក)\s?(?:លេខ|ជា)?(?:ប៉ុន្មាន|អ្វី|អី)",
+            r"|{code_km}[^.!?។\na-z]{{0,20}}[.!?។\n]\s*(?:សូម|ជួយ)?\s?(?:ផ្ញើ|ប្រាប់)(?:វា)?\s?មក\s?(?:ខ្ញុំ|យើង|អូន|បង)",
+        ),
+        OPENS = OPENS,
+        OPENS_KM = OPENS_KM,
+        code = code,
+        code_km = code_km,
+        to_me_km = to_me_km,
+    )
+}
+
+/// Whether the text asks the reader for the code of an account people log in to.
+pub(super) fn asks_for_a_login(text: &Normalized) -> bool {
+    // Not "the Facebook code snippet".
+    const END: &str = r"(?:\s*(?:[.,!?;:\n]|$)| (?:so|to|now|and|before|please|or|on|by|via|you|that|which|because|i|we|here|from|just|quickly|for (?:me|us))\b)";
+    // "Your Telegram code", "the login code", "the code from your bank", "the code ABA sent you".
+    static LOGIN: LazyLock<Regex> = LazyLock::new(|| {
+        let kind = r"(?:log-?in|sign-?in|verification)";
+        let code = format!(
+            concat!(
+                r"(?:{LOGS_IN}(?:['’]s)? (?:(?:account|app|bank|mobile|new|sms|security|\d[- ]digit) ){{0,3}}(?:(?:{kind}|confirmation) code|(?:code|pin){END})",
+                r"|(?:(?:{kind}|confirmation|sms|security|new|\d[- ]digit) ){{0,2}}(?:code|pin){TOLD} (?:from|of|for|into) (?:(?:the|your|my|our) )?(?:{LOGS_IN}|your (?:bank|wallet|account))(?: (?:account|app|bank|card|login|page|profile))?{END}",
+                r"|(?:\d[- ]digit )?code (?:(?:that|which) )?(?:(?:the|your) )?(?:{LOGS_IN}|bank) (?:(?:has|have|just|bank) )*(?:sent|sends?|texted|gave)\b",
+                r"|{kind} code{END})",
+            ),
+            LOGS_IN = LOGS_IN,
+            TOLD = TOLD,
+            END = END,
+            kind = kind,
+        );
+        let code_km = format!(
+            r"(?:លេខ)?\s?(?:កូដ|pin|សម្ងាត់)(?:pin|sms|ផ្ទៀងផ្ទាត់|បញ្ជាក់|សម្ងាត់|\d+\s?ខ្ទង់|\s)*(?:(?:របស់|ពី|នៃ|ដែល|សម្រាប់|ចូល|គណនី|\s)*(?:{LOGS_IN}|{LOGS_IN_KM})|ចូល\s?គណនី)"
+        );
+        let asks = asks_for(&code, &code_km);
+        compile(&format!(
+            r"{asks}|{OPENS}(?:type|enter|put|write) (?:(?:the|your) )?(?:{LOGS_IN}|{kind})(?: \w+)?? code here\b"
+        ))
+    });
+    // Hotels and shops confirm things with one too, and then name them.
+    static CONFIRMATION: LazyLock<Regex> = LazyLock::new(|| {
+        compile(&asks_for(
+            &format!("confirmation code{END}"),
+            r"(?:លេខ)?កូដ\s?បញ្ជាក់",
+        ))
+    });
+    static A_THING: LazyLock<Regex> = LazyLock::new(|| {
+        compile(&format!(
+            r"\b(?:{THING}|{EXCUSE})\b|{THING_KM}|{EXCUSE_KM}|\bcheck you in\b"
+        ))
+    });
+    text.matches(&LOGIN) || text.matches(&CONFIRMATION) && !text.matches(&A_THING)
 }
 
 static WIFI: LazyLock<Regex> = LazyLock::new(|| compile(r"wi-?fi ?|វ៉ាយហ្វាយ"));
