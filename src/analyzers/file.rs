@@ -454,7 +454,7 @@ fn zip_entries(bytes: &[u8]) -> Option<Entries> {
     })
 }
 
-pub(super) fn is_program(kind: FileKind) -> bool {
+pub fn is_program(kind: FileKind) -> bool {
     kind.is_dangerous() && kind != FileKind::WebPage
 }
 

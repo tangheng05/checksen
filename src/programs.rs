@@ -476,8 +476,7 @@ pub mod tests {
             "/bomb.apk" => http("200 OK", APK, &bomb),
             "/gone.apk" => http("404 Not Found", "", b""),
             "/page.apk" => page("<!DOCTYPE html><h1>Our app</h1>"),
-            "/none" => page("<h1>Our garden</h1><a href=/about>About</a>"),
-            _ => page("<h1>Our garden</h1><a href=/gone.apk>App</a>"),
+            _ => page("<h1>Our garden</h1><a href=/about>About</a>"),
         })
         .await;
         for path in ["/game.apk", "/bomb.apk", "/gone.apk", "/page.apk"] {
@@ -486,11 +485,121 @@ pub mod tests {
             assert!(text.contains("This link downloads"), "{path}: {text}");
             assert!(!text.contains(NOT_INSIDE), "{path}: {text}");
         }
-        let text = answer(&site.url("/offers"), services()).await;
-        assert!(text.starts_with("<b>⚪"), "{text}");
         let before = site.downloads().len();
         answer(&site.url("/none"), services()).await;
         assert_eq!(site.downloads().len(), before);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_page_whose_app_cannot_be_had_keeps_a_warning() {
+        let stall = |start| [http("200 OK", APK, start), vec![(60_000, Cow::default())]].concat();
+        let site = site(move |path| match path {
+            "/gone" => page("<h1>Our garden</h1><a href=/gone.apk>App</a>"),
+            "/refused" => page("<h1>Our garden</h1><a href=/refused.apk>App</a>"),
+            "/webpage" => page("<h1>Our garden</h1><a href=/webpage.apk>App</a>"),
+            "/stall" => page("<h1>Our garden</h1><a href=/stall.apk>App</a>"),
+            "/refused.apk" => http("403 Forbidden", "", b""),
+            "/webpage.apk" => page("<!DOCTYPE html><h1>Our app</h1>"),
+            "/stall.apk" => stall(b"PK"),
+            // Nothing says this one is a program.
+            "/unknown" => page("<h1>Our garden</h1><a href=/gone download>Menu</a>"),
+            _ => http("404 Not Found", "", b""),
+        })
+        .await;
+        for path in [
+            "/gone", "/refused", "/webpage", "/stall", "/over", "/unknown",
+        ] {
+            let mut services = services();
+            services.programs = quick(700, 60_000);
+            let link = match path {
+                "/over" => {
+                    services.programs.stop();
+                    site.url("/gone")
+                }
+                _ => site.url(path),
+            };
+            let text = answer(&link, services).await;
+            let unknown = path == "/unknown";
+            let mark = if unknown { "⚪" } else { "🟠" };
+            assert!(text.starts_with(&format!("<b>{mark}")), "{path}: {text}");
+            assert_eq!(
+                text.contains("Send me the file."),
+                !unknown,
+                "{path}: {text}"
+            );
+            assert_eq!(
+                text.contains("This link downloads"),
+                !unknown,
+                "{path}: {text}"
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_page_is_as_bad_as_the_app_link_on_it() {
+        let site = site(|path| match path.split_once("?p=") {
+            Some((_, port)) => page(&format!(
+                "<h1>Our garden</h1><a href='//ababank-login.example:{port}/x.apk'>App</a>"
+            )),
+            None => http("200 OK", APK, &app(&["android.permission.INTERNET"])),
+        })
+        .await;
+        for stopped in [false, true] {
+            let services = services();
+            if stopped {
+                services.programs.stop();
+            }
+            let text = answer(&site.url(&format!("/?p={}", site.port)), services).await;
+            assert!(text.starts_with("<b>🔴"), "{text}");
+            assert!(text.contains("looks like ABA"), "{text}");
+            assert!(text.contains("ababank-login[.]example"), "{text}");
+            assert!(!text.contains("inside the file"), "{text}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_app_link_on_every_page_of_a_message_is_judged() {
+        let site = site(|path| match path.split_once("?p=") {
+            Some((_, port)) => page(&format!("<a href='//ababank-login.example:{port}/x.apk'>")),
+            None => page("<a href=/game.apk>App</a>"),
+        })
+        .await;
+        let links = [
+            site.url("/"),
+            format!("http://other.example:{0}/?p={0}", site.port),
+        ];
+        let mut message = sent(1, 7, 7, &links.join(" "));
+        let url = |offset: usize, link: &str| json!({"type": "url", "offset": offset, "length": link.len()});
+        message["entities"] = json!([url(0, &links[0]), url(links[0].len() + 1, &links[1])]);
+        let services = services();
+        services.guard.language(7, Some(Lang::En));
+        let (bot, calls) = stand_in().await;
+        dispatch(&bot, &Arc::new(services), vec![update(message)]).await;
+        let text = shown(&calls).pop().unwrap();
+        assert!(text.contains("looks like ABA"), "{text}");
+        assert_eq!(site.downloads(), ["/game.apk"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_app_a_page_offers_is_not_called_a_file_someone_sent() {
+        let site = site(|path| match path {
+            "/named" => page("<h1>Our garden</h1><a href=/game.apk>App</a>"),
+            "/unnamed" => page("<h1>Our garden</h1><a href=/get download>App</a>"),
+            "/decoy" => page("<a href=/menu download>Menu</a><a href=/game.apk>App</a>"),
+            "/menu" => {
+                let zip = bot::tests::zipped(&[("menu.txt", b"rice")]);
+                http("200 OK", "Content-Type: application/zip\r\n", &zip)
+            }
+            _ => http("200 OK", APK, &app(&["android.permission.INTERNET"])),
+        })
+        .await;
+        for path in ["/named", "/unnamed", "/decoy"] {
+            let text = answer(&site.url(path), services()).await;
+            assert!(text.starts_with("<b>🟠"), "{path}: {text}");
+            let first = text.lines().nth(1).unwrap();
+            assert!(first.starts_with("This link downloads"), "{path}: {text}");
+            assert!(!text.contains("Send me the file."), "{path}: {text}");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -968,6 +1077,17 @@ pub mod tests {
             let link = Url::parse(&site.url("/")).unwrap();
             let visited = services.links.open(link, how).await;
             assert_eq!(visited.program.is_some(), offers);
+        }
+    }
+
+    #[tokio::test]
+    async fn links_on_known_sites_are_not_followed() {
+        let site = site(|_| page("<a href='http://app.example/a.apk'>App</a>")).await;
+        let services = services();
+        for (host, offers) in [("evil.example", true), ("github.com", false)] {
+            let link = Url::parse(&format!("http://{host}:{}/", site.port)).unwrap();
+            let visited = services.links.open(link, Visit::Asked).await;
+            assert_eq!(visited.program.is_some(), offers, "{host}");
         }
     }
 

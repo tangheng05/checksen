@@ -1201,6 +1201,8 @@ pub struct About<'a> {
     pub donation: bool,
     /// Someone asked for this check, so its details may explain the scam.
     pub asked: bool,
+    /// The app a page offers couldn't be had.
+    pub app_missing: bool,
 }
 
 /// The kind of scam a flagged check looks like, for the weekly numbers. Rules win over the
@@ -1363,6 +1365,7 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
     let contact = contact_line(about, level, lang);
     let heard = about.heard;
     let asked = about.asked;
+    let app_missing = about.app_missing;
     let donation = about.donation && level == Level::NoKnownSignals;
     let about = about_line(about, lang);
 
@@ -1410,6 +1413,9 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
     }
     if let Some(action) = &action {
         lines.push(format!("👉 {}", escape(action)));
+    }
+    if app_missing {
+        lines.push(escape(SEND_FILE.get(lang)));
     }
     if let Some(contact) = &contact {
         lines.push(escape(contact));

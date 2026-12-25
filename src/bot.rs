@@ -1089,13 +1089,14 @@ impl<'a> Progress<'a> {
         Self { quiet, ..self }
     }
 
-    /// The program behind one of the message's own links, and that link.
-    async fn program(&self, msg: &Message) -> Option<(Url, Program)> {
+    /// The programs behind the message's own links, each with that link.
+    async fn behind(&self, msg: &Message) -> Vec<(Url, Program)> {
         let links = self.opened.links.lock().await;
-        urls_in(msg).into_iter().find_map(|url| {
+        let behind = urls_in(msg).into_iter().filter_map(|url| {
             let program = links.get(&url)?.get()?.program.clone()?;
             Some((url, program))
-        })
+        });
+        behind.collect()
     }
 
     /// Checks a link, and reads its page for the model if `read`.
@@ -1932,9 +1933,14 @@ async fn check(
         heard: None,
         donation: false,
         asked: progress.care == Care::Asked,
+        app_missing: false,
     };
     let bank_account = about.official.is_none() && indicators::names_bank_account(text);
-    let finish = |outcome: Outcome| {
+    let finish = |outcome: Outcome, app_missing: bool| {
+        let about = verdict::About {
+            app_missing,
+            ..about
+        };
         let (reply, cacheable) = outcome.finish(about, lang);
         let reply = Reply {
             bank_account,
@@ -1942,28 +1948,102 @@ async fn check(
         };
         (reply, cacheable)
     };
-    let answer = finish(outcome.clone());
+    let behind = match progress.programs(services) {
+        Some(_) => progress.behind(msg).await,
+        None => Vec::new(),
+    };
+    let offered = behind.iter().filter(|(_, app)| app.offered);
+    let offered = join_all(offered.map(|(_, app)| offered_app(app, services, progress))).await;
+    // One without a sign of its own counts only once its file is here.
+    let first_shows = offered.first().is_none_or(is_flagged);
+    let (mut offered, unsure): (Vec<_>, Vec<_>) = offered.into_iter().partition(is_flagged);
+    if let Body::Checks(checks) = &mut outcome.body
+        && !offered.is_empty()
+    {
+        join_install(checks, &mut offered);
+        checks.extend(offered);
+    }
+    let answer = finish(outcome.clone(), false);
     let Body::Checks(checks) = &mut outcome.body else {
         return answer;
     };
     let inside = Box::pin(behind_link(msg, &answer.0, services, progress)).await;
+    let first = behind.first().map(|(_, app)| app).filter(|app| app.offered);
+    let missing = first.is_some_and(|app| app.kind.is_some())
+        && inside
+            .as_ref()
+            .is_none_or(|inside| inside.iter().any(is_missing));
     let Some(inside) = inside else {
-        return answer;
+        return match missing {
+            true => finish(outcome, true),
+            false => answer,
+        };
     };
     let mut inside = inside.to_vec();
+    // Only the file showed that the link leads to an app.
+    if first.is_some()
+        && !first_shows
+        && let Some(mut app) = unsure.into_iter().next()
+        && let Some(kind) = inside.iter().find_map(program_kind)
+    {
+        app.signals.push(Signal::DownloadsProgram(kind));
+        inside.insert(0, app);
+    }
     join_install(checks, &mut inside);
     checks.extend(inside);
-    let (stricter, cacheable) = finish(outcome);
-    if severity(&stricter) < severity(&answer.0) {
-        return answer;
+    let (whole, cacheable) = finish(outcome, missing);
+    match with_program(whole, &answer.0) {
+        Some(whole) => (whole, cacheable),
+        None => answer,
     }
-    let reply = Reply {
+}
+
+/// The `whole` answer, with what the program behind the link showed, unless it would be weaker
+/// than the link's own.
+fn with_program(whole: Reply, link_only: &Reply) -> Option<Reply> {
+    (severity(&whole) >= severity(link_only)).then(|| Reply {
         // A payee inside the download isn't who the message asks to pay.
-        account: answer.0.account.clone(),
-        link_only: Some(Arc::new(answer.0)),
-        ..stricter
+        account: link_only.account.clone(),
+        link_only: Some(Arc::new(link_only.clone())),
+        ..whole
+    })
+}
+
+fn is_flagged(check: &Check) -> bool {
+    check.signals.iter().any(|signal| signal.weight() > 0.0)
+}
+
+fn is_missing(check: &Check) -> bool {
+    matches!(&check.subject, Subject::File(file)
+        if matches!(file.unread, Some(Unread::TooBig(_) | Unread::DownloadFailed)))
+}
+
+fn program_kind(check: &Check) -> Option<FileKind> {
+    match &check.subject {
+        Subject::File(file) => file.real.filter(|kind| file::is_program(*kind)),
+        _ => None,
+    }
+}
+
+/// The link to an app on a page behind one of the message's links, judged without opening it.
+async fn offered_app(app: &Program, services: &Services, progress: &Progress<'_>) -> Check {
+    let links = progress.links(services);
+    let mut check = links.check_without_visiting(app.url.clone()).await;
+    if let Subject::Link(link) = &mut check.subject {
+        link.in_file = false;
+    }
+    let downloads = |signal: &Signal| matches!(signal, Signal::DownloadsProgram(_));
+    if let Some(kind) = app.kind.filter(|_| !check.signals.iter().any(downloads)) {
+        check.signals.push(Signal::DownloadsProgram(kind));
+    }
+    let site = reports::link_domain(&check);
+    let mut text = Check {
+        subject: Subject::Text,
+        signals: Vec::new(),
     };
-    (reply, cacheable)
+    let (store, sites) = (services.store.as_deref(), site.as_slice());
+    reports::flag_reported(store, sites, &mut text, std::slice::from_mut(&mut check)).await;
+    check
 }
 
 /// What the program behind the message's link shows. If that takes a while, the link's own
@@ -1975,7 +2055,7 @@ async fn behind_link(
     progress: &Progress<'_>,
 ) -> Option<Arc<Vec<Check>>> {
     let programs = progress.programs(services)?;
-    let (link, program) = progress.program(msg).await?;
+    let (link, program) = progress.behind(msg).await.into_iter().next()?;
     let ask = Ask {
         link,
         program,
@@ -5484,6 +5564,26 @@ pub mod tests {
         let (reply, _) = reply_to(&links(&[site.url(host)]), &services).await;
         let asked = judges.asked.lock().unwrap().clone();
         (reply, asked)
+    }
+
+    #[test]
+    fn what_a_download_shows_never_weakens_an_answer() {
+        let at = |level: Level| Reply {
+            summary: Some(Summary {
+                level: level.name(),
+                subject: "",
+                category: "",
+                signals: Vec::new(),
+            }),
+            ..Reply::default()
+        };
+        let levels = [Level::NoKnownSignals, Level::Suspicious, Level::HighRisk];
+        for (link, link_only) in levels.into_iter().enumerate() {
+            for (file, whole) in levels.into_iter().enumerate() {
+                let shown = with_program(at(whole), &at(link_only));
+                assert_eq!(shown.is_some(), file >= link);
+            }
+        }
     }
 
     #[tokio::test]

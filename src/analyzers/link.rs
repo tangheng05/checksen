@@ -272,7 +272,7 @@ struct Page {
     /// What the link downloads, when it's a program rather than a page.
     program: Option<FileKind>,
     /// Where the page's own link to a program goes.
-    offers: Option<Url>,
+    offers: Option<page::Offer>,
     /// The site answered with an error, something else than a page, or more than was read.
     unread: bool,
 }
@@ -288,7 +288,13 @@ pub struct Visited {
 
 /// Where an app or program behind a link is. Without `Debug`, so it can't be logged.
 #[derive(Clone)]
-pub struct Program(Url);
+pub struct Program {
+    pub url: Url,
+    /// A link on the page someone asked about, rather than that link itself.
+    pub offered: bool,
+    /// Its kind, when its name or type shows it.
+    pub kind: Option<FileKind>,
+}
 
 /// A program behind a link, or why it couldn't be read. Without `Debug` too.
 pub struct Download {
@@ -452,7 +458,7 @@ impl LinkChecker {
         received: &AtomicU64,
     ) -> Option<Download> {
         let outside = self.outside.as_ref()?;
-        outside.download(program.0, most, budget, received).await
+        outside.download(program.url, most, budget, received).await
     }
 
     async fn check_url(&self, url: Url, how: Visit) -> Visited {
@@ -512,10 +518,19 @@ impl LinkChecker {
             signals.push(Signal::DownloadsProgram(kind));
         }
         let offered = page.offers.clone().filter(|_| site.is_none());
-        let behind = offered
-            .or_else(|| program.map(|_| last.clone()))
-            .filter(|to| visit && is_downloadable(to) && !chain.iter().any(names_user))
-            .map(Program);
+        let behind = match offered {
+            Some((url, kind)) => Some(Program {
+                url,
+                offered: true,
+                kind,
+            }),
+            None => program.map(|kind| Program {
+                url: last.clone(),
+                offered: false,
+                kind: Some(kind),
+            }),
+        }
+        .filter(|program| visit && is_downloadable(&program.url) && !chain.iter().any(names_user));
         if by_anyone {
             signals.extend(page_signals(&page, &signals));
         }
@@ -2297,7 +2312,11 @@ mod tests {
     }
 
     fn at(address: &str) -> Program {
-        Program(Url::parse(address).unwrap())
+        Program {
+            url: Url::parse(address).unwrap(),
+            offered: false,
+            kind: None,
+        }
     }
 
     /// The name and the content of what this address downloads, and the bytes that arrived.
@@ -2501,7 +2520,7 @@ mod tests {
             let visited = checker
                 .open(Url::parse(address).unwrap(), Visit::Asked)
                 .await;
-            visited.program.map(|program| program.0.to_string())
+            visited.program.map(|program| program.url.to_string())
         };
         let online = here();
         for (address, found) in [

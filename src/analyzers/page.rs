@@ -7,8 +7,12 @@ use regex::{Captures, Regex};
 
 use url::Url;
 
+use super::file::FileKind;
 use super::llm::{self, Classifier};
 use super::{Check, Signal, file, link, text};
+
+/// Where a page's link to a program goes, and the kind if it shows.
+pub(super) type Offer = (Url, Option<FileKind>);
 
 /// Rule signals that mean a page wants a code, password, money, ID papers or remote access.
 pub const ASKS: [Signal; 10] = [
@@ -224,31 +228,41 @@ fn has_asking_field(html: &str) -> bool {
     })
 }
 
-/// Where the first plain link to a program at a site the bot doesn't know goes.
-pub(super) fn offered_program(html: &str, mut page: Url) -> Option<Url> {
+/// Where a page's plain link to a program goes, at a site the bot doesn't know, and which kind it
+/// is if that shows. One that shows it comes before one that only has `download`.
+pub(super) fn offered_program(html: &str, mut page: Url) -> Option<Offer> {
     // Only an empty link would need them, and each link copies the page's address.
     page.set_query(None);
     page.set_fragment(None);
     let html = UNSEEN.replace_all(html, " ");
     let links = tags(&html, "a").filter_map(|tag| Some((tag, attribute(tag, "href")?)));
-    links.take(MAX_PAGE_LINKS).find_map(|(tag, href)| {
+    let mut offers = links.take(MAX_PAGE_LINKS).filter_map(|(tag, href)| {
         let to = page.join(decoded(href).trim()).ok()?;
-        let offers = link::program_in_path(&to).is_some() || saves_program(tag, &to);
-        Some(to).filter(|to| offers && link::is_followable(to))
-    })
+        let kind = match link::program_in_path(&to) {
+            Some(kind) => Some(kind),
+            None => saved_kind(tag, &to)?,
+        };
+        link::is_followable(&to).then_some((to, kind))
+    });
+    let first = offers.next()?;
+    if first.1.is_some() {
+        return Some(first);
+    }
+    Some(offers.find(|(_, kind)| kind.is_some()).unwrap_or(first))
 }
 
-/// Whether a link with `download` could save a program. Many save a picture or a PDF.
-fn saves_program(tag: &str, to: &Url) -> bool {
+/// The kind of program a link with `download` saves, or `Some(None)` when it could be one. Many
+/// save a picture or a PDF.
+fn saved_kind(tag: &str, to: &Url) -> Option<Option<FileKind>> {
     let named = attribute(tag, "download").map(decoded);
     let bare = ATTRIBUTE.replace_all(tag, " ");
     let mut words = bare.split(|c: char| c.is_whitespace() || matches!(c, '/' | '>' | '='));
     if named.is_none() && !words.any(|word| word.eq_ignore_ascii_case("download")) {
-        return false;
+        return None;
     }
     let kind = named.and_then(|name| file::kind_from_name(&name));
-    kind.or_else(|| file::kind_from_name(&link::name_in_path(to)))
-        .is_none_or(file::is_program)
+    let kind = kind.or_else(|| file::kind_from_name(&link::name_in_path(to)));
+    kind.is_none_or(file::is_program).then_some(kind)
 }
 
 fn decoded(text: &str) -> Cow<'_, str> {
@@ -306,7 +320,8 @@ mod tests {
     #[test]
     fn a_page_offers_only_a_plain_link_to_a_program_elsewhere() {
         let page = Url::parse("https://evil.example/tax/index.html").unwrap();
-        let offered = |html: &str| offered_program(html, page.clone()).map(String::from);
+        let offered =
+            |html: &str| offered_program(html, page.clone()).map(|(to, _)| to.to_string());
         for (html, to) in [
             (
                 r#"<a href="app.apk">Get</a>"#,
@@ -332,6 +347,10 @@ mod tests {
         ] {
             assert_eq!(offered(html).as_deref(), Some(to), "{html}");
         }
+        let decoy = "<a href=/menu download>Menu</a><a href=app.apk>";
+        let offer = offered_program(decoy, page.clone());
+        let apk = page.join("app.apk").unwrap();
+        assert_eq!(offer, Some((apk, Some(FileKind::AndroidApp))));
         for html in [
             "<a href=/about>About</a>",
             "<a href=/download>Download</a>",
