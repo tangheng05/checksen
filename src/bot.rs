@@ -2600,6 +2600,13 @@ async fn check_file(
     progress: &Progress<'_>,
 ) -> (Outcome, Option<MessageKind>) {
     let Attachment { file, name, mime } = *found;
+    if progress.care != Care::Asked
+        && let Some(named) = high_by_name(name, mime)
+    {
+        // Its links aren't opened either, since that takes a while.
+        let outcome = with_caption(vec![named], Vec::new(), msg, services, progress).await;
+        return (outcome, None);
+    }
     let max_bytes = progress.max_file_bytes(services);
     let turn = if file.size > max_bytes {
         None
@@ -2639,23 +2646,8 @@ async fn check_file(
         return (outcome, kind);
     }
 
-    let (mut checks, complete) = inspect_file(name, mime, bytes, turn, services, progress).await;
-    let mut reportable = Vec::new();
-    if let Some(caption) = msg.caption() {
-        let (mut caption_checks, _, found) = text_checks(
-            caption,
-            urls_in(msg),
-            false,
-            services,
-            progress,
-            progress.model(CLASSIFIER_BUDGET),
-        )
-        .await;
-        join_install(&mut caption_checks, &mut checks);
-        checks.extend(caption_checks);
-        reportable = found;
-    }
-    let outcome = Outcome::of(checks).reporting(reportable);
+    let (checks, complete) = inspect_file(name, mime, bytes, turn, services, progress).await;
+    let outcome = with_caption(checks, urls_in(msg), msg, services, progress).await;
     let cacheable = outcome.cacheable && complete;
     (
         Outcome {
@@ -2664,6 +2656,40 @@ async fn check_file(
         },
         None,
     )
+}
+
+/// A file whose name and type alone are High risk, which nobody needs to wait for its reading to
+/// be warned about. One named like a harmless file is judged by what is in it.
+fn high_by_name(name: &str, mime: Option<&str>) -> Option<Check> {
+    if file::kind_from_name(name).is_some_and(|kind| !kind.is_dangerous()) {
+        return None;
+    }
+    let unread = Content::Unread(Unread::UnknownType);
+    let mut check = file::inspect(name, mime, unread, Scans::default());
+    if let Subject::File(file) = &mut check.subject {
+        file.unread = None;
+    }
+    (verdict::decide(&check) == Level::HighRisk).then_some(check)
+}
+
+/// The checks of a file and of the words sent with it.
+async fn with_caption(
+    mut checks: Vec<Check>,
+    urls: Vec<Url>,
+    msg: &Message,
+    services: &Services,
+    progress: &Progress<'_>,
+) -> Outcome {
+    let mut reportable = Vec::new();
+    if let Some(caption) = msg.caption() {
+        let turn = progress.model(CLASSIFIER_BUDGET);
+        let (mut caption_checks, _, found) =
+            text_checks(caption, urls, false, services, progress, turn).await;
+        join_install(&mut caption_checks, &mut checks);
+        checks.extend(caption_checks);
+        reportable = found;
+    }
+    Outcome::of(checks).reporting(reportable)
 }
 
 /// Scans a file and looks inside it, sent to the bot or behind a link. Gives up its `turn` once it
@@ -6829,6 +6855,75 @@ pub mod tests {
         services.running.wait().await;
         assert!(both.is_ok());
         assert_eq!(slow, 1, "one at a time");
+    }
+
+    #[tokio::test]
+    async fn a_file_that_is_high_risk_by_its_name_waits_for_no_other() {
+        use crate::guest::tests::{ok, read, telegram};
+        let services = Services {
+            max_file_bytes: 1024,
+            ..services()
+        };
+        let bot = Bot::new("0:test");
+        for (name, high) in [
+            ("ABA-Bank.pdf.apk", true),
+            ("ABA Mobile.apk", true),
+            ("game.apk", false),
+            ("ABA-Bank.pdf", false),
+        ] {
+            let mut msg = serde_json::to_value(message("group", "x", None)).unwrap();
+            msg.as_object_mut().unwrap().remove("text");
+            msg["caption"] = "Update now, call 012 345 678".into();
+            msg["document"] = serde_json::json!({"file_id": "f", "file_unique_id": "u",
+                "file_size": 8, "file_name": name});
+            let msg: Message = serde_json::from_value(msg).unwrap();
+            for care in [Care::Group, Care::Private, Care::Asked] {
+                let progress = || match care {
+                    Care::Group => Progress::quiet(&bot, &msg, Lang::En),
+                    Care::Private => Progress::private(&bot, &msg, Lang::En, 71),
+                    Care::Asked => Progress::silent(&bot, &msg, Lang::En),
+                };
+                let other = progress();
+                let _busy = other.place(false, &services).await;
+                let progress = progress();
+                let checked = check(&bot, &msg, &[], Lang::En, &services, &progress);
+                let checked = tokio::time::timeout(Duration::from_millis(300), checked).await;
+                let at_once = high && care != Care::Asked;
+                assert_eq!(checked.is_ok(), at_once, "{name}, {care:?}");
+                if let Ok((reply, _)) = checked {
+                    assert_eq!(severity(&reply), 2, "{name}");
+                    assert!(!reply.text.contains("Couldn't"), "{}", reply.text);
+                    assert_eq!(reply.reportable.len(), 1, "the caption counts too");
+                }
+            }
+        }
+
+        // One warning, or one deletion, and the file is never fetched.
+        for deletes in [false, true] {
+            let services = Arc::new(Services {
+                max_file_bytes: 1024,
+                ..tests::services()
+            });
+            services.protected.set(ChatId(-5), true, Some(deletes));
+            let sent = serde_json::to_value(message("group", "sent", None)).unwrap();
+            let (bot, calls) = telegram(move |method, _| match method {
+                "getMe" => ok(serde_json::to_value(me()).unwrap()),
+                "deleteMessage" => ok(true.into()),
+                _ => ok(sent.clone()),
+            })
+            .await;
+            let mut msg = serde_json::to_value(message("group", "x", None)).unwrap();
+            msg.as_object_mut().unwrap().remove("text");
+            msg["document"] = serde_json::json!({"file_id": "f", "file_unique_id": "u",
+                "file_size": 8, "file_name": "ABA-Bank.pdf.apk"});
+            let update = read(&serde_json::json!({"update_id": 1, "message": msg}));
+            crate::guest::tests::dispatch(&bot, &services, vec![update]).await;
+            let warnings = calls.of("sendMessage");
+            assert_eq!(warnings.len(), 1);
+            assert!(warnings[0]["text"].to_string().contains('🔴'));
+            assert_eq!(calls.of("deleteMessage").len(), usize::from(deletes));
+            assert!(calls.of("getFile").is_empty());
+        }
     }
 
     #[tokio::test]
