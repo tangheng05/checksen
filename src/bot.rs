@@ -2633,12 +2633,21 @@ async fn check_file(
         && image.len() <= MAX_PHOTO_BYTES as usize
         && file::kind_from_bytes(image) == Some(FileKind::Image)
     {
-        let file_check = file::inspect(name, mime, Content::Bytes(image), Scans::default());
+        let mut file_check = file::inspect(name, mime, Content::Bytes(image), Scans::default());
         progress.step(Step::FindQr).await;
         let decoded = decode(vec![image.clone()], services, progress).await;
         drop(turn);
+        let opened = decoded
+            .iter()
+            .all(|picture| matches!(picture, Ok((_, Some(_)))));
         let (mut outcome, kind) = check_decoded(decoded, true, msg, lang, services, progress).await;
-        if !file_check.signals.is_empty()
+        if !opened && let Subject::File(file) = &mut file_check.subject {
+            file.unread = Some(Unread::Picture);
+            if let Body::Text(_) = outcome.body {
+                outcome.body = Body::Checks(Vec::new());
+            }
+        }
+        if (!opened || !file_check.signals.is_empty())
             && let Body::Checks(checks) = &mut outcome.body
         {
             checks.push(file_check);
@@ -2968,8 +2977,8 @@ async fn check_pictures(
     check_decoded(decoded, complete, msg, lang, services, progress).await
 }
 
-/// Each picture with its QR codes.
-type Decoded = Vec<Result<(Vec<u8>, Vec<String>), tokio::task::JoinError>>;
+/// Each picture with its QR codes, or `None` when it couldn't be opened.
+type Decoded = Vec<Result<(Vec<u8>, Option<Vec<String>>), tokio::task::JoinError>>;
 
 async fn decode(pictures: Vec<Vec<u8>>, services: &Services, progress: &Progress<'_>) -> Decoded {
     let heavy = Arc::new(progress.heavy(services).await);
@@ -2997,6 +3006,8 @@ async fn check_decoded(
     for result in decoded {
         match result {
             Ok((image, found)) => {
+                complete &= found.is_some();
+                let found = found.unwrap_or_default();
                 // A picture with a login code is never sent anywhere.
                 if !found.iter().any(|payload| khqr::is_telegram_login(payload)) {
                     to_read.push((image, !found.is_empty()));
@@ -5604,6 +5615,52 @@ pub mod tests {
         shown.extend(calls.of("editMessageText"));
         let text = shown.last().unwrap()["text"].as_str().unwrap();
         assert!(reminds(text, Lang::Km) || reminds(text, Lang::En), "{text}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_picture_that_could_not_be_opened_is_never_called_searched() {
+        let folder = crate::downloads::tests::folder("unread-pictures");
+        let small = [b"\x89PNG\r\n\x1a\n".to_vec(), vec![7; 900]].concat();
+        let big = [small.clone(), vec![7; MAX_PHOTO_BYTES as usize]].concat();
+        for (bytes, caption, says) in [
+            (&small, None, None),
+            (&small, None, Some("See you at the river")),
+            (&small, Some("See you at the river"), None),
+            (&big, None, None),
+        ] {
+            let path = folder.join("picture");
+            std::fs::write(&path, bytes).unwrap();
+            let mut msg = serde_json::to_value(message("private", "x", None)).unwrap();
+            msg.as_object_mut().unwrap().remove("text");
+            msg["document"] = serde_json::json!({"file_id": "f", "file_unique_id": "u",
+                "file_size": bytes.len(), "file_name": "poster.png"});
+            if let Some(caption) = caption {
+                msg["caption"] = caption.into();
+            }
+            let size = bytes.len();
+            let (bot, _) = crate::guest::tests::telegram(move |_, _| {
+                crate::guest::tests::ok(serde_json::json!({
+                    "file_id": "f", "file_unique_id": "u", "file_size": size, "file_path": path,
+                }))
+            })
+            .await;
+            let (mut services, _) = match says {
+                Some(_) => reading(|| Ok(Some("See you at the river".to_owned()))),
+                None => reading(|| Ok(None)),
+            };
+            services.downloads = crate::downloads::Downloads::new(true);
+            services.max_file_bytes = 50 * 1024 * 1024;
+            let msg: Message = serde_json::from_value(msg).unwrap();
+            let progress = Progress::silent(&bot, &msg, Lang::En);
+            let (reply, _) = check(&bot, &msg, &[], Lang::En, &services, &progress).await;
+            assert!(
+                reply.text.contains("Couldn't look inside this file"),
+                "{}",
+                reply.text
+            );
+            assert!(!reply.text.contains("QR code"), "{}", reply.text);
+            assert_eq!(reply.summary.unwrap().level, "cant_tell");
+        }
     }
 
     #[tokio::test]

@@ -32,10 +32,11 @@ pub fn looks_like_khqr(text: &str) -> bool {
     text.trim().starts_with(EMV_HEADER)
 }
 
-pub fn payloads_from_image(bytes: &[u8]) -> Vec<String> {
-    pictures::open(bytes, &mut Instant::now())
-        .map(|(picture, _room)| payloads_from_framed(picture, Instant::now() + SEARCH_BUDGET))
-        .unwrap_or_default()
+/// `None` when the picture couldn't be opened, or would take too much memory.
+pub fn payloads_from_image(bytes: &[u8]) -> Option<Vec<String>> {
+    let (picture, _room) = pictures::open(bytes, &mut Instant::now())?;
+    let until = Instant::now() + SEARCH_BUDGET;
+    Some(payloads_from_framed(picture, until))
 }
 
 /// Also tries the picture with black and white swapped, as some PDFs store it.
@@ -302,7 +303,7 @@ pub(crate) mod tests {
     #[test]
     fn reads_payload_from_png() {
         let png = khqr_core::to_png(ABA_MERCHANT, 400).unwrap();
-        assert_eq!(payloads_from_image(&png), [ABA_MERCHANT]);
+        assert_eq!(payloads_from_image(&png).unwrap(), [ABA_MERCHANT]);
     }
 
     /// A QR code in the corner of a picture bigger than is searched whole.
@@ -324,8 +325,32 @@ pub(crate) mod tests {
     #[test]
     fn huge_pictures_are_read_even_when_see_through() {
         for background in [image::LumaA([255, 255]), image::LumaA([0, 0])] {
-            assert_eq!(payloads_from_image(&huge(background)), [ABA_MERCHANT]);
+            assert_eq!(
+                payloads_from_image(&huge(background)).unwrap(),
+                [ABA_MERCHANT]
+            );
         }
+    }
+
+    #[test]
+    fn a_big_lossless_webp_is_read() {
+        let code = khqr_core::to_png(ABA_MERCHANT, 400).unwrap();
+        let code = image::load_from_memory(&code).unwrap().into_luma8();
+        let mut seed = 7u32;
+        let picture = image::RgbImage::from_fn(2_000, 1_500, |x, y| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let shade = code
+                .get_pixel_checked(x, y)
+                .map_or(200, |pixel| pixel.0[0] / 5 * 4);
+            image::Rgb([16, 20, 24].map(|bit| shade + (seed >> bit) as u8 % 16))
+        });
+        let mut webp = Vec::new();
+        let mut out = Cursor::new(&mut webp);
+        picture
+            .write_to(&mut out, image::ImageFormat::WebP)
+            .unwrap();
+        assert!(webp.len() > 3_000_000, "{}", webp.len());
+        assert_eq!(payloads_from_image(&webp).unwrap(), [ABA_MERCHANT]);
     }
 
     #[test]
@@ -336,7 +361,7 @@ pub(crate) mod tests {
         std::thread::sleep(std::time::Duration::from_millis(1_500));
         assert!(!reading.is_finished());
         drop(room);
-        assert_eq!(reading.join().unwrap(), [ABA_MERCHANT]);
+        assert_eq!(reading.join().unwrap().unwrap(), [ABA_MERCHANT]);
     }
 
     #[test]
@@ -410,6 +435,6 @@ pub(crate) mod tests {
         image::GrayImage::from_pixel(200, 200, image::Luma([255]))
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
-        assert!(payloads_from_image(&png).is_empty());
+        assert!(payloads_from_image(&png).unwrap().is_empty());
     }
 }

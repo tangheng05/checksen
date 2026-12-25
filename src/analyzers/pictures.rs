@@ -22,6 +22,10 @@ const MAX_SCANNED_PIXELS: u64 = 2_000_000_000;
 /// The biggest JPEG packed once more in a PDF.
 const MAX_PACKED_JPEG_BYTES: u64 = 32 * MB;
 const MAX_EXTRAS_BYTES: u64 = 8 * MB;
+/// The code tables of a real WebP take far less.
+const MAX_TABLES_BYTES: usize = 512 * 1024;
+/// Where the packed data of a WebP with nothing else in it starts.
+const WEBP_DATA: usize = 20;
 const MB: u64 = 1024 * 1024;
 /// The smallest QR code has 21 squares a side, and some PDFs store one pixel per square.
 const MIN_SIDE: u32 = 21;
@@ -121,6 +125,7 @@ impl Stream<'_> {
                 let jpeg = inflate(self.data, MAX_PACKED_JPEG_BYTES);
                 let decoder = decoder(&jpeg)?;
                 cost(&jpeg, &decoder)?;
+                tables_come_early(&jpeg).then_some(())?;
                 decode(decoder, room)
             }
             [b"Flate"] => {
@@ -267,6 +272,7 @@ fn ready(picture: GrayImage, mut room: SemaphorePermit<'static>) -> Opened {
 pub(super) fn open(bytes: &[u8], started: &mut Instant) -> Option<Opened> {
     let decoder = decoder(bytes)?;
     let room = room(cost(bytes, &decoder)?, started);
+    tables_come_early(bytes).then_some(())?;
     decode(decoder, room)
 }
 
@@ -279,6 +285,31 @@ fn decoder(bytes: &[u8]) -> Option<impl ImageDecoder> {
     limits.max_alloc = Some(MAX_EXTRAS_BYTES);
     reader.limits(limits);
     reader.into_decoder().ok()
+}
+
+/// Whether the code tables of a big lossless WebP all fit into its start, as `webp_kept` counts on.
+/// Only then does unpacking just the start give any pixels.
+fn tables_come_early(bytes: &[u8]) -> bool {
+    let end = WEBP_DATA + MAX_TABLES_BYTES;
+    if !is_plain_lossless(bytes) || bytes.len() <= end {
+        return true;
+    }
+    let mut start = bytes[..end].to_vec();
+    start[4..8].copy_from_slice(&(end as u32 - 8).to_le_bytes());
+    start[16..20].copy_from_slice(&(MAX_TABLES_BYTES as u32).to_le_bytes());
+    // Marked as see-through, it is unpacked right into `pixels`, which keep what came before the end.
+    start[WEBP_DATA + 4] |= 0x10;
+    let Some(decoder) = decoder(&start) else {
+        return false;
+    };
+    let mut pixels = vec![0; decoder.total_bytes() as usize];
+    let _ = decoder.read_image(&mut pixels);
+    pixels.iter().any(|&byte| byte != 0)
+}
+
+/// A WebP that is nothing but one lossless picture.
+fn is_plain_lossless(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"RIFF") && bytes.get(8..16) == Some(b"WEBPVP8L")
 }
 
 fn decode(decoder: impl ImageDecoder, room: SemaphorePermit<'static>) -> Option<Opened> {
@@ -305,6 +336,9 @@ fn cost(bytes: &[u8], decoder: &impl ImageDecoder) -> Option<u64> {
 /// up to 4 KB that a lossless one can ask for in 12 bytes each. A lossy one is unpacked by the
 /// size it gives itself, which may not be the picture's.
 fn webp_kept(bytes: &[u8], pixels: u64) -> u64 {
+    if is_plain_lossless(bytes) {
+        return 8 * pixels + 360 * bytes.len().min(MAX_TABLES_BYTES) as u64;
+    }
     let copies = match bytes.windows(4).any(|part| part == b"ANMF") {
         true => 12,
         false => 8,
@@ -562,7 +596,11 @@ pub(crate) mod tests {
             ("sticker", webp(&[lossless(512, 100_000)]), true),
             ("photo", webp(&[lossless(4_000, 1_000_000)]), true),
             ("flat", webp(&[lossless(12_900, 9)]), false),
-            ("many tables", webp(&[lossless(8, 3_000_000)]), false),
+            (
+                "many tables",
+                webp(&[canvas(0, 8), lossless(8, 3_000_000)]),
+                false,
+            ),
             ("animation", animated(5_000), true),
             ("big animation", animated(6_900), false),
             (
@@ -574,6 +612,8 @@ pub(crate) mod tests {
             let decoder = decoder(&bytes).expect(case);
             assert_eq!(cost(&bytes, &decoder).is_some(), opened, "{case}");
         }
+        let endless = webp(&[lossless(8, 3_000_000)]);
+        assert!(!tables_come_early(&endless));
         // What is unpacked is much bigger than the picture says it is.
         let bytes = webp(&[canvas(0, 8), lossy(16_383)]);
         assert!(cost(&bytes, &decoder(&bytes).unwrap()).unwrap() > 400 * MB);

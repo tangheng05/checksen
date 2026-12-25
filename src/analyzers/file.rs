@@ -106,6 +106,8 @@ pub enum Unread {
     Archive,
     /// Locked with a password.
     Locked,
+    /// A picture that is damaged, of a kind the bot can't open, or takes too much memory.
+    Picture,
     /// Only some of what's inside was seen.
     Part,
     UnknownType,
@@ -116,7 +118,7 @@ impl Unread {
     pub fn hides_all(self) -> bool {
         matches!(
             self,
-            Self::TooBig(_) | Self::DownloadFailed | Self::Archive | Self::Locked
+            Self::TooBig(_) | Self::DownloadFailed | Self::Archive | Self::Locked | Self::Picture
         )
     }
 }
@@ -577,11 +579,17 @@ pub fn inspect(name: &str, mime: Option<&str>, content: Content, scans: Scans) -
     }
 
     let inside = match (real, bytes) {
-        (Some(FileKind::Image), Some(bytes)) if bytes.len() > BIG_PICTURE_BYTES => inside::Inside {
-            qrs: khqr::payloads_from_image(bytes),
-            cut: true,
-            ..inside::Inside::default()
-        },
+        (Some(FileKind::Image), Some(bytes)) if bytes.len() > BIG_PICTURE_BYTES => {
+            let qrs = khqr::payloads_from_image(bytes);
+            if qrs.is_none() {
+                unread = Some(Unread::Picture);
+            }
+            inside::Inside {
+                qrs: qrs.unwrap_or_default(),
+                cut: true,
+                ..inside::Inside::default()
+            }
+        }
         (Some(real), Some(bytes)) => inside::look(real, bytes),
         _ => inside::Inside::default(),
     };

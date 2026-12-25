@@ -2971,6 +2971,8 @@ fn file_notes(file: &FileInfo, summary: Option<&str>, lang: Lang) -> Vec<String>
                 );
             }
         }
+        // The label says it, or something worse.
+        Some(Unread::Picture) => {}
         Some(Unread::Part) => lines.push(
             lang.pick(
                 "⚠️ ឆែកខាងក្នុងឯកសារនេះមិនបានទាំងអស់ទេ",
