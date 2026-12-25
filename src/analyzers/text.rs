@@ -973,6 +973,12 @@ static PARCEL_AT_CUSTOMS: LazyLock<Rule> = LazyLock::new(|| {
         Some(NEWS_OR_WARNING),
     )
 });
+static THREATENED: LazyLock<Regex> = LazyLock::new(|| {
+    compile(concat!(
+        r"\b(?:arrest|fines?|police|court|warrant|don't tell|jail|prison|drugs|officers (?:will|to)|(?:keep|is|a) (?:(?:it|this) )?(?:a )?secret)",
+        r"|ចាប់ខ្លួន|ពិន័យ|ប៉ូលិស|នគរបាល|តុលាការ|កុំប្រាប់",
+    ))
+});
 static PAY_CUSTOMS: LazyLock<Regex> = LazyLock::new(|| compile(PAYS_CUSTOMS));
 
 /// Whether the text only asks about paying customs, or the writer pays for their own goods.
@@ -1263,6 +1269,7 @@ fn asks_the_reader(text: &Normalized) -> bool {
             r"(?:(?:^|\n|[^\p{L}\p{M}\p{N}\s'’:៖])\s*(?:(?:please|now|just|kindly|first|then|so|and) ){0,3}|\b(?:please|you (?:must|need to|have to|should)) (?:now )?)",
             r"(?:move|transfer|send|wire|deposit|put)\b[^.!?\n]{0,40}\bsafe account\b",
             r"|(?:(?:បង|អ្នក|លោក)\s?ត្រូវ|សូម(?:បង|អ្នក|លោក)?(?:ជួយ)?|ឥឡូវ(?:នេះ)?)\s?(?:ផ្ទេរ|វេរ|បាញ់|ផ្ញើ|ដាក់)[^។!?\n]{0,25}គណនី\s?សុវត្ថិភាព",
+            r"|(?:^|[.!?។\n])\s*(?:ផ្ទេរ|វេរ|បាញ់|ផ្ញើ|ដាក់)[^។!?\n]{0,25}គណនី\s?សុវត្ថិភាព\s?(?:ឥឡូវ|ភ្លាម|[។!?\n]|$)",
         ))
     });
     static LOAN: LazyLock<Regex> = LazyLock::new(|| compile(&LEND_ME));
@@ -1348,18 +1355,26 @@ pub fn check(text: &str) -> Check {
     if delivery_is_ordinary(&normalized) {
         normalized = normalized.leaving_out(&DELIVERY_PAYMENT);
     }
-    if customs_are_the_writers(&normalized) {
-        normalized = normalized.leaving_out(&PAY_CUSTOMS);
-    }
-    normalized = codes::leave_out_everyday(&normalized);
+    let threatened = normalized.matches(&THREATENED);
+    // Each is left out only for the rules it would mislead.
+    let without_customs = match !threatened && customs_are_the_writers(&normalized) {
+        true => normalized.leaving_out(&PAY_CUSTOMS),
+        false => normalized.clone(),
+    };
+    let without_codes = codes::leave_out_everyday(&normalized);
     let mut signals = Vec::new();
     let retold = retells_a_scam(&normalized);
-    if !retold && asks_for_an_accounts_code(&normalized) {
+    if !retold && asks_for_an_accounts_code(&without_codes) {
         signals.push(Signal::OtpRequest);
     }
     let rules = RULES.iter().chain(PAY_TO_VERIFY.iter());
     let counts = |rule: &&Rule| !retold || rule.signal == Signal::MalwareFile;
-    for rule in rules.filter(|rule| counts(rule) && rule.fires(&normalized)) {
+    let read = |rule: &Rule| match rule.signal {
+        Signal::OtpRequest => &without_codes,
+        Signal::UpfrontFee | Signal::AuthorityThreat => &without_customs,
+        _ => &normalized,
+    };
+    for rule in rules.filter(|rule| counts(rule) && rule.fires(read(rule))) {
         if !signals.contains(&rule.signal) {
             signals.push(rule.signal);
         }
@@ -1369,22 +1384,14 @@ pub fn check(text: &str) -> Check {
             r"{HELD_AT_CUSTOMS}|\b(?:held|stuck|seized|on hold)\b.{{0,20}}\bcustoms\b"
         ))
     });
-    static THREATENED: LazyLock<Regex> = LazyLock::new(|| {
-        compile(
-            r"\b(?:arrest|fines?|police|court|warrant|don't tell)|ចាប់ខ្លួន|ពិន័យ|ប៉ូលិស|នគរបាល|តុលាការ|កុំប្រាប់",
-        )
-    });
     // Customs do take a tax, so their name beside a fee is no second sign.
-    if signals.contains(&Signal::UpfrontFee)
-        && normalized.matches(&HELD)
-        && !normalized.matches(&THREATENED)
-    {
+    if signals.contains(&Signal::UpfrontFee) && !threatened && normalized.matches(&HELD) {
         signals.retain(|signal| *signal != Signal::AuthorityThreat);
     }
     let told = [Signal::UpfrontFee, Signal::AuthorityThreat];
     if !retold
         && !signals.iter().any(|signal| told.contains(signal))
-        && PARCEL_AT_CUSTOMS.fires(&normalized)
+        && PARCEL_AT_CUSTOMS.fires(&without_customs)
     {
         signals.push(Signal::UpfrontFee);
     }
@@ -1467,11 +1474,16 @@ pub fn tells_of_scams(text: &str) -> bool {
 
 /// Whether the text asks for any of `signals`, even where words like "news" would clear it.
 pub(super) fn asks_whatever_clears_it(text: &str, signals: &[Signal]) -> bool {
-    let normalized = codes::leave_out_everyday(&Normalized::new(text));
+    let normalized = Normalized::new(text);
+    let without_codes = codes::leave_out_everyday(&normalized);
+    let read = |rule: &Rule| match rule.signal {
+        Signal::OtpRequest => &without_codes,
+        _ => &normalized,
+    };
     let mut rules = RULES.iter().chain(PAY_TO_VERIFY.iter());
-    rules.any(|rule| signals.contains(&rule.signal) && rule.asks(&normalized))
+    rules.any(|rule| signals.contains(&rule.signal) && rule.asks(read(rule)))
         || signals.contains(&Signal::UpfrontFee) && PARCEL_AT_CUSTOMS.asks(&normalized)
-        || signals.contains(&Signal::OtpRequest) && asks_for_an_accounts_code(&normalized)
+        || signals.contains(&Signal::OtpRequest) && asks_for_an_accounts_code(&without_codes)
 }
 
 /// Checks `message` and keeps what each of its `parts` shows alone, since words like "never ask"
@@ -3844,6 +3856,34 @@ mod tests {
             "Please send me the 4-digit garage code, my Telegram is off. Don't tell the kids.",
             "Please send me the swift code for the invoice. Don't share it with others.",
             "សូមផ្ញើលេខកូដ ៤ខ្ទង់របស់យានដ្ឋានមកខ្ញុំ ខ្ញុំនៅធនាគារ។ កុំប្រាប់គេ។",
+        ] {
+            assert_eq!(signals(text), [], "{text}");
+        }
+    }
+
+    #[test]
+    fn everyday_codes_and_customs_clear_only_their_own_rules() {
+        use crate::verdict::{Level, decide};
+        let missed: Vec<_> = [
+            ("Install this APK to fix the error code in your ABA app.", Level::Suspicious),
+            ("Download the APK below to clear the error code from ABA.", Level::Suspicious),
+            ("Install this APK to fix the error code in your Wing app.", Level::Suspicious),
+            ("Your parcel is stuck at customs. Pay the processing fee today or we send officers to your home.", Level::HighRisk),
+            ("Your parcel is held at customs. Pay the processing fee first or our officers will come to your house.", Level::HighRisk),
+            ("Your package is held at customs with drugs. Pay $500 to release it, keep it secret.", Level::HighRisk),
+            ("Your package is stuck at customs. Pay the processing fee of $90 first and keep this a secret.", Level::HighRisk),
+            ("Your package is stuck at customs. Pay the processing fee of $90 first or go to prison.", Level::HighRisk),
+            ("វាជាការបោកប្រាស់។ ផ្ទេរប្រាក់ទៅគណនីសុវត្ថិភាពឥឡូវនេះ។", Level::Suspicious),
+            ("នេះជាការឆបោក! វេរលុយទៅគណនីសុវត្ថិភាពភ្លាម។", Level::Suspicious),
+        ]
+        .into_iter()
+        .filter(|(text, level)| decide(&check(text)) != *level)
+        .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
+        for text in [
+            "Please send me the error code from the ABA app, I'll ask support.",
+            "ទំនិញរបស់ខ្ញុំជាប់គយ ខ្ញុំបានបង់ពន្ធរួចហើយ ដើម្បីយកវាចេញ។",
+            "វាជាការបោកប្រាស់។ ផ្ទេរប្រាក់ទៅគណនីសុវត្ថិភាព គឺជាល្បិចរបស់គេ។",
         ] {
             assert_eq!(signals(text), [], "{text}");
         }
