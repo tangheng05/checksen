@@ -108,6 +108,8 @@ const KHMER_NAMES: [(&str, &str); 11] = [
 const BAKONG: &str = "បាគង";
 const BAKONG_OFFICE: [&str; 3] = ["ធនាគារ", "ជំនួយ", "ផ្លូវការ"];
 
+/// Country endings sold to anyone, where "gov" isn't kept for the government.
+const FREELY_SOLD: [&str; 9] = ["cc", "cf", "ga", "gq", "st", "su", "tk", "tv", "ws"];
 const GOVERNMENT_SERVICES: [&str; 4] = ["arrival", "evisa", "visa", "immigration"];
 
 const OFFICIAL_TELEGRAM_ACCOUNTS: [&str; 4] = ["telegram", "botfather", "telegramtips", "durov"];
@@ -1123,7 +1125,7 @@ pub fn lookalike_signals(host: &str) -> Vec<Signal> {
         .find(|brand| imitates(brand, &tokens, &labels))
     {
         signals.push(Signal::Lookalike(brand.name));
-    } else if tokens.contains(&"gov") && (tokens.contains(&"kh") || tokens.contains(&"cambodia"))
+    } else if poses_as_government(&labels, suffix)
         || host.contains("cambodia")
             && GOVERNMENT_SERVICES
                 .iter()
@@ -1132,6 +1134,26 @@ pub fn lookalike_signals(host: &str) -> Vec<Signal> {
         signals.push(Signal::Lookalike(GOVERNMENT));
     }
     signals
+}
+
+/// "gov", "gov-kh" or "go-kh" in a name that no government gives out.
+fn poses_as_government(labels: &[&str], suffix: &str) -> bool {
+    let (kind, country) = (suffix.split('.').next(), suffix.rsplit('.').next());
+    if matches!(kind, Some("gov" | "go")) {
+        return false;
+    }
+    // gov.si is Slovenia's own site, but anyone could buy gov.cc.
+    let is_countrys = country.is_some_and(|country| {
+        country.len() == 2 && country != "kh" && !FREELY_SOLD.contains(&country)
+    });
+    let labels = match labels {
+        [rest @ .., "gov"] if is_countrys => rest,
+        _ => labels,
+    };
+    labels.iter().any(|label| {
+        let parts: Vec<&str> = label.split('-').collect();
+        parts.contains(&"gov") || parts.windows(2).any(|pair| pair == ["go", "kh"])
+    })
 }
 
 fn imitates(brand: &Brand, tokens: &[&str], labels: &[&str]) -> bool {
@@ -1598,6 +1620,69 @@ mod tests {
         ] {
             assert!(lookalike_signals(host).is_empty(), "{host}");
         }
+    }
+
+    #[test]
+    fn gov_outside_a_governments_address_is_a_lookalike() {
+        let missed: Vec<_> = [
+            "parking-gov.example",
+            "gov-parking.example",
+            "id.parking-gov.example",
+            "gov.parking.example",
+            "parking.gov.example",
+            "gov.example",
+            "www.my-gov-id.example",
+            "parking-gov.top",
+            "parking-gov.com",
+            "parking-gov.com.kh",
+            "gov.com.kh",
+            "parking-gov.vercel.app",
+            "parking.gov.cc",
+            "parking.gov.tk",
+            "www.gov.kh.parking.example",
+            "gov.uk.parking.example",
+            "parking.gov-kh.example",
+            "kh-gov.example",
+            "go-kh.example",
+            "parking.go-kh.example",
+            "parking-go-kh.example",
+        ]
+        .into_iter()
+        .filter(|host| lookalike_signals(host) != [Signal::Lookalike(GOVERNMENT)])
+        .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
+        let flagged: Vec<_> = [
+            "gov.uk",
+            "www.gov.uk",
+            "www.tax.service.gov.uk",
+            "rd.go.th",
+            "www.pajak.go.id",
+            "www.e-gov.go.jp",
+            "my-gov.gov.au",
+            "alabama.gov",
+            "www.usa.gov",
+            "kh.usembassy.gov",
+            "travel.gov.vn",
+            "www.gov.sg",
+            "go.gov.sg",
+            "gov.si",
+            "www.gov.ro",
+            "www2.gov.bc.ca",
+            "www.gov.scot",
+            "tax.gov.kh",
+            "govtech.com",
+            "opengov.com",
+            "governor.example",
+            "gove.example",
+            "lets-go.example",
+            "go-khmer.example",
+            "go.kh.example",
+            "tango-kh.example",
+        ]
+        .into_iter()
+        .filter(|host| !lookalike_signals(host).is_empty())
+        .collect();
+        assert!(flagged.is_empty(), "{flagged:#?}");
     }
 
     #[test]
