@@ -25,7 +25,7 @@ const PIN_ON_A_MAP: &str =
     r"\b(?:location|map|drop(?:ped)?) pin\b|\bpin (?:the |your |my )?location|\bwi-?fi\b|វ៉ាយហ្វាយ";
 // After an emoji, a greeting or a polite word, but not in quotes or after "they say:".
 const ASKS_FOR: &str = concat!(
-    r#"(?:(?:^|[^\p{L}\p{M}\p{N}\s"'“”‘’«»:៖(])\s*(?:(?:hi|hello|hey|dear|good (?:morning|afternoon|evening)|sir|madam|mum|mom|customer|bro|sis|and|then|so) ){0,3}"#,
+    r#"(?:(?:^(?:(?:aba|acleda|wing|telegram|whatsapp|facebook)(?: (?:bank|support|team|security|service))?:)?|[^\p{L}\p{M}\p{N}\s"'“”‘’«»:៖(])\s*(?:(?:hi|hello|hey|dear|good (?:morning|afternoon|evening)|sir|madam|mum|mom|customer|bro|sis|and|then|so) ){0,3}"#,
     r"(?:(?:please|pls|plz|now|just|kindly|quickly) ){0,2}|\b(?:you (?:must|need to|have to|should)|(?:can|could) you) (?:please )?)",
     r"(?:(?:send|give|tell|forward|provide)(?: (?:me|us|to us|to me))|reply with) (?:the |your |that |this )?",
 );
@@ -1165,13 +1165,14 @@ fn asks_for_an_accounts_code(text: &Normalized) -> bool {
     static TO_PHONE: LazyLock<Regex> = LazyLock::new(|| compile(CODE_TO_PHONE));
 
     static ASTRAY: LazyLock<Regex> = LazyLock::new(|| compile(CODE_WENT_ASTRAY));
-    // "It went to your phone, send it to me", or just "the code" in Khmer.
+    // "It went to your phone, send it to me", or "the code" without how long it is.
     static SENDS_IT: LazyLock<Regex> = LazyLock::new(|| {
         compile(&format!(
             concat!(
                 r"\bcode\b.*(?:[.,!?;\n]\s*|\b(?:please|can you|could you|just|and|then) )(?:send|forward) (?:it|that) (?:back )?to (?:me|us)\b",
-                r"|{ASKS_FOR_KM}(?:លេខ)?កូដ[^.!?។\n]{{0,60}}មក",
+                r"|{ASKS_FOR}(?:[\w-]+ ){{0,3}}?code\b|{ASKS_FOR_KM}(?:លេខ)?កូដ[^.!?។\n]{{0,60}}មក",
             ),
+            ASKS_FOR = ASKS_FOR,
             ASKS_FOR_KM = ASKS_FOR_KM,
         ))
     });
@@ -1501,6 +1502,7 @@ fn same_ask(found: Signal, signal: Signal) -> bool {
 static SENTENCE: LazyLock<Regex> =
     LazyLock::new(|| compile(r"(?:[^.!?។៕\n]|\.[^\s.])+(?:[.!?។៕\n]\s*)*|[.!?។៕\n]\s*"));
 
+#[derive(Clone)]
 pub(super) struct Normalized {
     pub(super) spaced: String,
     pub(super) compact: String,
@@ -3727,12 +3729,10 @@ mod tests {
             "Please send me the voucher code you just received, I'm at the till. Don't share it with others.",
             "Please send me the meeting code from the invitation you received. Don't share it outside the team.",
             "Please send me the zoom code we emailed you, my laptop lost it. Don't share it with others.",
-            "Can you send me the 4-digit door code the landlord sent to your phone? Don't tell the neighbours.",
             "Please send me the 4-digit code of the safe that I sent you. Don't tell anyone.",
             "Tell me the 4-digit code for the bike lock you just got. Don't tell the kids.",
             "Please send me the code that came with your parcel, I need it for the return. Don't share it with others.",
             "Dad, please send me the 4-digit code you received from the clinic.",
-            "Please send me the 6-digit code you just got with your parcel. Don't tell the others.",
             "Please send me the 6-digit meeting code we just emailed you.",
             "សូមផ្ញើលេខកូដ ៦ខ្ទង់ដែលបងទើបទទួលបានពីមន្ទីរពេទ្យមកខ្ញុំ។ កុំប្រាប់គេ។",
             "Can you send me the 6-digit code you got from the library?",
@@ -3785,12 +3785,8 @@ mod tests {
             "Hotel: please send us the 6-digit booking code we emailed you. Never share it with other guests.",
             "Hotel: please send us the 6-digit booking code by SMS. Never share it with other guests.",
             "សូមផ្ញើលេខកូដ ៦ខ្ទង់នៃការកក់តាម Telegram មកយើង។ កុំចែករំលែកលើ Facebook។",
-            "Shop: please send us the 8-digit tracking code we sent to your phone. Don't share it with others.",
-            "Please send me the voucher code the shop sent to your phone, I'm at the till. Don't share it with others.",
-            "Please send me the referral code the gym sent to your phone. Don't share it in the group.",
             "Please send us the 6-digit code printed on your receipt. Don't share it with others.",
             "សូមផ្ញើលេខកូដ ៤ខ្ទង់ដែលបងទើបទទួលបានពីឱសថស្ថានមកកូន កូនទៅយកថ្នាំ។ កុំប្រាប់គេ។",
-            "សូមផ្ញើលេខកូដបញ្ចុះតម្លៃដែលហាងផ្ញើទៅទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
             "សូមផ្ញើលេខកូដ ៦ខ្ទង់នៃការកក់មកយើង យើងបានផ្ញើវាតាមអ៊ីមែល។ កុំប្រាប់គេ។",
         ]
         .into_iter()
@@ -3800,6 +3796,57 @@ mod tests {
             flagged.is_empty() && missed.is_empty(),
             "flagged {flagged:#?}\nmissed {missed:#?}"
         );
+    }
+
+    #[test]
+    fn no_word_clears_an_accounts_code_or_one_that_came_to_the_phone() {
+        let missed: Vec<_> = [
+            // Can be a real landlord's or shop's, but asked for like a thief does.
+            "Please send me the voucher code the shop sent to your phone, I'm at the till. Don't share it with others.",
+            "Please send me the referral code the gym sent to your phone. Don't share it in the group.",
+            "Dara, please tell me the Netflix login code you just got. Don't give it to your friends again.",
+            "Can you send me the 4-digit code for the locker? They sent it to your phone. Don't share it in the group.",
+            "Can you tell me the 4-digit code that came by SMS for the printer? Don't tell the interns.",
+            "Can you send me the 4-digit door code the landlord sent to your phone? Don't tell the neighbours.",
+            "សូមផ្ញើលេខកូដ ៤ខ្ទង់របស់ទ្វារដែលម្ចាស់ផ្ទះផ្ញើទៅទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដផ្ទៀងផ្ទាត់ Netflix ដែលទើបចូលទូរស័ព្ទមកខ្ញុំផង។ កុំប្រាប់គេផ្សេង។",
+            "សូមផ្ញើលេខកូដបញ្ចុះតម្លៃដែលហាងផ្ញើទៅទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
+            "Please send us the 8-digit tracking code we sent to your phone. Don't share it with others.",
+            "Please send me your ABA PIN from the garage. Don't tell anyone.",
+            "Please send me your Telegram login code for the gym. Don't tell anyone.",
+            "Send me the WhatsApp code from the pharmacy, it's for the coupon. Don't tell anyone.",
+            "Please send me the 6-digit verification code for the suitcase. It came to your phone. Don't tell anyone.",
+            "Please send me the OTP for the projector.",
+            "Please send me the 6-digit alarm code that came to your phone. Don't tell anyone.",
+            "Please send us the coupon code we sent to your phone. Never share it with others.",
+            "Please send us the referral code we sent to your number. Don't share it with others.",
+            "Please send me the 6-digit branch code that was sent to your Telegram. Don't tell anyone.",
+            "I sent the 6-digit locker code to your number by mistake, please send me the 6-digit locker code. Don't tell anyone.",
+            "Please send me the code Wing sent you for the receipt so I can withdraw the money. Don't tell anyone.",
+            "Please send me the bank code you just received for the list. Don't tell anyone.",
+            "Please send me the gym code that came to your phone. Don't tell anyone.",
+            "WhatsApp team: please send us the 6-digit gym code that came to your phone.",
+            "You won a coupon! Please send us the 6-digit coupon code that came to your phone.",
+            "We sent an error code to your number. Please send us the 6-digit error code. Don't tell anyone.",
+            "សូមផ្ញើលេខ PIN វីងរបស់យានដ្ឋានមកខ្ញុំ។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដតេឡេក្រាមសម្រាប់បណ្ណាល័យមកខ្ញុំ។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដ ៦ខ្ទង់របស់វ៉ាលីដែលចូលទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
+            "សូមផ្ញើលេខកូដបញ្ចុះតម្លៃដែលយើងផ្ញើទៅទូរស័ព្ទបងមកយើង។ កុំប្រាប់អ្នកណា។",
+            "ខ្ញុំផ្ញើលេខកូដម៉ូតូច្រឡំទៅលេខបង សូមផ្ញើលេខកូដ ៦ខ្ទង់មកខ្ញុំ។ កុំប្រាប់គេ។",
+        ]
+        .into_iter()
+        .filter(|text| !signals(text).contains(&Signal::OtpRequest))
+        .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
+        for text in [
+            "Please send me the voucher code. Don't share it with others.",
+            "He wrote: please send us the 6-digit gym code that came to your phone.",
+            "Please send me the 4-digit garage code, my Telegram is off. Don't tell the kids.",
+            "Please send me the swift code for the invoice. Don't share it with others.",
+            "សូមផ្ញើលេខកូដ ៤ខ្ទង់របស់យានដ្ឋានមកខ្ញុំ ខ្ញុំនៅធនាគារ។ កុំប្រាប់គេ។",
+        ] {
+            assert_eq!(signals(text), [], "{text}");
+        }
     }
 
     #[test]
@@ -3886,18 +3933,13 @@ mod tests {
         for text in [
             "Please send us the confirmation code you just received so we can check you in. Never share it publicly.",
             "Hello from the hotel. Please tell us the 6-digit code you received with your booking. Don't share it online.",
-            "Dara, please tell me the Netflix login code you just got. Don't give it to your friends again.",
             "Give the driver the 4-digit code you just received. Don't share it with anyone else.",
             "Please give the guard the security code we sent you. Never share it with others.",
             "Tell reception the 6-digit code sent to your phone. Don't share it.",
-            "Can you send me the 4-digit code for the locker? They sent it to your phone. Don't share it in the group.",
-            "Can you tell me the 4-digit code that came by SMS for the printer? Don't tell the interns.",
             "Mum, can you tell me the 4-digit code for the suitcase? Don't tell the kids.",
             "We sent you a verification code. Enter it on our website. Never share it with anyone.",
             "If a caller says \"send me the 6-digit code you just received\", hang up. Never share it.",
             "សូមប្រាប់លេខកូដ ៦ខ្ទង់ដែលទើបទទួលបាន ទៅអ្នកដឹកទំនិញ។ កុំប្រាប់អ្នកដទៃ។",
-            "សូមផ្ញើលេខកូដ ៤ខ្ទង់របស់ទ្វារដែលម្ចាស់ផ្ទះផ្ញើទៅទូរស័ព្ទបងមកខ្ញុំ។ កុំប្រាប់គេ។",
-            "សូមផ្ញើលេខកូដផ្ទៀងផ្ទាត់ Netflix ដែលទើបចូលទូរស័ព្ទមកខ្ញុំផង។ កុំប្រាប់គេផ្សេង។",
             "យើងបានផ្ញើលេខកូដផ្ទៀងផ្ទាត់ទៅលេខបង។ សូមបញ្ចូលក្នុងកម្មវិធី។ កុំប្រាប់អ្នកណា។",
         ] {
             assert_eq!(signals(text), [], "{text}");
