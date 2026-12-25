@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use anyhow::Context;
+use anyhow::{Context, bail, ensure};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
 use teloxide::RequestError;
@@ -729,6 +729,58 @@ fn parse_group(group: &str) -> anyhow::Result<ChatId> {
     let id = group.trim().parse().ok().filter(|id| *id < 0);
     let id = id.context("TEAM_GROUP must be a group's chat id, which starts with -")?;
     Ok(ChatId(id))
+}
+
+const DOWN: &str = "🔴 CheckSen stopped by itself\nDo: if no message says that it started again, read its log on the server, then start it.";
+
+/// `checksen --down`, for when the bot can't say it itself.
+pub async fn say_down_from_env() -> anyhow::Result<()> {
+    let Some(group) = group_from_env()? else {
+        tracing::info!("TEAM_GROUP is not set, so nobody is told that the bot is down");
+        return Ok(());
+    };
+    let token = env_var("TELOXIDE_TOKEN").context("set TELOXIDE_TOKEN (see .env.example)")?;
+    let api_url = env_var("TELEGRAM_API_URL");
+    let bot = Bot::new(token);
+    let bot = match &api_url {
+        Some(url) => bot.set_api_url(url.parse().context("TELEGRAM_API_URL is not a valid URL")?),
+        None => bot,
+    };
+    say_down(&bot, group, api_url.is_some()).await
+}
+
+/// Its errors are fixed words, since Telegram's hold the address, which has the token.
+pub async fn say_down(bot: &Bot, group: ChatId, local_server: bool) -> anyhow::Result<()> {
+    let tell = async |group| {
+        if !is_private_group(bot, group).await? {
+            return Ok(false);
+        }
+        bot.send_message(group, DOWN).await.map(|_| true)
+    };
+    let told = async {
+        match tell(group).await {
+            Err(RequestError::MigrateToChatId(to)) => tell(to).await,
+            told => told,
+        }
+    };
+    let told = tokio::time::timeout(SEND_LIMIT, told).await;
+    match told {
+        Ok(Ok(is_private)) => {
+            ensure!(
+                is_private,
+                "TEAM_GROUP must be a private group; nothing was sent"
+            );
+            tracing::info!("told the team that the bot is down");
+            Ok(())
+        }
+        Err(_) | Ok(Err(RequestError::Network(_))) if local_server => bail!(
+            "the local Bot API server doesn't answer, and Telegram's own doesn't know a bot that uses one; nothing was sent"
+        ),
+        Err(_) | Ok(Err(RequestError::Network(_))) => {
+            bail!("Telegram doesn't answer; nothing was sent")
+        }
+        Ok(Err(_)) => bail!("Telegram refused the alert; is the bot in the group?"),
+    }
 }
 
 #[cfg(test)]

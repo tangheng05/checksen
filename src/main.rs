@@ -53,6 +53,9 @@ async fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
     logs::start();
     panics::hide_messages();
+    if std::env::args().nth(1).as_deref() == Some("--down") {
+        return alerts::say_down_from_env().await;
+    }
     tracing::info!("starting CheckSen");
 
     let safe_browsing = SafeBrowsing::from_env(Duration::from_secs(3))?;
@@ -1009,6 +1012,72 @@ mod tests {
             "{}",
             status[0]
         );
+    }
+
+    #[tokio::test]
+    async fn a_bot_that_is_down_is_told_of_by_another_run() {
+        let (bot, calls) = team(private_group(), taken).await;
+        alerts::say_down(&bot, ChatId(TEAM), false).await.unwrap();
+        let said = texts(&calls);
+        assert_eq!(said.len(), 1);
+        assert!(
+            said[0].starts_with("🔴 CheckSen stopped by itself\n"),
+            "{}",
+            said[0]
+        );
+        assert_eq!(calls.methods(), ["getChat", "sendMessage"]);
+
+        let channel = json!({"id": TEAM, "type": "channel", "title": "News"});
+        let (bot, calls) = team(channel, taken).await;
+        assert!(alerts::say_down(&bot, ChatId(TEAM), false).await.is_err());
+        assert!(calls.of("sendMessage").is_empty());
+
+        let (bot, calls) = telegram(|method, body| match (method, body["chat_id"].as_i64()) {
+            (_, Some(TEAM)) => json!({
+                "ok": false, "error_code": 400, "parameters": {"migrate_to_chat_id": -1001},
+                "description": "Bad Request: group chat was upgraded to a supergroup chat",
+            }),
+            ("getChat", _) => ok(private_group()),
+            _ => taken(),
+        })
+        .await;
+        alerts::say_down(&bot, ChatId(TEAM), false).await.unwrap();
+        assert_eq!(calls.of("sendMessage")[0]["chat_id"], -1001);
+    }
+
+    const ALONE: &str = "CHECKSEN_TEST_SAYS_DOWN_HERE";
+
+    /// As another process, with the settings a server would have.
+    #[tokio::test]
+    async fn saying_the_bot_is_down_needs_three_settings_and_never_shows_the_token() {
+        if std::env::var_os(ALONE).is_some() {
+            logs::start();
+            alerts::say_down_from_env().await.unwrap();
+            return;
+        }
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", closed.local_addr().unwrap());
+        drop(closed);
+        for (group, succeeds, says) in [
+            ("-77", false, "the local Bot API server doesn't answer"),
+            ("", true, "TEAM_GROUP is not set"),
+        ] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "--nocapture"])
+                .arg("tests::saying_the_bot_is_down_needs_three_settings_and_never_shows_the_token")
+                .env(ALONE, "1")
+                .env("TEAM_GROUP", group)
+                .env("TELOXIDE_TOKEN", "123456:NOT-A-REAL-TOKEN")
+                .env("TELEGRAM_API_URL", &address)
+                .env_remove("DATABASE_URL")
+                .output()
+                .unwrap();
+            let said = [output.stdout, output.stderr].concat();
+            let said = String::from_utf8_lossy(&said);
+            assert_eq!(output.status.success(), succeeds, "{said}");
+            assert!(said.contains(says), "{said}");
+            assert!(!said.contains("NOT-A-REAL"), "{said}");
+        }
     }
 
     /// Finds no names, so nothing outside is ever asked.
