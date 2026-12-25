@@ -38,7 +38,7 @@ use checksen::verdict::{self, Lang, Level, Step, Text};
 
 use crate::admin::{self, Admins};
 use crate::downloads::Downloads;
-use crate::guard::{Admission, Guard, ModelCall, Reply, Summary};
+use crate::guard::{Admission, GroupCheck, Guard, ModelCall, Reply, Summary};
 use crate::private::Owners;
 use crate::programs::{Ask, Found, Programs};
 use crate::protect::{self, Protected};
@@ -631,7 +631,7 @@ async fn respond(
     let mut quiet = asked.quiet;
     if services.protected.contains(target.chat.id) && severity(&reply) < 2 {
         guard.until_done(sent_as(target)).await;
-        let found = guard.group_check(target.chat.id.0, target.id.0);
+        let found = guard.group_checks(sent_as(target));
         quiet = quiet
             .into_iter()
             .chain(found)
@@ -816,7 +816,11 @@ async fn quiet_check(
     let key = guard.key(("quiet", cache_key(guard, msg, lang, Care::Group)?));
     let progress = Progress::quiet(bot, msg, lang).opening(opened);
     let reply = cached_or_checked(msg, &[], key, services, &progress).await;
-    guard.remember_group_check(msg.chat.id.0, msg.id.0, reply.clone());
+    let found = GroupCheck {
+        edited: msg.edit_date().copied(),
+        reply: reply.clone(),
+    };
+    guard.remember_group_check(sent_as(msg), msg.id, found);
     Some(reply)
 }
 
@@ -6801,6 +6805,61 @@ pub mod tests {
         assert!(!answered(7));
         drop(in_work);
         until(&|| answered(7)).await;
+    }
+
+    #[tokio::test]
+    async fn a_tag_is_answered_for_the_whole_album_and_its_newest_words() {
+        use crate::guest::tests::{ok, telegram};
+        let lunch = "Lunch at the river on Friday";
+        // The parts as their checks end, each with its number, words and when it was edited.
+        for (checked, asked, scam) in [
+            (vec![(1, OTP, 0), (2, lunch, 0)], 2, true),
+            (vec![(1, lunch, 0), (2, lunch, 0)], 2, false),
+            (vec![(1, OTP, 5), (1, lunch, 0)], 1, true),
+            (vec![(1, lunch, 5), (1, OTP, 0)], 1, false),
+            (vec![(1, OTP, 0), (1, lunch, 5)], 1, false),
+        ] {
+            let services = services();
+            services.protected.set(ChatId(-5), true, Some(false));
+            let sent = serde_json::to_value(message("group", "sent", None)).unwrap();
+            let (bot, calls) = telegram(move |_, _| ok(sent.clone())).await;
+            let part = |id: i32, words: &str, edited: i64| -> Message {
+                let mut part = serde_json::to_value(message("group", "x", None)).unwrap();
+                part.as_object_mut().unwrap().remove("text");
+                part["message_id"] = id.into();
+                part["media_group_id"] = "g".into();
+                part["photo"] = serde_json::json!([{"file_id": "f", "file_unique_id": "f",
+                    "file_size": 8, "width": 9, "height": 9}]);
+                part["caption"] = words.into();
+                if edited > 0 {
+                    part["edit_date"] = edited.into();
+                }
+                serde_json::from_value(part).unwrap()
+            };
+            for &(id, words, edited) in &checked {
+                let part = part(id, words, edited);
+                let quiet = quiet_check(&bot, &part, &me(), &services, Arc::default()).await;
+                assert!(quiet.is_some());
+            }
+            let tagged = part(asked, lunch, 0);
+            let asked = Asked {
+                sender: 7,
+                lang: Lang::En,
+                added: None,
+                quiet: None,
+                warnings: Vec::new(),
+                opened: Arc::default(),
+                line: CancellationToken::new(),
+            };
+            respond(&bot, &tagged, &[], 1, asked, &services)
+                .await
+                .unwrap();
+            let shown = [calls.of("sendMessage"), calls.of("editMessageText")].concat();
+            let told = shown
+                .iter()
+                .any(|body| body["text"].to_string().contains('🔴'));
+            assert_eq!(told, scam, "{checked:?}");
+        }
     }
 
     #[tokio::test]

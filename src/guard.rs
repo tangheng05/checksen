@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use chrono::{DateTime, Utc};
 use moka::sync::Cache;
 use teloxide::types::MessageId;
 use tokio::sync::{Mutex, OwnedMutexGuard};
@@ -173,6 +174,14 @@ pub struct Guard {
     /// The checks of each protected group's message or album that are still running.
     running: Cache<u64, TaskTracker>,
     turns: Cache<u64, Arc<Mutex<()>>>,
+    group_checks: Cache<u64, Vec<(MessageId, GroupCheck)>>,
+}
+
+#[derive(Clone)]
+pub struct GroupCheck {
+    /// When the words that were checked were written, if they are an edit.
+    pub edited: Option<DateTime<Utc>>,
+    pub reply: Arc<Reply>,
 }
 
 impl Guard {
@@ -234,6 +243,10 @@ impl Guard {
             running: Cache::builder()
                 .max_capacity(100_000)
                 .time_to_live(CONTEXT_TTL)
+                .build(),
+            group_checks: Cache::builder()
+                .max_capacity(10_000)
+                .time_to_live(REPLY_TTL)
                 .build(),
             turns: Cache::builder()
                 .max_capacity(100_000)
@@ -316,9 +329,19 @@ impl Guard {
         self.warned.entry(key).or_insert_with(|| ()).is_fresh()
     }
 
-    /// Keeps what a protected group's own check of a message found, for someone who asks about it.
-    pub fn remember_group_check(&self, chat: i64, message: i32, reply: Arc<Reply>) {
-        self.store(self.key(("group check", chat, message)), reply);
+    /// Keeps what a protected group's own check of a message or a `part` of an album found, for
+    /// someone who asks about it. The newest words count, whichever check ends last.
+    pub fn remember_group_check(&self, about: impl Hash, part: MessageId, found: GroupCheck) {
+        let checks = self.group_checks.entry(self.key(about));
+        checks.and_upsert_with(|checks| {
+            let mut checks = checks.map_or_else(Vec::new, |checks| checks.into_value());
+            let newer = |(of, old): &(_, GroupCheck)| *of == part && old.edited > found.edited;
+            if !checks.iter().any(newer) {
+                checks.retain(|(of, old)| *of != part || old.edited == found.edited);
+                checks.push((part, found));
+            }
+            checks
+        });
     }
 
     /// Held while one file or picture is checked, so a chat that sends many keeps one place at most.
@@ -350,8 +373,9 @@ impl Guard {
         }
     }
 
-    pub fn group_check(&self, chat: i64, message: i32) -> Option<Arc<Reply>> {
-        self.cached(self.key(("group check", chat, message)))
+    pub fn group_checks(&self, about: impl Hash) -> Vec<Arc<Reply>> {
+        let checks = self.group_checks.get(&self.key(about)).unwrap_or_default();
+        checks.into_iter().map(|(_, check)| check.reply).collect()
     }
 
     /// For a warning to `owner` about something `sender` sent; `about` is the same for an edit
