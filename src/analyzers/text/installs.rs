@@ -235,10 +235,10 @@ fn asks_for_an_offices_app(text: &Normalized, own: &Normalized, origin: &Origin)
         || (from_outside || this_app) && own.matches(&FOR_AN_ACCOUNT)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Install {
-    AnOfficesApp,
-    PastTheWarning,
+pub(super) struct Install {
+    /// An office or a bank is named as where the app comes from.
+    pub(super) an_offices: bool,
+    pub(super) past_the_warning: bool,
 }
 
 /// Whether going past the warning also names an office or bank, or opens the phone to the app.
@@ -260,12 +260,14 @@ pub(super) fn asked(text: &Normalized) -> Option<Install> {
         return None;
     }
     let own = text.leaving_out(&NOT_ASKED).leaving_out(&NOT_ASKED_KM);
-    let past_the_warning = own
-        .leaving_out(&ANOTHER_WARNING)
-        .matches(&GOES_PAST_THE_WARNING);
-    if past_the_warning && text.matches(&INSTALLING) {
-        Some(Install::PastTheWarning)
-    } else {
-        asks_for_an_offices_app(text, &own, &origin).then_some(Install::AnOfficesApp)
-    }
+    let past_the_warning = text.matches(&INSTALLING)
+        && own
+            .leaving_out(&ANOTHER_WARNING)
+            .matches(&GOES_PAST_THE_WARNING);
+    let an_offices = past_the_warning && text.matches(&IN_AN_OFFICES_NAME)
+        || asks_for_an_offices_app(text, &own, &origin);
+    (an_offices || past_the_warning).then_some(Install {
+        an_offices,
+        past_the_warning,
+    })
 }

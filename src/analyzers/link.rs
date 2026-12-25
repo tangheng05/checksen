@@ -1657,7 +1657,7 @@ mod tests {
     #[tokio::test]
     async fn link_tricks_reach_the_check_without_a_visit() {
         let url = Url::parse("http://ababank.com@45.12.3.4/login").unwrap();
-        let check = LinkChecker::new()
+        let check = LinkChecker::offline()
             .unwrap()
             .check_without_visiting(url)
             .await;
@@ -1702,7 +1702,7 @@ mod tests {
 
     #[tokio::test]
     async fn redirect_links_of_big_sites_are_judged_by_where_they_go() {
-        let checker = LinkChecker::new().unwrap();
+        let checker = LinkChecker::offline().unwrap();
         for url in [
             "https://www.google.com/url?q=https://ababank-verify.top/login&sa=D",
             "https://l.facebook.com/l.php?u=https%3A%2F%2Fababank-verify.top%2F",

@@ -174,6 +174,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_banks_name_on_an_app_link_service_is_not_a_second_sign() {
+        let services = bot::tests::services();
+        for (words, high) in [
+            (
+                "ABA: install our new app from https://ababank-kh.onelink.me/a1",
+                false,
+            ),
+            (
+                "ABA: install our new app from https://ababank.page.link/new",
+                false,
+            ),
+            (
+                "ABA: install our new app from https://ababank.page.link/aba.apk",
+                true,
+            ),
+            (
+                "Test group: press Install anyway https://ababank-verify.top",
+                false,
+            ),
+        ] {
+            let checks = checks(words, &services).await;
+            let is_high = |check| verdict::decide(check) == verdict::Level::HighRisk;
+            assert_eq!(checks.iter().any(is_high), high, "{words}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_copy_of_the_bot_never_gets_no_signs() {
         let services = bot::tests::services();
         for words in [

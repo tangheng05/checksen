@@ -1270,9 +1270,10 @@ fn rule_category(signal: Signal) -> Option<ScamCategory> {
         }
         Signal::IdPhotoRequest => ScamCategory::Loan,
         Signal::RemoteAccess | Signal::PayToVerify => ScamCategory::Account,
-        Signal::MalwareFile | Signal::PasteCommand | Signal::InstallFromLink => {
-            ScamCategory::Malware
-        }
+        Signal::MalwareFile
+        | Signal::PasteCommand
+        | Signal::InstallFromLink
+        | Signal::PastTheWarning => ScamCategory::Malware,
         Signal::DonationRequest => ScamCategory::Charity,
         Signal::GamblingBait => ScamCategory::Gambling,
         Signal::Extortion => ScamCategory::Extortion,
@@ -2313,7 +2314,7 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "ឯកសារនេះជាកម្មវិធី (ដូចជា .apk ឬ .exe) មិនមែនឯកសារធម្មតាទេ។ កុំបើក ឬដំឡើងវា ព្រោះវាអាចចូលគ្រប់គ្រងទូរស័ព្ទរបស់អ្នក។",
             "This file is a program (like .apk or .exe), not a normal document. Don't open or install it, because it can take control of your phone.",
         ),
-        Signal::InstallFromLink => (
+        Signal::InstallFromLink | Signal::PastTheWarning => (
             "សារនេះឱ្យអ្នកដំឡើង app តាម link ឬប្រាប់កុំឱ្យខ្វល់ពីការព្រមានរបស់ទូរស័ព្ទ។ ស្ថាប័នរដ្ឋ និងធនាគារដាក់ app របស់គេនៅលើ Google Play ឬ App Store។ App ដែលដំឡើងតាម link អាចចូលគ្រប់គ្រងទូរស័ព្ទ និងគណនីធនាគាររបស់អ្នក។",
             "This message asks you to install an app from a link, or to ignore your phone's warning. Government offices and banks put their apps on Google Play or the App Store. An app from a link can take over your phone and your bank account.",
         ),
@@ -4126,6 +4127,11 @@ mod tests {
             (Signal::WrongTransfer, ScamCategory::Shop, None),
             (
                 Signal::InstallFromLink,
+                ScamCategory::Malware,
+                Some(Scam::Apps),
+            ),
+            (
+                Signal::PastTheWarning,
                 ScamCategory::Malware,
                 Some(Scam::Apps),
             ),

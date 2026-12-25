@@ -4721,7 +4721,7 @@ pub mod tests {
 
     pub fn services() -> Services {
         Services {
-            links: Arc::new(LinkChecker::new().unwrap()),
+            links: Arc::new(LinkChecker::with_resolver_for_tests(Counts(Arc::default())).unwrap()),
             offline_links: Arc::new(LinkChecker::offline().unwrap()),
             classifier: None,
             transcriber: None,
@@ -5861,6 +5861,14 @@ pub mod tests {
         }
         for (caption, level) in [
             ("EDC: please install this app", Level::HighRisk),
+            (
+                "EDC: please install this app and press Install anyway",
+                Level::HighRisk,
+            ),
+            (
+                "Test build 52 of our app, press Install anyway",
+                Level::Suspicious,
+            ),
             ("My first app", Level::Suspicious),
         ] {
             let mut msg = serde_json::to_value(message("private", "", None)).unwrap();
@@ -5871,6 +5879,11 @@ pub mod tests {
             let msg = serde_json::from_value(msg).unwrap();
             let (reply, _) = reply_to(&msg, &services).await;
             assert_eq!(reply.summary.unwrap().level, level.name(), "{caption}");
+            let told = reply
+                .text
+                .matches("This message asks you to install")
+                .count();
+            assert_eq!(told, usize::from(caption != "My first app"), "{caption}");
         }
     }
 

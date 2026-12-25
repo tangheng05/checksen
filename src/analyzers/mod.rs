@@ -112,8 +112,10 @@ pub enum Signal {
     FakeHiring,
     PasteCommand,
     RemoteAccess,
-    /// Told to install an app from outside the store, or past the phone's warning.
+    /// Told to install an office's or bank's app from outside the store.
     InstallFromLink,
+    /// Told to go past the phone's warning, as testers of an honest app are too.
+    PastTheWarning,
     Urgency,
     BrandClaim(&'static str),
     PasswordPage,
@@ -223,6 +225,7 @@ impl Signal {
             | Self::PaymentRedirect
             | Self::FaceScan
             | Self::InstallFromLink
+            | Self::PastTheWarning
             | Self::IdPhotoRequest
             | Self::VoteLure
             | Self::ReturnTransfer
@@ -275,7 +278,7 @@ impl Signal {
     }
 }
 
-const TEXT_RULE_SIGNALS: [(Signal, &str); 35] = [
+const TEXT_RULE_SIGNALS: [(Signal, &str); 36] = [
     (Signal::OtpRequest, "otp_request"),
     (Signal::UpfrontFee, "upfront_fee"),
     (Signal::HiringFee, "hiring_fee"),
@@ -307,6 +310,7 @@ const TEXT_RULE_SIGNALS: [(Signal, &str); 35] = [
     (Signal::PasteCommand, "paste_command"),
     (Signal::RemoteAccess, "remote_access"),
     (Signal::InstallFromLink, "install_from_link"),
+    (Signal::PastTheWarning, "ignore_phone_warning"),
     (Signal::PayToVerify, "pay_to_verify"),
     (Signal::PayToVerifyForWork, "pay_to_verify_for_work"),
     (Signal::FakeHiring, "fake_hiring"),
@@ -341,17 +345,23 @@ pub async fn check_packed_qr(payload: &str, links: &LinkChecker) -> Check {
     }
 }
 
-/// Moves being told to install an app to the link or file it came with, when that looks bad too,
-/// so together they are High risk.
+/// Moves being told to install an office's app to the link or file it came with, when that looks
+/// bad too, so together they are High risk.
 pub fn join_install(text: &mut Check, brought: &mut [Check]) {
     let asks = |signal: &Signal| *signal == Signal::InstallFromLink;
     if !text.signals.iter().any(asks) {
         return;
     }
     let looks_bad = |check: &&mut Check| {
-        let mut signals = check.signals.iter();
-        matches!(check.subject, Subject::Link(_) | Subject::File(_))
-            && signals.any(|signal| signal.weight() >= page::LINK_LOOKS_BAD)
+        // A bank's name there may be the bank's own.
+        let names_count = match &check.subject {
+            Subject::Link(link) => !sites::opens_apps(&link.host) || link.redirected_to.is_some(),
+            Subject::File(_) => true,
+            _ => return false,
+        };
+        let counts = |signal: &&Signal| names_count || !matches!(signal, Signal::Lookalike(_));
+        let mut signals = check.signals.iter().filter(counts);
+        signals.any(|signal| signal.weight() >= page::LINK_LOOKS_BAD)
     };
     if let Some(check) = brought.iter_mut().find(looks_bad) {
         text.signals.retain(|signal| !asks(signal));

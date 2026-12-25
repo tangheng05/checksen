@@ -4,7 +4,6 @@ use std::sync::LazyLock;
 use regex::{Captures, Regex};
 
 use super::{Check, Signal, Subject, indicators, link};
-use installs::Install;
 use jobs::{
     AMOUNT, ASK_TO_PAY, AT_HOME, BOT_INTERVIEW, EASY_MONEY, HIRED, HIRED_THEN_HAND_OVER, JOB_FEE,
     NO_FEE, PAY_TO_VERIFY, SCHOOL, UNIFORM_FEE, UNIFORM_GIVEN, WORK, books_through_bot,
@@ -1381,15 +1380,19 @@ pub fn check(text: &str) -> Check {
     static A_PROGRAM: LazyLock<Regex> = LazyLock::new(|| compile(PROGRAM_NAME));
     let install = installs::asked(&normalized).filter(|_| !retold);
     // "Install this APK" for a bank is told once.
-    let told = signals.contains(&Signal::MalwareFile)
-        && match install {
-            Some(Install::AnOfficesApp) => !normalized.matches(&A_PROGRAM),
-            // An honest test build says so too.
-            Some(Install::PastTheWarning) => !installs::takes_over(&normalized),
-            None => true,
-        };
-    if install.is_some() && !told {
-        signals.push(Signal::InstallFromLink);
+    if let Some(install) = install {
+        let told = signals.contains(&Signal::MalwareFile)
+            && match install.past_the_warning {
+                false => !normalized.matches(&A_PROGRAM),
+                // An honest test build says so too.
+                true => !installs::takes_over(&normalized),
+            };
+        if !told {
+            signals.push(match install.an_offices {
+                true => Signal::InstallFromLink,
+                false => Signal::PastTheWarning,
+            });
+        }
     }
     // One fee, told as the fake job it is.
     if signals.contains(&Signal::HiringFee) {
@@ -1462,6 +1465,12 @@ pub fn check_with_parts(message: &str, parts: &[&str]) -> Check {
         if !whole.signals.iter().any(|found| same_ask(*found, signal)) {
             whole.signals.push(signal);
         }
+    }
+    // One reason tells of both.
+    if whole.signals.contains(&Signal::InstallFromLink) {
+        whole
+            .signals
+            .retain(|signal| *signal != Signal::PastTheWarning);
     }
     whole
 }
@@ -4007,9 +4016,48 @@ mod tests {
         let missed: Vec<_> = INSTALL_ASKS
             .into_iter()
             .chain(WARNING_IGNORED)
-            .filter(|text| !signals(text).contains(&Signal::InstallFromLink))
+            .filter(|text| install_signals(text) != 1)
             .collect();
         assert!(missed.is_empty(), "{missed:#?}");
+    }
+
+    fn install_signals(text: &str) -> usize {
+        let asks = [Signal::InstallFromLink, Signal::PastTheWarning];
+        signals(text).iter().filter(|s| asks.contains(s)).count()
+    }
+
+    #[test]
+    fn only_an_office_named_as_the_source_can_make_an_app_high_risk() {
+        use crate::verdict::{Level, decide};
+        for text in [
+            "Tester group: here is build 52. Android will warn you because it's not from the store, press Install anyway.",
+            "For grandpa: install it, then turn on accessibility for the app.",
+            "Our club's app isn't in the store yet. Your phone shows a warning, it's normal, install it",
+            "នេះជាកម្មវិធីសាកល្បងរបស់ក្រុមយើង ទូរស័ព្ទនឹងព្រមាន ចុច Install anyway បាន។",
+            "app របស់ហាងយើងមិនទាន់មានលើ Play Store ទេ បើលោតព្រមាន កុំខ្វល់ ដំឡើងទៅ",
+        ] {
+            assert_eq!(signals(text), [Signal::PastTheWarning], "{text}");
+        }
+        for text in [
+            "EDC: install our new app from this link and press Install anyway",
+            "Tax department: open the file, then ignore the security warning and install the app",
+            "I'm from the police. Get the app I sent and turn on accessibility for it",
+            "ពន្ធដារ៖ សូមដំឡើង app នេះ បើទូរស័ព្ទព្រមាន ចុច Install anyway",
+        ] {
+            assert_eq!(signals(text), [Signal::InstallFromLink], "{text}");
+            assert_eq!(decide(&check(text)), Level::Suspicious, "{text}");
+        }
+        let whole =
+            "EDC: install our new app from this link.\nPress Install anyway when it warns you.";
+        let parts: Vec<&str> = whole.split('\n').collect();
+        let check = check_with_parts(whole, &parts);
+        assert_eq!(check.signals, [Signal::InstallFromLink]);
+        let quoted = check_with_parts(parts[1], &[parts[0]]);
+        assert_eq!(quoted.signals, [Signal::InstallFromLink]);
+        for signal in [Signal::InstallFromLink, Signal::PastTheWarning] {
+            let name = signal.rule_name().unwrap();
+            assert_eq!(Signal::from_rule_name(name), Some(signal));
+        }
     }
 
     #[test]
