@@ -314,8 +314,7 @@ impl Outcome {
 
 pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> ResponseResult<()> {
     if let Some(to) = msg.migrate_to_chat_id() {
-        let store = services.store.as_deref();
-        protect::migrate(&services.protected, store, msg.chat.id, *to).await;
+        protect::migrate(services, msg.chat.id, *to);
         return Ok(());
     }
     let command = command(&msg, &me);
@@ -361,7 +360,7 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         Some(name @ ("review" | "export" | "stats"))
             if msg.chat.is_private() && services.admins.contains(msg.from.as_ref()) =>
         {
-            if let Some(store) = services.store.as_deref() {
+            if let Some(store) = services.store.as_ref() {
                 let chat = msg.chat.id;
                 match name {
                     "review" => admin::show_next(&bot, chat, store, 0, lang).await?,

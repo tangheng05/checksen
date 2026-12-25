@@ -13,7 +13,7 @@ use crate::bot::Services;
 use crate::errors;
 use crate::guard::Guard;
 use crate::press;
-use crate::store::{Decision, Labelled, Queue, Review, Store};
+use crate::store::{self, Decision, Labelled, Queue, Review, Store};
 
 /// The people in `ADMIN_IDS`, who review reported contacts.
 #[derive(Default)]
@@ -69,7 +69,7 @@ impl Admins {
 }
 
 /// Sends labelled shared texts as eval rows, then deletes them, so they're kept in one place.
-pub async fn export(bot: &Bot, chat: ChatId, store: &Store, lang: Lang) -> ResponseResult<()> {
+pub async fn export(bot: &Bot, chat: ChatId, store: &Arc<Store>, lang: Lang) -> ResponseResult<()> {
     let labelled = match store.labelled().await {
         Ok(labelled) => labelled,
         Err(error) => {
@@ -92,10 +92,12 @@ pub async fn export(bot: &Bot, chat: ChatId, store: &Store, lang: Lang) -> Respo
     bot.send_document(chat, InputFile::memory(rows.into_bytes()).file_name(name))
         .caption(verdict::EXPORT_CAPTION.get(lang))
         .await?;
-    let ids: Vec<i64> = labelled.iter().map(|labelled| labelled.id).collect();
-    if let Err(error) = store.delete_shared(&ids).await {
-        tracing::warn!(%error, "could not delete exported messages");
-    }
+    let ids: Arc<[i64]> = labelled.iter().map(|labelled| labelled.id).collect();
+    let store = store.clone();
+    store::keep_saving("the deletion of exported messages", move || {
+        let (store, ids) = (store.clone(), ids.clone());
+        async move { store.delete_shared(&ids).await }
+    });
     Ok(())
 }
 

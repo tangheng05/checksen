@@ -28,6 +28,7 @@ const TAG_BYTES: usize = 8;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const TIME_LIMIT: Duration = Duration::from_secs(2);
 const SKIP_LOOKUPS: Duration = Duration::from_secs(10);
+const LONGEST_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Review {
@@ -199,12 +200,13 @@ impl Store {
         &self,
         call: impl Future<Output = anyhow::Result<T>>,
     ) -> anyhow::Result<T> {
-        let hung = *self.hung.lock().unwrap_or_else(PoisonError::into_inner);
-        ensure!(
-            hung.is_none_or(|hung| hung.elapsed() > SKIP_LOOKUPS),
-            "took too long just now"
-        );
+        ensure!(!self.hung_lately(), "took too long just now");
         self.timed(call).await
+    }
+
+    pub fn hung_lately(&self) -> bool {
+        let hung = *self.hung.lock().unwrap_or_else(PoisonError::into_inner);
+        hung.is_some_and(|hung| hung.elapsed() <= SKIP_LOOKUPS)
     }
 
     fn mac(&self, purpose: &[u8], parts: &[&[u8]]) -> HmacSha256 {
@@ -864,6 +866,21 @@ impl Store {
         })
         .await
     }
+}
+
+/// For a change that nobody is told has failed: tries again until it is saved.
+pub fn keep_saving<F>(what: &'static str, save: impl Fn() -> F + Send + 'static)
+where
+    F: Future<Output = anyhow::Result<()>> + Send + 'static,
+{
+    tokio::spawn(async move {
+        let mut wait = Duration::from_secs(1);
+        while let Err(error) = save().await {
+            tracing::warn!(%error, what, "could not save a change; trying again");
+            tokio::time::sleep(wait).await;
+            wait = (2 * wait).min(LONGEST_WAIT);
+        }
+    });
 }
 
 #[cfg(test)]

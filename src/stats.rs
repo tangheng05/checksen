@@ -14,7 +14,7 @@ use crate::bot::Services;
 use crate::errors;
 use crate::guard::Summary;
 use crate::press;
-use crate::store::{Counted, Store};
+use crate::store::{self, Counted, Store};
 
 const FLUSH_EVERY: Duration = Duration::from_secs(5 * 60);
 
@@ -97,7 +97,7 @@ fn monday_of(day: NaiveDate) -> NaiveDate {
 
 /// Once a week has ended, sends reviewers its numbers to post, once.
 pub async fn send_weekly_drafts(bot: Bot, services: Arc<Services>) {
-    let Some(store) = services.store.as_deref() else {
+    let Some(store) = services.store.as_ref() else {
         return;
     };
     let mut hourly = tokio::time::interval(Duration::from_secs(60 * 60));
@@ -113,9 +113,11 @@ pub async fn send_weekly_drafts(bot: Bot, services: Arc<Services>) {
                         error = errors::any(&error),
                         "could not send the weekly numbers; retrying next hour"
                     );
-                    if let Err(error) = store.unclaim_week(last_week).await {
-                        tracing::warn!(%error, "could not retry the weekly numbers");
-                    }
+                    let store = store.clone();
+                    store::keep_saving("a week without its draft", move || {
+                        let store = store.clone();
+                        async move { store.unclaim_week(last_week).await }
+                    });
                 }
             }
             Ok(false) => {}

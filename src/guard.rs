@@ -164,6 +164,8 @@ pub struct Guard {
     shares: Cache<u64, Arc<AtomicU32>>,
     program_bytes: Cache<u64, Arc<AtomicU64>>,
     languages: Cache<u64, Lang>,
+    /// People whose language could not be saved, which nobody told them.
+    unsaved_languages: Cache<u64, ()>,
     report_buttons: Cache<u64, Arc<Vec<Indicator>>>,
     feedback_buttons: Cache<u64, Arc<Summary>>,
     /// Marked with `or_insert_with`, since moka's `or_insert` can let two callers both be first.
@@ -211,6 +213,10 @@ impl Guard {
             program_bytes: Cache::builder()
                 .max_capacity(4)
                 .time_to_live(Duration::from_secs(25 * 60 * 60))
+                .build(),
+            unsaved_languages: Cache::builder()
+                .max_capacity(100_000)
+                .time_to_live(LANGUAGE_TTL)
                 .build(),
             languages: Cache::builder()
                 .max_capacity(100_000)
@@ -576,10 +582,15 @@ impl Guard {
         let key = self.key(("lang", sender));
         let known = self.languages.get(&key);
         if let Some(lang) = typed {
-            if known != Some(lang)
-                && let Err(error) = store.save_language(sender, lang).await
-            {
-                tracing::warn!(%error, "could not save a language");
+            let unsaved = self.unsaved_languages.contains_key(&key) && !store.hung_lately();
+            if known != Some(lang) || unsaved {
+                match store.save_language(sender, lang).await {
+                    Ok(()) => self.unsaved_languages.invalidate(&key),
+                    Err(error) => {
+                        tracing::warn!(%error, "could not save a language");
+                        self.unsaved_languages.insert(key, ());
+                    }
+                }
             }
             self.languages.insert(key, lang);
             return lang;
@@ -610,12 +621,16 @@ impl Guard {
         if let Some(store) = store {
             store.save_language(sender, lang).await?;
         }
-        self.languages.insert(self.key(("lang", sender)), lang);
+        let key = self.key(("lang", sender));
+        self.unsaved_languages.invalidate(&key);
+        self.languages.insert(key, lang);
         Ok(())
     }
 
     pub fn forget_language(&self, sender: u64) {
-        self.languages.invalidate(&self.key(("lang", sender)));
+        let key = self.key(("lang", sender));
+        self.unsaved_languages.invalidate(&key);
+        self.languages.invalidate(&key);
     }
 
     pub fn cached(&self, key: u64) -> Option<Arc<Reply>> {
@@ -634,7 +649,7 @@ fn today() -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     #[test]
@@ -932,7 +947,7 @@ mod tests {
     }
 
     /// Passes bytes on to the database until `hangs` is set, and then stays silent.
-    async fn hanging_database(url: &str, hangs: tokio::sync::watch::Receiver<bool>) -> String {
+    pub async fn hanging_database(url: &str, hangs: tokio::sync::watch::Receiver<bool>) -> String {
         let mut url = url::Url::parse(url).unwrap();
         let database = (url.host_str().unwrap().to_owned(), url.port().unwrap());
         let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -987,6 +1002,11 @@ mod tests {
         assert_eq!(typed.await, Lang::Km);
         assert!(start.elapsed() < Duration::from_secs(20));
         let start = std::time::Instant::now();
+        // Tried again when they write next, though the language is the same.
+        store.save_language(user, Lang::En).await.unwrap();
+        let typed = guard.saved_language(user, Some(Lang::Km), Some(&store));
+        assert_eq!(typed.await, Lang::Km);
+        assert_eq!(store.language(user).await.unwrap(), Some(Lang::Km));
         let chosen = guard.set_language(user, Lang::En, Some(&hanging));
         assert!(chosen.await.is_err(), "told that it wasn't saved");
         assert!(start.elapsed() < Duration::from_secs(20));
