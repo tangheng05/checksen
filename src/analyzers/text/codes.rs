@@ -52,7 +52,7 @@ fn asks_for(code: &str, code_km: &str) -> String {
     format!(
         concat!(
             r"{OPENS}(?:(?:(?:send|give|tell|forward|share|provide|text|show|read)(?: out)? (?:(?:with |to )?(?:me|us))|send|forward|share|provide|read out|reply with|(?:take|send)(?: (?:me|us))? a (?:screenshot|photo|picture) of) (?:(?:the|your|that|this) )?",
-            r"|(?:i|we) (?:(?:just|only|also|still|really) )?(?:need|want) your |(?:can|could|may) (?:i|we) (?:please )?(?:have|get|see) (?:the|your) |what(?:['’]?s| is) your ){code}",
+            r"|(?:i|we) (?:(?:just|only|also|still|really) )?(?:need|want) your |(?:can|could|may) (?:i|we) (?:please )?(?:have|get|see) your |what(?:['’]?s| is) your ){code}",
             r"|(?:^|[^\w\s]\s*|\b(?:the|your|a|that|this) ){code}(?:\s*|.{{0,60}}?(?:[.,!?;\n]\s*|\b(?:please|can you|could you|and|then) ))(?:send|give|forward|tell|share|read|show) (?:it|them|that)(?: back)?(?: to)? (?:me|us)\b",
             r"|{OPENS_KM}(?:(?:ផ្ញើ|ប្រាប់|ផ្តល់|ចែករំលែក|ថត(?:រូប|អេក្រង់)*)\s?{code_km}{to_me_km}|សុំ\s?{code_km}\s*(?:[^\sa-z0-9_]|$))",
             r"|(?:ខ្ញុំ|យើង|អូន)\s?ត្រូវការ\s?{code_km}\s?(?:របស់)?\s?(?:បង|អ្នក|លោក)",
@@ -111,6 +111,21 @@ pub(super) fn asks_for_a_login(text: &Normalized) -> bool {
 
 static WIFI: LazyLock<Regex> = LazyLock::new(|| compile(r"wi-?fi ?|វ៉ាយហ្វាយ"));
 
+/// Leaves out "ABA doesn't send me the code" and "when will they send it", but not "you should".
+fn without_complaints(text: &Normalized) -> Normalized {
+    static COMPLAINT: LazyLock<Regex> = LazyLock::new(|| {
+        compile(&format!(
+            concat!(
+                r"(?P<end>\b(?:you|u) {OTHERS}\b|\b(?:why )?{OTHERS} (?:you|u)\b|(?:បើ|បង|អ្នក|លោក)\s?(?:មិន|អត់|ម៉េច))",
+                r"|\b(?:{OTHERS}|when (?:do|is|can)|why|how (?:long|soon))\b[^.!?,\n]{{0,40}}?\b(?:send|sends|sending|sent|give|gives|giving|gave|text|texts|texted) (?:me|us)\b[^.!?,\n]{{0,40}}?\b(?:code|otp|pin|password|passcode)\b",
+                r"|(?:(?:មិន|អត់)\s?(?:(?:ទាន់|បាន|ដែល|ឃើញ|ព្រម)\s?)*|(?:ពេលណា|ថ្ងៃណា|ម៉េច|ហេតុអ្វី)[^។!?\n]{{0,30}}?)(?:ផ្ញើ|ផ្តល់|ឱ្យ)[^។!?\n]{{0,30}}?(?:កូដ|otp|pin|សម្ងាត់)",
+            ),
+            OTHERS = r"(?:(?:do|does|did|is|are|was|has|have|had|could|can|will|would)n['’]?t|(?:could |can)?not|won['’]?t|never|does|did|will|would|should)",
+        ))
+    });
+    text.leaving_out(&COMPLAINT)
+}
+
 /// Whether the code came to the reader's phone, number, SMS or Telegram.
 fn came(text: &Normalized) -> bool {
     // Not "send us the booking code by SMS".
@@ -127,7 +142,8 @@ fn came(text: &Normalized) -> bool {
 pub(super) fn sent_to_the_reader(text: &Normalized) -> Option<Normalized> {
     static SIGN: LazyLock<Regex> =
         LazyLock::new(|| compile(&format!(r"{NEVER_SHARE}|\bjust\b|ទើប")));
-    (came(text) && text.matches(&SIGN)).then(|| text.leaving_out(&WIFI))
+    let text = without_complaints(text);
+    (came(&text) && text.matches(&SIGN)).then(|| text.leaving_out(&WIFI))
 }
 
 /// Whether a stranger asks for a code that has just come, whatever it's said to be for.
@@ -204,6 +220,7 @@ pub(super) fn leave_out_everyday(text: &Normalized) -> Normalized {
         ))
     });
 
+    let text = &without_complaints(text);
     if a_stranger_asks(text) {
         return text.leaving_out(&WIFI);
     }

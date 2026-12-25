@@ -3585,6 +3585,52 @@ mod tests {
     }
 
     #[test]
+    fn a_code_that_does_not_come_is_not_asked_of_the_reader() {
+        let flagged: Vec<_> = [
+            "ABA does not send me the OTP code since yesterday, is it down?",
+            "Telegram won't send me the verification code",
+            "When will ABA send me the OTP?",
+            "Can I get the verification code by email instead of SMS?",
+            "Facebook never sends me the verification code, what can I do?",
+            "Why didn't WhatsApp send me the verification code?",
+            "The bank doesn't give me the PIN for my new card.",
+            "How long until Wing sends me the OTP?",
+            "My bank hasn't sent me the OTP, I waited one hour.",
+            "Can I have the login code sent to my email?",
+            "May I get the verification code again?",
+            "They could not send me the SMS code because of the network.",
+            "The shop app should send me an OTP, but I see nothing.",
+            "Does Facebook send me the verification code by email or SMS?",
+            "ABA មិនផ្ញើលេខកូដ OTP មកខ្ញុំទេ តាំងពីម្សិលមិញ",
+            "Telegram មិនទាន់ផ្ញើលេខកូដផ្ទៀងផ្ទាត់មកខ្ញុំទេ",
+            "ពេលណា ABA ផ្ញើ OTP មកខ្ញុំ?",
+            "ម៉េចអត់ផ្ញើលេខកូដ Telegram មកខ្ញុំ?",
+            "ហេតុអ្វី WhatsApp អត់ផ្ញើលេខកូដផ្ទៀងផ្ទាត់មកខ្ញុំ?",
+            "តើពេលណាទើបធនាគារផ្ញើលេខកូដសម្ងាត់មកខ្ញុំ?",
+        ]
+        .into_iter()
+        .filter(|text| !signals(text).is_empty())
+        .collect();
+        let missed: Vec<_> = [
+            "Can I have your verification code? I never got mine.",
+            "My phone does not work. Send me the OTP you got.",
+            "Why don't you send me the OTP? I am waiting to pay you.",
+            "លេខកូដខ្ញុំមិនចូលទេ សូមផ្ញើលេខកូដ OTP របស់បងមកខ្ញុំ",
+            "ABA won't send me the OTP, so send me your OTP.",
+            "You will send me the OTP now or your account is closed.",
+            "Would you send me the verification code you got?",
+            "បងមិនផ្ញើលេខកូដផ្ទៀងផ្ទាត់មកខ្ញុំទេ? សូមផ្ញើលេខកូដផ្ទៀងផ្ទាត់មក។",
+        ]
+        .into_iter()
+        .filter(|text| !signals(text).contains(&Signal::OtpRequest))
+        .collect();
+        assert!(
+            flagged.is_empty() && missed.is_empty(),
+            "flagged {flagged:#?}\nmissed {missed:#?}"
+        );
+    }
+
+    #[test]
     fn asking_for_the_code_of_an_account_is_enough() {
         let missed: Vec<_> = [
             "Hey, it's Dara. Can you send me the WhatsApp code? I typed your number.",
