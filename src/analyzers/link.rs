@@ -120,6 +120,8 @@ const BAKONG_OFFICE: [&str; 3] = ["ធនាគារ", "ជំនួយ", "ផ�
 
 /// Country endings sold to anyone, where "gov" isn't kept for the government.
 const FREELY_SOLD: [&str; 9] = ["cc", "cf", "ga", "gq", "st", "su", "tk", "tv", "ws"];
+/// Governments' own sites under names that anyone could have bought elsewhere.
+const REAL_E_GOV: [&str; 3] = ["e-gov.az", "e-gov.bg", "e-gov.kz"];
 const GOVERNMENT_SERVICES: [&str; 4] = ["arrival", "evisa", "visa", "immigration"];
 
 const OFFICIAL_TELEGRAM_ACCOUNTS: [&str; 4] = ["telegram", "botfather", "telegramtips", "durov"];
@@ -1409,7 +1411,7 @@ pub fn lookalike_signals(host: &str) -> Vec<Signal> {
 pub(super) fn is_a_governments(host: &str) -> bool {
     let suffix = psl::suffix_str(host).unwrap_or_default();
     let (kind, country) = (suffix.split('.').next(), suffix.rsplit('.').next());
-    if matches!(kind, Some("gov" | "go")) {
+    if matches!(kind, Some("gov" | "go")) || psl::domain_str(host) == Some("gov.wales") {
         return true;
     }
     // gov.si is Slovenia's own site, but anyone could buy gov.cc.
@@ -1425,8 +1427,16 @@ pub(super) fn is_a_governments(host: &str) -> bool {
 
 /// "gov", "gov-kh" or "go-kh" in a name that no government gives out.
 fn poses_as_government(host: &str, labels: &[&str]) -> bool {
+    let is_real = psl::domain_str(host).is_some_and(|domain| REAL_E_GOV.contains(&domain));
+    // gov.harvard.edu teaches government. "ac" alone is a country's ending.
+    let suffix = psl::suffix_str(host).unwrap_or_default();
+    let academic = suffix == "edu" || suffix.starts_with("edu.") || suffix.starts_with("ac.");
     !is_a_governments(host)
+        && !is_real
         && labels.iter().any(|label| {
+            if academic && *label == "gov" {
+                return false;
+            }
             let parts: Vec<&str> = label.split('-').collect();
             parts.contains(&"gov") || parts.windows(2).any(|pair| pair == ["go", "kh"])
         })
@@ -1921,6 +1931,14 @@ mod tests {
             "parking.gov.tk",
             "www.gov.kh.parking.example",
             "gov.uk.parking.example",
+            "gov.wales.parking.example",
+            "parking-gov.wales",
+            "e-gov.cc",
+            "e-gov.com.kh",
+            "my.e-gov.example",
+            "e-gov.parking.kz",
+            "harvard-gov.example",
+            "gov.parking.ac",
             "parking.gov-kh.example",
             "kh-gov.example",
             "go-kh.example",
@@ -1949,6 +1967,12 @@ mod tests {
             "www.gov.ro",
             "www2.gov.bc.ca",
             "www.gov.scot",
+            "www.gov.wales",
+            "e-gov.kz",
+            "e-gov.bg",
+            "www.e-gov.az",
+            "gov.harvard.edu",
+            "www.gov.cam.ac.uk",
             "tax.gov.kh",
             "govtech.com",
             "opengov.com",
