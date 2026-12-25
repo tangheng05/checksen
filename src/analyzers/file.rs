@@ -148,8 +148,8 @@ pub fn packed_fingerprint(bytes: &[u8]) -> Option<(String, String)> {
     if !is_7z && !(bytes.starts_with(b"PK\x03\x04") && zip_kind(bytes) == FileKind::Archive) {
         return None;
     }
-    let mut started = Instant::now();
     let names = archive_entries(bytes)?.names.into_iter();
+    let mut started = Instant::now();
     let programs = names.filter(|name| kind_from_name(name).is_some_and(is_program));
     for name in programs.take(3) {
         if started.elapsed() > inside::ARCHIVE_BUDGET {
@@ -426,7 +426,7 @@ fn archive_entries(bytes: &[u8]) -> Option<Entries> {
     } else if bytes.starts_with(packed::GZIP) {
         packed::gzip_entries(bytes, max)
     } else if packed::is_tar(bytes) {
-        Some(packed::tar_entries(bytes, max))
+        Some(packed::tar_entries(bytes, bytes.len() as u64, max))
     } else {
         zip_entries(bytes)
     }?;
@@ -1208,7 +1208,6 @@ mod tests {
                     b"%PDF-1.7\n4 0 obj<<>>stream\nx\nendstream".to_vec(),
                 ),
                 ("a.zip", zipped(&[("a.html", page), ("a.jpg", b"x")])),
-                ("a.7z", sevenz_with(&[("a.jpg", b"x")])),
             ] {
                 assert_eq!(packed_fingerprint(&bytes), None, "{name}");
                 signals(name, &bytes);

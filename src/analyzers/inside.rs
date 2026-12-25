@@ -19,7 +19,11 @@ use super::{link, sites};
 
 const MAX_ENTRY_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_NESTED_APP_BYTES: u64 = 150 * 1024 * 1024;
+/// For one such entry and what is made of it.
+const ENTRY_ROOM: u64 = 5 * MAX_ENTRY_BYTES;
 const MAX_HTML_BYTES: usize = 20 * 1024 * 1024;
+/// The copies of a page of odd bytes while it is looked through.
+const PAGE_COPIES: usize = 10;
 /// Unpacked for nothing, from pages that turn out broken.
 const MAX_WASTED_BYTES: usize = 5 * MAX_HTML_BYTES;
 /// For everything inside one archive, or a PDF's pictures.
@@ -108,20 +112,27 @@ pub fn look(kind: FileKind, bytes: &[u8]) -> Inside {
     match kind {
         FileKind::AndroidApp => app(bytes),
         FileKind::Archive => archive(bytes),
-        FileKind::Document => Inside {
-            signals: [
-                (has_macros(bytes), Signal::MacroDocument),
-                (loads_on_open(bytes), Signal::LoadsOnOpen),
-                (holds_program(bytes), Signal::ProgramInArchive),
-            ]
-            .into_iter()
-            .filter_map(|(found, signal)| found.then_some(signal))
-            .collect(),
-            locked: is_locked_office(bytes),
-            ..Inside::default()
-        },
+        FileKind::Document => {
+            let _room = pictures::room(ENTRY_ROOM, &mut Instant::now());
+            Inside {
+                signals: [
+                    (has_macros(bytes), Signal::MacroDocument),
+                    (loads_on_open(bytes), Signal::LoadsOnOpen),
+                    (holds_program(bytes), Signal::ProgramInArchive),
+                ]
+                .into_iter()
+                .filter_map(|(found, signal)| found.then_some(signal))
+                .collect(),
+                locked: is_locked_office(bytes),
+                ..Inside::default()
+            }
+        }
         FileKind::Pdf => pdf(bytes),
-        FileKind::WebPage => web_page(bytes),
+        FileKind::WebPage => {
+            let read = bytes.len().min(MAX_HTML_BYTES);
+            let _room = pictures::room((PAGE_COPIES * read) as u64, &mut Instant::now());
+            web_page(bytes)
+        }
         _ => Inside::default(),
     }
 }
@@ -132,6 +143,7 @@ fn app(bytes: &[u8]) -> Inside {
     {
         return nested_app(bytes, &mut Instant::now()).unwrap_or_default();
     }
+    let _room = pictures::room(ENTRY_ROOM, &mut Instant::now());
     single_app(bytes)
 }
 
@@ -211,6 +223,9 @@ fn archive(bytes: &[u8]) -> Inside {
             inside.cut = true;
             break;
         }
+        let size = archive.by_index_raw(index).map_or(0, |page| page.size());
+        let read = PAGE_COPIES as u64 * size.min(room as u64);
+        let _room = pictures::room(read, &mut started);
         let html = match archive.by_index(index) {
             Ok(page) => unpack(page, room as u64),
             Err(_) => Err(0),
@@ -538,6 +553,9 @@ fn pdf(bytes: &[u8]) -> Inside {
         true => Default::default(),
         false => pictures::qr_codes(bytes),
     };
+    let unpacked = bytes.len() as u64 + pictures::unpacked(bytes, MAX_INFLATED_BYTES);
+    // Twice, for a stream and its copy, and the text while it grows.
+    let _room = pictures::room(2 * unpacked, &mut Instant::now());
     let (text, cut) = pdf_text(bytes);
 
     let contains = |needle: &[u8]| text.windows(needle.len()).any(|window| window == needle);
