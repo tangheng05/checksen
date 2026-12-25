@@ -159,7 +159,8 @@ pub fn migrate(services: Arc<Services>, from: ChatId, to: ChatId) {
 /// Saves what is in memory for these groups, however long it takes, since nobody is told when it
 /// fails. The turn keeps this from ending after a newer choice.
 fn keep_saving<const N: usize>(services: Arc<Services>, chats: [ChatId; N]) {
-    store::keep_saving("group protection", move || {
+    let running = services.running.clone();
+    store::keep_saving(&running, "group protection", move || {
         let services = services.clone();
         async move {
             let (protected, store) = (&services.protected, services.store.as_deref());

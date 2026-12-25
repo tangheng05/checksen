@@ -613,6 +613,72 @@ mod tests {
         assert_eq!(answered, 0);
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_change_is_saved_before_the_bot_stops() {
+        let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+            return;
+        };
+        let secret = "test-secret-that-is-at-least-32-bytes";
+        let direct = store::Store::connect(&url, secret).await.unwrap();
+        let (hang, hangs) = tokio::sync::watch::channel(false);
+        let proxied = guard::tests::hanging_database(&url, hangs).await;
+        let store = store::Store::connect(&proxied, secret).await.unwrap();
+        let now = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap();
+        let from = -(now.as_micros() as i64) - 500;
+        let to = from - 1;
+        direct.set_protected(from, true).await.unwrap();
+        let services = bot::Services {
+            store: Some(Arc::new(store)),
+            ..services()
+        };
+        services.protected.set(ChatId(from), true, Some(false));
+        let updates = json!([{"update_id": 1, "message": {
+            "message_id": 1, "date": 0, "migrate_to_chat_id": to,
+            "chat": {"id": from, "type": "group", "title": "Family"},
+            "from": {"id": 8, "is_bot": false, "first_name": "Dara"},
+        }}]);
+        let (bot, calls) = telegram(move |method, body| match method {
+            "getMe" => ok(serde_json::to_value(me()).unwrap()),
+            "getWebhookInfo" => ok(json!({
+                "url": "", "has_custom_certificate": false, "pending_update_count": 0,
+            })),
+            "getUpdates" if body["offset"] == 2 => ok(json!([])),
+            "getUpdates" => ok(updates.clone()),
+            _ => json!({"ok": false, "error_code": 400, "description": "Bad Request"}),
+        })
+        .await;
+        hang.send_replace(true);
+        let taken = async {
+            while !calls
+                .of("getUpdates")
+                .iter()
+                .any(|poll| poll["offset"] == 2)
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            // The database is back while the bot stops.
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                hang.send_replace(false);
+                hang.closed().await;
+            });
+        };
+        run(
+            bot,
+            me(),
+            Arc::new(services),
+            taken,
+            Duration::from_secs(60),
+        )
+        .await;
+        let saved = direct.protected_chats().await.unwrap();
+        let saved: Vec<i64> = saved.into_iter().map(|(chat, _)| chat).collect();
+        for chat in [from, to] {
+            direct.set_protected(chat, false).await.unwrap();
+        }
+        assert!(saved.contains(&to) && !saved.contains(&from));
+    }
+
     #[tokio::test]
     async fn a_restart_stops_the_bot_like_ctrl_c() {
         for name in ["INT", "TERM"] {

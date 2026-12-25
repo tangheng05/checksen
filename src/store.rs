@@ -14,6 +14,7 @@ use sha2::Sha256;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tokio::time::Instant;
+use tokio_util::task::TaskTracker;
 
 use crate::guard::Summary;
 
@@ -28,7 +29,8 @@ const TAG_BYTES: usize = 8;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const TIME_LIMIT: Duration = Duration::from_secs(2);
 const SKIP_LOOKUPS: Duration = Duration::from_secs(10);
-const LONGEST_WAIT: Duration = Duration::from_secs(30);
+/// Less than the bot waits before it stops, so that includes another try.
+const LONGEST_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Review {
@@ -868,12 +870,16 @@ impl Store {
     }
 }
 
-/// For a change that nobody is told has failed: tries again until it is saved.
-pub fn keep_saving<F>(what: &'static str, save: impl Fn() -> F + Send + 'static)
-where
+/// For a change that nobody is told has failed: tries again until it is saved. The bot waits for
+/// what is `running` before it stops.
+pub fn keep_saving<F>(
+    running: &TaskTracker,
+    what: &'static str,
+    save: impl Fn() -> F + Send + 'static,
+) where
     F: Future<Output = anyhow::Result<()>> + Send + 'static,
 {
-    tokio::spawn(async move {
+    running.spawn(async move {
         let mut wait = Duration::from_secs(1);
         while let Err(error) = save().await {
             tracing::warn!(%error, what, "could not save a change; trying again");

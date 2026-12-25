@@ -69,7 +69,13 @@ impl Admins {
 }
 
 /// Sends labelled shared texts as eval rows, then deletes them, so they're kept in one place.
-pub async fn export(bot: &Bot, chat: ChatId, store: &Arc<Store>, lang: Lang) -> ResponseResult<()> {
+pub async fn export(
+    bot: &Bot,
+    chat: ChatId,
+    store: &Arc<Store>,
+    services: &Services,
+    lang: Lang,
+) -> ResponseResult<()> {
     let labelled = match store.labelled().await {
         Ok(labelled) => labelled,
         Err(error) => {
@@ -94,10 +100,14 @@ pub async fn export(bot: &Bot, chat: ChatId, store: &Arc<Store>, lang: Lang) -> 
         .await?;
     let ids: Arc<[i64]> = labelled.iter().map(|labelled| labelled.id).collect();
     let store = store.clone();
-    store::keep_saving("the deletion of exported messages", move || {
-        let (store, ids) = (store.clone(), ids.clone());
-        async move { store.delete_shared(&ids).await }
-    });
+    store::keep_saving(
+        &services.running,
+        "the deletion of exported messages",
+        move || {
+            let (store, ids) = (store.clone(), ids.clone());
+            async move { store.delete_shared(&ids).await }
+        },
+    );
     Ok(())
 }
 

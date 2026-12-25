@@ -364,7 +364,7 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
                 let chat = msg.chat.id;
                 match name {
                     "review" => admin::show_next(&bot, chat, store, 0, lang).await?,
-                    "export" => admin::export(&bot, chat, store, lang).await?,
+                    "export" => admin::export(&bot, chat, store, &services, lang).await?,
                     _ => stats::show(&bot, chat, &services, store, &me, lang).await?,
                 }
             }

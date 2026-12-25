@@ -114,7 +114,7 @@ pub async fn send_weekly_drafts(bot: Bot, services: Arc<Services>) {
                         "could not send the weekly numbers; retrying next hour"
                     );
                     let store = store.clone();
-                    store::keep_saving("a week without its draft", move || {
+                    store::keep_saving(&services.running, "a week without its draft", move || {
                         let store = store.clone();
                         async move { store.unclaim_week(last_week).await }
                     });
