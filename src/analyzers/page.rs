@@ -4,8 +4,10 @@ use std::time::Duration;
 
 use regex::{Captures, Regex};
 
+use url::Url;
+
 use super::llm::{self, Classifier};
-use super::{Check, Signal, text};
+use super::{Check, Signal, file, link, text};
 
 /// Rule signals that mean a page wants a code, password, money, ID papers or remote access.
 pub const ASKS: [Signal; 10] = [
@@ -180,6 +182,29 @@ fn has_asking_field(html: &str) -> bool {
     })
 }
 
+/// Where the first plain link to a program at a site the bot doesn't know goes.
+pub(super) fn offered_program(html: &str, page: &Url) -> Option<Url> {
+    let html = UNSEEN.replace_all(html, " ");
+    tags(&html, "a").find_map(|tag| {
+        let to = page.join(decoded(attribute(tag, "href")?).trim()).ok()?;
+        let offers = link::program_in_path(&to).is_some() || saves_program(tag, &to);
+        Some(to).filter(|to| offers && link::is_followable(to))
+    })
+}
+
+/// Whether a link with `download` could save a program. Many save a picture or a PDF.
+fn saves_program(tag: &str, to: &Url) -> bool {
+    let named = attribute(tag, "download").map(decoded);
+    let bare = ATTRIBUTE.replace_all(tag, " ");
+    let mut words = bare.split(|c: char| c.is_whitespace() || matches!(c, '/' | '>' | '='));
+    if named.is_none() && !words.any(|word| word.eq_ignore_ascii_case("download")) {
+        return false;
+    }
+    let kind = named.and_then(|name| file::kind_from_name(&name));
+    kind.or_else(|| file::kind_from_name(&link::name_in_path(to)))
+        .is_none_or(file::is_program)
+}
+
 fn decoded(text: &str) -> Cow<'_, str> {
     ENTITY.replace_all(text, |entity: &Captures| {
         let code = |name, radix| u32::from_str_radix(entity.name(name)?.as_str(), radix).ok();
@@ -230,6 +255,56 @@ mod tests {
 
     fn text(html: &str) -> Option<String> {
         PageText::read(html).0.map(|page| page.text)
+    }
+
+    #[test]
+    fn a_page_offers_only_a_plain_link_to_a_program_elsewhere() {
+        let page = Url::parse("https://evil.example/tax/index.html").unwrap();
+        let offered = |html: &str| offered_program(html, &page).map(String::from);
+        for (html, to) in [
+            (
+                r#"<a href="app.apk">Get</a>"#,
+                "https://evil.example/tax/app.apk",
+            ),
+            (
+                "<A class=x HREF=/a/Setup.EXE?v=1&amp;k=2>",
+                "https://evil.example/a/Setup.EXE?v=1&k=2",
+            ),
+            (
+                "<a href='//cdn.example/app.xapk'>",
+                "https://cdn.example/app.xapk",
+            ),
+            (
+                "<a href='/get?id=1' download>",
+                "https://evil.example/get?id=1",
+            ),
+            ("<a download=tax.apk href=/get>", "https://evil.example/get"),
+            (
+                "<a href='https://play.google.com/x.apk'><a href=b.apk>",
+                "https://evil.example/tax/b.apk",
+            ),
+        ] {
+            assert_eq!(offered(html).as_deref(), Some(to), "{html}");
+        }
+        for html in [
+            "<a href=/about>About</a>",
+            "<a href=/download>Download</a>",
+            "<a href=menu.pdf download>",
+            "<a href=/get download='photo.jpg'>",
+            "<a data-href=app.apk>",
+            "<!-- <a href=app.apk> --><script>'<a href=app.apk>'</script>",
+            "<a href='https://github.com/a/b/app.apk'>",
+            "<a href='https://apps.apple.com/app.apk' download>",
+            "<a href='https://me:pass@evil.example/app.apk'>",
+            "<a href='http://192.168.1.1/app.apk'>",
+            "<a href='http://[::1]/app.apk'>",
+            "<a href='javascript:get(\"app.apk\")' download>",
+            "<a href='data:application/octet-stream,app.apk' download>",
+            "<a href='intent://x/app.apk'>",
+            "<button onclick=\"location='app.apk'\">",
+        ] {
+            assert_eq!(offered(html), None, "{html}");
+        }
     }
 
     #[test]

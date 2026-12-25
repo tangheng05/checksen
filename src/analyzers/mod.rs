@@ -18,7 +18,6 @@ pub mod sites;
 pub mod text;
 
 use khqr_core::DecodedKhqr;
-use url::Url;
 
 use file::{Detector, FileInfo, FileKind};
 use indicators::IndicatorKind;
@@ -27,7 +26,6 @@ use reputation::Threat;
 
 use link::{LinkChecker, LinkInfo};
 use llm::ScamCategory;
-use page::PageText;
 
 #[derive(Debug, Clone)]
 pub struct Check {
@@ -340,15 +338,6 @@ pub async fn check_packed_qr(payload: &str, links: &LinkChecker) -> Check {
     match link::parse_http_url(payload) {
         Some(url) => links.check_without_visiting(url).await,
         None => khqr::check(payload),
-    }
-}
-
-/// Opens a link someone sent. `read` also takes what its page says, for the model to judge.
-pub async fn check_link(url: Url, links: &LinkChecker, read: bool) -> (Check, Option<PageText>) {
-    if read {
-        links.check_and_read(url).await
-    } else {
-        (links.check(url).await, None)
     }
 }
 

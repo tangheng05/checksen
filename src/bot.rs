@@ -23,7 +23,7 @@ use checksen::analyzers::contacts;
 use checksen::analyzers::file::{self, Content, FileKind, Packed, Scans, Unread, VirusTotal};
 use checksen::analyzers::indicators::{self, Indicator, IndicatorKind};
 use checksen::analyzers::intent::{self, FollowUp, Intent};
-use checksen::analyzers::link::{self, LinkChecker};
+use checksen::analyzers::link::{self, LinkChecker, Visited};
 use checksen::analyzers::llm::{
     self, AudioFormat, Classifier, Media, MessageKind, Reading, ScamCategory, Transcriber,
 };
@@ -991,8 +991,6 @@ struct Opened {
     links: Mutex<HashMap<Url, Arc<OnceCell<Visited>>>>,
 }
 
-type Visited = (Check, Option<PageText>);
-
 impl Opened {
     fn by_someone_asking(bot: &Bot, msg: &Message, services: &Services) -> Self {
         let asked = Progress::new(bot, msg, Lang::Km);
@@ -1082,7 +1080,7 @@ impl<'a> Progress<'a> {
             links.entry(url.clone()).or_default().clone()
         };
         let read = read || self.opened.read;
-        let visit = || analyzers::check_link(url, self.links(services), read);
+        let visit = || self.links(services).open(url, read);
         link.get_or_init(visit).await.clone()
     }
 
@@ -2108,7 +2106,10 @@ async fn parted_text_checks(
         )))
     );
     let mut text_check = text_check;
-    let (mut link_checks, pages): (Vec<_>, Vec<_>) = link_checks.into_iter().unzip();
+    let (mut link_checks, pages): (Vec<_>, Vec<_>) = link_checks
+        .into_iter()
+        .map(|link| (link.check, link.text))
+        .unzip();
     let mut reportable = Vec::new();
     let contacts = parts
         .iter()
@@ -2187,7 +2188,10 @@ async fn qr_checks(
     let opened = payloads
         .iter()
         .map(async |payload| match link::parse_http_url(payload) {
-            Some(url) => progress.open(url, services, read).await,
+            Some(url) => {
+                let link = progress.open(url, services, read).await;
+                (link.check, link.text)
+            }
             None => (khqr::check(payload), None),
         });
     let (checks, pages): (Vec<_>, Vec<_>) = join_all(opened).await.into_iter().unzip();

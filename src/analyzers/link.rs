@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 
@@ -7,15 +8,15 @@ use chrono::{DateTime, Utc};
 use regex::Regex;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{ACCEPT, CONTENT_DISPOSITION, CONTENT_ENCODING, CONTENT_TYPE, LOCATION};
-use reqwest::{Client, Url, redirect};
+use reqwest::{Client, Response, Url, redirect};
 use serde_json::Value;
 use tokio::sync::OnceCell;
 use tokio::time::{Instant, timeout_at};
 use url::Host;
 
 use super::abusech::AbuseCh;
-use super::file::{self, FileKind};
-use super::page::PageText;
+use super::file::{self, FileKind, Unread};
+use super::page::{self, PageText};
 use super::reputation::{SafeBrowsing, Threat};
 use super::sites::{self, Kind, Site};
 use super::{Check, Signal, Subject, khqr};
@@ -27,6 +28,10 @@ const TOTAL_BUDGET: Duration = Duration::from_secs(4);
 const RDAP_BOOTSTRAP: &str = "https://data.iana.org/rdap/dns.json";
 const MAX_PAGE_BYTES: usize = 512 * 1024;
 const MAX_TITLE_CHARS: usize = 80;
+/// A longer name keeps its start and its end, where the type is.
+const MAX_NAME_CHARS: usize = 100;
+/// Enough of a file to tell a web page from a program.
+const HEAD_BYTES: usize = 1024;
 pub const GOVERNMENT: &str = "gov.kh";
 
 struct Brand {
@@ -260,8 +265,30 @@ struct Page {
     tells_to_paste: bool,
     /// What the link downloads, when it's a program rather than a page.
     program: Option<FileKind>,
+    /// Where the page's own link to a program goes.
+    offers: Option<Url>,
     /// The site answered with an error, something else than a page, or more than was read.
     unread: bool,
+}
+
+/// What opening a link gave.
+#[derive(Clone)]
+pub struct Visited {
+    pub check: Check,
+    /// What its page says, when that could be anyone's.
+    pub text: Option<PageText>,
+    pub program: Option<Program>,
+}
+
+/// Where an app or program behind a link is. Without `Debug`, so it can't be logged.
+#[derive(Clone)]
+pub struct Program(Url);
+
+/// A program behind a link, or why it couldn't be read. Without `Debug` too.
+pub struct Download {
+    pub name: String,
+    pub mime: String,
+    pub bytes: Result<Vec<u8>, Unread>,
 }
 
 /// Programs people get tricked into downloading; `.com` and `.js` are left out because ordinary paths end in them.
@@ -391,21 +418,35 @@ impl LinkChecker {
     }
 
     pub async fn check(&self, url: Url) -> Check {
-        self.check_url(url, Visit::Open).await.0
+        self.check_url(url, Visit::Open).await.check
     }
 
-    /// `check`, plus the text of a page that could be anyone's. Only for a link someone asked
-    /// about, since the text is meant for the model.
-    pub async fn check_and_read(&self, url: Url) -> (Check, Option<PageText>) {
-        self.check_url(url, Visit::Read).await
+    /// Opens a link someone sent. `read` also takes the text of a page that could be anyone's, only
+    /// for a link someone asked about, since it is meant for the model.
+    pub async fn open(&self, url: Url, read: bool) -> Visited {
+        let how = if read { Visit::Read } else { Visit::Open };
+        self.check_url(url, how).await
     }
 
     /// For links found inside files: nothing is opened, so one-time links in private documents aren't used up.
     pub async fn check_without_visiting(&self, url: Url) -> Check {
-        self.check_url(url, Visit::No).await.0
+        self.check_url(url, Visit::No).await.check
     }
 
-    async fn check_url(&self, url: Url, how: Visit) -> (Check, Option<PageText>) {
+    /// Reads a program into memory: at most `most` bytes, all within `budget`, counted in
+    /// `received` as they arrive. `None` when there is no program to be had.
+    pub async fn download(
+        &self,
+        program: Program,
+        most: usize,
+        budget: Duration,
+        received: &AtomicU64,
+    ) -> Option<Download> {
+        let outside = self.outside.as_ref()?;
+        outside.download(program.0, most, budget, received).await
+    }
+
+    async fn check_url(&self, url: Url, how: Visit) -> Visited {
         let start = Instant::now();
         let visit = how != Visit::No;
         let mut chain = match destination(&url) {
@@ -454,11 +495,18 @@ impl LinkChecker {
         }
         let (page, text) = page.unwrap_or_default();
         let by_anyone = site.is_none_or(|site| site.kind.titles_by_anyone());
-        let program = page.program.or_else(|| program_in_path(last));
-        if let Some(kind) = program.filter(|_| site.is_none_or(|site| site.kind.has_public_pages()))
-        {
+        let program = page
+            .program
+            .or_else(|| program_in_path(last))
+            .filter(|_| site.is_none_or(|site| site.kind.has_public_pages()));
+        if let Some(kind) = program {
             signals.push(Signal::DownloadsProgram(kind));
         }
+        let offered = page.offers.clone().filter(|_| site.is_none());
+        let behind = offered
+            .or_else(|| program.map(|_| last.clone()))
+            .filter(|to| visit && is_downloadable(to) && !chain.iter().any(names_user))
+            .map(Program);
         if by_anyone {
             signals.extend(page_signals(&page, &signals));
         }
@@ -482,7 +530,11 @@ impl LinkChecker {
             }),
             signals,
         };
-        (check, text)
+        Visited {
+            check,
+            text,
+            program: behind,
+        }
     }
 }
 
@@ -596,19 +648,10 @@ impl Outside {
         let Ok(Ok(mut response)) = timeout_at(deadline, request.send()).await else {
             return (nothing, None);
         };
-        let content_type = response
-            .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let disposition = response
-            .headers()
-            .get(CONTENT_DISPOSITION)
-            .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
-            .unwrap_or_default();
+        let content_type = content_type(&response);
         let status = response.status();
-        let program = downloaded(&content_type, &disposition).filter(|_| status.is_success());
+        let program =
+            downloaded(&content_type, &disposition(&response)).filter(|_| status.is_success());
         if program.is_some() {
             let page = Page {
                 program,
@@ -620,12 +663,7 @@ impl Outside {
         if status.is_redirection() || !(content_type.is_empty() || content_type.contains("html")) {
             return (nothing, None);
         }
-        let compressed = response
-            .headers()
-            .get_all(CONTENT_ENCODING)
-            .iter()
-            .any(|value| !value.is_empty() && !value.as_bytes().eq_ignore_ascii_case(b"identity"));
-        if compressed {
+        if is_packed(&response) {
             return (nothing, None);
         }
         let mut body = Vec::new();
@@ -651,10 +689,42 @@ impl Outside {
             false => (None, true),
         };
         let page = Page {
+            offers: page::offered_program(&html, url).filter(|_| status.is_success()),
             unread: !(status.is_success() && whole && all),
             ..parse_page(&html)
         };
         (page, text)
+    }
+
+    async fn download(
+        &self,
+        mut url: Url,
+        most: usize,
+        budget: Duration,
+        received: &AtomicU64,
+    ) -> Option<Download> {
+        let deadline = Instant::now() + budget;
+        for _ in 0..=MAX_REDIRECTS {
+            if !is_downloadable(&url) {
+                return None;
+            }
+            // Longer than the deadline, which ends it, only to replace the client's own timeout.
+            let request = self.http.get(url.clone()).timeout(budget * 2);
+            let Ok(answered) = timeout_at(deadline, request.send()).await else {
+                return Some(Download {
+                    name: program_name(&url).unwrap_or_else(|| name_in_path(&url)),
+                    mime: String::new(),
+                    bytes: Err(Unread::DownloadFailed),
+                });
+            };
+            let response = answered.ok()?;
+            if !response.status().is_redirection() {
+                return read_program(&url, response, most, deadline, received).await;
+            }
+            let location = response.headers().get(LOCATION)?.to_str().ok()?;
+            url = url.join(location).ok().filter(|to| !is_known(to))?;
+        }
+        None
     }
 
     async fn domain_age_days(&self, host: &str) -> Option<i64> {
@@ -684,6 +754,107 @@ impl Outside {
     }
 }
 
+async fn read_program(
+    url: &Url,
+    mut response: Response,
+    most: usize,
+    deadline: Instant,
+    received: &AtomicU64,
+) -> Option<Download> {
+    if !response.status().is_success() {
+        return None;
+    }
+    let mime = content_type(&response);
+    let given = DOWNLOAD_NAME
+        .captures(&disposition(&response))
+        .map(|captures| file_name(captures[1].trim()))
+        .filter(|name| !name.is_empty());
+    let name = given
+        .or_else(|| program_name(url))
+        .unwrap_or_else(|| name_in_path(url));
+    let file = |bytes| Download {
+        name: name.clone(),
+        mime: mime.clone(),
+        bytes,
+    };
+    // Unpacking it here would be one more place for a small body to become a huge one.
+    if is_packed(&response) {
+        return Some(file(Err(Unread::DownloadFailed)));
+    }
+    // Room that isn't filled takes no memory, but growing would copy the file again and again.
+    let mut bytes = Vec::with_capacity(most);
+    loop {
+        let chunk = match timeout_at(deadline, response.chunk()).await {
+            Ok(Ok(Some(chunk))) => chunk,
+            Ok(Ok(None)) => break,
+            _ => return Some(file(Err(Unread::DownloadFailed))),
+        };
+        received.fetch_add(chunk.len() as u64, Ordering::Relaxed);
+        if bytes.len() + chunk.len() > most {
+            let limit = (most / (1024 * 1024)) as u32;
+            return Some(file(Err(Unread::TooBig(limit))));
+        }
+        let had_head = bytes.len() >= HEAD_BYTES;
+        bytes.extend_from_slice(&chunk);
+        if !had_head && bytes.len() >= HEAD_BYTES && is_page(&bytes[..HEAD_BYTES]) {
+            return None;
+        }
+    }
+    let named = [file::kind_from_name(&name), file::kind_from_mime(&mime)];
+    let program = match file::kind_from_bytes(&bytes) {
+        Some(FileKind::WebPage) => false,
+        Some(kind) if file::is_program(kind) || kind == FileKind::Archive => true,
+        None if mime == "text/html" || bytes.is_empty() => false,
+        _ => named.into_iter().flatten().any(file::is_program),
+    };
+    program.then(|| file(Ok(bytes)))
+}
+
+fn is_page(head: &[u8]) -> bool {
+    file::kind_from_bytes(head) == Some(FileKind::WebPage)
+}
+
+fn content_type(response: &Response) -> String {
+    let value = response.headers().get(CONTENT_TYPE);
+    let value = value
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    let kind = value.split(';').next().unwrap_or_default();
+    kind.trim().to_ascii_lowercase()
+}
+
+fn disposition(response: &Response) -> String {
+    let value = response.headers().get(CONTENT_DISPOSITION);
+    value
+        .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
+        .unwrap_or_default()
+}
+
+fn is_packed(response: &Response) -> bool {
+    let packings = response.headers().get_all(CONTENT_ENCODING);
+    packings
+        .iter()
+        .any(|value| !value.is_empty() && !value.as_bytes().eq_ignore_ascii_case(b"identity"))
+}
+
+fn names_user(url: &Url) -> bool {
+    !url.username().is_empty() || url.password().is_some()
+}
+
+fn is_downloadable(url: &Url) -> bool {
+    is_fetchable(url) && !names_user(url)
+}
+
+fn is_known(url: &Url) -> bool {
+    url.host_str().and_then(sites::identify).is_some()
+}
+
+/// Whether a page's link may be followed to a program: a public address at a site the bot
+/// doesn't know.
+pub(super) fn is_followable(url: &Url) -> bool {
+    is_downloadable(url) && !is_known(url)
+}
+
 fn parse_page(html: &str) -> Page {
     let capture = |regex: &Regex| {
         regex
@@ -699,6 +870,7 @@ fn parse_page(html: &str) -> Page {
         asks_password: PASSWORD_INPUT.is_match(html),
         tells_to_paste: tells_to_paste(html),
         program: None,
+        offers: None,
         unread: false,
     }
 }
@@ -733,13 +905,17 @@ pub fn html_signals(html: &str) -> Vec<Signal> {
     page_signals(&parse_page(html), &[])
 }
 
-fn program_in_path(url: &Url) -> Option<FileKind> {
+pub(super) fn program_in_path(url: &Url) -> Option<FileKind> {
+    file::kind_from_name(&program_name(url)?)
+}
+
+/// The file name of the program an address names.
+fn program_name(url: &Url) -> Option<String> {
     let program = |name: &str| {
         let extension = name.rsplit_once('.')?.1.to_ascii_lowercase();
         PROGRAM_EXTENSIONS
             .contains(&extension.as_str())
-            .then(|| file::kind_from_name(name))
-            .flatten()
+            .then(|| file_name(name))
     };
     let in_path = url
         .path_segments()
@@ -755,6 +931,31 @@ fn program_in_path(url: &Url) -> Option<FileKind> {
             })
             .find_map(|(_, value)| program(&value))
     })
+}
+
+/// The last part of an address, or the site when there is none.
+pub(super) fn name_in_path(url: &Url) -> String {
+    let last = url
+        .path_segments()
+        .and_then(|parts| parts.rev().find(|part| !part.is_empty()));
+    file_name(last.or(url.host_str()).unwrap_or_default())
+}
+
+/// A name from an address or a header, without its folders or line breaks.
+fn file_name(name: &str) -> String {
+    let form = name
+        .replace('+', "%2B")
+        .replace('&', "%26")
+        .replace('=', "%3D");
+    let decoded = url::form_urlencoded::parse(form.as_bytes()).next();
+    let decoded = decoded.map(|(name, _)| name).unwrap_or_default();
+    let name = decoded.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name: Vec<char> = name.chars().filter(|c| !c.is_control()).collect();
+    if name.len() <= MAX_NAME_CHARS {
+        return name.into_iter().collect();
+    }
+    let (start, end) = (&name[..60], &name[name.len() - 40..]);
+    start.iter().chain(end).collect()
 }
 
 fn page_signals(page: &Page, found: &[Signal]) -> Vec<Signal> {
@@ -1006,7 +1207,7 @@ fn downloaded(content_type: &str, disposition: &str) -> Option<FileKind> {
     let name = DOWNLOAD_NAME
         .captures(disposition)
         .and_then(|captures| file::kind_from_name(captures[1].trim()));
-    file::kind_from_mime(content_type.split(';').next().unwrap_or_default().trim())
+    file::kind_from_mime(content_type)
         .into_iter()
         .chain(name)
         .find(|&kind| file::is_program(kind))
@@ -1342,7 +1543,11 @@ mod tests {
         assert_eq!(path("https://x.example/"), None);
     }
 
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    use std::sync::atomic::AtomicUsize;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
 
     use super::*;
 
@@ -1470,7 +1675,6 @@ mod tests {
 
     #[tokio::test]
     async fn sites_that_refuse_head_still_show_their_redirect() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = Url::parse(&format!("http://{}/", server.local_addr().unwrap())).unwrap();
         tokio::spawn(async move {
@@ -1945,8 +2149,9 @@ mod tests {
             ("https://www.ababank.com/en", vec![], None),
         ] {
             let url = Url::parse(url).unwrap();
-            let (read, text) = offline.check_and_read(url.clone()).await;
-            assert!(text.is_none());
+            let visited = offline.open(url.clone(), true).await;
+            assert!(visited.text.is_none());
+            let read = visited.check;
             for (check, in_file) in [
                 (read, false),
                 (offline.check(url.clone()).await, false),
@@ -1971,6 +2176,305 @@ mod tests {
         let online = LinkChecker::with_resolver_for_tests(Counts(asked.clone())).unwrap();
         with_lookups(online).check(Url::parse(fake).unwrap()).await;
         assert_eq!(asked.load(Ordering::Relaxed), 5);
+    }
+
+    /// Finds every name on this computer.
+    struct Here;
+
+    impl Resolve for Here {
+        fn resolve(&self, _: Name) -> Resolving {
+            let here = SocketAddr::from(([127, 0, 0, 1], 0));
+            Box::pin(async move { Ok(Box::new(std::iter::once(here)) as Addrs) })
+        }
+    }
+
+    /// Answers each path with these bytes, and keeps the requests.
+    async fn site(answer: fn(&str, u16) -> Vec<u8>) -> (u16, Arc<Mutex<Vec<String>>>) {
+        site_with(answer, async |mut socket, answer| {
+            let _ = socket.write_all(&answer).await;
+        })
+        .await
+    }
+
+    async fn site_with<F>(
+        answer: fn(&str, u16) -> Vec<u8>,
+        send: impl Fn(TcpStream, Vec<u8>) -> F + Clone + Send + 'static,
+    ) -> (u16, Arc<Mutex<Vec<String>>>)
+    where
+        F: Future<Output = ()> + Send,
+    {
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = server.local_addr().unwrap().port();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let seen = requests.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = server.accept().await {
+                let (seen, send) = (seen.clone(), send.clone());
+                tokio::spawn(async move {
+                    let mut request = [0; 4096];
+                    let read = socket.read(&mut request).await.unwrap_or(0);
+                    let request = String::from_utf8_lossy(&request[..read]).into_owned();
+                    let path = request.split(' ').nth(1).unwrap_or_default();
+                    let answer = answer(path, port);
+                    seen.lock().unwrap().push(request);
+                    send(socket, answer).await;
+                });
+            }
+        });
+        (port, requests)
+    }
+
+    fn http(status: &str, headers: &str, body: &[u8]) -> Vec<u8> {
+        let head = format!("HTTP/1.1 {status}\r\n{headers}Connection: close\r\n\r\n");
+        [head.as_bytes(), body].concat()
+    }
+
+    fn to(location: &str) -> Vec<u8> {
+        http("302 Found", &format!("Location: {location}\r\n"), b"")
+    }
+
+    const APK: &str = "Content-Type: application/vnd.android.package-archive\r\n";
+    const HTML: &str = "Content-Type: text/html\r\n";
+    const MOST: usize = 64 * 1024;
+    const BUDGET: Duration = Duration::from_millis(1500);
+
+    fn here() -> LinkChecker {
+        LinkChecker::with_resolver_for_tests(Here).unwrap()
+    }
+
+    fn at(address: &str) -> Program {
+        Program(Url::parse(address).unwrap())
+    }
+
+    /// The name and the content of what this address downloads, and the bytes that arrived.
+    async fn fetch(address: &str) -> (Option<(String, Result<Vec<u8>, Unread>)>, u64) {
+        let received = AtomicU64::new(0);
+        let file = here().download(at(address), MOST, BUDGET, &received).await;
+        let file = file.map(|file| (file.name, file.bytes));
+        (file, received.into_inner())
+    }
+
+    #[tokio::test]
+    async fn a_program_is_had_whatever_its_server_calls_it() {
+        let (port, requests) = site(|path, port| match path {
+            "/direct" => http("200 OK", APK, b"MZ app"),
+            "/one" => to("/two"),
+            "/two" => to(&format!("http://other.example:{port}/ABA%20Mobile.apk")),
+            "/ABA%20Mobile.apk" => http("200 OK", "Content-Type: text/plain\r\n", b"MZ app"),
+            "/page.apk" => http("200 OK", HTML, b"MZ app"),
+            "/get?id=4" => http(
+                "200 OK",
+                "Set-Cookie: a=b\r\nContent-Disposition: attachment; filename=\"../x/E-Tax.apk\"\r\n",
+                b"MZ app",
+            ),
+            "/chunked.apk" => http(
+                "200 OK",
+                "Transfer-Encoding: chunked\r\n",
+                b"3\r\nMZ \r\n3\r\napp\r\n0\r\n\r\n",
+            ),
+            _ => http("404 Not Found", APK, b"MZ app"),
+        })
+        .await;
+        for (path, name) in [
+            ("direct", "direct"),
+            ("one", "ABA Mobile.apk"),
+            ("page.apk", "page.apk"),
+            ("get?id=4", "E-Tax.apk"),
+            ("chunked.apk", "chunked.apk"),
+        ] {
+            let (file, received) = fetch(&format!("http://app.example:{port}/{path}")).await;
+            let (named, bytes) = file.expect(path);
+            assert_eq!(
+                (named.as_str(), bytes.unwrap().as_slice()),
+                (name, &b"MZ app"[..])
+            );
+            assert_eq!(received, 6, "{path}");
+        }
+        let gone = fetch(&format!("http://app.example:{port}/gone.apk")).await;
+        assert!(gone.0.is_none());
+        for request in requests.lock().unwrap().iter() {
+            let request = request.to_ascii_lowercase();
+            for secret in ["cookie", "authorization", "referer"] {
+                assert!(!request.contains(secret), "{request}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_download_never_goes_where_a_link_may_not() {
+        let (port, requests) = site(|path, port| match path {
+            "/loop" => to("/loop"),
+            "/v4" => to(&format!("http://127.0.0.1:{port}/in.apk")),
+            "/v6" => to(&format!("http://[::1]:{port}/in.apk")),
+            "/mapped" => to(&format!("http://[::ffff:127.0.0.1]:{port}/in.apk")),
+            "/number" => to(&format!("http://2130706433:{port}/in.apk")),
+            "/local6" => to(&format!("http://[fd00::1]:{port}/in.apk")),
+            "/user" => to(&format!("http://me:secret@app.example:{port}/in.apk")),
+            "/store" => to(&format!("http://play.google.com:{port}/in.apk")),
+            "/file" => to("file:///etc/passwd"),
+            "/nowhere" => http("302 Found", "", b""),
+            _ => http("200 OK", APK, b"MZ app"),
+        })
+        .await;
+        for path in [
+            "loop", "v4", "v6", "mapped", "number", "local6", "user", "store", "file", "nowhere",
+        ] {
+            let (file, received) = fetch(&format!("http://app.example:{port}/{path}")).await;
+            assert!(file.is_none() && received == 0, "{path}");
+        }
+        for address in ["127.0.0.1", "[::1]", "me@app.example"] {
+            let (file, _) = fetch(&format!("http://{address}:{port}/in.apk")).await;
+            assert!(file.is_none(), "{address}");
+        }
+        let requests = requests.lock().unwrap().clone();
+        assert!(!requests.iter().any(|request| request.contains("in.apk")));
+        let looped = |request: &&String| request.contains("/loop");
+        assert_eq!(requests.iter().filter(looped).count(), MAX_REDIRECTS + 1);
+    }
+
+    #[tokio::test]
+    async fn a_redirect_from_https_to_http_is_checked_like_any_other() {
+        let from = Url::parse("https://app.example/get").unwrap();
+        let hop = |location: &str| from.join(location).unwrap();
+        assert!(is_followable(&hop("http://other.example/app.apk")));
+        assert!(!is_followable(&hop("http://192.168.1.1/app.apk")));
+        assert!(!is_followable(&hop("http://me@other.example/app.apk")));
+    }
+
+    #[tokio::test]
+    async fn a_file_over_the_limit_is_dropped_as_it_arrives() {
+        let (port, _) = site(|path, _| {
+            let big = vec![b'M'; MOST + 1];
+            match path {
+                "/big.apk" => http("200 OK", APK, &big),
+                "/fits.apk" => http("200 OK", APK, &big[1..]),
+                // Says it is small, and only that much is read.
+                "/short.apk" => http("200 OK", "Content-Length: 6\r\n", &big),
+                // Says it is bigger than it is.
+                "/long.apk" => http("200 OK", "Content-Length: 99999\r\n", b"MZ app"),
+                _ => http("200 OK", "Content-Encoding: gzip\r\n", b"\x1f\x8b\x08"),
+            }
+        })
+        .await;
+        let get = async |path: &str| fetch(&format!("http://app.example:{port}/{path}")).await;
+        let (file, received) = get("big.apk").await;
+        assert_eq!(file.unwrap().1, Err(Unread::TooBig(0)));
+        assert!(received > MOST as u64);
+        assert_eq!(get("fits.apk").await.0.unwrap().1.unwrap().len(), MOST);
+        assert_eq!(get("short.apk").await.0.unwrap().1.unwrap().len(), 6);
+        let (file, _) = get("long.apk").await;
+        assert_eq!(file.unwrap().1, Err(Unread::DownloadFailed));
+        let (file, received) = get("packed.apk").await;
+        assert_eq!(
+            (file.unwrap().1, received),
+            (Err(Unread::DownloadFailed), 0)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_file_without_an_end_stops_at_the_limit() {
+        let (port, _) = site_with(
+            |_, _| http("200 OK", APK, b"MZ"),
+            async |mut socket, head| {
+                let _ = socket.write_all(&head).await;
+                while socket.write_all(&[7; 8192]).await.is_ok() {}
+            },
+        )
+        .await;
+        let (file, received) = fetch(&format!("http://app.example:{port}/a.apk")).await;
+        assert_eq!(file.unwrap().1, Err(Unread::TooBig(0)));
+        assert!(received < 20 * MOST as u64, "{received}");
+    }
+
+    #[tokio::test]
+    async fn a_slow_download_ends_at_the_deadline_however_it_is_slow() {
+        for (name, every) in [("silent", 0), ("stall", 60_000), ("drip", 20)] {
+            let (port, _) = site_with(
+                |_, _| http("200 OK", APK, b"MZ"),
+                move |mut socket: TcpStream, head: Vec<u8>| async move {
+                    if every > 0 {
+                        let _ = socket.write_all(&head).await;
+                    }
+                    loop {
+                        tokio::time::sleep(Duration::from_millis(every.max(1))).await;
+                        if every > 0 && socket.write_all(b"7").await.is_err() {
+                            break;
+                        }
+                    }
+                },
+            )
+            .await;
+            let started = Instant::now();
+            let (file, _) = fetch(&format!("http://app.example:{port}/a.apk")).await;
+            let took = started.elapsed();
+            assert_eq!(file.unwrap().1, Err(Unread::DownloadFailed), "{name}");
+            assert!((BUDGET..BUDGET * 3).contains(&took), "{name}: {took:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_web_page_is_not_a_program_whatever_its_address_says() {
+        let (port, _) = site(|path, _| match path {
+            "/page.apk" => http("200 OK", APK, b"<!DOCTYPE html><h1>Get our app</h1>"),
+            "/words.apk" => http("200 OK", HTML, b"Not found"),
+            "/empty.apk" => http("200 OK", APK, b""),
+            "/long.apk" => {
+                let body = [&b"<html>"[..], &vec![b' '; 4 * MOST]].concat();
+                http("200 OK", APK, &body)
+            }
+            _ => http("200 OK", "Content-Type: image/png\r\n", b"\x89PNG"),
+        })
+        .await;
+        for path in ["page.apk", "words.apk", "empty.apk", "long.apk", "logo"] {
+            let (file, _) = fetch(&format!("http://app.example:{port}/{path}")).await;
+            assert!(file.is_none(), "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_opened_links_say_where_their_program_is() {
+        let (port, _) = site(|path, _| match path {
+            "/start" => to("/app.apk"),
+            "/app.apk" => http("200 OK", APK, b"MZ"),
+            _ => http(
+                "200 OK",
+                HTML,
+                b"<a class=big href='/dl/app.apk'>Download</a>",
+            ),
+        })
+        .await;
+        let program = async |checker: &LinkChecker, address: &str| {
+            let visited = checker.open(Url::parse(address).unwrap(), false).await;
+            visited.program.map(|program| program.0.to_string())
+        };
+        let online = here();
+        for (address, found) in [
+            (format!("http://a.example:{port}/start"), "app.apk"),
+            (format!("http://a.example:{port}/page"), "dl/app.apk"),
+        ] {
+            let found = format!("http://a.example:{port}/{found}");
+            assert_eq!(program(&online, &address).await, Some(found));
+            let url = Url::parse(&address).unwrap();
+            assert!(online.check_url(url, Visit::No).await.program.is_none());
+        }
+        let named = format!("http://me:secret@a.example:{port}/app.apk");
+        assert_eq!(program(&online, &named).await, None);
+        let offline = LinkChecker::offline().unwrap();
+        let received = AtomicU64::new(0);
+        let app = at(&format!("http://a.example:{port}/app.apk"));
+        let file = offline.download(app, MOST, BUDGET, &received).await;
+        assert!(file.is_none());
+    }
+
+    #[test]
+    fn names_of_downloads_keep_their_start_and_their_type() {
+        assert_eq!(file_name("a%20b+c&d=e.apk"), "a b+c&d=e.apk");
+        assert_eq!(file_name("..%2F..%5Cx%0A%00.apk"), "x.apk");
+        let long = file_name(&format!("ABA{}.apk", "a".repeat(5_000)));
+        assert!(long.starts_with("ABA") && long.ends_with(".apk"));
+        assert_eq!(long.chars().count(), MAX_NAME_CHARS);
+        let bare = Url::parse("https://evil.example/").unwrap();
+        assert_eq!(name_in_path(&bare), "evil.example");
     }
 
     #[tokio::test]
