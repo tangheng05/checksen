@@ -1,10 +1,10 @@
-use std::collections::HashSet;
-use std::io::Cursor;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use image::GrayImage;
 use khqr_core::KhqrError;
-use rxing::{BarcodeFormat, DecodeHints, RXingResult};
+use rxing::common::{DetectorRXingResult, HybridBinarizer};
+use rxing::qrcode::cpp_port::{decoder::Decode, detector};
+use rxing::{Binarizer, Luma8LuminanceSource};
 
 use super::{Check, Signal, Subject, pictures};
 
@@ -12,38 +12,19 @@ pub(super) const MAX_QRS_PER_IMAGE: usize = 3;
 /// Bigger pictures are shrunk first; a QR code stays readable and the search stays quick.
 const MAX_SIDE: u32 = 3_000;
 const MIN_SIDE: u32 = 200;
+/// A code has three, and what looks like one is found in many photos.
+const MAX_CORNERS: usize = 1_000;
+const SEARCH_BUDGET: Duration = Duration::from_secs(3);
 const EMV_HEADER: &str = "000201";
 
 pub fn looks_like_khqr(text: &str) -> bool {
     text.trim().starts_with(EMV_HEADER)
 }
 
-fn hints() -> DecodeHints {
-    DecodeHints {
-        PossibleFormats: Some(HashSet::from([BarcodeFormat::QR_CODE])),
-        ..Default::default()
-    }
-}
-
 pub fn payloads_from_image(bytes: &[u8]) -> Vec<String> {
-    let sides = image::ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()
-        .and_then(|reader| reader.into_dimensions().ok());
-    if sides.is_some_and(|(width, height)| width.max(height) > MAX_SIDE) {
-        return payloads_from_big_image(bytes);
-    }
-    rxing::helpers::detect_multiple_in_buffer_with_hints(bytes, &mut hints())
-        .map(payloads)
+    pictures::open(bytes, &mut Instant::now())
+        .map(payloads_from_framed)
         .unwrap_or_default()
-}
-
-pub(super) fn payloads_from_big_image(bytes: &[u8]) -> Vec<String> {
-    let picture = {
-        let _turn = pictures::one_at_a_time();
-        pictures::open(bytes).map(framed)
-    };
-    picture.map(payloads_from_framed).unwrap_or_default()
 }
 
 /// Also tries the picture with black and white swapped, as some PDFs store it.
@@ -83,22 +64,46 @@ pub(super) fn framed(picture: GrayImage) -> GrayImage {
 }
 
 fn search(picture: &GrayImage) -> Vec<String> {
-    let (width, height) = picture.dimensions();
-    let luma = picture.as_raw().clone();
     // One odd picture shouldn't stop the rest of the file from being checked.
-    std::panic::catch_unwind(|| {
-        rxing::helpers::detect_multiple_in_luma_with_hints(luma, width, height, &mut hints())
-    })
-    .ok()
-    .and_then(Result::ok)
-    .map(payloads)
-    .unwrap_or_default()
+    let found = std::panic::catch_unwind(|| codes(picture));
+    payloads(found.ok().and_then(Result::ok).unwrap_or_default())
 }
 
-fn payloads(results: Vec<RXingResult>) -> Vec<String> {
+/// The reader's own steps, but with an end: it tries every three corners that may belong together,
+/// which takes minutes and hundreds of MB in a small picture full of them.
+fn codes(picture: &GrayImage) -> rxing::common::Result<Vec<String>> {
+    let started = Instant::now();
+    let (width, height) = picture.dimensions();
+    let luma = Luma8LuminanceSource::new(picture.as_raw().clone(), width, height)?;
+    let binarizer = HybridBinarizer::new(luma);
+    let squares = binarizer.get_black_matrix()?;
+    let mut corners = detector::FindFinderPatterns(squares, true, 0);
+    corners.sort_by_key(|corner| std::cmp::Reverse(corner.size));
+    corners.truncate(MAX_CORNERS);
+    let mut used = Vec::new();
+    let mut found = Vec::new();
+    for set in detector::GenerateFinderPatternSets(&mut corners) {
+        if started.elapsed() > SEARCH_BUDGET {
+            break;
+        }
+        let corners = [set.bl, set.tl, set.tr];
+        if corners.iter().any(|corner| used.contains(corner)) {
+            continue;
+        }
+        let code = detector::SampleQR(squares, &set).and_then(|code| Decode(code.getBits()));
+        if let Ok(code) = code
+            && code.isValid()
+        {
+            used.extend(corners);
+            found.push(code.text());
+        }
+    }
+    Ok(found)
+}
+
+fn payloads(found: Vec<String>) -> Vec<String> {
     let mut payloads: Vec<String> = Vec::new();
-    for result in results {
-        let text = result.getText().to_owned();
+    for text in found {
         if !payloads.contains(&text) {
             payloads.push(text);
         }
@@ -162,6 +167,8 @@ fn now_ms() -> u64 {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::io::Cursor;
+
     use super::*;
 
     pub const INDIVIDUAL_KHR_500: &str = "00020101021229180014jonhsmith@nbcq52045999530311654035005802KH5910Jonh Smith6010PHNOM PENH99170013173949577872263046894";
@@ -207,9 +214,8 @@ pub(crate) mod tests {
 
     #[test]
     fn a_telegram_login_code_is_kept_among_many() {
-        let results = ["a", "b", "c", "tg://login?token=x"]
-            .map(|text| RXingResult::new(text, vec![], vec![], BarcodeFormat::QR_CODE));
-        assert_eq!(payloads(results.into()), ["tg://login?token=x", "a", "b"]);
+        let found = ["a", "b", "c", "tg://login?token=x"].map(str::to_owned);
+        assert_eq!(payloads(found.into()), ["tg://login?token=x", "a", "b"]);
     }
 
     #[test]
@@ -243,14 +249,34 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn huge_pictures_are_opened_one_at_a_time() {
+    fn a_picture_waits_until_there_is_room_to_open_it() {
         let png = huge(image::LumaA([255, 255]));
-        let turn = pictures::one_at_a_time();
+        let room = pictures::room(u64::MAX, &mut Instant::now());
         let reading = std::thread::spawn(move || payloads_from_image(&png));
         std::thread::sleep(std::time::Duration::from_millis(1_500));
         assert!(!reading.is_finished());
-        drop(turn);
+        drop(room);
         assert_eq!(reading.join().unwrap(), [ABA_MERCHANT]);
+    }
+
+    #[test]
+    fn a_picture_full_of_corners_is_not_searched_without_end() {
+        let square = [
+            0b1111111u32,
+            0b1000001,
+            0b1011101,
+            0b1011101,
+            0b1011101,
+            0b1000001,
+            0b1111111,
+        ];
+        let picture = GrayImage::from_fn(1_500, 1_500, |x, y| {
+            let row = square.get(y as usize % 9).copied().unwrap_or(0);
+            image::Luma([if row >> (x % 9) & 1 == 1 { 0 } else { 255 }])
+        });
+        let started = Instant::now();
+        assert!(payloads_from_framed(picture).is_empty());
+        assert!(started.elapsed() < Duration::from_secs(30));
     }
 
     #[test]

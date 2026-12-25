@@ -130,7 +130,7 @@ pub fn look(kind: FileKind, bytes: &[u8]) -> Inside {
 fn app(bytes: &[u8]) -> Inside {
     if file::open_zip(bytes).is_some_and(|zip| zip.index_for_name("AndroidManifest.xml").is_none())
     {
-        return nested_app(bytes).unwrap_or_default();
+        return nested_app(bytes, &mut Instant::now()).unwrap_or_default();
     }
     single_app(bytes)
 }
@@ -193,8 +193,8 @@ fn dodges_scanners(bytes: &[u8]) -> bool {
 
 /// Zipped web pages are only flagged by what they do, since site and blog exports are full of them.
 fn archive(bytes: &[u8]) -> Inside {
-    let started = Instant::now();
-    let mut inside = nested_app(bytes).unwrap_or_default();
+    let mut started = Instant::now();
+    let mut inside = nested_app(bytes, &mut started).unwrap_or_default();
     // Opened once, since finding each page by name in a new copy takes minutes in a zip of thousands.
     let Some(mut archive) = file::open_zip(bytes) else {
         return inside;
@@ -234,7 +234,7 @@ fn archive(bytes: &[u8]) -> Inside {
 }
 
 /// Apps are often sent zipped, so the first one inside a zip is opened too.
-fn nested_app(bytes: &[u8]) -> Option<Inside> {
+fn nested_app(bytes: &[u8], started: &mut Instant) -> Option<Inside> {
     let archive = file::open_zip(bytes)?;
     let name = archive
         .file_names()
@@ -242,7 +242,7 @@ fn nested_app(bytes: &[u8]) -> Option<Inside> {
         .filter(|name| !name.starts_with("config.") && !name.starts_with("split_"))
         .find(|name| file::kind_from_name(name) == Some(FileKind::AndroidApp))?
         .into_owned();
-    let _turn = pictures::one_at_a_time();
+    let _room = pictures::room(pictures::unpacked(bytes, MAX_NESTED_APP_BYTES), started);
     Some(match zip_entry(bytes, &name, MAX_NESTED_APP_BYTES) {
         Some(inner) => single_app(&inner),
         None => Inside {
@@ -264,7 +264,7 @@ fn unpack(entry: ZipFile<Cursor<&[u8]>>, cap: u64) -> Result<Vec<u8>, usize> {
     if entry.size() > cap {
         return Err(0);
     }
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(entry.size() as usize);
     match entry.take(cap).read_to_end(&mut out) {
         Ok(_) => Ok(out),
         Err(_) => Err(out.len()),

@@ -13,7 +13,7 @@ use teloxide::types::{
     InlineKeyboardButtonKind, InlineKeyboardMarkup, Me, MediaGroupId, MessageEntityKind, MessageId,
     MessageOrigin, ParseMode, PhotoSize, Recipient, ReplyParameters, Voice,
 };
-use tokio::sync::{Mutex, OnceCell, SemaphorePermit};
+use tokio::sync::{Mutex, OnceCell, OwnedMutexGuard, SemaphorePermit};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use tokio_util::task::task_tracker::TaskTrackerToken;
@@ -1012,6 +1012,8 @@ struct Opened {
     links: Mutex<HashMap<Url, Arc<OnceCell<Visited>>>>,
 }
 
+type Place<'a> = (OwnedMutexGuard<()>, Option<SemaphorePermit<'a>>);
+
 impl Opened {
     fn by_someone_asking(bot: &Bot, msg: &Message, services: &Services) -> Self {
         let asked = Progress::new(bot, msg, Lang::Km);
@@ -1089,6 +1091,42 @@ impl<'a> Progress<'a> {
             silent: true,
             ..Self::new(bot, to, lang)
         }
+    }
+
+    fn nobody_asked(&self) -> bool {
+        self.care != Care::Asked && !self.opened.asked
+    }
+
+    fn chat(&self, services: &Services) -> u64 {
+        // The bot may know another chat with the id of one it only gets a tag from.
+        match self.silent && self.care == Care::Asked {
+            true => self.asker,
+            false => services.guard.key(self.to.chat.id),
+        }
+    }
+
+    /// Held while a file is fetched and checked. A chat has one place in each line, so one that
+    /// sends many files doesn't fill it.
+    async fn place<'s>(&self, big: bool, services: &'s Services) -> Place<'s> {
+        let quiet = self.nobody_asked();
+        let line = match (quiet, big) {
+            (true, _) => &services.quiet_files,
+            (false, true) => &services.big_files,
+            (false, false) => &services.small_files,
+        };
+        let own = services.guard.turn((self.chat(services), quiet, big)).await;
+        (own, line.acquire().await.ok())
+    }
+
+    /// Held while a file is unpacked or a picture decoded, one at a time for each chat. What
+    /// someone asked about waits for at most one that nobody did.
+    async fn heavy(&self, services: &Services) -> [Option<OwnedMutexGuard<()>>; 2] {
+        let turn = |of: &'static str| services.guard.turn((self.chat(services), of));
+        let quiet = match self.nobody_asked() {
+            true => Some(turn("quiet").await),
+            false => None,
+        };
+        [quiet, Some(turn("heavy").await)]
     }
 
     /// The person who asked, who may not have written the message.
@@ -2111,11 +2149,7 @@ async fn behind_link(
     let ask = Ask {
         link,
         program,
-        // The bot may know another chat with the id of one it only gets a tag from.
-        chat: match progress.silent {
-            true => progress.asker,
-            false => services.guard.key(msg.chat.id),
-        },
+        chat: progress.chat(services),
         asker: progress.asker,
         max_file_bytes: progress.max_file_bytes(services),
         links: progress.links(services),
@@ -2124,7 +2158,7 @@ async fn behind_link(
     let look = programs.check(ask, async |file: link::Download| {
         // Counts as a big file whatever its size, but only once it is here.
         let turn = match file.bytes {
-            Ok(_) => services.big_files.acquire().await.ok(),
+            Ok(_) => Some(progress.place(true, services).await),
             Err(_) => None,
         };
         let mime = Some(file.mime.as_str());
@@ -2550,13 +2584,7 @@ async fn check_file(
             return (Outcome::text(verdict::RATE_LIMITED.get(lang), false), None);
         }
         progress.step(Step::Download).await;
-        let quiet = progress.care != Care::Asked && !progress.opened.asked;
-        let turns = match (quiet, big) {
-            (true, _) => &services.quiet_files,
-            (false, true) => &services.big_files,
-            (false, false) => &services.small_files,
-        };
-        turns.acquire().await.ok()
+        Some(progress.place(big, services).await)
     };
     let bytes = if file.size <= max_bytes {
         progress.step(Step::Download).await;
@@ -2573,9 +2601,11 @@ async fn check_file(
         && image.len() <= MAX_PHOTO_BYTES as usize
         && file::kind_from_bytes(image) == Some(FileKind::Image)
     {
-        drop(turn);
         let file_check = file::inspect(name, mime, Content::Bytes(image), Scans::default());
-        let (mut outcome, kind) = check_image(image.clone(), msg, lang, services, progress).await;
+        progress.step(Step::FindQr).await;
+        let decoded = decode(vec![image.clone()], services, progress).await;
+        drop(turn);
+        let (mut outcome, kind) = check_decoded(decoded, true, msg, lang, services, progress).await;
         if !file_check.signals.is_empty()
             && let Body::Checks(checks) = &mut outcome.body
         {
@@ -2617,7 +2647,7 @@ async fn inspect_file(
     name: &str,
     mime: Option<&str>,
     bytes: Result<Vec<u8>, Unread>,
-    turn: Option<SemaphorePermit<'_>>,
+    turn: Option<Place<'_>>,
     services: &Services,
     progress: &Progress<'_>,
 ) -> (Vec<Check>, bool) {
@@ -2635,7 +2665,10 @@ async fn inspect_file(
     };
     // Reading inside a big file is CPU work, and a parser panic on a crafted file shouldn't take the bot down.
     let (owned_name, owned_mime) = (name.to_owned(), mime.map(str::to_owned));
+    let heavy = progress.heavy(services).await;
     let inspected = tokio::task::spawn_blocking(move || {
+        // Also when nobody waits for the result any more.
+        let _heavy = heavy;
         let content = match &bytes {
             Ok(bytes) => Content::Bytes(bytes),
             Err(why) => Content::Unread(*why),
@@ -2702,7 +2735,9 @@ fn clamav_budget(bytes: usize) -> Duration {
 async fn scan(bytes: &[u8], services: &Services, progress: &Progress<'_>) -> (Scans, bool) {
     let sha256 = scan::fingerprint(bytes);
     // Unpacking takes a moment for a big program, so other tasks run meanwhile.
+    let heavy = progress.heavy(services).await;
     let packed = tokio::task::block_in_place(|| file::packed_fingerprint(bytes));
+    drop(heavy);
     let clamav = async {
         let clamav = progress.clamav(services)?;
         match tokio::time::timeout(clamav_budget(bytes.len()), clamav.is_clean(bytes)).await {
@@ -2869,20 +2904,41 @@ async fn check_album(
 /// the caption as one message. `complete` is false when some of them are missing.
 async fn check_pictures(
     pictures: Vec<Vec<u8>>,
-    mut complete: bool,
+    complete: bool,
     msg: &Message,
     lang: Lang,
     services: &Services,
     progress: &Progress<'_>,
 ) -> (Outcome, Option<MessageKind>) {
     progress.step(Step::FindQr).await;
-    let decoded = join_all(pictures.into_iter().map(|image| {
+    let decoded = decode(pictures, services, progress).await;
+    check_decoded(decoded, complete, msg, lang, services, progress).await
+}
+
+/// Each picture with its QR codes.
+type Decoded = Vec<Result<(Vec<u8>, Vec<String>), tokio::task::JoinError>>;
+
+async fn decode(pictures: Vec<Vec<u8>>, services: &Services, progress: &Progress<'_>) -> Decoded {
+    let heavy = Arc::new(progress.heavy(services).await);
+    join_all(pictures.into_iter().map(|image| {
+        let heavy = heavy.clone();
         tokio::task::spawn_blocking(move || {
+            let _heavy = heavy;
             let payloads = khqr::payloads_from_image(&image);
             (image, payloads)
         })
     }))
-    .await;
+    .await
+}
+
+async fn check_decoded(
+    decoded: Decoded,
+    mut complete: bool,
+    msg: &Message,
+    lang: Lang,
+    services: &Services,
+    progress: &Progress<'_>,
+) -> (Outcome, Option<MessageKind>) {
     let mut payloads: Vec<String> = Vec::new();
     let mut to_read = Vec::new();
     for result in decoded {
@@ -6632,6 +6688,110 @@ pub mod tests {
             let _own = own.acquire().await.unwrap();
             assert!(!checked(Duration::from_millis(300)).await, "{care:?}");
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn many_files_in_one_group_never_hold_up_another() {
+        use crate::guest::tests::{feed, ok, read, telegram};
+        let services = Services {
+            max_file_bytes: 1024,
+            quiet_files: tokio::sync::Semaphore::new(2),
+            ..services()
+        };
+        for chat in [-5, -6] {
+            services.protected.set(ChatId(chat), true, Some(false));
+        }
+        let fetched: Arc<[AtomicUsize; 2]> = Arc::default();
+        let (over, held) = std::sync::mpsc::channel::<()>();
+        let (seen, held) = (fetched.clone(), std::sync::Mutex::new(held));
+        let (bot, _) = telegram(move |method, body| {
+            if method == "getMe" {
+                return ok(serde_json::to_value(me()).unwrap());
+            }
+            if method == "getFile" {
+                let slow = body["file_id"] == "slow";
+                seen[usize::from(slow)].fetch_add(1, Ordering::SeqCst);
+                if slow {
+                    // Until the test is over.
+                    let _ = tokio::task::block_in_place(|| held.lock().unwrap().recv());
+                }
+            }
+            serde_json::json!({"ok": false, "error_code": 400, "description": "x"})
+        })
+        .await;
+        let sent = |id: i32, chat: i64, file: &str| {
+            let mut msg = serde_json::to_value(message("group", "x", None)).unwrap();
+            msg.as_object_mut().unwrap().remove("text");
+            msg["message_id"] = id.into();
+            msg["chat"]["id"] = chat.into();
+            msg["document"] = serde_json::json!({"file_id": file, "file_size": 8,
+                "file_unique_id": id.to_string(), "file_name": "a.pdf"});
+            read(&serde_json::json!({"update_id": id, "message": msg}))
+        };
+        let mut updates: Vec<_> = (1..=5).map(|id| sent(id, -5, "slow")).collect();
+        updates.push(sent(6, -6, "other"));
+        let services = Arc::new(services);
+        feed(crate::dispatcher(bot, services.clone()), updates).await;
+        let both = async {
+            while fetched
+                .iter()
+                .any(|count| count.load(Ordering::SeqCst) == 0)
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let both = tokio::time::timeout(Duration::from_secs(20), both).await;
+        let slow = fetched[1].load(Ordering::SeqCst);
+        drop(over);
+        services.running.close();
+        services.running.wait().await;
+        assert!(both.is_ok());
+        assert_eq!(slow, 1, "one at a time");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_downloaded_app_waits_for_the_chats_own_file_only() {
+        use crate::guest::tests::{feed, read};
+        use crate::programs::tests as programs;
+        let site = programs::site(|_| programs::http("200 OK", programs::APK, &programs::trojan()));
+        let site = site.await;
+        let services = Arc::new(programs::services());
+        let (bot, calls) = programs::stand_in().await;
+        let ask = async |chat: i64| {
+            services.guard.language(chat as u64, Some(Lang::En));
+            let link = site.url(&format!("/{chat}.apk"));
+            let msg = programs::sent(1, chat, chat as u64, &link);
+            let update = read(&serde_json::json!({"update_id": chat, "message": msg}));
+            feed(
+                crate::dispatcher(bot.clone(), services.clone()),
+                vec![update],
+            )
+            .await;
+        };
+        let answered = |chat: i64| {
+            let shown = [calls.of("sendMessage"), calls.of("editMessageText")].concat();
+            shown.iter().any(|body| {
+                body["chat_id"] == chat && body["text"].as_str().unwrap().contains("SMS")
+            })
+        };
+        let until = async |done: &dyn Fn() -> bool| {
+            let waiting = async {
+                while !done() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            };
+            let done = tokio::time::timeout(Duration::from_secs(20), waiting).await;
+            assert!(done.is_ok());
+        };
+        let own = (services.guard.key(ChatId(7)), false, true);
+        let in_work = services.guard.turn(own).await;
+        ask(7).await;
+        until(&|| site.downloads().len() == 1).await;
+        ask(8).await;
+        until(&|| answered(8)).await;
+        assert!(!answered(7));
+        drop(in_work);
+        until(&|| answered(7)).await;
     }
 
     #[tokio::test]

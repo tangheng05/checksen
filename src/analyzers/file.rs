@@ -141,33 +141,33 @@ pub struct Packed {
     pub malwarebazaar: Option<bool>,
 }
 
-/// The name and fingerprint of the first program packed in an archive.
+/// The name and fingerprint of the first program packed in a zip or 7z: archives are repacked all
+/// the time, but the program inside is often already known.
 pub fn packed_fingerprint(bytes: &[u8]) -> Option<(String, String)> {
-    let _turn = pictures::one_at_a_time();
-    packed_program(bytes).map(|(name, program)| (name, scan::fingerprint(&program)))
-}
-
-/// The first program packed in a zip or 7z, unpacked so its fingerprint can be looked up: archives are
-/// repacked all the time, but the program inside is often already known.
-fn packed_program(bytes: &[u8]) -> Option<(String, Vec<u8>)> {
-    let unpack = if bytes.starts_with(packed::SEVEN_Z) {
-        packed::sevenz_entry
-    } else if bytes.starts_with(b"PK\x03\x04") && zip_kind(bytes) == FileKind::Archive {
-        inside::zip_entry
-    } else {
+    let is_7z = bytes.starts_with(packed::SEVEN_Z);
+    if !is_7z && !(bytes.starts_with(b"PK\x03\x04") && zip_kind(bytes) == FileKind::Archive) {
         return None;
-    };
-    let started = Instant::now();
-    archive_entries(bytes)?
-        .names
-        .into_iter()
-        .filter(|name| kind_from_name(name).is_some_and(is_program))
-        .take(3)
-        .take_while(|_| started.elapsed() < inside::ARCHIVE_BUDGET)
-        .find_map(|name| {
-            let program = unpack(bytes, &name, MAX_PACKED_BYTES)?;
-            Some((name, program))
-        })
+    }
+    let mut started = Instant::now();
+    let names = archive_entries(bytes)?.names.into_iter();
+    let programs = names.filter(|name| kind_from_name(name).is_some_and(is_program));
+    for name in programs.take(3) {
+        if started.elapsed() > inside::ARCHIVE_BUDGET {
+            break;
+        }
+        let (_room, program) = if is_7z {
+            let room = pictures::room(packed::MAX_7Z_COST, &mut started);
+            (room, packed::sevenz_entry(bytes, &name, MAX_PACKED_BYTES))
+        } else {
+            let most = pictures::unpacked(bytes, MAX_PACKED_BYTES);
+            let room = pictures::room(most, &mut started);
+            (room, inside::zip_entry(bytes, &name, MAX_PACKED_BYTES))
+        };
+        if let Some(program) = program {
+            return Some((name, scan::fingerprint(&program)));
+        }
+    }
+    None
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -578,7 +578,7 @@ pub fn inspect(name: &str, mime: Option<&str>, content: Content, scans: Scans) -
 
     let inside = match (real, bytes) {
         (Some(FileKind::Image), Some(bytes)) if bytes.len() > BIG_PICTURE_BYTES => inside::Inside {
-            qrs: khqr::payloads_from_big_image(bytes),
+            qrs: khqr::payloads_from_image(bytes),
             cut: true,
             ..inside::Inside::default()
         },
@@ -1011,15 +1011,21 @@ mod tests {
         use crate::analyzers::rar::tests::rar5_with;
         let zip = zipped(&[("readme.txt", b"hi"), ("course.pdf.exe", b"MZ program")]);
         assert_eq!(
-            packed_program(&zip),
-            Some(("course.pdf.exe".to_owned(), b"MZ program".to_vec()))
+            packed_fingerprint(&zip),
+            Some((
+                "course.pdf.exe".to_owned(),
+                scan::fingerprint(b"MZ program")
+            ))
         );
-        assert_eq!(packed_program(&zipped(&[("a.jpg", b"x")])), None);
+        assert_eq!(packed_fingerprint(&zipped(&[("a.jpg", b"x")])), None);
         assert_eq!(
-            packed_program(&zipped(&[("AndroidManifest.xml", b"")])),
+            packed_fingerprint(&zipped(&[("AndroidManifest.xml", b"")])),
             None
         );
-        assert_eq!(packed_program(&rar5_with(&[("a.exe", b"MZ", false)])), None);
+        assert_eq!(
+            packed_fingerprint(&rar5_with(&[("a.exe", b"MZ", false)])),
+            None
+        );
 
         let scans = Scans {
             packed: Some(Packed {
@@ -1188,6 +1194,32 @@ mod tests {
         assert_eq!((found.qrs.len(), found.pictures), (1, Pictures::Searched));
         pdf.extend(b"trailer<</Encrypt 5 0 R>>");
         assert_eq!(info("a.pdf", &pdf).pictures, Pictures::None);
+    }
+
+    #[test]
+    fn a_file_with_nothing_to_unpack_waits_for_no_other() {
+        let _all = pictures::room(u64::MAX, &mut Instant::now());
+        let reading = std::thread::spawn(|| {
+            let page: &[u8] = b"<html>";
+            for (name, bytes) in [
+                ("a.txt", b"See you at the river".to_vec()),
+                (
+                    "a.pdf",
+                    b"%PDF-1.7\n4 0 obj<<>>stream\nx\nendstream".to_vec(),
+                ),
+                ("a.zip", zipped(&[("a.html", page), ("a.jpg", b"x")])),
+                ("a.7z", sevenz_with(&[("a.jpg", b"x")])),
+            ] {
+                assert_eq!(packed_fingerprint(&bytes), None, "{name}");
+                signals(name, &bytes);
+            }
+        });
+        let started = Instant::now();
+        while !reading.is_finished() && started.elapsed().as_secs() < 60 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(reading.is_finished());
+        reading.join().unwrap();
     }
 
     #[test]
@@ -1389,10 +1421,13 @@ mod tests {
     fn programs_packed_in_7z_are_unpacked_for_lookups() {
         let packed = sevenz_with(&[("readme.txt", b"hi"), ("course.pdf.exe", b"MZ program")]);
         assert_eq!(
-            packed_program(&packed),
-            Some(("course.pdf.exe".to_owned(), b"MZ program".to_vec()))
+            packed_fingerprint(&packed),
+            Some((
+                "course.pdf.exe".to_owned(),
+                scan::fingerprint(b"MZ program")
+            ))
         );
-        assert_eq!(packed_program(&sevenz_with(&[("a.jpg", b"x")])), None);
+        assert_eq!(packed_fingerprint(&sevenz_with(&[("a.jpg", b"x")])), None);
     }
 
     #[test]

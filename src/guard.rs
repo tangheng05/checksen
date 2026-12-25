@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::Context as _;
 use moka::sync::Cache;
 use teloxide::types::MessageId;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 use tokio::time::Instant;
 use tokio_util::task::TaskTracker;
 use tokio_util::task::task_tracker::TaskTrackerToken;
@@ -173,6 +174,7 @@ pub struct Guard {
     just_warned: Cache<u64, Instant>,
     /// The checks of each protected group's message or album that are still running.
     running: Cache<u64, TaskTracker>,
+    turns: Cache<u64, Arc<Mutex<()>>>,
 }
 
 impl Guard {
@@ -234,6 +236,10 @@ impl Guard {
             running: Cache::builder()
                 .max_capacity(100_000)
                 .time_to_live(CONTEXT_TTL)
+                .build(),
+            turns: Cache::builder()
+                .max_capacity(100_000)
+                .time_to_idle(WINDOW)
                 .build(),
         }
     }
@@ -315,6 +321,12 @@ impl Guard {
     /// Keeps what a protected group's own check of a message found, for someone who asks about it.
     pub fn remember_group_check(&self, chat: i64, message: i32, reply: Arc<Reply>) {
         self.store(self.key(("group check", chat, message)), reply);
+    }
+
+    /// Held while one file or picture is checked, so a chat that sends many keeps one place at most.
+    pub async fn turn(&self, of: impl Hash) -> OwnedMutexGuard<()> {
+        let turn = self.turns.get_with(self.key(("turn", of)), Arc::default);
+        turn.lock_owned().await
     }
 
     /// Held while a protected group's own check of something runs; also let go by a panic.

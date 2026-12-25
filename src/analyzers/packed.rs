@@ -10,6 +10,8 @@ use super::file::{self, Entries};
 const MAX_7Z_MEMORY_KB: usize = 64 * 1024;
 /// A file in a 7z can only be reached by unpacking everything before it.
 const MAX_7Z_UNPACKED_BYTES: u64 = 128 * 1024 * 1024;
+/// The memory it takes to unpack one file.
+pub(super) const MAX_7Z_COST: u64 = MAX_7Z_MEMORY_KB as u64 * 1024 + MAX_7Z_UNPACKED_BYTES;
 const MAX_INFLATED_BYTES: u64 = 64 * 1024 * 1024;
 const HEAD_BYTES: u64 = 512;
 
