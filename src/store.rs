@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use anyhow::ensure;
 use checksen::analyzers::indicators::{Indicator, IndicatorKind};
@@ -20,6 +22,8 @@ const REPORTS_PER_DAY: i64 = 10;
 const FEEDBACK_PER_DAY: i64 = 20;
 const MAX_ACCOUNT_BYTES: usize = 32;
 const TAG_BYTES: usize = 8;
+/// Someone may be waiting for an answer to a button.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Review {
@@ -139,6 +143,7 @@ pub enum ReportOutcome {
 pub struct Store {
     pool: PgPool,
     secret: Vec<u8>,
+    failed_lookups: AtomicU64,
 }
 
 impl Store {
@@ -147,7 +152,11 @@ impl Store {
             secret.len() >= 32,
             "HASH_SECRET must be at least 32 characters"
         );
-        let pool = PgPoolOptions::new().max_connections(5).connect(url).await?;
+        let pool = PgPoolOptions::new()
+            .max_connections(5)
+            .acquire_timeout(CONNECT_TIMEOUT)
+            .connect(url)
+            .await?;
         sqlx::migrate!().run(&pool).await?;
         Ok(Self::with_pool(pool, secret))
     }
@@ -156,7 +165,17 @@ impl Store {
         Self {
             pool,
             secret: secret.as_bytes().to_vec(),
+            failed_lookups: AtomicU64::default(),
         }
+    }
+
+    pub fn lookup_failed(&self) {
+        self.failed_lookups.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// How often reports couldn't be read since the start.
+    pub fn failed_lookups(&self) -> u64 {
+        self.failed_lookups.load(Ordering::Relaxed)
     }
 
     fn mac(&self, purpose: &[u8], parts: &[&[u8]]) -> HmacSha256 {
@@ -314,6 +333,7 @@ impl Store {
         Some((share, i64::from_str_radix(id, 16).ok()?))
     }
 
+    #[cfg(test)]
     pub async fn reporters(&self, indicator: &Indicator) -> anyhow::Result<Reports> {
         Ok(self
             .reporters_of(std::slice::from_ref(indicator))
@@ -749,6 +769,15 @@ impl Store {
         .await?;
         tx.commit().await?;
         Ok(removed)
+    }
+}
+
+#[cfg(test)]
+impl Store {
+    /// Its database refuses every connection.
+    pub fn down() -> Self {
+        let pool = PgPoolOptions::new().connect_lazy("postgres://x@127.0.0.1:1/x");
+        Self::with_pool(pool.unwrap(), "test-secret-that-is-at-least-32-bytes")
     }
 }
 

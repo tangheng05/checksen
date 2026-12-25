@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use teloxide::prelude::*;
 use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, User};
@@ -11,6 +12,8 @@ use crate::bot::{self, Services};
 use crate::guard::{Guard, Reply};
 use crate::press;
 use crate::store::{REPORT_THRESHOLD, ReportOutcome, Reports, Review, Store};
+
+const LOOKUP_BUDGET: Duration = Duration::from_secs(2);
 
 /// A KHQR reply asks whether the payee is who they meant to pay; any phone number, username
 /// or unknown site in the message (a QR's caption too) can be reported. Every verdict asks 👍/👎.
@@ -140,20 +143,36 @@ async fn notify_if_due(bot: &Bot, store: &Store, services: &Services, indicators
 }
 
 pub async fn with_reports(mut checks: Vec<Check>, store: Option<&Store>) -> Vec<Check> {
-    let Some(store) = store else {
+    let (mut payments, accounts): (Vec<&mut Check>, Vec<Indicator>) = checks
+        .iter_mut()
+        .filter_map(|check| {
+            let Subject::Khqr(payee) = &check.subject else {
+                return None;
+            };
+            let account = Indicator::khqr_account(&payee.bakong_account_id);
+            Some((check, account))
+        })
+        .unzip();
+    let Some(store) = store.filter(|_| !accounts.is_empty()) else {
         return checks;
     };
-    for check in &mut checks {
-        let Subject::Khqr(payee) = &check.subject else {
-            continue;
-        };
-        let account = Indicator::khqr_account(&payee.bakong_account_id);
-        match store.reporters(&account).await {
-            Ok(reports) => check.signals.extend(signal(account.kind, reports)),
-            Err(error) => tracing::warn!(%error, "report lookup failed"),
-        }
+    let reports = look_up(store, &accounts).await;
+    for ((check, account), reports) in payments.iter_mut().zip(&accounts).zip(reports) {
+        check.signals.extend(signal(account.kind, reports));
     }
     checks
+}
+
+/// Nothing when the database is slow or down, so the rest of the check still gets an answer.
+async fn look_up(store: &Store, indicators: &[Indicator]) -> Vec<Reports> {
+    let error = match tokio::time::timeout(LOOKUP_BUDGET, store.reporters_of(indicators)).await {
+        Ok(Ok(reports)) => return reports,
+        Ok(Err(error)) => error,
+        Err(_) => anyhow::anyhow!("took too long"),
+    };
+    tracing::warn!(%error, "report lookup failed");
+    store.lookup_failed();
+    Vec::new()
 }
 
 /// A reviewer's decision wins; until there is one, enough reporters make it suspicious.
@@ -191,13 +210,7 @@ pub async fn flag_reported(
     let Some(store) = store.filter(|_| !indicators.is_empty()) else {
         return;
     };
-    let reports = match store.reporters_of(indicators).await {
-        Ok(reports) => reports,
-        Err(error) => {
-            tracing::warn!(%error, "report lookup failed");
-            return;
-        }
-    };
+    let reports = look_up(store, indicators).await;
     for (indicator, reports) in indicators.iter().zip(reports) {
         let Some(signal) = signal(indicator.kind, reports) else {
             continue;
@@ -231,6 +244,8 @@ mod tests {
 
     use super::*;
 
+    const KHQR: &str = "00020101021229180014jonhsmith@nbcq52045999530311654035005802KH5910Jonh Smith6010PHNOM PENH99170013173949577872263046894";
+
     #[test]
     fn a_review_decides_over_the_report_count() {
         let reports = |reporters, review| Reports { reporters, review };
@@ -255,6 +270,16 @@ mod tests {
             ),
             Some(Signal::Reported(3))
         );
+    }
+
+    #[tokio::test]
+    async fn a_database_that_is_down_does_not_hold_up_a_check() {
+        let store = Store::down();
+        let codes = [(); 3].map(|()| checksen::analyzers::khqr::check(KHQR));
+        let started = std::time::Instant::now();
+        let checks = with_reports(codes.into(), Some(&store)).await;
+        assert_eq!(checks.len(), 3);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[tokio::test]

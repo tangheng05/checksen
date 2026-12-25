@@ -656,9 +656,12 @@ async fn cached_or_checked(
     let (bot, chat) = (progress.bot, target.chat.id);
     let _typing =
         (!progress.silent).then(|| StopOnDrop(tokio::spawn(keep_typing(bot.clone(), chat))));
+    let failed_lookups = || services.store.as_deref().map(Store::failed_lookups);
+    let before = failed_lookups();
     let (reply, cacheable) = check(bot, target, album, progress.lang, services, progress).await;
     let reply = Arc::new(reply);
-    if cacheable {
+    // Without the reports it may be missing a warning.
+    if cacheable && failed_lookups() == before {
         services.guard.store(key, reply.clone());
     }
     reply
@@ -4600,6 +4603,22 @@ pub mod tests {
             .chain(caption.map(text::check))
             .collect();
         verdict::render(&checks, verdict::About::default(), Lang::En)
+    }
+
+    #[tokio::test]
+    async fn an_answer_without_the_reports_is_not_kept() {
+        let bot = Bot::new("0:test");
+        let words = "Please call 012 345 678 about the parcel that came this morning";
+        let msg = private_message(words, serde_json::json!({}));
+        for (store, kept) in [(None, true), (Some(Arc::new(Store::down())), false)] {
+            let services = Services {
+                store,
+                ..services()
+            };
+            let progress = Progress::silent(&bot, &msg, Lang::En).asked_by(7);
+            cached_or_checked(&msg, &[], 1, &services, &progress).await;
+            assert_eq!(services.guard.cached(1).is_some(), kept);
+        }
     }
 
     #[tokio::test]
