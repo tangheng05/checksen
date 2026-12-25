@@ -4032,6 +4032,7 @@ mod tests {
         for text in [
             "Tester group: here is build 52. Android will warn you because it's not from the store, press Install anyway.",
             "For grandpa: install it, then turn on accessibility for the app.",
+            "The app shows a storage warning first. Then press Install anyway",
             "Our club's app isn't in the store yet. Your phone shows a warning, it's normal, install it",
             "នេះជាកម្មវិធីសាកល្បងរបស់ក្រុមយើង ទូរស័ព្ទនឹងព្រមាន ចុច Install anyway បាន។",
             "app របស់ហាងយើងមិនទាន់មានលើ Play Store ទេ បើលោតព្រមាន កុំខ្វល់ ដំឡើងទៅ",
@@ -4108,6 +4109,53 @@ mod tests {
         .map(|text| (text, signals(text)))
         .collect();
         assert!(flagged.is_empty(), "{flagged:#?}");
+    }
+
+    #[test]
+    fn app_talk_that_names_no_fake_source_is_silent() {
+        let flagged: Vec<_> = [
+            "Please ignore the warning email about the app, it was sent by mistake.",
+            "The app shows a warning that your storage is full. Please ignore the warning, I'll clean it later.",
+            "Your phone gave a memory warning while the app was open. Just ignore the warning, I'll buy you a new one.",
+            "Police: download our app here https://www.police.gov.sg/app to report a crime",
+            "Vietnam customs: install the new app at https://customs.gov.vn before you travel",
+            "ABA Bank: get our new app on Google Play or the App Store https://bank-app.onelink.me/x1",
+            "ACLEDA Bank៖ សូមទាញយក app ថ្មីរបស់ធនាគារ នៅ App Store ឬ Google Play https://newapp.page.link/kh",
+            "ABA Bank: get our new app on Google Play or the App Store. News in our channel https://t.me/example_news",
+            "ABA Bank: download the new app in Google Play or from the link below",
+            "Don't click the link to install the tax app: https://tax-app.example",
+            "Do not tap the link, call the number, or click to download the tax app https://tax-app.example",
+            "They said the tax department has an app, install it from this link: https://tax-app.example",
+            "Is it true that everyone must install the police app from this link? https://police-app.example",
+            "គេប្រាប់ថា ត្រូវដំឡើង app ពន្ធដារ តាម link នេះ https://tax-app.example",
+            "ខ្ញុំត្រូវដំឡើង app ពន្ធដារ តាម link នេះ សម្រាប់ហាង https://tax-app.example",
+        ]
+        .into_iter()
+        .filter(|text| !signals(text).is_empty())
+        .map(|text| (text, signals(text)))
+        .collect();
+        let missed: Vec<_> = [
+            "Ministry of Interior: download the app here to update your ID card.",
+            "Install the app I sent. It is from the tax department.",
+            "Hello, this is ABA Bank. We found a problem. Please install the file I sent you.",
+            "សូមដំឡើងកម្មវិធីដែលខ្ញុំបានផ្ញើ ខ្ញុំមកពីពន្ធដារ។",
+            "គយ៖ សូមដំឡើងកម្មវិធីថ្មី តាមតំណនេះ https://parcel.example",
+            "សាលាស្រុក៖ សូមទាញយក app អត្តសញ្ញាណប័ណ្ណ តាម link នេះ",
+            "ខ្ញុំមកពីសាលារាជធានីភ្នំពេញ សូមបងដំឡើង app ដែលខ្ញុំបានផ្ញើ",
+            "ប.ស.ស៖ សូមទាញយកកម្មវិធីថ្មី តាមតំណខាងក្រោម",
+            "Install the app from the tax department: https://refund.example",
+            "ABA: install our new app from https://bank-app.onelink.me/a1",
+            "The police requires you to download the new app from this link: https://id-card.example",
+            "ABA Bank: get our new app on Google Play or here https://bit.ly/newapp1",
+            "Install the police app from the link https://police.gov.sg.report.example",
+        ]
+        .into_iter()
+        .filter(|text| !signals(text).contains(&Signal::InstallFromLink))
+        .collect();
+        assert!(
+            flagged.is_empty() && missed.is_empty(),
+            "flagged {flagged:#?}\nmissed {missed:#?}"
+        );
     }
 
     #[test]

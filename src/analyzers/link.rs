@@ -1394,7 +1394,7 @@ pub fn lookalike_signals(host: &str) -> Vec<Signal> {
         .find(|brand| imitates(brand, &tokens, &labels))
     {
         signals.push(Signal::Lookalike(brand.name));
-    } else if poses_as_government(&labels, suffix)
+    } else if poses_as_government(host, &labels)
         || host.contains("cambodia")
             && GOVERNMENT_SERVICES
                 .iter()
@@ -1405,24 +1405,31 @@ pub fn lookalike_signals(host: &str) -> Vec<Signal> {
     signals
 }
 
-/// "gov", "gov-kh" or "go-kh" in a name that no government gives out.
-fn poses_as_government(labels: &[&str], suffix: &str) -> bool {
+/// Whether a government gives out this address: under gov.sg or go.th, or gov.si itself.
+pub(super) fn is_a_governments(host: &str) -> bool {
+    let suffix = psl::suffix_str(host).unwrap_or_default();
     let (kind, country) = (suffix.split('.').next(), suffix.rsplit('.').next());
     if matches!(kind, Some("gov" | "go")) {
-        return false;
+        return true;
     }
     // gov.si is Slovenia's own site, but anyone could buy gov.cc.
     let is_countrys = country.is_some_and(|country| {
         country.len() == 2 && country != "kh" && !FREELY_SOLD.contains(&country)
     });
-    let labels = match labels {
-        [rest @ .., "gov"] if is_countrys => rest,
-        _ => labels,
-    };
-    labels.iter().any(|label| {
-        let parts: Vec<&str> = label.split('-').collect();
-        parts.contains(&"gov") || parts.windows(2).any(|pair| pair == ["go", "kh"])
-    })
+    let name = host.strip_suffix(suffix).unwrap_or_default();
+    match name.trim_end_matches('.').rsplit('.').next() {
+        Some("gov") => is_countrys,
+        _ => false,
+    }
+}
+
+/// "gov", "gov-kh" or "go-kh" in a name that no government gives out.
+fn poses_as_government(host: &str, labels: &[&str]) -> bool {
+    !is_a_governments(host)
+        && labels.iter().any(|label| {
+            let parts: Vec<&str> = label.split('-').collect();
+            parts.contains(&"gov") || parts.windows(2).any(|pair| pair == ["go", "kh"])
+        })
 }
 
 fn imitates(brand: &Brand, tokens: &[&str], labels: &[&str]) -> bool {
@@ -2160,6 +2167,38 @@ mod tests {
         assert!(parse_http_url("ftp://example.com").is_none());
         assert!(parse_http_url("example.com").is_none());
         assert!(parse_http_url("00020101021229180014jonhsmith@nbcq5204").is_none());
+    }
+
+    #[tokio::test]
+    async fn an_install_ask_joins_only_a_link_that_looks_bad() {
+        use crate::analyzers::{Check, join_install, text};
+        let joins = async |url: &str, signal: Signal, end: Option<&str>| {
+            let url = Url::parse(url).unwrap();
+            let mut link = LinkChecker::offline().unwrap().check(url).await;
+            link.signals = vec![signal];
+            if let Subject::Link(link) = &mut link.subject {
+                link.redirected_to = end.map(str::to_owned);
+            }
+            let mut ask = text::check("EDC: install our new app from this link");
+            let mut brought = [
+                Check {
+                    subject: Subject::Text,
+                    signals: vec![Signal::MoveMoneyOut],
+                },
+                link,
+            ];
+            join_install(&mut ask, &mut brought);
+            assert_eq!(brought[0].signals, [Signal::MoveMoneyOut]);
+            let joined = brought[1].signals.contains(&Signal::InstallFromLink);
+            assert_eq!(ask.signals.is_empty(), joined);
+            joined
+        };
+        let (site, service) = ("https://power.example", "https://bank.onelink.me/a1");
+        assert!(joins(site, Signal::Punycode, None).await);
+        assert!(!joins(site, Signal::PasswordPage, None).await);
+        assert!(joins(service, Signal::NewDomain, None).await);
+        assert!(!joins(service, Signal::Lookalike("ABA"), None).await);
+        assert!(joins(service, Signal::Lookalike("ABA"), Some("aba-app.top")).await);
     }
 
     #[tokio::test]

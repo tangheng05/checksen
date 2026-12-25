@@ -4,13 +4,14 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::super::link;
 use super::super::sites::{self, Kind};
 use super::{Normalized, TELLS_OF_SCAMS, compile, start};
 
 const APP: &str = r"(?:(?-u:\b)(?:apps?|apk|application)(?-u:\b)|កម្មវិធី|អេប|អែប)";
 const GOVERNMENT: &str = concat!(
     r"(?:\b(?:ministry(?: of (?:the )?\w+)?|government|police|tax(?:ation)?|gdt|edc|electricity|ppwsa|water (?:supply|authority|company)|immigration|customs|national id|digital id|social security|nssf)\b",
-    r"|រដ្ឋាភិបាល|ក្រសួង|ប៉ូលិស|នគរបាល|ពន្ធដារ|នាយកដ្ឋាន|អគ្គិសនី|រដ្ឋាករទឹក|អត្តសញ្ញាណប័ណ្ណ|អន្តោប្រវេសន៍)",
+    r"|រដ្ឋាភិបាល|ក្រសួង|ប៉ូលិស|នគរបាល|ពន្ធដារ|នាយកដ្ឋាន|អគ្គិសនី|រដ្ឋាករទឹក|អត្តសញ្ញាណប័ណ្ណ|អន្តោប្រវេសន៍|គយ|សាលាស្រុក|សាលារាជធានី|ប\.ស\.ស)",
 );
 const BANK: &str = r"(?:(?-u:\b)(?:aba|acleda|wing|bakong|canadia|sathapana|prasac|nbc|bank)(?-u:\b)|ធនាគារ|អេស៊ីលីដា|វីង|បាគង)";
 /// Who can be told to do something, so "I need to install it" isn't an order.
@@ -26,7 +27,7 @@ const HANDED: &str = concat!(
 );
 const FROM_A_LINK: &str = concat!(
     r"\b(?:from|via|through|using|use|with|at|on|by|scan|tap|click|open|press|visit|follow)(?: on)? (?:the |this |our |my |a |that )?(?:\w+ ){0,2}?(?:links?|qr)\b",
-    r"|\b(?:links?|qr)(?: code)? (?:below|here|above|i|we)\b|\bhere(?:['’]s| is) (?:the |your )?(?:\w+ )?link\b|\b(?:here|below)\s*(?:[.:!👇]|$)",
+    r"|\b(?:links?|qr)(?: code)? (?:below|here|above|i|we)\b|\bhere(?:['’]s| is) (?:the |your )?(?:\w+ )?link\b|\b(?:here|below)\s*(?:[.:!👇]|$)|\b(?:app|apk|application|file|it) here\b",
     r"|(?:តាម|ចុច|លើ|បើក|ស្កេន|ពី|ប្រើ|ក្នុង)\s?(?:link|qr|តំណ|លីង|លីញ)|(?:link|qr|តំណ|លីង|លីញ)(?:ភ្ជាប់)?\s?(?:នេះ|ខាង|ដែល)",
 );
 
@@ -49,6 +50,8 @@ static ASKS: LazyLock<Regex> = LazyLock::new(|| {
         APP = APP,
     ))
 });
+static A_FILE: LazyLock<Regex> =
+    LazyLock::new(|| compile(r"\binstall (?:the|this)(?: \w+)? file\b"));
 static AN_APP: LazyLock<Regex> = LazyLock::new(|| compile(APP));
 /// The office's own app, or the office speaking. "Pay with ABA" in a shop's message is neither.
 static IN_AN_OFFICES_NAME: LazyLock<Regex> = LazyLock::new(|| {
@@ -56,6 +59,7 @@ static IN_AN_OFFICES_NAME: LazyLock<Regex> = LazyLock::new(|| {
         concat!(
             r"{OFFICE}(?:['’]s)? ?(?:(?:mobile|pay|new|latest|official|digital|bank|banking|online|e-?\w+|super|id|tax|card|department|authority|service|security|verification|support|refund|bill|invoice|payment|update) ?){{0,4}}{APP}",
             r"|{APP} (?:of|from|by) (?:the |your )?(?:\w+ ){{0,2}}?{OFFICE}",
+            r"|\b(?:it|this|that)(?:['’]s| is| comes) from (?:the |your )?(?:\w+ ){{0,2}}?{OFFICE}",
             r"|{APP}\s?(?:\S{{0,20}}\s?)?(?:របស់|នៃ|ពី|ខាង)\s?\S{{0,12}}{OFFICE}|{APP}\s?(?:ថ្មី|ទូរស័ព្ទ)?\s?{OFFICE}",
             r"|{SPEAKS}",
         ),
@@ -135,6 +139,10 @@ static GOES_PAST_THE_WARNING: LazyLock<Regex> = LazyLock::new(|| {
         WARNING = WARNING,
     ))
 });
+/// Goes on whatever the warning is about.
+static OPENS_THE_PHONE: LazyLock<Regex> = LazyLock::new(|| {
+    compile(r"install anyway|\b(?:accessibility|unknown (?:sources?|apps?)|play protect)\b")
+});
 /// What a warning about a low battery or bad weather doesn't have beside it.
 static INSTALLING: LazyLock<Regex> = LazyLock::new(|| {
     compile(&format!(
@@ -150,6 +158,7 @@ static NOT_AN_APP: LazyLock<Regex> = LazyLock::new(|| {
 static ANOTHER_WARNING: LazyLock<Regex> = LazyLock::new(|| {
     compile(concat!(
         r"\b(?:battery|storage|memory|weather|rain|flood|data|update) (?:warnings?|alerts?)\b",
+        r"|\bwarning (?:e-?mails?|letters?|signs?|labels?|lights?)\b",
         r"|\b(?:warnings?|alerts?)\b[^.!?\n]{0,20}\b(?:battery|storage|memory|weather|rain|flood)\b",
     ))
 });
@@ -207,7 +216,12 @@ impl Origin {
             .collect();
         let elsewhere = |host: &&str| match sites::identify(host).map(|site| site.kind) {
             // Only registered offices and companies get a .kh name.
-            None => !host.ends_with(".kh"),
+            None => {
+                !host.ends_with(".kh")
+                    && !link::is_a_governments(host)
+                    // A bank's post names the store, then opens it through one of these.
+                    && !(in_store && sites::opens_apps(host))
+            }
             Some(Kind::Hosting | Kind::Shortener | Kind::Files | Kind::Code) => true,
             // A bank's post names the store, then its channel.
             Some(Kind::Messaging) => !in_store,
@@ -223,7 +237,7 @@ impl Origin {
 
 /// `own` is what the text itself tells the reader to do.
 fn asks_for_an_offices_app(text: &Normalized, own: &Normalized, origin: &Origin) -> bool {
-    if !own.matches(&ASKS) || !text.matches(&AN_APP) {
+    if !own.matches(&ASKS) || !(text.matches(&AN_APP) || own.matches(&A_FILE)) {
         return false;
     }
     let unnamed = !origin.has_link && !origin.in_store;
@@ -253,17 +267,25 @@ pub(super) fn takes_over(text: &Normalized) -> bool {
 
 /// What the text tells the reader to do about an app.
 pub(super) fn asked(text: &Normalized) -> Option<Install> {
+    if !text.matches(&INSTALLING) {
+        return None;
+    }
     let text = &text.leaving_out(&NOT_AN_APP);
     let origin = Origin::of(text);
-    let is_a_warning = text.matches(&TELLS_OF_SCAMS) && text.matches(&SCAMMERS);
+    let is_a_warning = text.matches(&SCAMMERS) && text.matches(&TELLS_OF_SCAMS);
     if is_a_warning && !origin.linked_elsewhere {
         return None;
     }
-    let own = text.leaving_out(&NOT_ASKED).leaving_out(&NOT_ASKED_KM);
+    // "The app I sent" is no story about the writer.
+    static THAT_I_SENT: LazyLock<Regex> =
+        LazyLock::new(|| compile(r"(?P<end>ដែល\s?(?:ខ្ញុំ|អូន|យើង))\s?(?:បាន|ទើប(?:តែ)?)+"));
+    let own = text
+        .leaving_out(&THAT_I_SENT)
+        .leaving_out(&NOT_ASKED)
+        .leaving_out(&NOT_ASKED_KM);
     let past_the_warning = text.matches(&INSTALLING)
-        && own
-            .leaving_out(&ANOTHER_WARNING)
-            .matches(&GOES_PAST_THE_WARNING);
+        && own.matches(&GOES_PAST_THE_WARNING)
+        && (own.matches(&OPENS_THE_PHONE) || !own.matches(&ANOTHER_WARNING));
     let an_offices = past_the_warning && text.matches(&IN_AN_OFFICES_NAME)
         || asks_for_an_offices_app(text, &own, &origin);
     (an_offices || past_the_warning).then_some(Install {
