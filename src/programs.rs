@@ -852,4 +852,59 @@ pub mod tests {
         assert!(shown[1].starts_with("<b>🟠") && !shown[1].contains('⏳'));
         assert_eq!(services.programs.places.available_permits(), AT_ONCE);
     }
+
+    const CHILD: &str = "CHECKSEN_TEST_DOWNLOADS_HERE";
+
+    /// Checks links to apps in another process, with its own log, folder and place for
+    /// temporary files, all at the most talkative level.
+    #[test]
+    fn a_download_leaves_nothing_on_the_disk_or_in_the_log() {
+        const TEST: &str = "a_download_leaves_nothing_on_the_disk_or_in_the_log";
+        if std::env::var_os(CHILD).is_some() {
+            crate::logs::start();
+            crate::panics::hide_messages();
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            runtime.block_on(check_hidden_apps());
+            return;
+        }
+        let folder = crate::downloads::tests::folder("programs");
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--nocapture"])
+            .arg(format!("programs::tests::{TEST}"))
+            .current_dir(&*folder)
+            .env("TMPDIR", &*folder)
+            .env(CHILD, "1")
+            .env("RUST_LOG", "trace")
+            .output()
+            .unwrap();
+        let logged = [output.stdout, output.stderr].concat();
+        let logged = String::from_utf8_lossy(&logged).to_lowercase();
+        assert!(output.status.success(), "{logged}");
+        assert!(logged.contains("a trace line of the bot"), "{logged}");
+        let lines = logged.lines();
+        let leaks: Vec<&str> = lines.filter(|line| line.contains("hidden")).collect();
+        assert!(leaks.is_empty(), "{leaks:#?}");
+        assert_eq!(std::fs::read_dir(&*folder).unwrap().count(), 0);
+    }
+
+    async fn check_hidden_apps() {
+        tracing::trace!("a trace line of the bot");
+        let site = site(|path| match path {
+            "/hidden-link" => to("/hidden-path/hidden-name.apk"),
+            "/hidden-page" => page("<title>hidden-title</title><a href=/hidden-big.apk>App</a>"),
+            "/hidden-big.apk" => http("200 OK", APK, &[7; 2 * 1024 * 1024]),
+            "/hidden-loop.apk" => to("/hidden-loop.apk"),
+            "/hidden-broken.apk" => http("200 OK", "Content-Length: 999\r\n", b"PK hidden"),
+            _ => http("200 OK", APK, &app(&["hidden-content"])),
+        })
+        .await;
+        let port = site.port;
+        for path in ["link", "page", "loop.apk", "broken.apk"] {
+            let mut services = services();
+            services.max_file_bytes = 1024 * 1024;
+            let link = format!("http://hidden-host.example:{port}/hidden-{path}");
+            answer(&link, services).await;
+        }
+        assert!(site.downloads().len() > 3);
+    }
 }

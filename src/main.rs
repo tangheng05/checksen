@@ -10,6 +10,7 @@ mod guide;
 mod inline;
 mod language;
 mod lines;
+mod logs;
 mod panics;
 mod press;
 mod private;
@@ -48,7 +49,7 @@ const STOP_LIMIT: Duration = Duration::from_secs(20);
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
-    tracing_subscriber::fmt::init();
+    logs::start();
     panics::hide_messages();
     tracing::info!("starting CheckSen");
 
