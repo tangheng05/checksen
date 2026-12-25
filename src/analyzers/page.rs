@@ -1,5 +1,4 @@
 use std::borrow::Cow;
-use std::ops::Range;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -32,24 +31,16 @@ pub const ASKS: [Signal; 11] = [
 const MAX_CHARS: usize = 4_000;
 const MIN_LETTERS: usize = 40;
 const MAX_PAGE_LINKS: usize = 2_000;
-/// How far tags are read in vain, all together, for the end of a quote that is never closed.
-const MAX_LOST_BYTES: usize = 4 * 1024 * 1024;
 /// The weight one of the link's own signals needs before its page, or its message, can add to it.
 pub(super) const LINK_LOOKS_BAD: f32 = 0.4;
 
-/// A page that got cut off can end inside any of these.
-static UNSEEN: LazyLock<Regex> = LazyLock::new(|| {
-    compile(concat!(
-        r"<!--(?:-?>|.*?(?:--!?>|\z))|<script[\s/>].*?(?:</script(?:[\s/][^>]*)?>|\z)",
-        r"|<style[\s/>].*?(?:</style(?:[\s/][^>]*)?>|\z)",
-        r"|<noscript[\s/>].*?(?:</noscript(?:[\s/][^>]*)?>|\z)",
-    ))
-});
-static TITLE: LazyLock<Regex> =
-    LazyLock::new(|| compile(r"<title(?:[\s/][^>]*)?>(.*?)(?:</title(?:[\s/][^>]*)?>|\z)"));
+/// Elements whose end is all a browser looks for, so what looks like a tag inside them is none.
+const WHOLE: [&str; 5] = ["script", "style", "noscript", "title", "textarea"];
 /// Where a line ends on screen, so a menu isn't read as part of the sentence after it.
-static BLOCK: LazyLock<Regex> =
-    LazyLock::new(|| compile(r"</(?:p|div|nav|li|h[1-6]|td|tr|form|header|footer|section)\s*>"));
+const BLOCKS: [&str; 16] = [
+    "p", "div", "nav", "li", "h1", "h2", "h3", "h4", "h5", "h6", "td", "tr", "form", "header",
+    "footer", "section",
+];
 static ATTRIBUTE: LazyLock<Regex> =
     LazyLock::new(|| compile(r#"([a-z:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#));
 static ENTITY: LazyLock<Regex> =
@@ -72,13 +63,12 @@ impl PageText {
     /// `None` for a page with too few words, or one that asks for nothing and so can't count.
     /// Also whether that is all its words, since only the start and end of a long page are read.
     pub fn read(html: &str) -> (Option<Self>, bool) {
-        let html = UNSEEN.replace_all(html, " ");
-        let (text, all) = words(&html);
+        let (text, all) = words(html);
         if text.chars().filter(|c| c.is_alphabetic()).count() < MIN_LETTERS {
             return (None, all);
         }
         // "News" in a menu clears nothing here, as the model sees the page before it counts.
-        let asking = text::asks_whatever_clears_it(&text, &ASKS) || has_asking_field(&html);
+        let asking = text::asks_whatever_clears_it(&text, &ASKS) || has_asking_field(html);
         let mut asks = text::check(&text).signals;
         asks.retain(|signal| ASKS.contains(signal));
         (asking.then_some(Self { text, asks }), all)
@@ -111,13 +101,10 @@ pub async fn judge(
 /// The titles and descriptions, then the visible words. Pages built with JavaScript often have
 /// only the first.
 fn words(html: &str) -> (String, bool) {
-    let title = TITLE.captures(html).map(|found| found[1].to_owned());
+    let (title, body) = shown(html);
     let mut parts: Vec<String> = Vec::new();
     let described = ["og:title", "description", "og:description"].map(|name| meta(html, name));
-    let body = TITLE.replace_all(html, " ");
-    let body = BLOCK.replace_all(&body, "\n");
-    let body = without_tags(&body);
-    for part in std::iter::once(title)
+    for part in std::iter::once(title.map(str::to_owned))
         .chain(described)
         .flatten()
         .chain([body])
@@ -141,55 +128,165 @@ fn words(html: &str) -> (String, bool) {
     (format!("{start}\n{end}"), false)
 }
 
-/// Where each tag is. A `>` in quotes doesn't end one, unless the quotes are never closed.
-fn all_tags(html: &str) -> impl Iterator<Item = Range<usize>> {
-    let bytes = html.as_bytes();
-    let (mut at, mut lost) = (0, 0);
-    std::iter::from_fn(move || {
-        let opens = |pair: &[u8]| {
-            pair[0] == b'<' && (pair[1].is_ascii_alphabetic() || b"/!?".contains(&pair[1]))
-        };
-        let start = at + bytes.get(at..)?.windows(2).position(opens)?;
-        let rest = &bytes[start..];
-        let mut quote = None;
-        let closes = |byte: &u8| {
-            match (quote, byte) {
-                (None, b'"' | b'\'') => quote = Some(*byte),
-                (None, b'>') => return true,
-                (Some(open), byte) if open == *byte => quote = None,
-                _ => {}
-            }
-            false
-        };
-        let mut end = None;
-        if lost < MAX_LOST_BYTES {
-            end = rest.iter().position(closes);
-            lost += if end.is_none() { rest.len() } else { 0 };
-        }
-        let end = end.or_else(|| rest.iter().position(|byte| *byte == b'>'));
-        at = end.map_or(html.len(), |end| start + end + 1);
-        Some(start..at)
-    })
+/// A piece of a page, as a browser takes it apart.
+enum Part<'a> {
+    Text(&'a str),
+    Title(&'a str),
+    /// Also a comment, which has no name.
+    Tag(&'a str),
 }
 
-fn without_tags(html: &str) -> String {
-    let mut text = String::with_capacity(html.len());
-    let mut from = 0;
-    for tag in all_tags(html) {
-        text.push_str(&html[from..tag.start]);
-        text.push(' ');
-        from = tag.end;
+/// Reads a page once from start to end, and leaves out what scripts and styles hold.
+struct Parts<'a> {
+    rest: &'a str,
+    /// The element that was just opened, when only its end counts.
+    whole: Option<&'static str>,
+}
+
+impl<'a> Iterator for Parts<'a> {
+    type Item = Part<'a>;
+
+    fn next(&mut self) -> Option<Part<'a>> {
+        match self.whole.take() {
+            Some("title") => return Some(Part::Title(self.take(end_of("title", self.rest)))),
+            Some("textarea") => return Some(Part::Text(self.take(end_of("textarea", self.rest)))),
+            Some(hidden) => drop(self.take(end_of(hidden, self.rest))),
+            None => {}
+        }
+        if self.rest.is_empty() {
+            return None;
+        }
+        if !opens(self.rest.as_bytes()) {
+            let end = (1..self.rest.len()).find(|&at| opens(&self.rest.as_bytes()[at..]));
+            return Some(Part::Text(self.take(end.unwrap_or(self.rest.len()))));
+        }
+        let tag = self.take(tag_end(self.rest));
+        self.whole = WHOLE.into_iter().find(|name| is_tag(tag, name));
+        Some(Part::Tag(tag))
     }
-    text + &html[from..]
+}
+
+impl<'a> Parts<'a> {
+    fn take(&mut self, bytes: usize) -> &'a str {
+        let (taken, rest) = self.rest.split_at(bytes);
+        self.rest = rest;
+        taken
+    }
+}
+
+fn opens(html: &[u8]) -> bool {
+    matches!(html, [b'<', next, ..] if next.is_ascii_alphabetic() || b"/!?".contains(next))
+}
+
+/// Where the element's text ends, which is the end of a page that got cut off in it.
+fn end_of(name: &str, html: &str) -> usize {
+    let ends = |&(at, _): &(usize, &str)| {
+        let end = &html[at + 1..];
+        end.get(1..).is_some_and(|end| is_named(end, name))
+    };
+    html.match_indices("</")
+        .find(ends)
+        .map_or(html.len(), |(at, _)| at)
+}
+
+/// How long the tag or comment is that `html` starts with. A quote only opens a value right after
+/// a `=`, and one that is never closed opens nothing.
+fn tag_end(html: &str) -> usize {
+    let bytes = html.as_bytes();
+    let after = |end: Option<usize>| end.map_or(bytes.len(), |end| end + 1);
+    if let Some(comment) = html.strip_prefix("<!--") {
+        let empty = [">", "->"].into_iter().find(|end| comment.starts_with(end));
+        let ends = |&(at, _): &(usize, &str)| {
+            comment[at + 2..].starts_with('>') || comment[at + 2..].starts_with("!>")
+        };
+        let end = match empty {
+            Some(end) => Some(end.len() - 1),
+            None => comment
+                .match_indices("--")
+                .find(ends)
+                .map(|(at, _)| at + 2 + usize::from(comment[at + 2..].starts_with('!'))),
+        };
+        return after(end.map(|end| end + 4));
+    }
+    let next = |from: usize, is: fn(&u8) -> bool| {
+        let found = bytes.get(from..)?.iter().position(is)?;
+        Some(from + found)
+    };
+    if !bytes[1].is_ascii_alphabetic() {
+        return after(next(1, |byte| *byte == b'>'));
+    }
+    let mut at = next(1, |byte| is_space(byte) || b"/>".contains(byte));
+    while let Some(name) = at.and_then(|at| next(at, |byte| !is_space(byte) && *byte != b'/')) {
+        if bytes[name] == b'>' {
+            return name + 1;
+        }
+        let ends_name = |byte: &u8| is_space(byte) || b"/>=".contains(byte);
+        at = next(name + 1, ends_name);
+        let Some(value) = at
+            .and_then(|at| next(at, |byte| !is_space(byte)))
+            .filter(|&at| bytes[at] == b'=')
+            .and_then(|at| next(at + 1, |byte| !is_space(byte)))
+        else {
+            continue;
+        };
+        let closes = match bytes[value] {
+            b'"' => next(value + 1, |byte| *byte == b'"'),
+            b'\'' => next(value + 1, |byte| *byte == b'\''),
+            _ => None,
+        };
+        at = match closes {
+            Some(end) => Some(end + 1),
+            None => next(value, |byte| is_space(byte) || *byte == b'>'),
+        };
+    }
+    bytes.len()
+}
+
+fn is_space(byte: &u8) -> bool {
+    byte.is_ascii_whitespace()
+}
+
+/// Whether this starts with a tag's whole name.
+fn is_named(html: &str, name: &str) -> bool {
+    let start = html.get(..name.len());
+    let ends = |byte: &u8| is_space(byte) || b"/>".contains(byte);
+    start.is_some_and(|start| start.eq_ignore_ascii_case(name))
+        && html.as_bytes().get(name.len()).is_some_and(ends)
+}
+
+fn is_tag(tag: &str, name: &str) -> bool {
+    is_named(&tag[1..], name)
+}
+
+fn parts(html: &str) -> Parts<'_> {
+    Parts {
+        rest: html,
+        whole: None,
+    }
+}
+
+/// A page's first title, and the words on it.
+pub(super) fn shown(html: &str) -> (Option<&str>, String) {
+    let mut title = None;
+    let mut text = String::with_capacity(html.len());
+    for part in parts(html) {
+        match part {
+            Part::Text(words) => text.push_str(words),
+            Part::Title(words) => title = title.or(Some(words)),
+            Part::Tag(tag) => {
+                let end = tag.strip_prefix("</");
+                let ends = |name: &&str| end.is_some_and(|end| is_named(end, name));
+                text.push(if BLOCKS.iter().any(ends) { '\n' } else { ' ' });
+            }
+        }
+    }
+    (title, text)
 }
 
 fn tags<'a>(html: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
-    all_tags(html).map(|at| &html[at]).filter(move |tag| {
-        let start = tag.get(1..=name.len());
-        let ends =
-            |rest: &str| rest.starts_with(['/', '>']) || rest.starts_with(char::is_whitespace);
-        start.is_some_and(|start| start.eq_ignore_ascii_case(name))
-            && tag.get(name.len() + 1..).is_some_and(ends)
+    parts(html).filter_map(move |part| match part {
+        Part::Tag(tag) if is_tag(tag, name) => Some(tag),
+        _ => None,
     })
 }
 
@@ -235,8 +332,7 @@ pub(super) fn offered_program(html: &str, mut page: Url) -> Option<Offer> {
     // Only an empty link would need them, and each link copies the page's address.
     page.set_query(None);
     page.set_fragment(None);
-    let html = UNSEEN.replace_all(html, " ");
-    let links = tags(&html, "a").filter_map(|tag| Some((tag, attribute(tag, "href")?)));
+    let links = tags(html, "a").filter_map(|tag| Some((tag, attribute(tag, "href")?)));
     let mut offers = links.take(MAX_PAGE_LINKS).filter_map(|(tag, href)| {
         let to = page.join(decoded(href).trim()).ok()?;
         let kind = match link::program_in_path(&to) {
@@ -657,8 +753,68 @@ mod tests {
     }
 
     #[test]
+    fn stray_marks_hide_nothing_of_a_page() {
+        const ASK: &str = "Your account is locked. Send me the OTP code now to keep your money.";
+        let steps =
+            "<h1>Verify you are human</h1>Press <b>Win</b> + <b>R</b>, then <b>Ctrl</b> + <b>V</b>";
+        let page = format!("<p>{ASK}</p><input type=password>{steps}");
+        for (before, after) in [
+            ("", ""),
+            ("<p '>", "<p '>"),
+            ("<p class=a'>", "<p class=a'>"),
+            ("<br\">", "<br\">"),
+            ("</i '>", "</i '>"),
+            ("<!it's>", "<!it's>"),
+            ("<!doctype html '>", "<br '>"),
+            ("<p ='>", "<p ='>"),
+            ("<p a=\"b>", ""),
+            ("<script>var a=1</script >", ""),
+            ("<script>var a=1</script\n>", ""),
+            ("<!-- <script> -->", ""),
+            ("<!--<style>-->", ""),
+            ("<!--><script></script>", ""),
+            ("<script-x>", ""),
+            ("<style-guide>", "</style-guide>"),
+            ("<title><script></title>", ""),
+            ("<title>x</title >", ""),
+            ("<textarea><script></textarea>", ""),
+            ("<p title='<style>'>", ""),
+            ("<p title = \"<!--\">", ""),
+        ] {
+            let html = format!("{before}{page}{after}");
+            let read = text(&html).unwrap_or_default();
+            assert!(read.contains(ASK), "{before}: {read}");
+            assert!(has_asking_field(&html), "{before}");
+            let signals = link::html_signals(&html);
+            assert!(signals.contains(&Signal::PasteCommand), "{before}");
+        }
+    }
+
+    #[test]
+    fn what_a_browser_hides_is_not_read() {
+        for hidden in [
+            "<!-- x > {} -->",
+            "<!-- {} --!>",
+            "<script>'{}'</script>",
+            "<SCRIPT src=a>{}</script-x></Script>",
+            "<style>{}</style >",
+            "<noscript>{}</noscript>",
+            "<p title='>{}'>",
+            "<p title = \">{}\" id=a>",
+            "<script>{}",
+            "<!-- {}",
+        ] {
+            let html = format!("<p>before</p>{}", hidden.replace("{}", "Hidden"));
+            let (_, shown) = shown(&html);
+            assert_eq!(shown.trim(), "before", "{hidden}");
+        }
+        let (title, body) = shown("<title>A <b> &amp; B</title>c<title>d</title>");
+        assert_eq!((title, body.trim()), (Some("A <b> &amp; B"), "c"));
+    }
+
+    #[test]
     fn a_tag_ends_outside_its_quotes() {
-        let shown = |html: &str| without_tags(html);
+        let shown = |html: &str| shown(html).1;
         assert_eq!(shown("a<b title='x>y'>c</b>d < e<3"), "a c d < e<3");
         assert_eq!(shown("a<b title='x>y"), "a y");
         assert_eq!(shown("a<b"), "a ");

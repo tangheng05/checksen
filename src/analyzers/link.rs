@@ -213,18 +213,12 @@ const PAGE_BANKING_WORDS: [&str; 9] = [
     "គណនី",
 ];
 
-static TITLE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?is)<title[^>]*>(.*?)</title>").expect("valid regex"));
 static OG_TITLE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?is)<meta[^>]*property=["']og:title["'][^>]*content=["']([^"']*)|<meta[^>]*content=["']([^"']*)["'][^>]*property=["']og:title"#)
         .expect("valid regex")
 });
 static SITE_NAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?is)<meta[^>]*property=["']og:site_name["'][^>]*content=["']([^"']*)|<meta[^>]*content=["']([^"']*)["'][^>]*property=["']og:site_name"#)
-        .expect("valid regex")
-});
-static SCRIPT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?is)<script\b.*?(?:</script>|\z)|<style\b.*?(?:</style>|\z)")
         .expect("valid regex")
 });
 static ROBOT_CHECK: LazyLock<Regex> = LazyLock::new(|| {
@@ -242,7 +236,6 @@ static COMMAND: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(?:powershell|pwsh|mshta|osascript|(?P<common>curl|cmd(?:\.exe)? /c))\b")
         .expect("valid regex")
 });
-static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]*>").expect("valid regex"));
 static PASSWORD_INPUT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)<input[^>]*type\s*=\s*["']?password"#).expect("valid regex")
 });
@@ -914,12 +907,13 @@ fn parse_page(html: &str) -> Page {
             .map(|text| clean_text(text.as_str()))
             .filter(|text| !text.is_empty())
     };
+    let (title, words) = page::shown(html);
     Page {
         og_title: capture(&OG_TITLE),
-        title: capture(&TITLE),
+        title: title.map(clean_text).filter(|title| !title.is_empty()),
         site_name: capture(&SITE_NAME),
         asks_password: PASSWORD_INPUT.is_match(html),
-        tells_to_paste: tells_to_paste(html),
+        tells_to_paste: tells_to_paste(html, title, &words),
         program: None,
         offers: None,
         unread: false,
@@ -927,10 +921,13 @@ fn parse_page(html: &str) -> Page {
 }
 
 /// The fake "prove you're human" page; tutorials mention the same keys without the robot check.
-fn tells_to_paste(html: &str) -> bool {
-    let visible = SCRIPT.replace_all(html, " ");
-    let visible = TAG.replace_all(&visible, " ").replace("&nbsp;", " ");
-    let visible = visible.split_whitespace().collect::<Vec<_>>().join(" ");
+fn tells_to_paste(html: &str, title: Option<&str>, words: &str) -> bool {
+    let words = words.replace("&nbsp;", " ");
+    let visible = title.into_iter().chain([words.as_str()]);
+    let visible = visible
+        .flat_map(str::split_whitespace)
+        .collect::<Vec<_>>()
+        .join(" ");
     ROBOT_CHECK.is_match(&visible) && (PASTE_KEYS.is_match(&visible) || copies_command(html))
 }
 
