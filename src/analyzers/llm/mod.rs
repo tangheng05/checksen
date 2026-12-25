@@ -215,6 +215,24 @@ If there is no understandable speech, such as music or silence, set is_message t
 
 const MAX_TRANSCRIPT_CHARS: usize = 4_000;
 
+/// The model answered that it won't read what it was sent, for a reason of its own.
+#[derive(Debug)]
+pub struct Refused;
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the model refused to answer")
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// Whether the model works, which it does when it refuses one message.
+fn works<T>(answer: &anyhow::Result<T>) -> bool {
+    let error = answer.as_ref().err();
+    error.is_none_or(|error| error.is::<Refused>())
+}
+
 pub async fn transcribe(
     media: &[u8],
     kind: Media,
@@ -224,8 +242,9 @@ pub async fn transcribe(
     let transcript = tokio::time::timeout(timeout, transcriber.transcribe(media, kind))
         .await
         .map_err(|_| anyhow!("transcription timed out"))
-        .flatten()
-        .inspect_err(|_| alerts::note(Problem::Model))?;
+        .flatten();
+    alerts::tried(Problem::Model, works(&transcript));
+    let transcript = transcript?;
     Ok(transcript
         .map(|text| {
             text.trim()
@@ -403,10 +422,13 @@ pub async fn ask(
 ) -> Result<(Option<Signal>, Reading), Unavailable> {
     let classification = tokio::time::timeout(timeout, classifier.classify(text, found))
         .await
-        .map_err(|_| tracing::warn!("classifier timed out"))
-        .and_then(|answer| answer.map_err(|error| tracing::warn!(%error, "classifier failed")))
-        .inspect_err(|()| alerts::note(Problem::Model))
-        .map_err(|()| Unavailable)?;
+        .map_err(|_| anyhow!("took too long"))
+        .flatten();
+    alerts::tried(Problem::Model, works(&classification));
+    let classification = classification.map_err(|error| {
+        tracing::warn!(%error, "classifier failed");
+        Unavailable
+    })?;
     let category = classification.category;
     let cited = classification
         .cited
@@ -532,6 +554,13 @@ mod tests {
         );
         assert_eq!(of(Some("audio/flac"), Some("song.flac")), None);
         assert_eq!(of(None, None), None);
+    }
+
+    #[test]
+    fn a_message_the_model_refuses_is_no_failure_of_the_model() {
+        assert!(works(&Ok(())));
+        assert!(works::<()>(&Err(Refused.into())));
+        assert!(!works::<()>(&Err(anyhow!("HTTP 503"))));
     }
 
     #[test]

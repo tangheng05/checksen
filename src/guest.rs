@@ -227,7 +227,6 @@ fn readable<E>(
 /// Unlike teloxide's own handler, never logs the updates in an unreadable answer.
 pub async fn log_poll_error(error: RequestError) {
     tracing::error!(error = errors::telegram(&error), "could not get updates");
-    alerts::note(Problem::Updates);
 }
 
 /// Unlike teloxide's own handler, never logs the update itself.
@@ -345,9 +344,10 @@ async fn answer(bot: Bot, tag: Tag, me: Me, services: Arc<Services>) {
     };
     let result = inline::article("CheckSen", "", content);
     let body = json!({"guest_query_id": query_id, "result": result});
-    if let Err(error) = call(&bot, "answerGuestQuery", &body).await {
+    let answered = call(&bot, "answerGuestQuery", &body).await;
+    alerts::tried(Problem::Replies, answered.is_ok());
+    if let Err(error) = answered {
         tracing::warn!(%error, "could not answer a tag");
-        alerts::note(Problem::Replies);
     }
 }
 

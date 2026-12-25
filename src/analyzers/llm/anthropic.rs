@@ -1,13 +1,13 @@
 use std::time::Duration;
 
-use anyhow::{Context, ensure};
+use anyhow::{Context, bail, ensure};
 use futures::future::BoxFuture;
 use reqwest::Client;
 use serde_json::{Value, json};
 
 use super::{
-    Classification, Classifier, SYSTEM_PROMPT, output_schema, parse_classification, read_answer,
-    send_with_retry, user_prompt,
+    Classification, Classifier, Refused, SYSTEM_PROMPT, output_schema, parse_classification,
+    read_answer, send_with_retry, user_prompt,
 };
 use crate::analyzers::Signal;
 use crate::env_var;
@@ -73,6 +73,9 @@ fn schema() -> Value {
 fn parse_response(body: &[u8]) -> anyhow::Result<Classification> {
     let response: Value = read_answer(body)?;
     let stop_reason = response["stop_reason"].as_str();
+    if stop_reason == Some("refusal") {
+        bail!(Refused);
+    }
     ensure!(
         stop_reason == Some("end_turn"),
         "stop_reason {stop_reason:?}"

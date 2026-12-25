@@ -195,8 +195,17 @@ impl Store {
         if done.is_err() {
             *self.hung.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
         }
-        let done = done.context("took too long").flatten();
-        done.inspect_err(|_| alerts::note(Problem::Database))
+        alerts::tried(Problem::Database, matches!(done, Ok(Ok(_))));
+        done.context("took too long")?
+    }
+
+    /// Asks the smallest question, so a database that is down is noticed when nobody writes.
+    pub async fn ask(&self) -> anyhow::Result<()> {
+        self.timed(async {
+            sqlx::query("SELECT 1").execute(&self.pool).await?;
+            Ok(())
+        })
+        .await
     }
 
     /// Fails at once soon after a call took too long, so one message doesn't wait twice.
@@ -941,7 +950,8 @@ mod tests {
             subject: "text",
             signals: Vec::new(),
         };
-        let calls: [BoxFuture<bool>; 23] = [
+        let calls: [BoxFuture<bool>; 24] = [
+            Box::pin(store.ask().map(|done| done.is_err())),
             Box::pin(store.reporters_of(&site).map(|done| done.is_err())),
             Box::pin(store.next_to_review(0).map(|done| done.is_err())),
             Box::pin(
@@ -1054,6 +1064,14 @@ mod tests {
     async fn database() -> Option<Store> {
         let url = std::env::var("TEST_DATABASE_URL").ok()?;
         Some(Store::connect(&url, SECRET).await.expect("test database"))
+    }
+
+    #[tokio::test]
+    async fn a_database_that_works_says_so() {
+        let Some(store) = database().await else {
+            return;
+        };
+        store.ask().await.unwrap();
     }
 
     fn unique_account(label: &str) -> Indicator {

@@ -24,7 +24,7 @@ pub const PERSON_REFUSALS: u32 = 20;
 /// uses up quickly.
 pub const QUIET_REFUSALS: u32 = 100;
 
-const EVERY: Duration = Duration::from_secs(60);
+pub const EVERY: Duration = Duration::from_secs(60);
 const SEND_LIMIT: Duration = Duration::from_secs(20);
 /// How long failures count together, and how long without any means that it's over.
 const WINDOW: TimeDelta = TimeDelta::minutes(10);
@@ -38,6 +38,8 @@ const GIB: u64 = 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Manner {
+    /// Like `Lasts`, for what is tried again and again: over only once it goes well.
+    Fails,
     /// Told, reminded of every hour, and told again when it's over.
     Lasts,
     /// Never over before a restart.
@@ -50,7 +52,7 @@ enum Manner {
 
 struct Rule {
     problem: Problem,
-    /// How many in 10 minutes make an alert.
+    /// How many in 10 minutes make an alert. What is tried must also fail a fifth of the time.
     limit: u64,
     manner: Manner,
     what: &'static str,
@@ -73,28 +75,28 @@ macro_rules! problems {
 }
 
 problems! {
-    Database, 5, Lasts, "The database fails or hangs",
+    Database, 5, Fails, "The database fails or hangs",
         "check that Postgres runs and that its disk isn't full.";
-    Updates, 5, Lasts, "Telegram gives no updates",
+    Updates, 5, Fails, "Telegram gives no updates",
         "check the server's connection, and that no second bot runs with this token.";
-    Replies, 10, Lasts, "Replies can't be sent",
+    Replies, 10, Fails, "Replies can't be sent",
         "check the server's connection and the bot's log.";
     GuestRefused, 1, Stays, "Tags in other chats aren't answered, because Telegram refused them at the start",
         "restart the bot when Telegram works.";
     Panic, 1, Lasts, "A check crashed; the bot goes on",
         "find \"panicked at\" in the bot's log, which has the place in the code.";
-    Downloads, 5, Lasts, "Files sent to the bot can't be downloaded",
+    Downloads, 5, Fails, "Files sent to the bot can't be downloaded",
         "check the Bot API server and its disk.";
-    Inspection, 3, Lasts, "Looking into files or pictures fails",
+    Inspection, 3, Fails, "Looking into files or pictures fails",
         "find \"failed\" in the bot's log; someone may be sending broken files.";
-    ClamAv, 3, Lasts, "ClamAV fails",
+    ClamAv, 3, Fails, "ClamAV fails",
         "check that clamav-daemon runs and has enough memory.";
-    Model, 5, Lasts, "The AI (Gemini or Claude) fails",
+    Model, 5, Fails, "The AI (Gemini or Claude) fails",
         "check its key, quota and status page. The rules still work.";
-    VirusTotal, 5, Lasts, "VirusTotal fails", "check its key, quota and status page.";
-    MalwareBazaar, 5, Lasts, "MalwareBazaar fails", "check the abuse.ch key and status page.";
-    SafeBrowsing, 5, Lasts, "Google Safe Browsing fails", "check its key and quota.";
-    UrlHaus, 5, Lasts, "URLhaus fails", "check the abuse.ch key and status page.";
+    VirusTotal, 5, Fails, "VirusTotal fails", "check its key, quota and status page.";
+    MalwareBazaar, 5, Fails, "MalwareBazaar fails", "check the abuse.ch key and status page.";
+    SafeBrowsing, 5, Fails, "Google Safe Browsing fails", "check its key and quota.";
+    UrlHaus, 5, Fails, "URLhaus fails", "check the abuse.ch key and status page.";
     TextNear, 1, Nears, "AI checks of text are at 80% of today's limit",
         "nothing yet; look at /alerts later today.";
     TextUsedUp, 1, Lasts, "AI checks of text are used up for today",
@@ -137,23 +139,37 @@ problems! {
         "look for a post about the bot; if there is none, someone may be adding it to spam groups.";
 }
 
-/// How often each problem was noted since the start.
-pub struct Counts([AtomicU64; RULES.len()]);
+/// How often each problem was noted since the start, and how often the same thing went well.
+pub struct Counts {
+    failed: [AtomicU64; RULES.len()],
+    well: [AtomicU64; RULES.len()],
+}
 
 pub static COUNTS: Counts = Counts::new();
 
 impl Counts {
     #[expect(clippy::new_without_default)]
     pub const fn new() -> Self {
-        Self([const { AtomicU64::new(0) }; RULES.len()])
+        Self {
+            failed: [const { AtomicU64::new(0) }; RULES.len()],
+            well: [const { AtomicU64::new(0) }; RULES.len()],
+        }
     }
 
     pub fn add(&self, problem: Problem, times: u32) {
-        self.0[problem as usize].fetch_add(times.into(), Ordering::Relaxed);
+        self.failed[problem as usize].fetch_add(times.into(), Ordering::Relaxed);
+    }
+
+    pub fn add_well(&self, problem: Problem, times: u32) {
+        self.well[problem as usize].fetch_add(times.into(), Ordering::Relaxed);
     }
 
     pub fn of(&self, problem: Problem) -> u64 {
-        self.0[problem as usize].load(Ordering::Relaxed)
+        self.failed[problem as usize].load(Ordering::Relaxed)
+    }
+
+    fn well(&self, problem: Problem) -> u64 {
+        self.well[problem as usize].load(Ordering::Relaxed)
     }
 }
 
@@ -164,6 +180,14 @@ pub fn note(problem: Problem) {
 
 pub fn add(problem: Problem, times: u32) {
     COUNTS.add(problem, times);
+}
+
+/// Notes how something that is tried again and again went.
+pub fn tried(problem: Problem, went_well: bool) {
+    match went_well {
+        true => COUNTS.add_well(problem, 1),
+        false => note(problem),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -298,77 +322,105 @@ struct Spell {
     from: DateTime<Utc>,
     last: DateTime<Utc>,
     times: u64,
-    over: bool,
+    over: Option<DateTime<Utc>>,
+}
+
+/// A minute in which something was noted.
+struct Minute {
+    at: DateTime<Utc>,
+    failed: u64,
+    well: u64,
 }
 
 #[derive(Default)]
 struct State {
-    seen: u64,
-    /// What was noted in the last 10 minutes.
-    recent: VecDeque<(DateTime<Utc>, u64)>,
+    seen: [u64; 2],
+    /// The last 10 minutes, and older failures that nothing went well after.
+    recent: VecDeque<Minute>,
     spell: Option<Spell>,
     /// When the team last heard that it's on; kept for a day after a crowd.
     told: Option<DateTime<Utc>>,
 }
 
 impl State {
-    fn look(&mut self, rule: &Rule, noted: u64, now: DateTime<Utc>) {
-        let new = noted - self.seen;
+    fn look(&mut self, rule: &Rule, noted: [u64; 2], now: DateTime<Utc>) {
+        let [failed, well] = [noted[0] - self.seen[0], noted[1] - self.seen[1]];
         self.seen = noted;
-        if new > 0 {
-            self.recent.push_back((now, new));
+        if failed + well > 0 {
+            let at = now;
+            self.recent.push_back(Minute { at, failed, well });
         }
+        let tried = rule.manner == Manner::Fails;
         while self
             .recent
             .front()
-            .is_some_and(|(at, _)| now - *at >= WINDOW)
+            .is_some_and(|old| now - old.at >= WINDOW)
+            && (!tried || self.recent.iter().any(|minute| minute.well > 0))
         {
             self.recent.pop_front();
         }
-        let sum: u64 = self.recent.iter().map(|(_, times)| times).sum();
+        let sum: u64 = self.recent.iter().map(|minute| minute.failed).sum();
+        let is_on = match tried {
+            true => self.fails(rule.limit),
+            false => sum >= rule.limit,
+        };
         let crowd = rule.manner == Manner::Crowd;
         let Some(spell) = &mut self.spell else {
             let told_today = crowd && self.told.is_some_and(|told| now - told < DAY);
-            if sum >= rule.limit && !told_today {
+            if is_on && !told_today {
                 self.told = None;
-                self.spell = self.recent.front().map(|(from, _)| Spell {
-                    from: *from,
+                let first = self.recent.iter().find(|minute| minute.failed > 0);
+                self.spell = first.map(|first| Spell {
+                    from: first.at,
                     last: now,
                     times: sum,
-                    over: false,
+                    over: None,
                 });
             }
             return;
         };
-        if new > 0 {
-            spell.times += new;
+        if failed > 0 {
+            spell.times += failed;
             spell.last = now;
-            spell.over = false;
         }
         let over = match rule.manner {
-            Manner::Lasts | Manner::Nears => sum == 0,
+            Manner::Fails | Manner::Lasts | Manner::Nears => sum == 0,
             Manner::Stays => false,
-            Manner::Crowd => sum < rule.limit,
+            Manner::Crowd => !is_on,
         };
         if crowd {
             spell.times = sum;
         }
+        spell.over = over.then(|| spell.over.unwrap_or(now));
         // Nobody needs to hear the end of what they never heard of, or of what ended long ago.
-        let untold = self.told.is_none() || rule.manner != Manner::Lasts;
-        if over && (untold || now - spell.last > WINDOW + HOUR) {
+        let untold = self.told.is_none() || matches!(rule.manner, Manner::Nears | Manner::Crowd);
+        if spell.over.is_some_and(|over| untold || now - over >= HOUR) {
             self.spell = None;
             self.told.take_if(|_| !crowd);
-        } else {
-            spell.over = over;
         }
+    }
+
+    /// Enough failures among all the tries, or in 3 minutes in a row, however far apart.
+    fn fails(&self, limit: u64) -> bool {
+        let sum = |of: fn(&Minute) -> u64| self.recent.iter().map(of).sum::<u64>();
+        let (failed, well) = (sum(|minute| minute.failed), sum(|minute| minute.well));
+        let lately = self.recent.iter().rev();
+        let in_a_row = lately.take_while(|minute| minute.well == 0).count();
+        failed >= limit && failed * 4 >= well || in_a_row >= 3
     }
 
     fn news(&self, rule: &'static Rule, now: DateTime<Utc>) -> Option<News> {
         let spell = self.spell.as_ref()?;
-        let reminds = matches!(rule.manner, Manner::Lasts | Manner::Stays);
-        match self.told {
+        let told = self.told;
+        // Nobody may have tried what failed an hour ago.
+        let reminds = match rule.manner {
+            Manner::Fails | Manner::Lasts => told.is_some_and(|told| spell.last > told),
+            Manner::Stays => true,
+            Manner::Nears | Manner::Crowd => false,
+        };
+        match told {
             None => Some(News::New(rule)),
-            Some(_) if spell.over => Some(News::Over(rule)),
+            Some(_) if spell.over.is_some() => Some(News::Over(rule)),
             Some(told) if reminds && now - told >= HOUR => Some(News::Still(rule)),
             Some(_) => None,
         }
@@ -410,7 +462,8 @@ impl Watch {
 
     fn look(&mut self, counts: &Counts, now: DateTime<Utc>) {
         for (state, rule) in self.states.iter_mut().zip(RULES) {
-            state.look(rule, counts.of(rule.problem), now);
+            let noted = [counts.of(rule.problem), counts.well(rule.problem)];
+            state.look(rule, noted, now);
         }
         self.say_started &= now - self.started < HOUR;
         self.sent.retain(|at| now - *at < HOUR);
@@ -471,10 +524,10 @@ impl Watch {
                     "⏸ More is wrong, but {MESSAGES_PER_HOUR} messages were sent in the last hour\nDo: send /alerts here to see everything."
                 );
             }
-            News::New(rule) if rule.manner == Manner::Lasts || rule.manner == Manner::Stays => {
-                ("🔴 ", rule)
+            News::New(rule) if matches!(rule.manner, Manner::Nears | Manner::Crowd) => {
+                ("🟠 ", rule)
             }
-            News::New(rule) => ("🟠 ", rule),
+            News::New(rule) => ("🔴 ", rule),
             News::Still(rule) => ("🔴 Still: ", rule),
             News::Over(rule) => ("🟢 Working again: ", rule),
         };
@@ -528,7 +581,7 @@ impl Watch {
         let states = self.states.iter().zip(RULES);
         let wrong: Vec<String> = states
             .filter_map(|(state, rule)| {
-                let spell = state.spell.as_ref().filter(|spell| !spell.over)?;
+                let spell = state.spell.as_ref().filter(|spell| spell.over.is_none())?;
                 let (from, often) = (clock(spell.from, now), times(spell.times));
                 Some(format!("\n🔴 {}, since {from}, {often}", rule.what))
             })
@@ -816,6 +869,11 @@ mod tests {
             Some(text)
         }
 
+        fn went_well(&mut self, problem: Problem, times: u32) {
+            self.counts.add_well(problem, times);
+            assert_eq!(self.minute(&[]), None);
+        }
+
         fn minutes(&mut self, minutes: usize, noted: &[(Problem, u32)]) -> Vec<String> {
             let each = (0..minutes).filter_map(|_| self.minute(noted));
             each.collect()
@@ -847,8 +905,51 @@ mod tests {
         let mut team = Team::new();
         for _ in 0..12 {
             assert_eq!(team.minute(&[(Problem::Database, 4)]), None);
+            team.went_well(Problem::Database, 1);
             assert!(team.minutes(10, &[]).is_empty());
         }
+    }
+
+    #[test]
+    fn on_a_quiet_day_three_failures_in_a_row_are_enough() {
+        let mut team = Team::new();
+        for _ in 0..2 {
+            assert_eq!(team.minute(&[(Problem::Model, 1)]), None);
+            assert!(team.minutes(120, &[]).is_empty());
+        }
+        let told = team.minute(&[(Problem::Model, 1)]).unwrap();
+        assert!(told.contains("Since 3:31 PM, 3 times."), "{told}");
+
+        let mut team = Team::new();
+        for _ in 0..10 {
+            assert!(team.minutes(2, &[(Problem::Model, 1)]).is_empty());
+            team.went_well(Problem::Model, 1);
+            assert!(team.minutes(30, &[]).is_empty());
+        }
+    }
+
+    #[test]
+    fn on_a_busy_day_a_fifth_of_the_tries_must_fail() {
+        for (well, told) in [(21, false), (20, true)] {
+            let mut team = Team::new();
+            team.went_well(Problem::Database, well);
+            let alert = team.minute(&[(Problem::Database, 5)]);
+            assert_eq!(alert.is_some(), told, "{well}");
+        }
+    }
+
+    #[test]
+    fn what_nobody_tries_is_not_said_to_work_again() {
+        let mut team = Team::new();
+        assert!(team.minute(&[(Problem::Model, 5)]).is_some());
+        assert!(team.minutes(300, &[]).is_empty());
+        let status = team.watch.status(&[], team.now);
+        assert!(
+            status.contains("The AI (Gemini or Claude) fails"),
+            "{status}"
+        );
+        team.counts.add_well(Problem::Model, 1);
+        assert!(team.minute(&[]).unwrap().contains("again"));
     }
 
     #[test]
@@ -863,7 +964,8 @@ mod tests {
         let still = team.minute(&[(Problem::Database, 1)]).unwrap();
         assert!(still.starts_with("🔴 Still: The database"), "{still}");
         assert!(still.contains("Since 3:31 PM, 65 times."), "{still}");
-        assert!(team.minutes(9, &[]).is_empty());
+        team.went_well(Problem::Database, 1);
+        assert!(team.minutes(8, &[]).is_empty());
         let over = team.minute(&[]).unwrap();
         assert!(over.starts_with("🟢 Working again: The database"), "{over}");
         assert!(
@@ -878,6 +980,7 @@ mod tests {
     fn the_status_shows_what_is_wrong_now() {
         let mut team = Team::new();
         team.minute(&[(Problem::Database, 5)]);
+        team.counts.add_well(Problem::Database, 1);
         let status = team.watch.status(&[], team.now);
         assert_eq!(
             status,
@@ -895,7 +998,7 @@ mod tests {
     fn an_end_that_could_not_be_told_for_an_hour_is_dropped() {
         for (minutes, told) in [(30, true), (72, false)] {
             let mut team = Team::new();
-            team.minute(&[(Problem::Database, 5)]);
+            team.minute(&[(Problem::Panic, 1)]);
             for _ in 0..minutes {
                 team.now += TimeDelta::minutes(1);
                 team.watch.look(&team.counts, team.now);

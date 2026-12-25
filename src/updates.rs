@@ -20,6 +20,7 @@ use teloxide::types::{
 };
 use teloxide::update_listeners::{self, AsUpdateStream, UpdateListener};
 
+use checksen::alerts::{self, Problem};
 use checksen::verdict;
 
 use crate::bot;
@@ -181,6 +182,7 @@ impl Polling {
                 JsonRequest::new(self.bot.clone(), GetUpdates(ask)).await
             } => answer,
         };
+        alerts::tried(Problem::Updates, answer.is_ok());
         self.wait = match &answer {
             Err(RequestError::RetryAfter(wait)) => wait.duration(),
             Err(_) => exponential_backoff_strategy(self.failed),

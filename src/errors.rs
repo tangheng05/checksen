@@ -37,10 +37,12 @@ pub fn any(error: &anyhow::Error) -> String {
         .map_or_else(|| error.to_string(), telegram)
 }
 
-pub fn note_unsent(error: &RequestError) {
-    if !is_the_chats(error) {
-        alerts::note(Problem::Replies);
+/// Notes whether something could be sent, unless only the chat is why not.
+pub fn noted<T>(sent: Result<T, RequestError>) -> Result<T, RequestError> {
+    if !sent.as_ref().is_err_and(is_the_chats) {
+        alerts::tried(Problem::Replies, sent.is_ok());
     }
+    sent
 }
 
 /// Whether only the chat is why a reply can't be sent, like a person who blocked the bot.

@@ -1522,7 +1522,7 @@ where
             sent = request.send().await;
         }
     }
-    sent.inspect_err(errors::note_unsent)
+    errors::noted(sent)
 }
 
 /// Removes the row of buttons the tapped one is in, and keeps the rest (🚩 and 👍/👎).
@@ -2779,11 +2779,11 @@ async fn inspect_file(
         file::inspect(&owned_name, owned_mime.as_deref(), content, scans)
     })
     .await;
+    alerts::tried(Problem::Inspection, inspected.is_ok());
     let (file_check, inspected) = match inspected {
         Ok(check) => (check, true),
         Err(error) => {
             tracing::warn!(error = panics::ended(&error), "file inspection failed");
-            alerts::note(Problem::Inspection);
             let unread = Content::Unread(Unread::DownloadFailed);
             (file::inspect(name, mime, unread, Scans::default()), false)
         }
@@ -2844,16 +2844,16 @@ async fn scan(bytes: &[u8], services: &Services, progress: &Progress<'_>) -> (Sc
     drop(heavy);
     let clamav = async {
         let clamav = progress.clamav(services)?;
-        match tokio::time::timeout(clamav_budget(bytes.len()), clamav.is_clean(bytes)).await {
+        let answer = tokio::time::timeout(clamav_budget(bytes.len()), clamav.is_clean(bytes)).await;
+        alerts::tried(Problem::ClamAv, matches!(answer, Ok(Ok(_))));
+        match answer {
             Ok(Ok(clean)) => Some(Ok(clean)),
             Ok(Err(error)) => {
                 tracing::warn!(%error, "ClamAV scan failed");
-                alerts::note(Problem::ClamAv);
                 Some(Err(()))
             }
             Err(_) => {
                 tracing::warn!("ClamAV scan timed out");
-                alerts::note(Problem::ClamAv);
                 Some(Err(()))
             }
         }
@@ -2897,32 +2897,33 @@ async fn lookups(
             tracing::warn!("daily VirusTotal budget used up");
             return Some(Err(()));
         }
-        match tokio::time::timeout(VIRUSTOTAL_BUDGET, virustotal.lookup(sha256)).await {
+        let answer = tokio::time::timeout(VIRUSTOTAL_BUDGET, virustotal.lookup(sha256)).await;
+        alerts::tried(Problem::VirusTotal, matches!(answer, Ok(Ok(_))));
+        match answer {
             Ok(Ok(report)) => Some(Ok(report)),
             Ok(Err(error)) => {
                 tracing::warn!(%error, "VirusTotal lookup failed");
-                alerts::note(Problem::VirusTotal);
                 Some(Err(()))
             }
             Err(_) => {
                 tracing::warn!("VirusTotal lookup timed out");
-                alerts::note(Problem::VirusTotal);
                 Some(Err(()))
             }
         }
     };
     let malwarebazaar = async {
         let malwarebazaar = progress.malwarebazaar(services)?;
-        match tokio::time::timeout(VIRUSTOTAL_BUDGET, malwarebazaar.known_file(sha256)).await {
+        let answer =
+            tokio::time::timeout(VIRUSTOTAL_BUDGET, malwarebazaar.known_file(sha256)).await;
+        alerts::tried(Problem::MalwareBazaar, matches!(answer, Ok(Ok(_))));
+        match answer {
             Ok(Ok(known)) => Some(Ok(known)),
             Ok(Err(error)) => {
                 tracing::warn!(%error, "MalwareBazaar lookup failed");
-                alerts::note(Problem::MalwareBazaar);
                 Some(Err(()))
             }
             Err(_) => {
                 tracing::warn!("MalwareBazaar lookup timed out");
-                alerts::note(Problem::MalwareBazaar);
                 Some(Err(()))
             }
         }
@@ -2937,7 +2938,8 @@ async fn download(
     progress: &Progress<'_>,
 ) -> anyhow::Result<Vec<u8>> {
     let file = fetch(bot, id, services, progress).await;
-    file.inspect_err(|_| alerts::note(Problem::Downloads))
+    alerts::tried(Problem::Downloads, file.is_ok());
+    file
 }
 
 async fn fetch(
@@ -3064,6 +3066,7 @@ async fn check_decoded(
     let mut payloads: Vec<String> = Vec::new();
     let mut to_read = Vec::new();
     for result in decoded {
+        alerts::tried(Problem::Inspection, result.is_ok());
         match result {
             Ok((image, found)) => {
                 complete &= found.is_some();
@@ -3080,7 +3083,6 @@ async fn check_decoded(
             }
             Err(error) => {
                 tracing::warn!(error = panics::ended(&error), "QR decoding failed");
-                alerts::note(Problem::Inspection);
                 complete = false;
             }
         }

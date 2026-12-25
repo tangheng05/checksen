@@ -596,16 +596,16 @@ impl Outside {
             },
             async {
                 let safe_browsing = self.safe_browsing.as_ref()?;
-                match timeout_at(deadline, safe_browsing.lookup(&sent)).await {
+                let answer = timeout_at(deadline, safe_browsing.lookup(&sent)).await;
+                alerts::tried(Problem::SafeBrowsing, matches!(answer, Ok(Ok(_))));
+                match answer {
                     Ok(Ok(threat)) => threat,
                     Ok(Err(error)) => {
                         tracing::warn!(%error, "Safe Browsing lookup failed");
-                        alerts::note(Problem::SafeBrowsing);
                         None
                     }
                     Err(_) => {
                         tracing::warn!("Safe Browsing lookup timed out");
-                        alerts::note(Problem::SafeBrowsing);
                         None
                     }
                 }
@@ -616,16 +616,16 @@ impl Outside {
                     return None;
                 }
                 let abusech = self.abusech.as_ref()?;
-                match timeout_at(deadline, abusech.known_link(&sent)).await {
+                let answer = timeout_at(deadline, abusech.known_link(&sent)).await;
+                alerts::tried(Problem::UrlHaus, matches!(answer, Ok(Ok(_))));
+                match answer {
                     Ok(Ok(listed)) => Some(listed),
                     Ok(Err(error)) => {
                         tracing::warn!(%error, "URLhaus lookup failed");
-                        alerts::note(Problem::UrlHaus);
                         None
                     }
                     Err(_) => {
                         tracing::warn!("URLhaus lookup timed out");
-                        alerts::note(Problem::UrlHaus);
                         None
                     }
                 }

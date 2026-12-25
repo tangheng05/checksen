@@ -44,6 +44,7 @@ use teloxide::dispatching::{DefaultKey, DispatcherBuilder, UpdateHandler};
 use teloxide::prelude::*;
 use teloxide::types::{BotCommand, BotCommandScope, Me, Recipient};
 use tokio::signal::unix::{SignalKind, signal};
+use tokio::time::MissedTickBehavior;
 use tokio_util::task::TaskTracker;
 
 const STOP_LIMIT: Duration = Duration::from_secs(20);
@@ -196,7 +197,7 @@ async fn main() -> anyhow::Result<()> {
         admins,
         stats: stats.clone(),
         alert_channel,
-        alerts: alerts.clone(),
+        alerts,
         protected: protect::Protected::load(store.as_deref()).await?,
         ai,
         listener,
@@ -209,8 +210,7 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(downloads::keep_clear(services.clone()));
     tokio::spawn(stats::send_weekly_drafts(bot.clone(), services.clone()));
     if team.is_some() {
-        let (bot, services) = (bot.clone(), services.clone());
-        tokio::spawn(async move { alerts.keep_watch(bot, || services.readings()).await });
+        tokio::spawn(tell_team(bot.clone(), services.clone()));
     }
 
     let stopped = stop_signal()?;
@@ -220,6 +220,25 @@ async fn main() -> anyhow::Result<()> {
         stats.flush(store).await;
     }
     Ok(())
+}
+
+/// Watches for what the team should know, and asks the database how it is, each on its own time.
+async fn tell_team(bot: Bot, services: Arc<bot::Services>) {
+    let ask_database = async {
+        let Some(store) = &services.store else {
+            return;
+        };
+        let mut every = tokio::time::interval(alerts::EVERY);
+        every.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            every.tick().await;
+            if let Err(error) = store.ask().await {
+                tracing::warn!(%error, "the database doesn't answer");
+            }
+        }
+    };
+    let watch = services.alerts.keep_watch(bot, || services.readings());
+    tokio::join!(watch, ask_database);
 }
 
 fn is_public(team: Option<ChatId>, channel: &Option<Recipient>) -> bool {
@@ -500,7 +519,9 @@ mod tests {
 
     use checksen::alerts::{COUNTS, Counts, Problem, Readings, Space};
     use chrono::{DateTime, TimeDelta};
+    use futures::StreamExt;
     use serde_json::{Value, json};
+    use teloxide::update_listeners::AsUpdateStream;
 
     use super::*;
     use crate::bot::tests::{me, services};
@@ -819,6 +840,7 @@ mod tests {
         assert!(told[0].contains("61 times"), "{}", told[0]);
         // Both were over by then, or an hour old.
         assert!(!told[0].contains("crashed") && !told[0].contains("started"));
+        counts.add_well(Problem::Updates, 1);
         look(&alerts, &bot, &counts, &mut now, 30, &[]).await;
         assert_eq!(calls.of("sendMessage").len(), tried + 2);
         assert!(texts(&calls)[tried + 1].starts_with("🟢 Working again"));
@@ -1198,13 +1220,23 @@ mod tests {
         dispatch(&bot, &services, updates.collect()).await;
 
         let store = services.store.as_deref().unwrap();
-        let lookups = (0..5).map(|_| store.save_language(WHO, verdict::Lang::En));
-        futures::future::join_all(lookups).await;
-        let (guests, _queue) = tokio::sync::mpsc::unbounded_channel();
-        guest::listen(&bot, None, guests).await;
-        for _ in 0..5 {
-            guest::log_poll_error(bot.get_updates().await.unwrap_err()).await;
+        let failed = COUNTS.of(Problem::Database);
+        let asked = (0..5).map(|_| store.ask());
+        futures::future::join_all(asked).await;
+        assert_eq!(COUNTS.of(Problem::Database), failed + 5);
+        let telling = tokio::spawn(tell_team(bot.clone(), services.clone()));
+        while COUNTS.of(Problem::Database) < failed + 6 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        telling.abort();
+        let (guests, _queue) = tokio::sync::mpsc::unbounded_channel();
+        let mut updates = guest::listen(&bot, None, guests).await;
+        let mut updates = updates.as_stream();
+        for _ in 0..3 {
+            assert!(updates.next().await.unwrap().is_err());
+        }
+        assert_eq!(COUNTS.of(Problem::Updates), 3);
+        COUNTS.add(Problem::Updates, 2);
         for call in [
             ModelCall::Text,
             ModelCall::Screenshot,
@@ -1222,7 +1254,8 @@ mod tests {
         assert!(used.iter().flatten().count() == 34);
         let guard = &services.guard;
         let unsent = COUNTS.of(Problem::Replies);
-        errors::note_unsent(&teloxide::ApiError::BotBlocked.into());
+        let blocked = Err::<(), _>(teloxide::ApiError::BotBlocked.into());
+        assert!(errors::noted(blocked).is_err());
         assert_eq!(COUNTS.of(Problem::Replies), unsent);
         guest::tests::answer_a_tag(bot.clone(), &services).await;
         assert_eq!(COUNTS.of(Problem::Replies), unsent + 1);
