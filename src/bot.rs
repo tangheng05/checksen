@@ -3229,12 +3229,13 @@ fn urls_in(msg: &Message) -> Vec<Url> {
             InlineKeyboardButtonKind::Url(url) => link::parse_http_url(url.as_str()),
             _ => None,
         });
-    // A bot can show a big card for a link that is nowhere in the text.
+    // A bot can show a big card for a link that is nowhere in the text. It is seen first.
     let preview = msg
         .link_preview_options()
         .filter(|options| !options.is_disabled)
         .and_then(|options| url_from_entity_text(options.url.as_deref()?));
-    for url in linked.chain(buttons).chain(preview) {
+    let first = usize::from(preview.is_some());
+    for url in preview.into_iter().chain(linked).chain(buttons) {
         // One link per site, so a different site further down still gets checked.
         let repeats = |seen: &Url| {
             seen.host() == url.host() && (link::stands_out(seen) || !link::stands_out(&url))
@@ -3244,7 +3245,7 @@ fn urls_in(msg: &Message) -> Vec<Url> {
         }
     }
     if urls.len() > MAX_LINKS_PER_MESSAGE {
-        urls.sort_by_key(|url| !link::stands_out(url));
+        urls[first..].sort_by_key(|url| !link::stands_out(url));
     }
     urls.truncate(MAX_LINKS_PER_MESSAGE);
     urls
@@ -3517,6 +3518,14 @@ pub mod tests {
         assert!(urls(&off).is_empty());
         let key = |msg: &Message| cache_key(&guard, msg, Lang::Km, Care::Asked);
         assert_ne!(key(&card), key(&off));
+
+        // Behind as many others as are checked, even ones that download something.
+        let others = ["a", "b", "c"].map(|name| format!("https://{name}.example/x.apk"));
+        let mut others = serde_json::to_value(links(&others)).unwrap();
+        others["link_preview_options"] = serde_json::json!({"url": "https://aba-verify.top/win"});
+        let others: Message = serde_json::from_value(others).unwrap();
+        assert_eq!(urls(&others)[0], "https://aba-verify.top/win");
+        assert_eq!(urls(&others).len(), 3);
     }
 
     #[test]
