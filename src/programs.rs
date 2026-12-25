@@ -131,10 +131,11 @@ impl Programs {
         inspect: impl AsyncFnOnce(Download) -> (Vec<Check>, bool),
     ) -> Result<Found, ()> {
         // One at a time for each chat and each person, so nobody's links take both places.
-        let chat = ask.guard.turn(("a download in", ask.chat));
-        let _chat = timeout_at(turn_by, chat).await.map_err(drop)?;
+        // Always the person's turn first: no chat waits for it, and nobody waits in a circle.
         let asker = ask.guard.turn(("a download for", ask.asker));
         let _asker = timeout_at(turn_by, asker).await.map_err(drop)?;
+        let chat = ask.guard.turn(("a download in", ask.chat));
+        let _chat = timeout_at(turn_by, chat).await.map_err(drop)?;
         // Held to the end, so no more than these files are in memory.
         let room = timeout_at(turn_by, self.room.acquire()).await;
         let _room = room.map_err(drop)?.map_err(drop)?;
@@ -1448,6 +1449,59 @@ pub mod tests {
             let last = edits.next_back().or_else(|| sent.next_back()).unwrap();
             last["text"].as_str().unwrap().to_owned()
         })
+    }
+
+    #[tokio::test]
+    async fn waiting_for_ones_own_turn_holds_up_no_group() {
+        let site = site(|path| {
+            let wait = if path == "/slow.apk" { 60_000 } else { 0 };
+            [http("200 OK", APK, b"PK"), vec![(wait, trojan().into())]].concat()
+        })
+        .await;
+        let mut services = services();
+        services.programs = quick(60_000, 60_000);
+        let checked = async |chat: u64, asker: u64, name: &str| {
+            let program = program(&site, name, &services).await;
+            let ask = Ask {
+                asker,
+                ..ask(&site.url(name), chat, program, &services)
+            };
+            let done = async |_: Download| (Vec::new(), true);
+            services.programs.check(ask, done).await.is_some()
+        };
+        let slow = checked(1, 7, "/slow.apk");
+        let behind_it = checked(2, 7, "/a.apk");
+        let other = async {
+            while site.downloads().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let had = tokio::time::timeout(Duration::from_secs(5), checked(2, 8, "/b.apk")).await;
+            services.programs.stop();
+            had
+        };
+        let (_, _, other) = tokio::join!(slow, behind_it, other);
+        assert_eq!(other, Ok(true), "someone else in the second group");
+    }
+
+    #[tokio::test]
+    async fn nobody_waits_for_each_other_in_a_circle() {
+        let site = site(|_| http("200 OK", APK, &trojan())).await;
+        let mut services = services();
+        services.programs = quick(60_000, 60_000);
+        let program = program(&site, "/a.apk", &services).await;
+        let checks = (0..40_u64).map(async |n| {
+            let link = site.url(&format!("/{n}.apk"));
+            let ask = Ask {
+                // Under the day's five for each person.
+                asker: n % 10,
+                ..ask(&link, n / 3 % 4, program.clone(), &services)
+            };
+            let done = async |_: Download| (Vec::new(), true);
+            services.programs.check(ask, done).await.is_some()
+        });
+        let all = tokio::time::timeout(Duration::from_secs(30), join_all(checks)).await;
+        assert_eq!(all.expect("no circle"), [true; 40]);
     }
 
     #[tokio::test(flavor = "multi_thread")]
