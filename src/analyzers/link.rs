@@ -120,8 +120,8 @@ const BAKONG_OFFICE: [&str; 3] = ["ធនាគារ", "ជំនួយ", "ផ�
 
 /// Country endings sold to anyone, where "gov" isn't kept for the government.
 const FREELY_SOLD: [&str; 9] = ["cc", "cf", "ga", "gq", "st", "su", "tk", "tv", "ws"];
-/// Governments' own sites under names that anyone could have bought elsewhere.
-const REAL_E_GOV: [&str; 3] = ["e-gov.az", "e-gov.bg", "e-gov.kz"];
+/// A government's own site under a name that anyone could have bought elsewhere.
+const REAL_E_GOV: &str = "e-gov.az";
 const GOVERNMENT_SERVICES: [&str; 4] = ["arrival", "evisa", "visa", "immigration"];
 
 const OFFICIAL_TELEGRAM_ACCOUNTS: [&str; 4] = ["telegram", "botfather", "telegramtips", "durov"];
@@ -1427,7 +1427,7 @@ pub(super) fn is_a_governments(host: &str) -> bool {
 
 /// "gov", "gov-kh" or "go-kh" in a name that no government gives out.
 fn poses_as_government(host: &str, labels: &[&str]) -> bool {
-    let is_real = psl::domain_str(host).is_some_and(|domain| REAL_E_GOV.contains(&domain));
+    let is_real = psl::domain_str(host) == Some(REAL_E_GOV);
     // gov.harvard.edu teaches government. "ac" alone is a country's ending.
     let suffix = psl::suffix_str(host).unwrap_or_default();
     let academic = suffix == "edu" || suffix.starts_with("edu.") || suffix.starts_with("ac.");
@@ -1968,8 +1968,7 @@ mod tests {
             "www2.gov.bc.ca",
             "www.gov.scot",
             "www.gov.wales",
-            "e-gov.kz",
-            "e-gov.bg",
+            "egov.kz",
             "www.e-gov.az",
             "gov.harvard.edu",
             "www.gov.cam.ac.uk",
