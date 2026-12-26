@@ -24,6 +24,20 @@ WantedBy=multi-user.target
 
 Keep the keys in `.env` to yourself with `chmod 600 /opt/checksen/.env`. Then `systemctl enable --now checksen`. To update: `git pull && cargo build --release && systemctl restart checksen`.
 
+### Going back to an older version
+
+Versions from before the private chat guard (`/guard`) can't read what people's private chats send the bot, and write what still waits for it into their log, words and all. So before you go back to one, drop what waits:
+
+```sh
+cd /opt/checksen && git checkout <older version> && cargo build --release
+systemctl stop checksen
+# With your own Bot API server, use http://127.0.0.1:8081 instead.
+curl "https://api.telegram.org/bot$TELOXIDE_TOKEN/deleteWebhook?drop_pending_updates=true"
+systemctl start checksen   # once curl shows "ok":true
+```
+
+This also drops the ordinary messages that wait, so those get no answer. Private chats are no longer guarded then, and the older version can't say so: tell the people who connected theirs yourself.
+
 ### Told when it stops
 
 With `TEAM_GROUP` set, the bot tells that group what goes wrong, but it can't say that it crashed. `checksen --down` says it instead:
