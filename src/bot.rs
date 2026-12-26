@@ -1628,17 +1628,29 @@ fn target<'a>(msg: &'a Message, me: &Me, command: Option<&str>) -> Option<&'a Me
         .reply_to_message()
         .and_then(|replied| replied.from.as_ref())
         .is_some_and(|user| user.id == me.id);
-    (msg.chat.is_private() || asked || replies_to_bot).then_some(msg)
+    let for_the_bot = msg.chat.is_private() && !is_service(msg);
+    (for_the_bot || asked || replies_to_bot).then_some(msg)
 }
 
-/// What follows a command, like the payload of /start or the text of /check.
+/// What Telegram itself writes in a chat, like that a message was pinned.
+fn is_service(msg: &Message) -> bool {
+    use teloxide::types::MessageKind::{Common, Dice, Empty, Giveaway, GiveawayWinners, Invoice};
+    !matches!(
+        msg.kind,
+        Common(_) | Dice(_) | Giveaway(_) | GiveawayWinners(_) | Invoice(_) | Empty {}
+    )
+}
+
+/// What follows a command, like the payload of /start or the text of /check. The bot's name alone
+/// is nothing.
 fn command_args(msg: &Message) -> Option<&str> {
     after_command(own_words(msg).or(msg.text())?)
 }
 
 fn after_command(text: &str) -> Option<&str> {
     let (_, args) = text.strip_prefix('/')?.split_once(char::is_whitespace)?;
-    Some(args.trim()).filter(|args| !args.is_empty())
+    let only_the_bot = |args: &str| args.strip_prefix('@').is_some_and(link::is_own_bot);
+    Some(args.trim()).filter(|args| !args.is_empty() && !only_the_bot(args))
 }
 
 /// What stands between a message's own words and those it quotes from another chat.
@@ -4862,6 +4874,58 @@ pub mod tests {
             }
         }
         assert_eq!(command_args(&message("private", "/start", None)), None);
+    }
+
+    #[test]
+    fn check_with_only_the_bots_name_checks_the_message_it_replies_to() {
+        for text in ["/check @CheckSen_bot", "/check@CheckSen_bot @checksen_bot "] {
+            for chat in ["group", "private"] {
+                let asks = message(chat, text, Some(scam_message(false)));
+                assert_eq!(target_id(&asks), Some(1), "{text}");
+                let alone = message(chat, text, None);
+                assert_eq!(checked_text(&alone, Care::Asked), None, "{text}");
+            }
+        }
+        for text in [
+            "/check @CheckSenAlerts",
+            "/check @CheckSen_bott",
+            "/check @CheckSen_bot send the code",
+        ] {
+            let asks = message("group", text, Some(scam_message(false)));
+            assert_eq!(target_id(&asks), Some(2), "{text}");
+        }
+    }
+
+    #[test]
+    fn service_messages_in_a_private_chat_get_no_answer() {
+        let sent = |chat: &str, fields: serde_json::Value| {
+            let mut msg = serde_json::to_value(message(chat, "x", None)).unwrap();
+            let msg = msg.as_object_mut().unwrap();
+            msg.remove("text");
+            msg.remove("entities");
+            msg.extend(fields.as_object().unwrap().clone());
+            serde_json::from_value(msg.clone().into()).unwrap()
+        };
+        let pinned = serde_json::to_value(scam_message(false)).unwrap();
+        for (fields, answered) in [
+            (serde_json::json!({"pinned_message": pinned}), false),
+            (
+                serde_json::json!({"message_auto_delete_timer_changed":
+                    {"message_auto_delete_time": 86_400}}),
+                false,
+            ),
+            (serde_json::json!({"write_access_allowed": {}}), false),
+            (
+                serde_json::json!({"dice": {"emoji": "🎲", "value": 3}}),
+                true,
+            ),
+            // Of a kind it doesn't know, so it may be something someone sent.
+            (serde_json::json!({"hologram": {}}), true),
+        ] {
+            let msg = sent("private", fields.clone());
+            assert_eq!(target_id(&msg).is_some(), answered, "{fields}");
+            assert_eq!(target_id(&sent("group", fields.clone())), None, "{fields}");
+        }
     }
 
     #[test]

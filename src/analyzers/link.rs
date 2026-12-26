@@ -127,7 +127,8 @@ const GOVERNMENT_SERVICES: [&str; 4] = ["arrival", "evisa", "visa", "immigration
 
 const OFFICIAL_TELEGRAM_ACCOUNTS: [&str; 4] = ["telegram", "botfather", "telegramtips", "durov"];
 /// CheckSen's own bot and channel.
-const OWN_ACCOUNTS: [&str; 2] = ["checksen_bot", "checksenalerts"];
+const OWN_CHANNEL: &str = "checksenalerts";
+const OWN_ACCOUNTS: [&str; 2] = ["checksen_bot", OWN_CHANNEL];
 /// This bot's name as Telegram gives it, which differs on a test bot.
 static OWN_BOT: OnceLock<String> = OnceLock::new();
 const SUPPORT_WORDS: [&str; 16] = [
@@ -1115,6 +1116,10 @@ fn is_own(username: &str, bot: Option<&str>) -> bool {
 
 pub fn is_own_account(username: &str) -> bool {
     is_own(username, OWN_BOT.get().map(String::as_str))
+}
+
+pub fn is_own_bot(username: &str) -> bool {
+    is_own_account(username) && !username.eq_ignore_ascii_case(OWN_CHANNEL)
 }
 
 fn copies_checksen(username: &str, bot: Option<&str>) -> bool {
