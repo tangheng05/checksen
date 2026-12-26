@@ -1391,13 +1391,22 @@ mod tests {
 
         let store = services.store.as_deref().unwrap();
         let failed = COUNTS.of(Problem::Database);
+        let saved = (0..5).map(|_| store.save_language(WHO, verdict::Lang::En));
+        futures::future::join_all(saved).await;
+        assert_eq!(COUNTS.of(Problem::Database), failed + 5);
         let asked = (0..5).map(|_| store.ask());
         futures::future::join_all(asked).await;
-        assert_eq!(COUNTS.of(Problem::Database), failed + 5);
+        assert_eq!(COUNTS.of(Problem::DatabaseDown), 5);
         let telling = tokio::spawn(tell_team(bot.clone(), services.clone()));
-        while COUNTS.of(Problem::Database) < failed + 6 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        let asked = async {
+            while COUNTS.of(Problem::DatabaseDown) < 6 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let asked = tokio::time::timeout(Duration::from_secs(20), asked).await;
+        assert!(asked.is_ok());
+        // Whether it answers at all says nothing about what is saved in it.
+        assert_eq!(COUNTS.of(Problem::Database), failed + 5);
         telling.abort();
         let (guests, _queue) = tokio::sync::mpsc::unbounded_channel();
         let mut updates = guest::listen(&bot, None, guests).await;
@@ -1426,8 +1435,20 @@ mod tests {
         let blocked = Err::<(), _>(teloxide::ApiError::BotBlocked.into());
         assert!(errors::noted(blocked).is_err());
         assert_eq!(COUNTS.of(Problem::Replies), unsent);
-        guest::tests::answer_a_tag(bot.clone(), &services).await;
+        guest::tests::answer_a_tag("q", bot.clone(), &services).await;
         assert_eq!(COUNTS.of(Problem::Replies), unsent + 1);
+        let (late, asked) = telegram(|_, _| {
+            json!({"ok": false, "error_code": 400, "description":
+                "Bad Request: query is too old and response timeout expired or query ID is invalid"})
+        })
+        .await;
+        guest::tests::answer_a_tag("late", late, &services).await;
+        assert_eq!(asked.of("answerGuestQuery").len(), 1);
+        assert_eq!(
+            COUNTS.of(Problem::Replies),
+            unsent + 1,
+            "too late isn't broken"
+        );
         // Each of these sends something without `bot::send`.
         services.protected.set(ChatId(-5), true, Some(false));
         let who = json!({"id": 5, "is_bot": false, "first_name": "Zebra"});
@@ -1539,6 +1560,7 @@ mod tests {
         for what in [
             "CheckSen started",
             "The database fails",
+            "The database doesn't answer",
             "Telegram gives no updates",
             "Replies can't be sent",
             "Tags in other chats aren't answered",

@@ -81,6 +81,8 @@ use Manner::{Every, Fails, Lasts, Stays, Today};
 problems! {
     Database, 5, Fails("The database works again"), "The database fails or hangs",
         "check that Postgres runs and that its disk isn't full.";
+    DatabaseDown, 5, Fails("The database answers again"), "The database doesn't answer",
+        "check that Postgres runs and that its disk isn't full.";
     Updates, 3, Fails("Telegram gives updates again"), "Telegram gives no updates",
         "check the server's connection, and that no second bot runs with this token.";
     Replies, 10, Fails("Replies are sent again"), "Replies can't be sent",
@@ -354,6 +356,10 @@ impl State {
     fn look(&mut self, rule: &Rule, noted: [u64; 2], now: DateTime<Utc>) {
         let [failed, well] = [noted[0] - self.seen[0], noted[1] - self.seen[1]];
         self.seen = noted;
+        // Yesterday's last minutes say nothing about today.
+        if rule.manner == Today {
+            self.recent.clear();
+        }
         if failed + well > 0 {
             let at = now;
             self.recent.push_back(Minute { at, failed, well });
@@ -367,7 +373,7 @@ impl State {
         }
         let sum: u64 = self.recent.iter().map(|minute| minute.failed).sum();
         let reached = match tried {
-            true => self.fails(rule),
+            true => self.fails(rule, self.spell.is_some()),
             false => sum >= rule.limit,
         };
         let Some(spell) = &mut self.spell else {
@@ -381,9 +387,9 @@ impl State {
             return;
         };
         let is_on = match rule.manner {
-            Fails(_) | Lasts(_) => sum > 0,
+            Lasts(_) => sum > 0,
             Stays => true,
-            Today | Every(_) => reached,
+            Fails(_) | Today | Every(_) => reached,
         };
         if failed > 0 {
             spell.last = now;
@@ -395,14 +401,19 @@ impl State {
         spell.over = (!is_on).then(|| spell.over.unwrap_or(now));
         // Nobody needs to hear of what ended long ago, or the end of what has no words for it.
         let told = self.told.is_some_and(|told| told >= spell.from);
-        let done = told && matches!(rule.manner, Today | Every(_));
+        let done = match rule.manner {
+            Today => told || spell.last.date_naive() != now.date_naive(),
+            Every(_) => told,
+            _ => false,
+        };
         if spell.over.is_some_and(|over| done || now - over >= HOUR) {
             self.spell = None;
         }
     }
 
-    /// Enough failures among all the tries, or in 3 minutes in a row, however far apart.
-    fn fails(&self, rule: &Rule) -> bool {
+    /// Enough failures among all the tries, or in 3 minutes in a row, however far apart. Once it's
+    /// `on`, any number is enough.
+    fn fails(&self, rule: &Rule, on: bool) -> bool {
         let sum = |of: fn(&Minute) -> u64| self.recent.iter().map(of).sum::<u64>();
         let (failed, well) = (sum(|minute| minute.failed), sum(|minute| minute.well));
         let times = match rule.problem {
@@ -412,7 +423,8 @@ impl State {
         };
         let lately = self.recent.iter().rev();
         let in_a_row = lately.take_while(|minute| minute.well == 0).count();
-        times >= rule.limit && failed * 4 >= well || in_a_row >= 3
+        let enough = times >= if on { 1 } else { rule.limit };
+        enough && failed * 4 >= well || in_a_row >= 3
     }
 
     fn news(&self, rule: &'static Rule, now: DateTime<Utc>) -> Option<News> {
@@ -1095,6 +1107,47 @@ mod tests {
             assert!(team.minutes(12 * 60, &[]).is_empty());
             assert_eq!(team.minutes(60, &[(problem, 1)]).len(), 1);
         }
+    }
+
+    #[test]
+    fn a_new_day_starts_without_yesterdays_limits() {
+        let used_up = [(Problem::VoiceUsedUp, 1)];
+        // Until 6:59 AM, a minute before the limits start again.
+        let mut team = Team::new();
+        assert_eq!(team.minutes(929, &used_up).len(), 1);
+        assert!(team.minutes(6, &[]).is_empty());
+        let told = team.minutes(10, &used_up);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains("Since 7:06 AM."), "{}", told[0]);
+
+        // Used up while nothing could be sent, and no longer true when it can.
+        let mut team = Team::new();
+        team.now += TimeDelta::minutes(925);
+        for _ in 0..4 {
+            team.now += TimeDelta::minutes(1);
+            team.counts.add(Problem::VoiceUsedUp, 1);
+            team.watch.look(&team.counts, team.now);
+        }
+        assert!(team.minutes(30, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_busy_service_works_again_when_few_tries_fail() {
+        let mut team = Team::new();
+        assert_eq!(team.minutes(5, &[(Problem::Model, 10)]).len(), 1);
+        let mut told = Vec::new();
+        for _ in 0..60 {
+            team.counts.add_well(Problem::Model, 100);
+            told.extend(team.minute(&[(Problem::Model, 1)]));
+        }
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].starts_with("🟢 The AI works again"), "{}", told[0]);
+        // Three bad minutes after a thousand good tries are not over at once.
+        let mut team = Team::new();
+        team.went_well(Problem::Model, 1_000);
+        let told = team.minutes(8, &[(Problem::Model, 1)]);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].starts_with("🔴 The AI"), "{}", told[0]);
     }
 
     #[test]

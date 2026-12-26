@@ -74,7 +74,21 @@ struct Answer {
     #[serde(default)]
     result: Value,
     error_code: Option<i64>,
+    #[serde(default)]
+    description: String,
 }
+
+/// Nobody can answer the tag any more, which is no failure of the bot.
+#[derive(Debug)]
+struct TooLate;
+
+impl std::fmt::Display for TooLate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("too late to answer")
+    }
+}
+
+impl std::error::Error for TooLate {}
 
 /// Errors never carry the URL, which holds the bot token, or Telegram's words, which can quote
 /// the message.
@@ -94,6 +108,7 @@ async fn call(bot: &Bot, method: &str, body: &Value) -> anyhow::Result<Value> {
     let answer: Answer = serde_json::from_slice(&body)
         .ok()
         .context("unreadable answer")?;
+    anyhow::ensure!(!answer.description.contains("query is too old"), TooLate);
     let code = answer.error_code.unwrap_or_default();
     anyhow::ensure!(answer.ok, "Telegram answered with error {code}");
     Ok(answer.result)
@@ -345,7 +360,9 @@ async fn answer(bot: Bot, tag: Tag, me: Me, services: Arc<Services>) {
     let result = inline::article("CheckSen", "", content);
     let body = json!({"guest_query_id": query_id, "result": result});
     let answered = call(&bot, "answerGuestQuery", &body).await;
-    alerts::tried(Problem::Replies, answered.is_ok());
+    if !answered.as_ref().is_err_and(|error| error.is::<TooLate>()) {
+        alerts::tried(Problem::Replies, answered.is_ok());
+    }
     if let Err(error) = answered {
         tracing::warn!(%error, "could not answer a tag");
     }
@@ -839,8 +856,8 @@ pub mod tests {
         }
     }
 
-    pub async fn answer_a_tag(bot: Bot, services: &Arc<Services>) {
-        let guest = guest("q", tag("@CheckSen_bot hi"));
+    pub async fn answer_a_tag(id: &str, bot: Bot, services: &Arc<Services>) {
+        let guest = guest(id, tag("@CheckSen_bot hi"));
         handle(bot, guest, bot::tests::me(), services.clone()).await;
     }
 

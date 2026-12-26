@@ -215,7 +215,7 @@ If there is no understandable speech, such as music or silence, set is_message t
 
 const MAX_TRANSCRIPT_CHARS: usize = 4_000;
 
-/// The model answered that it won't read what it was sent, for a reason of its own.
+/// The model answered, but not about what it was sent: it won't or can't read that.
 #[derive(Debug)]
 pub struct Refused;
 
@@ -509,7 +509,12 @@ fn refused(status: StatusCode, body: &[u8]) -> anyhow::Error {
         .iter()
         .find_map(|key| answer["error"][key].as_str())
         .filter(|name| name.chars().all(|c| c.is_ascii_alphabetic() || c == '_'));
+    let wrong_key = String::from_utf8_lossy(body).contains("API_KEY_INVALID");
     match name {
+        // Gemini's words for a picture it can't read. Anthropic's also mean that nothing is paid.
+        Some(name @ "INVALID_ARGUMENT") if !wrong_key => {
+            anyhow!(Refused).context(format!("HTTP {status} {name}"))
+        }
         Some(name) => anyhow!("HTTP {status} {name}"),
         None => anyhow!("HTTP {status}"),
     }
@@ -561,6 +566,21 @@ mod tests {
         assert!(works(&Ok(())));
         assert!(works::<()>(&Err(Refused.into())));
         assert!(!works::<()>(&Err(anyhow!("HTTP 503"))));
+    }
+
+    #[test]
+    fn a_picture_gemini_cannot_read_is_no_failure_but_a_wrong_key_is() {
+        let error = |body: &str| refused(StatusCode::BAD_REQUEST, body.as_bytes());
+        let picture =
+            r#"{"error":{"status":"INVALID_ARGUMENT","message":"Unable to process input image."}}"#;
+        assert!(works::<()>(&Err(error(picture))));
+        for ours in [
+            r#"{"error":{"status":"INVALID_ARGUMENT","message":"API key not valid.","details":[{"reason":"API_KEY_INVALID"}]}}"#,
+            r#"{"error":{"status":"FAILED_PRECONDITION","message":"User location is not supported."}}"#,
+            r#"{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low"}}"#,
+        ] {
+            assert!(!works::<()>(&Err(error(ours))), "{ours}");
+        }
     }
 
     #[test]

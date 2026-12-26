@@ -20,7 +20,9 @@ use crate::env_var;
 const DEFAULT_MODELS: &str = "gemini-3.5-flash-lite,gemini-3.1-flash-lite";
 
 /// Gemini's reasons for not answering that are about the message.
-const REFUSALS: [&str; 6] = [
+const REFUSALS: [&str; 8] = [
+    "OTHER",
+    "MAX_TOKENS",
     "SAFETY",
     "RECITATION",
     "LANGUAGE",
@@ -358,12 +360,13 @@ mod tests {
 
     #[test]
     fn blocked_or_truncated_responses_are_errors() {
-        for reason in ["SAFETY", "MAX_TOKENS"] {
+        for reason in ["SAFETY", "OTHER", "MAX_TOKENS", "MALFORMED_RESPONSE"] {
             let body = format!(
                 r#"{{"candidates":[{{"finishReason":"{reason}","content":{{"parts":[]}}}}]}}"#
             );
             let error = parse_response(body.as_bytes()).err().unwrap();
-            assert_eq!(error.is::<Refused>(), reason == "SAFETY", "{reason}");
+            let ours = reason == "MALFORMED_RESPONSE";
+            assert_eq!(error.is::<Refused>(), !ours, "{reason}");
         }
         let blocked = parse_transcript(br#"{"promptFeedback":{"blockReason":"OTHER"}}"#);
         assert!(blocked.unwrap_err().is::<Refused>());

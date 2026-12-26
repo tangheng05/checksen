@@ -73,7 +73,7 @@ fn schema() -> Value {
 fn parse_response(body: &[u8]) -> anyhow::Result<Classification> {
     let response: Value = read_answer(body)?;
     let stop_reason = response["stop_reason"].as_str();
-    if stop_reason == Some("refusal") {
+    if matches!(stop_reason, Some("refusal" | "max_tokens")) {
         bail!(Refused);
     }
     ensure!(
@@ -118,7 +118,8 @@ mod tests {
     fn refusals_and_truncation_are_errors() {
         for stop_reason in ["refusal", "max_tokens"] {
             let body = format!(r#"{{"stop_reason":"{stop_reason}","content":[]}}"#);
-            assert!(parse_response(body.as_bytes()).is_err());
+            let error = parse_response(body.as_bytes()).err().unwrap();
+            assert!(error.is::<Refused>(), "{stop_reason}");
         }
     }
 }

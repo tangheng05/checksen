@@ -191,17 +191,26 @@ impl Store {
 
     /// Every call goes through here: someone's next message waits for it.
     async fn timed<T>(&self, call: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+        self.timed_as(Problem::Database, call).await
+    }
+
+    async fn timed_as<T>(
+        &self,
+        kind: Problem,
+        call: impl Future<Output = anyhow::Result<T>>,
+    ) -> anyhow::Result<T> {
         let done = tokio::time::timeout(TIME_LIMIT, call).await;
         if done.is_err() {
             *self.hung.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
         }
-        alerts::tried(Problem::Database, matches!(done, Ok(Ok(_))));
+        alerts::tried(kind, matches!(done, Ok(Ok(_))));
         done.context("took too long")?
     }
 
-    /// Asks the smallest question, so a database that is down is noticed when nobody writes.
+    /// Asks the smallest question, so a database that is down is noticed when nobody writes. Its
+    /// own kind, since it can go well while everything else fails.
     pub async fn ask(&self) -> anyhow::Result<()> {
-        self.timed(async {
+        self.timed_as(Problem::DatabaseDown, async {
             sqlx::query("SELECT 1").execute(&self.pool).await?;
             Ok(())
         })
