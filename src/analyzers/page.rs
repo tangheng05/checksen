@@ -53,6 +53,74 @@ static ATTRIBUTE: LazyLock<Regex> =
 static ENTITY: LazyLock<Regex> =
     LazyLock::new(|| compile(r"&(?:#(?P<dec>\d{1,7})|#x(?P<hex>[0-9a-f]{1,6})|(?P<name>[a-z]+));"));
 
+static ASKING_FIELD: LazyLock<Regex> = LazyLock::new(|| {
+    compile(concat!(
+        r"\b(?:cards?(?: ?(?:number|num|no|nr|holder|name|details|info|cvc|cvv|code|exp\w*))?",
+        r"|(?:credit|debit|bank) ?card\w*|cc ?(?:number|num|no|csc|cvc|cvv|exp|name)\w*",
+        r"|cvv2?|cvc2?|csc|mm +(?:yy){1,2}|mmyy|digits on the back|pin ?(?:code|number|no)?",
+        r"|otp\w*|one time (?:code|password)|passcode",
+        r"|(?:sms|verif\w*|security|login|confirm\w*)? ?codes?|iban",
+        r"|bank ?acc(?:oun)?t\w*|acc(?:oun)?t ?(?:number|num|no|nr))\b",
+        r"|លេខកាត|កាត(?:ធនាគារ|ឥណទាន|ឥណពន្ធ)|លេខសម្ងាត់|កូដ|លេខគណនី|គណនីធនាគារ",
+    ))
+});
+/// Codes and cards that every shop asks for.
+static ORDINARY_FIELD: LazyLock<Regex> = LazyLock::new(|| {
+    compile(concat!(
+        r"\b(?:promo(?:tion)?|discount|coupon|voucher|gift|post(?:al)?|zip|country|area|referral",
+        r"|invit\w+|product|item|student|class|course|booking|tracking|order|parcel|qr|bar",
+        r"|colou?r|dial(?:ing)?|lang(?:uage)?|currency|airport|company) ?codes?\b",
+        r"|\b(?:gift|business|loyalty|member(?:ship)?|library|student|id|sim|greeting|memory)",
+        r" ?cards?(?: ?(?:number|num|no))?\b|(?:លេខ)?កូដ ?(?:បញ្ចុះតម្លៃ|ប្រៃសណីយ៍)",
+    ))
+});
+static SEARCH_OR_NEWS: LazyLock<Regex> = LazyLock::new(|| {
+    compile(r"\b(?:e ?mails?|newsletter|subscribe|search|query|q|s)\b|អ៊ីមែល|ស្វែងរក")
+});
+const SENDS_KM: &str = "ផ្ទេរ|វេរ|ដាក់|ផ្ញើ|បង់|កក់";
+const PAY_KM: &str =
+    r"(?:(?:ផ្ទេរ|វេរ|ដាក់|ផ្ញើ|បង់|កក់)\s?(?:ទឹក)?(?:ប្រាក់|លុយ)|(?:បង់|ផ្ញើ|ផ្ទេរ|វេរ)\s?ថ្លៃ|បង់\s?ពិន័យ)";
+static AMOUNT: LazyLock<Regex> = LazyLock::new(|| compile(text::SUM));
+/// Told to the reader, and not of someone else, as in "millers pay more".
+static PAY: LazyLock<Regex> = LazyLock::new(|| {
+    let lead = concat!(
+        r"(?:^\W*|[,:;&–—] ?|\b(?:please|kindly|then|and|now|just|simply|first|must|should",
+        r"|(?:need|have|required|here|below|button|link) to) )",
+    );
+    compile(&format!(
+        concat!(
+            r"{lead}(?:(?:pay|settle|transfer|deposit|top up|wire|remit)\b",
+            r"|send\b.{{0,20}}(?:{SUM}|\b(?:money|payment|funds)\b)",
+            r"|(?:enter|type|fill in|give|write|add|confirm|provide|submit|link)\b.{{0,40}}",
+            r"\b(?:bank (?:account|details|card)|(?:account|card) (?:number|details)|cvv|cvc|pin)\b)",
+            r"|{PAY_KM}|(?:{SENDS_KM}).{{0,6}}{SUM}",
+            r"|(?:បញ្ចូល|បំពេញ|វាយ|ផ្ញើ|ដាក់|ផ្តល់|សរសេរ).{{0,20}}",
+            r"(?:លេខគណនី|គណនីធនាគារ|លេខកាត|លេខសម្ងាត់|លេខកូដ)",
+        ),
+        lead = lead,
+        SUM = text::SUM,
+        PAY_KM = PAY_KM,
+        SENDS_KM = SENDS_KM,
+    ))
+});
+/// Paying that a page tells of, rules out, or leaves for the counter.
+static NOT_ASKED: LazyLock<Regex> = LazyLock::new(|| {
+    compile(&format!(
+        concat!(
+            r"\bpay (?:(?:close|more) )?(?:attention|tribute|respects?|a visit)\b",
+            r"|(?:\b(?:never|not|no|nothing|without)|n['’]t)(?: (?:need|have|asks?|you|to|ever|want|any)){{0,6}} (?:pay|transfer|deposit|send|enter|give|type)\b",
+            r"|\b(?:told|tricked|asked|made|promised|persuaded|ordered)\b[^.,;!?\n]{{0,60}}\b(?:pay|transfer|deposit|send|enter)\b",
+            r"|\b(?:pay|deposit)\b[^.,;!?\n]{{0,40}}\b(?:(?:at|in) (?:our|the|any) (?:\w+ )?(?:counter|office|desk|shop|store|branch|restaurant|reception|cashier)",
+            r"|on (?:delivery|arrival|pick ?up)|in (?:cash|person)|when you (?:arrive|come|collect))\b",
+            r"|(?:មិន|ពុំ|កុំ|គ្មាន|ឥត)(?:មាន|ត្រូវការ|ត្រូវ|បាច់|ចាំបាច់|ដែល|សុំ|ឱ្យ|ការ|អ្នក|\s)*(?:{PAY_KM}|{SENDS_KM}|បញ្ចូល)",
+            r"|(?:ជនរងគ្រោះ|ជនសង្ស័យ)[^។៕\n]{{0,60}}(?:{SENDS_KM})|បាន(?:{SENDS_KM})",
+            r"|{PAY_KM}[^។៕\n]{{0,30}}(?:នៅ\s?(?:បញ្ជរ|ហាង|ការិយាល័យ|សាលា|សាខា|ទីតាំង|ទីវត្ត)|ពេល\s?(?:ទទួល|មកដល់|មកយក))",
+        ),
+        PAY_KM = PAY_KM,
+        SENDS_KM = SENDS_KM,
+    ))
+});
+
 fn compile(pattern: &str) -> Regex {
     Regex::new(&format!("(?is){pattern}")).expect("valid regex")
 }
@@ -75,7 +143,10 @@ impl PageText {
             return (None, all);
         }
         // "News" in a menu clears nothing here, as the model sees the page before it counts.
-        let asking = text::asks_whatever_clears_it(&text, &ASKS) || has_asking_field(html);
+        let fields = Fields::of(html);
+        let asking = fields.asking
+            || text::asks_whatever_clears_it(&text, &ASKS)
+            || wants_money(&text, fields.any);
         let mut asks = text::check(&text).signals;
         asks.retain(|signal| ASKS.contains(signal));
         (asking.then_some(Self { text, asks }), all)
@@ -345,20 +416,85 @@ fn meta(html: &str, name: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// A field for a password, a file, a code or a card number. Honest order and booking forms want a phone number too.
-fn has_asking_field(html: &str) -> bool {
-    tags(html, "input").any(|tag| {
-        let is = |name, asking: [&str; 2]| {
-            attribute(tag, name).is_some_and(|value| {
-                let mut words = value.split_whitespace();
-                words.any(|word| {
-                    asking
-                        .iter()
-                        .any(|asking| word.eq_ignore_ascii_case(asking))
-                })
-            })
-        };
-        is("type", ["password", "file"]) || is("autocomplete", ["one-time-code", "cc-number"])
+/// What a page has to type in.
+#[derive(Default)]
+struct Fields {
+    /// One for a password, a file, a code, a card or a bank account. Honest order and booking
+    /// forms want a phone number too.
+    asking: bool,
+    /// One that isn't for a search or a newsletter.
+    any: bool,
+}
+
+impl Fields {
+    fn of(html: &str) -> Self {
+        let mut fields = Self::default();
+        for part in parts(html) {
+            let Part::Tag(tag) = part else {
+                continue;
+            };
+            if is_tag(tag, "input") || is_tag(tag, "textarea") {
+                fields.add(tag);
+            }
+        }
+        fields
+    }
+
+    fn add(&mut self, tag: &str) {
+        const TELLING: [&str; 5] = ["name", "id", "placeholder", "aria-label", "autocomplete"];
+        const TICKED_OR_HIDDEN: [&str; 8] = [
+            "hidden", "submit", "button", "image", "reset", "checkbox", "radio", "search",
+        ];
+        let mut kind = None;
+        let mut names = String::new();
+        for found in ATTRIBUTE.captures_iter(tag) {
+            let is = |name: &&str| found[1].eq_ignore_ascii_case(name);
+            let Some(value) = found.iter().skip(2).flatten().next() else {
+                continue;
+            };
+            if is(&"type") {
+                kind.get_or_insert(value.as_str());
+            } else if TELLING.iter().any(is) {
+                names.push('\n');
+                add_words(&decoded(value.as_str()), &mut names);
+            }
+        }
+        let kind = kind.unwrap_or("text").trim();
+        let is = |names: &[&str]| names.iter().any(|name| kind.eq_ignore_ascii_case(name));
+        if is(&TICKED_OR_HIDDEN) {
+            return;
+        }
+        let names = ORDINARY_FIELD.replace_all(&names, " ");
+        self.asking |= is(&["password", "file"]) || ASKING_FIELD.is_match(&names);
+        self.any |= !is(&["email"]) && !SEARCH_OR_NEWS.is_match(&names);
+    }
+}
+
+/// Splits names like "cardNumber" and "card-number" into lowercase words.
+fn add_words(name: &str, words: &mut String) {
+    let mut small = false;
+    for c in name.chars() {
+        if small && c.is_uppercase() {
+            words.push(' ');
+        }
+        small = c.is_lowercase();
+        // The signs in Khmer letters aren't letters themselves.
+        if c.is_alphanumeric() || matches!(c, '\u{1780}'..='\u{17D3}') {
+            words.extend(c.to_lowercase());
+        } else {
+            words.push(' ');
+        }
+    }
+}
+
+/// Whether the words tell the reader to pay, or to give a card or bank account, with an amount in
+/// the same sentence or a form to fill in. It only decides whether the model sees the page.
+fn wants_money(text: &str, form: bool) -> bool {
+    let text = text::Normalized::new(text).spaced;
+    let text = NOT_ASKED.replace_all(&text, "x");
+    text::SENTENCE.find_iter(&text).any(|sentence| {
+        let sentence = sentence.as_str();
+        PAY.is_match(sentence) && (form || AMOUNT.is_match(sentence))
     })
 }
 
@@ -703,6 +839,171 @@ mod tests {
     }
 
     #[test]
+    fn pages_that_want_money_or_a_card_are_given_to_the_model() {
+        let form = "<form><input name=address></form>";
+        for (words, fields) in [
+            (
+                "Your parcel is waiting. Pay a small fee of $1.20 with your card so we can send it again.",
+                "<input name=card placeholder='Card number'><input name=cvv placeholder=CVV>",
+            ),
+            (
+                "ដាក់ប្រាក់ ១០០ ដុល្លារ ទទួលបាន ១៥០ ដុល្លារក្នុង ៣ ថ្ងៃ។ ផ្ទេរប្រាក់ទៅគណនីខាងក្រោម \
+                 រួចបញ្ចូលលេខគណនីធនាគាររបស់អ្នក ដើម្បីដកប្រាក់។",
+                "<input name=account>",
+            ),
+            (
+                "You won an iPhone 17! Transfer $9 within 10 minutes and write your address here to receive the prize.",
+                form,
+            ),
+            // By the words alone.
+            (
+                "The box is at our depot. To have it today, pay $2 by the button below.",
+                "",
+            ),
+            (
+                "Scan the code and transfer 40,000 riel, then come back to this page for your ticket.",
+                "",
+            ),
+            (
+                "Your fine for speeding is open. Please pay the 80,000 riel before Friday to stay out of court.",
+                "",
+            ),
+            (
+                "Double your savings in a week with us: deposit $50 now and watch it grow every day.",
+                "",
+            ),
+            (
+                "Last step before your loan arrives today. Send $15 to the account of our manager.",
+                "",
+            ),
+            (
+                "កញ្ចប់របស់អ្នកមកដល់ហើយ។ សូមបង់ថ្លៃដឹក ៥០០០ រៀល តាមគណនីខាងក្រោម ដើម្បីទទួលវា",
+                "",
+            ),
+            ("សូមវេរលុយ ២០ ដុល្លារមុនម៉ោង ៥ ល្ងាច ដើម្បីរក្សាទុកកន្លែងធ្វើការរបស់អ្នក", ""),
+            (
+                "Power stops at six tonight. Settle the bill of $42 by the code below to keep it on.",
+                "",
+            ),
+            ("លោកអ្នកឈ្នះម៉ូតូមួយគ្រឿង។ សូមផ្ញើថ្លៃដឹកជញ្ជូន ១៥ ដុល្លារ មុនថ្ងៃសុក្រ", ""),
+            // With somewhere to type.
+            (
+                "We kept your winnings safe for you. Pay the delivery cost and tell us where you live.",
+                form,
+            ),
+            (
+                "Refunds for the power cut are ready. Enter your bank account and we send it tonight.",
+                form,
+            ),
+            (
+                "ប្រាក់ជំនួយសម្រាប់គ្រួសាររបស់អ្នករួចរាល់ហើយ។ សូមបញ្ចូលលេខគណនីធនាគាររបស់អ្នក",
+                form,
+            ),
+            ("សូមផ្ទេរប្រាក់ថ្លៃសេវាសិន រួចសរសេរអាសយដ្ឋានរបស់អ្នកនៅទីនេះ", form),
+        ] {
+            let html = format!("<title>Welcome</title><p>{words}</p>{fields}");
+            assert!(text(&html).is_some(), "{words}");
+        }
+        let quiet = "<p>Thank you for coming back to us. One more step and all of it is done.</p>";
+        for field in [
+            "<input name=card>",
+            "<input name=ccnumber>",
+            "<input name=cc-number>",
+            "<input id=cardNumber>",
+            "<input id=txtCVV2>",
+            "<input name=card_cvc>",
+            "<input aria-label='Security code'>",
+            "<input placeholder='Your PIN'>",
+            "<input type=tel name=pinCode>",
+            "<input name=otp>",
+            "<input placeholder='MM / YY'>",
+            "<input name=sms_code>",
+            "<input placeholder='Code from the SMS'>",
+            "<input name=bank_account>",
+            "<input name=accountNo>",
+            "<input autocomplete='billing cc-csc'>",
+            "<input autocomplete=one-time-code>",
+            "<input placeholder='&#x179B;&#x17C1;&#x1781;&#x1780;&#x17B6;&#x178F;'>",
+            "<input placeholder='លេខកូដ ៦ ខ្ទង់'>",
+            "<textarea placeholder='លេខគណនីធនាគារ'></textarea>",
+        ] {
+            assert!(text(&format!("{quiet}{field}")).is_some(), "{field}");
+        }
+        assert!(text(&format!("{quiet}{form}")).is_none());
+    }
+
+    #[test]
+    fn honest_pages_that_want_nothing_stay_unread() {
+        let form = "<form><input name=name><input name=phone></form>";
+        for (words, fields) in [
+            (
+                "Fish amok $4.50. Lok lak $5. Iced coffee $1.50. Please pay at our counter before you leave.",
+                "",
+            ),
+            (
+                "Phone cover $3. Charger $5. Screen repair $25. Open every day from 8 to 6 on Street 271.",
+                "",
+            ),
+            (
+                "Silk scarves from $22, handmade in Takeo. You can pay by card or with your bank app.",
+                "",
+            ),
+            ("អាម៉ុក ១៥០០០ រៀល ឡុកឡាក់ ១៨០០០ រៀល។ បង់ប្រាក់នៅបញ្ជរ។ អរគុណច្រើន", ""),
+            (
+                "Millers pay $290 for a tonne of rice this week, more than at any time last year.",
+                "",
+            ),
+            (
+                "Police say the pair told victims to transfer $200 to receive a car they never saw.",
+                "",
+            ),
+            (
+                "The men told people to pay at once for goods that never came, and then left the town.",
+                "<input type=email name=email><input type=search name=q><input type=hidden name=card>",
+            ),
+            ("ជនសង្ស័យបានប្រាប់ជនរងគ្រោះឱ្យផ្ទេរប្រាក់ ២០០ ដុល្លារ ដើម្បីទទួលរង្វាន់", ""),
+            (
+                "Leave your name and we call you back. There is nothing to pay for the first visit.",
+                form,
+            ),
+            (
+                "សូមចុះឈ្មោះ និងលេខទូរស័ព្ទ ដើម្បីយើងរៀបចំម៉ោងជូន។ មិនមានការបង់ប្រាក់អ្វីទេ។",
+                form,
+            ),
+            (
+                "The course takes twelve weeks and costs $60. Leave your name and we call you.",
+                form,
+            ),
+            (
+                "We never ask you to pay before the loan. Do not transfer money to anyone who calls you.",
+                form,
+            ),
+            (
+                "Please pay attention to the road signs near the school in the morning. Thank you.",
+                form,
+            ),
+            (
+                "Order your cake for the weekend and we keep it ready for you at the shop.",
+                "<input name=promo_code><input name=zipCode><input placeholder='Gift card'><input name=pinned>",
+            ),
+        ] {
+            let html = format!("<title>Welcome</title><p>{words}</p>{fields}");
+            assert!(text(&html).is_none(), "{words}");
+        }
+    }
+
+    #[test]
+    fn a_card_field_adds_nothing_to_a_links_risk() {
+        let html = "<title>Shop</title><p>Pay $5 now to have it today</p><input name=card><input name=cvv>";
+        assert_eq!(link::html_signals(html), []);
+        assert!(
+            PageText::read(html)
+                .0
+                .is_none_or(|page| page.asks.is_empty())
+        );
+    }
+
+    #[test]
     fn what_a_page_may_ask_for_can_be_cited() {
         for signal in ASKS {
             assert!(signal.rule_name().is_some(), "{signal:?}");
@@ -712,11 +1013,7 @@ mod tests {
     /// The slowest pages found so far, each of 512 KB.
     fn worst_pages() -> Vec<(&'static str, String)> {
         const SIZE: usize = 512 * 1024;
-        let filled = |with: &str| {
-            let mut page = with.repeat(SIZE / with.len() + 1);
-            page.truncate(SIZE);
-            page
-        };
+        let filled = |with: &str| with.repeat(SIZE / with.len());
         let after = |start: &str, with: &str| start.to_owned() + &filled(with);
         vec![
             ("empty links", filled("<a href=\"\">")),
@@ -738,6 +1035,13 @@ mod tests {
             ("copied 3", after("robot ", "powershell ")),
             ("copied 4", after("robot ", "execCommand ")),
             ("inputs", filled("<input ")),
+            ("one long input", after("<input ", "name=a id=b ")),
+            (
+                "named inputs",
+                filled("<input name=a-b_c placeholder='&#1;'>"),
+            ),
+            ("payments", filled("pay $1, then transfer ")),
+            ("payments 2", filled("សូមផ្ទេរប្រាក់ ")),
             ("asks", filled("send me the OTP code now $5 ")),
             ("comments", filled("<!-- -->")),
             ("lines", filled("a\n")),
@@ -820,7 +1124,7 @@ mod tests {
             let html = format!("{before}{page}{after}");
             let read = text(&html).unwrap_or_default();
             assert!(read.contains(ASK), "{before}: {read}");
-            assert!(has_asking_field(&html), "{before}");
+            assert!(Fields::of(&html).asking, "{before}");
             let signals = link::html_signals(&html);
             assert!(signals.contains(&Signal::PasteCommand), "{before}");
         }
@@ -853,7 +1157,7 @@ mod tests {
             let html = format!("{before}{page}");
             let read = text(&html).unwrap_or_default();
             assert!(read.contains(ASK), "{before}: {read}");
-            assert!(has_asking_field(&html), "{before}");
+            assert!(Fields::of(&html).asking, "{before}");
             let check = Check {
                 subject: Subject::Text,
                 signals: link::html_signals(&html),

@@ -150,7 +150,7 @@ const DONT_CALL_ME: &str = concat!(
     r"កុំ(?:ទាន់|អាល)?(?:តេ|ទូរស័ព្ទ|ខល|call)(?:មក|រកខ្ញុំ|ណា|[\s,។!]|$)",
     r"|\b(?:do not|don['’]?t) (?:call|phone|ring)(?: (?:me|back|yet|now|right now|today|this number|i|i['’]?m)\b|\s?(?:[.,;!]|$))",
 );
-const SUM: &str = concat!(
+pub(super) const SUM: &str = concat!(
     r"(?:\$\s?\d(?:[\d,.]*\d)?|\d(?:[\d,.]*\d)?\s?(?:\$|៛|usd|khr|dollars?|riels?|ដុល្លារ|រៀល|ម៉ឺន|ពាន់)",
     r"|\b(?:(?:an?|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million)[ -](?:and )?)+(?:usd|dollars?|bucks|riels?)",
     r"|(?:មួយ|ពីរ|បី|បួន|ប្រាំ|ដប់|ម្ភៃ|(?:សាម|សែ|ហា|ហុក|ចិត|ប៉ែត|កៅ)សិប|រយ|ពាន់|ម៉ឺន|សែន)+\s?(?:ដុល្លារ|រៀល))",
@@ -1557,7 +1557,7 @@ fn same_ask(found: Signal, signal: Signal) -> bool {
     found == signal || (to_verify(found) && to_verify(signal)) || (fee(found) && fee(signal))
 }
 
-static SENTENCE: LazyLock<Regex> =
+pub(super) static SENTENCE: LazyLock<Regex> =
     LazyLock::new(|| compile(r"(?:[^.!?។៕\n]|\.[^\s.])+(?:[.!?។៕\n]\s*)*|[.!?។៕\n]\s*"));
 
 #[derive(Clone)]
