@@ -164,6 +164,8 @@ struct Outcome {
     /// For a picture with a payment QR that at most asks for a donation, the contacts that can
     /// still be reported when nothing else is wrong.
     donation: Option<Vec<Indicator>>,
+    /// Its words hurry, threaten or promise something, which the rules may have no sign for.
+    presses: bool,
 }
 
 impl Outcome {
@@ -180,6 +182,7 @@ impl Outcome {
             heard: None,
             unheard: None,
             donation: None,
+            presses: false,
         }
     }
 
@@ -197,6 +200,7 @@ impl Outcome {
             heard: None,
             unheard: None,
             donation: None,
+            presses: false,
         }
     }
 
@@ -222,27 +226,27 @@ impl Outcome {
         let Body::Checks(checks) = &mut self.body else {
             return false;
         };
-        let asks = |signal: &Signal| {
-            let charity = ScamCategory::Charity;
-            *signal == Signal::DonationRequest
-                || matches!(signal, Signal::Model { category, .. } if *category == charity)
-        };
-        // Not the page behind a link, which the model also judges.
-        let only_asks = |check: &Check| {
-            let mut signs = check.signals.iter().filter(|signal| signal.weight() > 0.0);
-            matches!(check.subject, Subject::Text) && signs.all(asks)
-        };
-        let mut flagged = checks.iter().filter(|check| is_flagged(check)).peekable();
-        if flagged.peek().is_none() || !flagged.all(only_asks) {
+        if !asks_only_for_donations(checks) {
             return false;
         }
-        checks.retain(|check| !check.signals.iter().any(asks));
+        checks.retain(|check| !is_flagged(check));
         self.reportable = contacts;
         true
     }
 
     fn finish(mut self, about: verdict::About, lang: Lang) -> (Reply, bool) {
         let donation = self.excuse_donation();
+        // The rule and the model then say the same one thing, which isn't High risk.
+        if !self.presses
+            && let Body::Checks(checks) = &mut self.body
+            && asks_only_for_donations(checks)
+        {
+            for signal in checks.iter_mut().flat_map(|check| &mut check.signals) {
+                if let Signal::Model { cited, .. } = signal {
+                    *cited = false;
+                }
+            }
+        }
         if let (Some(unheard), Body::Checks(checks)) = (self.unheard, &self.body)
             && checks
                 .iter()
@@ -2079,6 +2083,7 @@ async fn check(
     .collect::<Vec<_>>()
     .join("\n");
     let text = text.as_str();
+    outcome.presses |= text::promises_or_presses(text);
     let about = verdict::About {
         forwarded_from: sender
             .as_ref()
@@ -2170,6 +2175,22 @@ fn with_program(whole: Reply, link_only: &Reply) -> Option<Reply> {
         link_only: Some(Arc::new(link_only.clone())),
         ..whole
     })
+}
+
+/// Whether the only sign is a call for donations, found by the rules or the model.
+fn asks_only_for_donations(checks: &[Check]) -> bool {
+    let asks = |signal: &Signal| {
+        let charity = ScamCategory::Charity;
+        *signal == Signal::DonationRequest
+            || matches!(signal, Signal::Model { category, .. } if *category == charity)
+    };
+    // Not on the page behind a link, which the model also judges.
+    let only_asks = |check: &Check| {
+        let mut signs = check.signals.iter().filter(|signal| signal.weight() > 0.0);
+        matches!(check.subject, Subject::Text) && signs.all(asks)
+    };
+    let mut flagged = checks.iter().filter(|check| is_flagged(check)).peekable();
+    flagged.peek().is_some() && flagged.all(only_asks)
 }
 
 fn is_flagged(check: &Check) -> bool {
@@ -3138,6 +3159,7 @@ async fn check_decoded(
     let message = texts.join("\n\n");
     let mut kind = None;
     let mut donation = None;
+    let presses = text::promises_or_presses(&message);
     let mut reportable = Vec::new();
     if !message.is_empty() {
         let urls = urls_in(msg);
@@ -3154,7 +3176,7 @@ async fn check_decoded(
         if has_qr {
             complete &= !found[0].signals.contains(&Signal::ModelUnavailable);
             let pays = |check: &Check| matches!(check.subject, Subject::Khqr(_));
-            if checks.iter().any(pays) && !text::promises_or_presses(&message) {
+            if checks.iter().any(pays) && !presses {
                 donation = Some(own_contacts(&reportable, [caption, &own_text]));
             }
             trim_beside_qr(&mut found, &mut reportable, [caption, &own_text]);
@@ -3176,6 +3198,7 @@ async fn check_decoded(
         Outcome {
             cacheable,
             donation,
+            presses,
             ..outcome
         },
         kind,
@@ -5641,7 +5664,11 @@ pub mod tests {
         for poster in FAKE_GIFT_POSTERS {
             for model in [None].into_iter().chain(charity) {
                 let reply = judged([poster, ""], &["0"], None, Lang::En, model).await;
-                assert_ne!(reply.summary.unwrap().level, clean, "{model:?}: {poster}");
+                let level = reply.summary.unwrap().level;
+                assert_ne!(level, clean, "{model:?}: {poster}");
+                if model == charity[0] {
+                    assert_eq!(level, Level::HighRisk.name(), "{poster}");
+                }
                 assert!(!reminds(&reply.text, Lang::En), "{}", reply.text);
             }
         }
@@ -5702,6 +5729,70 @@ pub mod tests {
             };
             assert_eq!(outcome.excuse_donation(), !on_the_page);
         }
+    }
+
+    #[tokio::test]
+    async fn a_plain_call_for_donations_is_not_high_risk() {
+        // First what no rule has a sign for, as a text and as a caption.
+        for poster in FAKE_GIFT_POSTERS {
+            for msg in [message("private", poster, None), picture(Some(poster))] {
+                let mut services = services();
+                judging_as(ScamCategory::Charity, &mut services);
+                let level = reply_to(&msg, &services).await.0.summary.unwrap().level;
+                assert_eq!(level, Level::HighRisk.name(), "{poster}");
+            }
+        }
+        let level = |checks: Vec<Check>| {
+            let about = verdict::About::default();
+            let (reply, _) = Outcome::of(checks).finish(about, Lang::En);
+            reply.summary.unwrap().level
+        };
+        let text = |signals: &[Signal]| Check {
+            subject: Subject::Text,
+            signals: signals.to_vec(),
+        };
+        let model = |category, cited| Signal::Model { category, cited };
+        let (asks, suspicious) = (Signal::DonationRequest, Level::Suspicious.name());
+        for cited in [true, false] {
+            let charity = model(ScamCategory::Charity, cited);
+            assert_eq!(level(vec![text(&[charity])]), suspicious);
+            assert_eq!(level(vec![text(&[asks, charity])]), suspicious);
+        }
+        // Anything else is one more sign, in the words or beside them.
+        let charity = model(ScamCategory::Charity, true);
+        let high = Level::HighRisk.name();
+        for other in [
+            Signal::Urgency,
+            Signal::AccountThreat,
+            Signal::UpfrontFee,
+            Signal::ReportedScam(IndicatorKind::Phone, 3),
+        ] {
+            assert_eq!(
+                level(vec![text(&[asks, charity, other])]),
+                high,
+                "{other:?}"
+            );
+        }
+        assert_eq!(
+            level(vec![text(&[asks, model(ScamCategory::Prize, true)])]),
+            high
+        );
+        let link = Url::parse("https://acme.example/").unwrap();
+        let mut link = LinkChecker::offline().unwrap().check(link).await;
+        assert_eq!(
+            level(vec![text(&[asks, charity]), link.clone()]),
+            suspicious
+        );
+        link.signals.push(Signal::NewDomain);
+        assert_eq!(level(vec![text(&[asks, charity]), link]), high);
+
+        const CALL: &str = "សូមជួយបរិច្ចាគសាងសង់បណ្ណាល័យ ស្កេន QR ខាងក្រោម សូមអរគុណ";
+        assert_eq!(checksen::analyzers::text::check(CALL).signals, [asks]);
+        let mut services = services();
+        let judges = judging_as(ScamCategory::Charity, &mut services);
+        let (reply, _) = reply_to(&message("private", CALL, None), &services).await;
+        assert_eq!(reply.summary.unwrap().level, suspicious, "{}", reply.text);
+        assert_eq!(judges.asked.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
