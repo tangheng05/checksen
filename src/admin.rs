@@ -9,9 +9,11 @@ use teloxide::types::{
 use checksen::env_var;
 use checksen::verdict::{self, Lang};
 
-use crate::bot::Services;
+use crate::bot::{self, Services};
+use crate::errors;
 use crate::guard::Guard;
-use crate::store::{Decision, Labelled, Queue, Review, Store};
+use crate::press;
+use crate::store::{self, Decision, Labelled, Queue, Review, Store};
 
 /// The people in `ADMIN_IDS`, who review reported contacts.
 #[derive(Default)]
@@ -33,6 +35,11 @@ impl Admins {
             .map(Self)
     }
 
+    #[cfg(test)]
+    pub fn of(ids: Vec<UserId>) -> Self {
+        Self(ids)
+    }
+
     pub fn ids(&self) -> &[UserId] {
         &self.0
     }
@@ -48,30 +55,35 @@ impl Admins {
     pub async fn notify(&self, bot: &Bot, guard: &Guard) {
         for admin in &self.0 {
             let lang = guard.language(admin.0, None);
-            if let Err(error) = bot
-                .send_message(*admin, verdict::REVIEW_DUE.get(lang))
-                .await
-            {
-                tracing::warn!(%error, "could not tell a reviewer about new reports");
+            let request = bot.send_message(*admin, verdict::REVIEW_DUE.get(lang));
+            if let Err(error) = bot::send(request).await {
+                tracing::warn!(
+                    error = errors::telegram(&error),
+                    "could not tell a reviewer about new reports"
+                );
             }
         }
     }
 }
 
 /// Sends labelled shared texts as eval rows, then deletes them, so they're kept in one place.
-pub async fn export(bot: &Bot, chat: ChatId, store: &Store, lang: Lang) -> ResponseResult<()> {
+pub async fn export(
+    bot: &Bot,
+    chat: ChatId,
+    store: &Arc<Store>,
+    services: &Services,
+    lang: Lang,
+) -> ResponseResult<()> {
     let labelled = match store.labelled().await {
         Ok(labelled) => labelled,
         Err(error) => {
             tracing::warn!(%error, "could not load labelled messages");
-            bot.send_message(chat, verdict::REVIEW_FAILED.get(lang))
-                .await?;
+            bot::send(bot.send_message(chat, verdict::REVIEW_FAILED.get(lang))).await?;
             return Ok(());
         }
     };
     if labelled.is_empty() {
-        bot.send_message(chat, verdict::EXPORT_EMPTY.get(lang))
-            .await?;
+        bot::send(bot.send_message(chat, verdict::EXPORT_EMPTY.get(lang))).await?;
         return Ok(());
     }
     let rows: String = labelled
@@ -79,13 +91,20 @@ pub async fn export(bot: &Bot, chat: ChatId, store: &Store, lang: Lang) -> Respo
         .map(|labelled| format!("{}\n", eval_row(labelled)))
         .collect();
     let name = format!("shared-{}.jsonl", labelled[labelled.len() - 1].day);
-    bot.send_document(chat, InputFile::memory(rows.into_bytes()).file_name(name))
-        .caption(verdict::EXPORT_CAPTION.get(lang))
-        .await?;
-    let ids: Vec<i64> = labelled.iter().map(|labelled| labelled.id).collect();
-    if let Err(error) = store.delete_shared(&ids).await {
-        tracing::warn!(%error, "could not delete exported messages");
-    }
+    let file = bot
+        .send_document(chat, InputFile::memory(rows.into_bytes()).file_name(name))
+        .caption(verdict::EXPORT_CAPTION.get(lang));
+    bot::send(file).await?;
+    let ids: Arc<[i64]> = labelled.iter().map(|labelled| labelled.id).collect();
+    let store = store.clone();
+    store::keep_saving(
+        &services.running,
+        "the deletion of exported messages",
+        move || {
+            let (store, ids) = (store.clone(), ids.clone());
+            async move { store.delete_shared(&ids).await }
+        },
+    );
     Ok(())
 }
 
@@ -129,8 +148,7 @@ pub async fn show_next(
         Ok(next) => next,
         Err(error) => {
             tracing::warn!(%error, "could not load the review queue");
-            bot.send_message(chat, verdict::REVIEW_FAILED.get(lang))
-                .await?;
+            bot::send(bot.send_message(chat, verdict::REVIEW_FAILED.get(lang))).await?;
             return Ok(());
         }
     };
@@ -138,13 +156,12 @@ pub async fn show_next(
         return show_next_shared(bot, chat, store, 0, lang).await;
     };
     let keyboard = buttons(store, Queue::Contacts, item.id, skipped, lang);
-    bot.send_message(
-        chat,
-        verdict::review_item(&item.indicator, item.reporters, lang),
-    )
-    .parse_mode(ParseMode::Html)
-    .reply_markup(keyboard)
-    .await?;
+    let text = verdict::review_item(&item.indicator, item.reporters, lang);
+    let message = bot
+        .send_message(chat, text)
+        .parse_mode(ParseMode::Html)
+        .reply_markup(keyboard);
+    bot::send(message).await?;
     Ok(())
 }
 
@@ -159,14 +176,12 @@ async fn show_next_shared(
         Ok(next) => next,
         Err(error) => {
             tracing::warn!(%error, "could not load shared messages");
-            bot.send_message(chat, verdict::REVIEW_FAILED.get(lang))
-                .await?;
+            bot::send(bot.send_message(chat, verdict::REVIEW_FAILED.get(lang))).await?;
             return Ok(());
         }
     };
     let Some(shared) = next else {
-        bot.send_message(chat, verdict::REVIEW_EMPTY.get(lang))
-            .await?;
+        bot::send(bot.send_message(chat, verdict::REVIEW_EMPTY.get(lang))).await?;
         return Ok(());
     };
     let keyboard = buttons(store, Queue::Shared, shared.id, skipped, lang);
@@ -179,19 +194,21 @@ async fn show_next_shared(
                 .map(|text| text.chars().take(600).collect());
             let caption =
                 verdict::shared_item(caption.as_deref(), &shared.level, &shared.signals, lang);
-            bot.send_photo(chat, InputFile::file_id(FileId(photo.clone())))
+            let photo = bot
+                .send_photo(chat, InputFile::file_id(FileId(photo.clone())))
                 .caption(caption)
                 .parse_mode(ParseMode::Html)
-                .reply_markup(keyboard)
-                .await?;
+                .reply_markup(keyboard);
+            bot::send(photo).await?;
         }
         None => {
             let text =
                 verdict::shared_item(shared.text.as_deref(), &shared.level, &shared.signals, lang);
-            bot.send_message(chat, text)
+            let message = bot
+                .send_message(chat, text)
                 .parse_mode(ParseMode::Html)
-                .reply_markup(keyboard)
-                .await?;
+                .reply_markup(keyboard);
+            bot::send(message).await?;
         }
     }
     Ok(())
@@ -225,14 +242,14 @@ pub async fn handle_callback(
         query.regular_message(),
         query.data.as_deref(),
     ) else {
-        bot.answer_callback_query(query.id.clone()).await?;
+        press::answer(bot.answer_callback_query(query.id.clone())).await;
         return Ok(());
     };
     let review = store.verify_review_callback(data);
     let Some((queue, decision, id, skipped)) =
         review.filter(|_| services.admins.contains(Some(&query.from)))
     else {
-        bot.answer_callback_query(query.id.clone()).await?;
+        press::answer(bot.answer_callback_query(query.id.clone())).await;
         return Ok(());
     };
     let lang = services.guard.language(query.from.id.0, None);
@@ -258,9 +275,10 @@ pub async fn handle_callback(
         Ok(done) => done,
         Err(error) => {
             tracing::warn!(%error, "could not save a review");
-            bot.answer_callback_query(query.id.clone())
-                .text(verdict::REVIEW_FAILED.get(lang))
-                .await?;
+            let toast = bot
+                .answer_callback_query(query.id.clone())
+                .text(verdict::REVIEW_FAILED.get(lang));
+            press::answer(toast).await;
             return Ok(());
         }
     };
@@ -268,20 +286,21 @@ pub async fn handle_callback(
     if decision != Decision::Skip {
         answer = answer.text(verdict::REVIEW_SAVED.get(lang));
     }
-    answer.await?;
+    press::answer(answer).await;
     let edited = match done {
-        Some(text) => bot
-            .edit_message_text(chat, message.id, text)
-            .parse_mode(ParseMode::Html)
-            .await
-            .map(drop),
-        None => bot
-            .edit_message_reply_markup(chat, message.id)
+        Some(text) => {
+            let edit = bot.edit_message_text(chat, message.id, text);
+            bot::send(edit.parse_mode(ParseMode::Html)).await.map(drop)
+        }
+        None => bot::send(bot.edit_message_reply_markup(chat, message.id))
             .await
             .map(drop),
     };
     if let Err(error) = edited {
-        tracing::warn!(%error, "could not mark a review as done");
+        tracing::warn!(
+            error = errors::telegram(&error),
+            "could not mark a review as done"
+        );
     }
     // A decided item leaves the queue; a skipped one stays, so step past it.
     let skipped = skipped + i64::from(decision == Decision::Skip);

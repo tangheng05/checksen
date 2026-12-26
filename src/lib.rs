@@ -1,3 +1,4 @@
+pub mod alerts;
 pub mod analyzers;
 pub mod verdict;
 

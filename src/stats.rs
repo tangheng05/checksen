@@ -10,9 +10,11 @@ use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup,
 use checksen::env_var;
 use checksen::verdict::{self, Lang};
 
-use crate::bot::Services;
+use crate::bot::{self, Services};
+use crate::errors;
 use crate::guard::Summary;
-use crate::store::{Counted, Store};
+use crate::press;
+use crate::store::{self, Counted, Store};
 
 const FLUSH_EVERY: Duration = Duration::from_secs(5 * 60);
 
@@ -49,6 +51,11 @@ impl Stats {
                 *kept.entry(counted).or_default() += checks;
             }
         }
+    }
+
+    #[cfg(test)]
+    pub fn counted(&self) -> i64 {
+        self.counts().values().sum()
     }
 
     fn counts(&self) -> std::sync::MutexGuard<'_, HashMap<Counted, i64>> {
@@ -90,7 +97,7 @@ fn monday_of(day: NaiveDate) -> NaiveDate {
 
 /// Once a week has ended, sends reviewers its numbers to post, once.
 pub async fn send_weekly_drafts(bot: Bot, services: Arc<Services>) {
-    let Some(store) = services.store.as_deref() else {
+    let Some(store) = services.store.as_ref() else {
         return;
     };
     let mut hourly = tokio::time::interval(Duration::from_secs(60 * 60));
@@ -102,10 +109,15 @@ pub async fn send_weekly_drafts(bot: Bot, services: Arc<Services>) {
         match store.claim_week(last_week).await {
             Ok(true) => {
                 if let Err(error) = send_draft(&bot, &services, store, last_week).await {
-                    tracing::warn!(%error, "could not send the weekly numbers; retrying next hour");
-                    if let Err(error) = store.unclaim_week(last_week).await {
-                        tracing::warn!(%error, "could not retry the weekly numbers");
-                    }
+                    tracing::warn!(
+                        error = errors::any(&error),
+                        "could not send the weekly numbers; retrying next hour"
+                    );
+                    let store = store.clone();
+                    store::keep_saving(&services.running, "a week without its draft", move || {
+                        let store = store.clone();
+                        async move { store.unclaim_week(last_week).await }
+                    });
                 }
             }
             Ok(false) => {}
@@ -138,7 +150,7 @@ async fn send_draft(
                 ),
             ]]));
         }
-        draft.await?;
+        bot::send(draft).await?;
     }
     Ok(())
 }
@@ -190,7 +202,7 @@ pub async fn show(
             verdict::STATS_FAILED.get(lang).to_owned()
         }
     };
-    bot.send_message(chat, text).await?;
+    bot::send(bot.send_message(chat, text)).await?;
     Ok(())
 }
 
@@ -218,19 +230,18 @@ pub async fn handle_callback(
             .as_deref()
             .and_then(|data| services.store.as_deref()?.verify_post_callback(data)),
     ) else {
-        bot.answer_callback_query(query.id.clone()).await?;
+        press::answer(bot.answer_callback_query(query.id.clone())).await;
         return Ok(());
     };
     if !services.admins.contains(Some(&query.from)) {
-        bot.answer_callback_query(query.id.clone()).await?;
+        press::answer(bot.answer_callback_query(query.id.clone())).await;
         return Ok(());
     }
     // Claiming first means a second tap, or another reviewer, can't post the week twice.
     let posted = match store.mark_posted(week, true).await {
         Ok(false) => Ok(()),
         Ok(true) => match post(store, week, &me).await {
-            Ok(Some(post)) => bot
-                .send_message(channel, post)
+            Ok(Some(post)) => bot::send(bot.send_message(channel, post))
                 .await
                 .map(drop)
                 .map_err(Into::into),
@@ -240,19 +251,23 @@ pub async fn handle_callback(
         Err(error) => Err(error),
     };
     if let Err(error) = posted {
-        tracing::warn!(%error, "could not post the weekly numbers");
+        tracing::warn!(
+            error = errors::any(&error),
+            "could not post the weekly numbers"
+        );
         if let Err(error) = store.mark_posted(week, false).await {
             tracing::warn!(%error, "could not undo a failed weekly post");
         }
-        toast(&verdict::POST_FAILED).await?;
+        press::answer(toast(&verdict::POST_FAILED)).await;
         return Ok(());
     }
-    toast(&verdict::POSTED).await?;
-    if let Err(error) = bot
-        .edit_message_reply_markup(message.chat.id, message.id)
-        .await
-    {
-        tracing::warn!(%error, "could not remove the post button");
+    press::answer(toast(&verdict::POSTED)).await;
+    let edit = bot.edit_message_reply_markup(message.chat.id, message.id);
+    if let Err(error) = bot::send(edit).await {
+        tracing::warn!(
+            error = errors::telegram(&error),
+            "could not remove the post button"
+        );
     }
     Ok(())
 }

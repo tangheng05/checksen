@@ -5,7 +5,8 @@ use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup,
 
 use checksen::verdict::{self, Lang};
 
-use crate::bot::Services;
+use crate::bot::{self, Services};
+use crate::{errors, press};
 
 const PREFIX: &str = "l:";
 
@@ -50,7 +51,7 @@ pub async fn command(
     if let Some(buttons) = buttons {
         reply = reply.reply_markup(buttons);
     }
-    reply.await?;
+    bot::send(reply).await?;
     Ok(())
 }
 
@@ -59,18 +60,19 @@ pub async fn handle_callback(
     query: CallbackQuery,
     services: std::sync::Arc<Services>,
 ) -> ResponseResult<()> {
-    bot.answer_callback_query(query.id.clone()).await?;
+    press::answer(bot.answer_callback_query(query.id.clone())).await;
     let (Some(lang), Some(message)) = (chosen(query.data.as_deref()), query.regular_message())
     else {
         return Ok(());
     };
     let private = message.chat.is_private();
     let text = set(&services, query.from.id.0, lang, private).await;
-    if let Err(error) = bot
-        .edit_message_text(message.chat.id, message.id, text)
-        .await
-    {
-        tracing::debug!(%error, "language choice not shown");
+    let edit = bot.edit_message_text(message.chat.id, message.id, text);
+    if let Err(error) = bot::send(edit).await {
+        tracing::debug!(
+            error = errors::telegram(&error),
+            "language choice not shown"
+        );
     }
     Ok(())
 }

@@ -240,6 +240,14 @@ const SITES: &[Site] = &[
 
 static GOVERNMENT: Site = site("gov.kh", "Cambodian government (.gov.kh)", Government);
 
+/// Services that send a phone to an app's page in the store, for the bank or anyone else.
+pub fn opens_apps(host: &str) -> bool {
+    ["onelink.me", "page.link", "app.link", "onelink.to"]
+        .iter()
+        .filter_map(|service| host.strip_suffix(service))
+        .any(|rest| rest.is_empty() || rest.ends_with('.'))
+}
+
 pub fn identify(host: &str) -> Option<&'static Site> {
     let registrable = psl::domain_str(host).unwrap_or(host);
     let hosted_on = |site: &&Site| {

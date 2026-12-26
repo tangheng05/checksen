@@ -17,7 +17,7 @@ Each line of `data/v0.jsonl` is one message:
 | `lang` | `km`, `en` or `mixed` |
 | `category` | scam type (`loan`, `job`, `otp`, `prize`, `account`, `authority`, `investment`, `mule`) or `legit-*` |
 | `label` | `scam` or `legit` |
-| `split` | `dev` or `test`; never tune rules on `test` |
+| `split` | `dev` or `test`; never tune rules on `test`. `v1-scam-mule-02` was once seen while rules were written |
 | `source` | `synthetic`, `reconstructed: <url>` for a message rebuilt from a published warning, or `verbatim: <url>` |
 | `verbatim`, `source_date` | v1 only |
 

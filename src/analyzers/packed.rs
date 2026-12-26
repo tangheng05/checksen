@@ -1,15 +1,19 @@
 //! What's inside 7z, tar and gzip archives, read in memory with caps against bombs.
 
 use std::io::{Cursor, Read};
+use std::time::Instant;
 
 use flate2::read::GzDecoder;
 use sevenz_rust2::{Archive, ArchiveReader, Error, Password};
 
 use super::file::{self, Entries};
+use super::pictures;
 
 const MAX_7Z_MEMORY_KB: usize = 64 * 1024;
 /// A file in a 7z can only be reached by unpacking everything before it.
 const MAX_7Z_UNPACKED_BYTES: u64 = 128 * 1024 * 1024;
+/// The memory it takes to unpack one file.
+pub(super) const MAX_7Z_COST: u64 = MAX_7Z_MEMORY_KB as u64 * 1024 + MAX_7Z_UNPACKED_BYTES;
 const MAX_INFLATED_BYTES: u64 = 64 * 1024 * 1024;
 const HEAD_BYTES: u64 = 512;
 
@@ -21,6 +25,9 @@ pub(super) fn is_tar(bytes: &[u8]) -> bool {
 }
 
 pub(super) fn sevenz_entries(bytes: &[u8], max: usize) -> Option<Entries> {
+    // For its unpacked list, and for unpacking it.
+    let most = 2 * MAX_7Z_MEMORY_KB as u64 * 1024;
+    let _room = pictures::room(most, &mut Instant::now());
     let read = Archive::read_with_memory_limit(
         &mut Cursor::new(bytes),
         &Password::empty(),
@@ -83,7 +90,8 @@ pub(super) fn gzip_entries(bytes: &[u8], max: usize) -> Option<Entries> {
         .read_to_end(&mut head)
         .ok()?;
     if is_tar(&head) {
-        let mut entries = tar_entries(head.chain(inflated.by_ref()), max);
+        let most = pictures::unpacked(bytes, MAX_INFLATED_BYTES);
+        let mut entries = tar_entries(head.chain(inflated.by_ref()), most, max);
         entries.cut |= inflated.limit() == 0;
         return Some(entries);
     }
@@ -95,7 +103,9 @@ pub(super) fn gzip_entries(bytes: &[u8], max: usize) -> Option<Entries> {
     })
 }
 
-pub(super) fn tar_entries(reader: impl Read, max: usize) -> Entries {
+/// A single name can be as long as everything in the tar, `most` bytes.
+pub(super) fn tar_entries(reader: impl Read, most: u64, max: usize) -> Entries {
+    let _room = pictures::room(4 * most, &mut Instant::now());
     let mut entries = Entries::default();
     let mut archive = tar::Archive::new(reader);
     let Ok(files) = archive.entries() else {

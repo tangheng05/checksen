@@ -35,6 +35,15 @@ impl AbuseCh {
         }))
     }
 
+    #[doc(hidden)]
+    pub fn with_client_for_tests(http: Client) -> Self {
+        Self {
+            http,
+            key: String::new(),
+            today: Mutex::new((0, 0)),
+        }
+    }
+
     /// Whether MalwareBazaar knows the file. Only its SHA-256 is sent.
     pub async fn known_file(&self, sha256: &str) -> anyhow::Result<bool> {
         let body = self
@@ -113,11 +122,7 @@ mod tests {
 
     #[test]
     fn lookups_stop_at_the_daily_budget() {
-        let client = AbuseCh {
-            http: Client::new(),
-            key: String::new(),
-            today: Mutex::new((0, 0)),
-        };
+        let client = AbuseCh::with_client_for_tests(Client::new());
         assert!((0..LOOKUPS_PER_DAY).all(|_| client.allow_lookup()));
         assert!(!client.allow_lookup());
     }
