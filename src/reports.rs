@@ -8,7 +8,6 @@ use checksen::analyzers::{Check, Signal, Subject};
 use checksen::verdict::{self, Lang};
 
 use crate::bot::{self, Services};
-use crate::errors;
 use crate::guard::{Guard, Reply};
 use crate::press;
 use crate::store::{REPORT_THRESHOLD, ReportOutcome, Reports, Review, Store};
@@ -102,12 +101,13 @@ pub async fn handle_callback(
         }
         _ => (Vec::new(), &verdict::INTENDED),
     };
+    let mut recorded = false;
     let reply = if indicators.is_empty() {
         thanks
     } else {
         match store.report_all(&indicators, reporter).await {
             Ok(ReportOutcome::Recorded) => {
-                notify_if_due(&bot, store, &services, &indicators).await;
+                recorded = true;
                 thanks
             }
             Ok(ReportOutcome::AlreadyReported) => thanks,
@@ -118,9 +118,11 @@ pub async fn handle_callback(
             }
         }
     };
-    let reply = bot.send_message(message.chat.id, reply.get(lang));
-    errors::noted(reply.await)?;
-    Ok(())
+    let sent = bot::send(bot.send_message(message.chat.id, reply.get(lang))).await;
+    if recorded {
+        notify_if_due(&bot, store, &services, &indicators).await;
+    }
+    sent.map(drop)
 }
 
 /// Tells reviewers when a contact has just reached enough reports to warn people.

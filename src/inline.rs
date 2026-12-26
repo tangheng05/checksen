@@ -1,7 +1,9 @@
 //! `@CheckSen_bot <text or link>` in any chat: a short verdict from the rules alone. No AI,
 //! no file lookups, and links are never opened, so a one-time link isn't used up.
 
+use std::future::ready;
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::future::join_all;
 use teloxide::prelude::*;
@@ -16,12 +18,13 @@ use checksen::analyzers::{self, Check, khqr, text};
 use checksen::verdict;
 
 use crate::bot::{self, Services};
-use crate::errors;
 use crate::reports;
 use crate::share;
 
 /// Seconds Telegram may reuse an answer; reports can change it.
 const CACHE_SECONDS: u32 = 30;
+/// Telegram takes an answer for a few seconds only.
+const LONGEST_WAIT: Duration = Duration::from_secs(3);
 
 pub async fn handle(bot: Bot, query: InlineQuery, services: Arc<Services>) -> ResponseResult<()> {
     let user = query.from.id.0;
@@ -45,7 +48,7 @@ pub async fn handle(bot: Bot, query: InlineQuery, services: Arc<Services>) -> Re
         .answer_inline_query(query.id, results)
         .cache_time(CACHE_SECONDS)
         .is_personal(true);
-    errors::noted(answer.await)?;
+    bot::send_within(LONGEST_WAIT, answer, ready(true)).await?;
     Ok(())
 }
 

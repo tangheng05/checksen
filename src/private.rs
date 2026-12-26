@@ -139,7 +139,8 @@ pub async fn on_connection(
         true => &verdict::GUARD_ON,
         false => &verdict::GUARD_OFF,
     };
-    match errors::noted(bot.send_message(owner.chat, text.get(lang)).await) {
+    let still_so = async { owners.is_on(owner.id) == is_on };
+    match bot::send_if(bot.send_message(owner.chat, text.get(lang)), still_so).await {
         Ok(_) => *told = Some(is_on),
         Err(error) => {
             let error = errors::telegram(&error);

@@ -1523,9 +1523,21 @@ pub async fn send_if<R>(
 where
     R: Request<Err = RequestError> + Clone,
 {
+    send_within(MAX_WAIT, request, wanted).await
+}
+
+/// `send_if` that waits for `longest` at most.
+pub async fn send_within<R>(
+    longest: Duration,
+    request: R,
+    wanted: impl Future<Output = bool>,
+) -> Result<Output<R>, RequestError>
+where
+    R: Request<Err = RequestError> + Clone,
+{
     let mut sent = request.clone().send().await;
     if let Err(RequestError::RetryAfter(wait)) = &sent
-        && wait.duration() <= MAX_WAIT
+        && wait.duration() <= longest
     {
         tokio::time::sleep(wait.duration()).await;
         if wanted.await {

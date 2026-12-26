@@ -143,7 +143,7 @@ pub async fn on_membership(
     } else if update.new_chat_member.is_privileged() && !update.old_chat_member.is_privileged() {
         let lang = services.guard.language(update.from.id.0, None);
         let text = protected_text(protected.deletes(chat));
-        errors::noted(bot.send_message(chat, text.get(lang)).await)?;
+        bot::send(bot.send_message(chat, text.get(lang))).await?;
     }
     Ok(())
 }
@@ -197,7 +197,7 @@ async fn say(bot: &Bot, msg: &Message, text: &Text, lang: Lang) -> ResponseResul
     let reply = bot
         .send_message(msg.chat.id, text.get(lang))
         .reply_parameters(ReplyParameters::new(msg.id).allow_sending_without_reply());
-    errors::noted(reply.await)?;
+    bot::send(reply).await?;
     Ok(())
 }
 

@@ -10,7 +10,7 @@ use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup,
 use checksen::env_var;
 use checksen::verdict::{self, Lang};
 
-use crate::bot::Services;
+use crate::bot::{self, Services};
 use crate::errors;
 use crate::guard::Summary;
 use crate::press;
@@ -150,7 +150,7 @@ async fn send_draft(
                 ),
             ]]));
         }
-        errors::noted(draft.await)?;
+        bot::send(draft).await?;
     }
     Ok(())
 }
@@ -202,7 +202,7 @@ pub async fn show(
             verdict::STATS_FAILED.get(lang).to_owned()
         }
     };
-    bot.send_message(chat, text).await?;
+    bot::send(bot.send_message(chat, text)).await?;
     Ok(())
 }
 
@@ -241,7 +241,8 @@ pub async fn handle_callback(
     let posted = match store.mark_posted(week, true).await {
         Ok(false) => Ok(()),
         Ok(true) => match post(store, week, &me).await {
-            Ok(Some(post)) => errors::noted(bot.send_message(channel, post).await)
+            Ok(Some(post)) => bot::send(bot.send_message(channel, post))
+                .await
                 .map(drop)
                 .map_err(Into::into),
             Ok(None) => Ok(()),
@@ -261,10 +262,8 @@ pub async fn handle_callback(
         return Ok(());
     }
     press::answer(toast(&verdict::POSTED)).await;
-    if let Err(error) = bot
-        .edit_message_reply_markup(message.chat.id, message.id)
-        .await
-    {
+    let edit = bot.edit_message_reply_markup(message.chat.id, message.id);
+    if let Err(error) = bot::send(edit).await {
         tracing::warn!(
             error = errors::telegram(&error),
             "could not remove the post button"

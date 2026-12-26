@@ -9,7 +9,7 @@ use teloxide::types::{
 use checksen::env_var;
 use checksen::verdict::{self, Lang};
 
-use crate::bot::Services;
+use crate::bot::{self, Services};
 use crate::errors;
 use crate::guard::Guard;
 use crate::press;
@@ -55,10 +55,8 @@ impl Admins {
     pub async fn notify(&self, bot: &Bot, guard: &Guard) {
         for admin in &self.0 {
             let lang = guard.language(admin.0, None);
-            if let Err(error) = bot
-                .send_message(*admin, verdict::REVIEW_DUE.get(lang))
-                .await
-            {
+            let request = bot.send_message(*admin, verdict::REVIEW_DUE.get(lang));
+            if let Err(error) = bot::send(request).await {
                 tracing::warn!(
                     error = errors::telegram(&error),
                     "could not tell a reviewer about new reports"
@@ -80,14 +78,12 @@ pub async fn export(
         Ok(labelled) => labelled,
         Err(error) => {
             tracing::warn!(%error, "could not load labelled messages");
-            bot.send_message(chat, verdict::REVIEW_FAILED.get(lang))
-                .await?;
+            bot::send(bot.send_message(chat, verdict::REVIEW_FAILED.get(lang))).await?;
             return Ok(());
         }
     };
     if labelled.is_empty() {
-        bot.send_message(chat, verdict::EXPORT_EMPTY.get(lang))
-            .await?;
+        bot::send(bot.send_message(chat, verdict::EXPORT_EMPTY.get(lang))).await?;
         return Ok(());
     }
     let rows: String = labelled
@@ -95,9 +91,10 @@ pub async fn export(
         .map(|labelled| format!("{}\n", eval_row(labelled)))
         .collect();
     let name = format!("shared-{}.jsonl", labelled[labelled.len() - 1].day);
-    bot.send_document(chat, InputFile::memory(rows.into_bytes()).file_name(name))
-        .caption(verdict::EXPORT_CAPTION.get(lang))
-        .await?;
+    let file = bot
+        .send_document(chat, InputFile::memory(rows.into_bytes()).file_name(name))
+        .caption(verdict::EXPORT_CAPTION.get(lang));
+    bot::send(file).await?;
     let ids: Arc<[i64]> = labelled.iter().map(|labelled| labelled.id).collect();
     let store = store.clone();
     store::keep_saving(
@@ -151,8 +148,7 @@ pub async fn show_next(
         Ok(next) => next,
         Err(error) => {
             tracing::warn!(%error, "could not load the review queue");
-            bot.send_message(chat, verdict::REVIEW_FAILED.get(lang))
-                .await?;
+            bot::send(bot.send_message(chat, verdict::REVIEW_FAILED.get(lang))).await?;
             return Ok(());
         }
     };
@@ -160,13 +156,12 @@ pub async fn show_next(
         return show_next_shared(bot, chat, store, 0, lang).await;
     };
     let keyboard = buttons(store, Queue::Contacts, item.id, skipped, lang);
-    bot.send_message(
-        chat,
-        verdict::review_item(&item.indicator, item.reporters, lang),
-    )
-    .parse_mode(ParseMode::Html)
-    .reply_markup(keyboard)
-    .await?;
+    let text = verdict::review_item(&item.indicator, item.reporters, lang);
+    let message = bot
+        .send_message(chat, text)
+        .parse_mode(ParseMode::Html)
+        .reply_markup(keyboard);
+    bot::send(message).await?;
     Ok(())
 }
 
@@ -181,14 +176,12 @@ async fn show_next_shared(
         Ok(next) => next,
         Err(error) => {
             tracing::warn!(%error, "could not load shared messages");
-            bot.send_message(chat, verdict::REVIEW_FAILED.get(lang))
-                .await?;
+            bot::send(bot.send_message(chat, verdict::REVIEW_FAILED.get(lang))).await?;
             return Ok(());
         }
     };
     let Some(shared) = next else {
-        bot.send_message(chat, verdict::REVIEW_EMPTY.get(lang))
-            .await?;
+        bot::send(bot.send_message(chat, verdict::REVIEW_EMPTY.get(lang))).await?;
         return Ok(());
     };
     let keyboard = buttons(store, Queue::Shared, shared.id, skipped, lang);
@@ -201,19 +194,21 @@ async fn show_next_shared(
                 .map(|text| text.chars().take(600).collect());
             let caption =
                 verdict::shared_item(caption.as_deref(), &shared.level, &shared.signals, lang);
-            bot.send_photo(chat, InputFile::file_id(FileId(photo.clone())))
+            let photo = bot
+                .send_photo(chat, InputFile::file_id(FileId(photo.clone())))
                 .caption(caption)
                 .parse_mode(ParseMode::Html)
-                .reply_markup(keyboard)
-                .await?;
+                .reply_markup(keyboard);
+            bot::send(photo).await?;
         }
         None => {
             let text =
                 verdict::shared_item(shared.text.as_deref(), &shared.level, &shared.signals, lang);
-            bot.send_message(chat, text)
+            let message = bot
+                .send_message(chat, text)
                 .parse_mode(ParseMode::Html)
-                .reply_markup(keyboard)
-                .await?;
+                .reply_markup(keyboard);
+            bot::send(message).await?;
         }
     }
     Ok(())
@@ -293,13 +288,11 @@ pub async fn handle_callback(
     }
     press::answer(answer).await;
     let edited = match done {
-        Some(text) => bot
-            .edit_message_text(chat, message.id, text)
-            .parse_mode(ParseMode::Html)
-            .await
-            .map(drop),
-        None => bot
-            .edit_message_reply_markup(chat, message.id)
+        Some(text) => {
+            let edit = bot.edit_message_text(chat, message.id, text);
+            bot::send(edit.parse_mode(ParseMode::Html)).await.map(drop)
+        }
+        None => bot::send(bot.edit_message_reply_markup(chat, message.id))
             .await
             .map(drop),
     };

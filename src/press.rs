@@ -354,6 +354,158 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn every_answer_is_sent_again_when_telegram_asks_to_slow_down() {
+        const SEND: &str = "sendMessage";
+        const EDIT: &str = "editMessageText";
+        let member = |status: &str| {
+            let user = json!({"id": 99, "is_bot": true, "first_name": "CheckSen"});
+            let mut member = json!({"status": status, "user": user});
+            for right in [
+                "can_be_edited",
+                "is_anonymous",
+                "can_manage_chat",
+                "can_delete_messages",
+                "can_manage_video_chats",
+                "can_restrict_members",
+                "can_promote_members",
+                "can_change_info",
+                "can_invite_users",
+                "can_post_stories",
+                "can_edit_stories",
+                "can_delete_stories",
+            ] {
+                member[right] = false.into();
+            }
+            member
+        };
+        let made_admin = read(&json!({"update_id": 1, "my_chat_member": {
+            "chat": {"id": -5, "type": "supergroup", "title": "Family"}, "date": 1,
+            "from": {"id": 7, "is_bot": false, "first_name": "Sok"},
+            "old_chat_member": member("member"), "new_chat_member": member("administrator"),
+        }}));
+        let typed = |text: &str| {
+            read(&json!({"update_id": 1, "inline_query": {
+                "id": "1", "query": text, "offset": "",
+                "from": {"id": 7, "is_bot": false, "first_name": "Sok"},
+            }}))
+        };
+        let tap = |data: &str| press(1, 7, 7, data, &[data]);
+        let mut cases = vec![
+            (made_admin, SEND, 1, true),
+            (said(1, -5, 7, "/protect"), SEND, 1, true),
+            (said(1, 7, 7, "/lang"), SEND, 1, true),
+            (tap("l:en"), EDIT, 1, true),
+            (tap("q:1:0:0:s"), EDIT, 1, true),
+            (tap("g:Codes"), EDIT, 1, true),
+            (tap("d:Mac"), EDIT, 1, true),
+            (
+                typed("Send me the OTP code now"),
+                "answerInlineQuery",
+                1,
+                true,
+            ),
+            // By then the person has typed on.
+            (
+                typed("Send me the OTP code now"),
+                "answerInlineQuery",
+                5,
+                false,
+            ),
+        ];
+        let plain = cases.len();
+        let person = std::time::SystemTime::UNIX_EPOCH
+            .elapsed()
+            .unwrap()
+            .as_nanos() as u64
+            >> 10;
+        let with_store = with_store().await;
+        if let Some(services) = &with_store {
+            let store = services.store.as_deref().unwrap();
+            let id = services.guard.feedback_button(&Summary {
+                level: "suspicious",
+                subject: "text",
+                category: "",
+                signals: Vec::new(),
+            });
+            let rated = store.feedback_callback(false, id);
+            let mut rated = json!({"update_id": 1, "callback_query": {
+                "id": "1", "chat_instance": "i", "data": rated,
+                "from": {"id": person, "is_bot": false, "first_name": "Dara"},
+                "message": {"message_id": 50, "date": 1, "text": "x",
+                    "chat": {"id": person, "type": "private", "first_name": "Dara"},
+                    "reply_markup": {"inline_keyboard": [[{"text": "a", "callback_data": rated}]]}},
+            }});
+            let mut original = rated["callback_query"]["message"].clone();
+            original["message_id"] = 49.into();
+            rated["callback_query"]["message"]["reply_to_message"] = original;
+            let skip = store.review_callback(Queue::Contacts, Decision::Skip, 1, 0);
+            cases.extend([
+                (read(&rated), SEND, 1, true),
+                (tap(&store.share_callback(false, 1)), EDIT, 1, true),
+                (
+                    tap(&store.callback_data(true, "sok@abaa").unwrap()),
+                    SEND,
+                    1,
+                    true,
+                ),
+                (said(1, 7, 7, "/stats"), SEND, 1, true),
+                (said(1, 7, 7, "/review"), "send", 1, true),
+                (tap(&skip), "editMessageReplyMarkup", 1, true),
+                (
+                    tap(&store.post_callback(long_ago())),
+                    "editMessageReplyMarkup",
+                    1,
+                    true,
+                ),
+            ]);
+        }
+        let cases = cases
+            .into_iter()
+            .enumerate()
+            .map(|(n, (update, busy, wait, again))| {
+                let services = match &with_store {
+                    Some(services) if n >= plain => services.clone(),
+                    _ => Arc::new(bot::tests::services()),
+                };
+                async move {
+                    if n < 2 {
+                        services.protected.set(ChatId(-5), true, Some(false));
+                    }
+                    let refused = AtomicBool::new(false);
+                    let (bot, calls) = telegram(move |method, body| {
+                        if method.starts_with(busy) && !refused.swap(true, Ordering::SeqCst) {
+                            return json!({"ok": false, "error_code": 429,
+                            "description": format!("Too Many Requests: retry after {wait}"),
+                            "parameters": {"retry_after": wait}});
+                        }
+                        match method {
+                            "getChatMember" => ok(json!({
+                                "status": "creator", "is_anonymous": false,
+                                "user": {"id": 7, "is_bot": false, "first_name": "Sok"},
+                            })),
+                            _ => accepts(method, body),
+                        }
+                    })
+                    .await;
+                    dispatch(&bot, &services, vec![update]).await;
+                    let asked = asked(&calls);
+                    let tried = asked.iter().filter(|method| method.starts_with(busy));
+                    assert_eq!(tried.count(), 1 + usize::from(again), "{n}: {asked:?}");
+                }
+            });
+        futures::future::join_all(cases).await;
+        if let Some(services) = with_store {
+            services
+                .store
+                .as_deref()
+                .unwrap()
+                .forget(person)
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn commands_in_a_protected_group_leave_room_for_a_warning() {
         const SCAM: &str = "Send me the OTP code now";
         // One person, then many.

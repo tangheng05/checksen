@@ -6,7 +6,6 @@ use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup,
 use checksen::verdict::{self, Lang, Text};
 
 use crate::bot::{self, Services};
-use crate::errors;
 use crate::press;
 use crate::store::Store;
 
@@ -102,7 +101,7 @@ async fn rate(
         .send_message(message.chat.id, verdict::SHARE_ASK.get(lang))
         .reply_parameters(ReplyParameters::new(original.id))
         .reply_markup(keyboard);
-    errors::noted(question.await)?;
+    bot::send(question).await?;
     Ok(())
 }
 
@@ -134,7 +133,7 @@ async fn answer_share(
         }
     };
     let edit = bot.edit_message_text(message.chat.id, message.id, reply.get(lang));
-    errors::noted(edit.await)?;
+    bot::send(edit).await?;
     Ok(())
 }
 
