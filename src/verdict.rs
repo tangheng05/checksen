@@ -160,8 +160,8 @@ const HOW_TO_REPORT: Text = text(
 );
 /// The rest of the privacy answer, after what CheckSen keeps and which AI sees messages.
 const PRIVACY_REST: Text = text(
-    "Link ត្រូវបានឆែកជាមួយបញ្ជីគេហទំព័រគ្រោះថ្នាក់របស់ Google និង URLhaus។ បើ link របស់អ្នកនាំទៅរក app ឬកម្មវិធី CheckSen អាចទាញយកវាចូលក្នុង memory ដើម្បីឆែក រួចលុបវាចោលវិញ។ ឯកសារត្រូវទាញយកមក server របស់ CheckSen ដើម្បីឆែក រួចលុបចោល គឺផ្ញើតែកូដសម្គាល់ឯកសារ (hash) ប៉ុណ្ណោះទៅ VirusTotal និង MalwareBazaar មិនដែលផ្ញើឯកសារនោះទៅទេ។ បើអ្នករាយការណ៍ការបោកប្រាស់ CheckSen រក្សាទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ ជាមួយលេខ Telegram របស់អ្នកដែលបានបំប្លែងជាកូដ (hash)។ បើអ្នកបើក /guard សារក្នុងឆាតឯកជនរបស់អ្នកត្រូវឆែកតែនៅលើម៉ាស៊ីនមេរបស់ CheckSen ប៉ុណ្ណោះ មិនផ្ញើទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកដែរ។ ទាល់តែមានអ្នក tag @CheckSen_bot ក្នុងឆាតនោះ ទើបសារដែលគេ tag នោះអាចនឹងត្រូវផ្ញើទៅ AI។ ចុច /forget ដើម្បីលុបការរាយការណ៍របស់អ្នក អ្វីដែលអ្នកបានចែករំលែក និងភាសាដែលបានរក្សាទុក។",
-    "Links are checked against Google's and URLhaus's lists of dangerous sites. If a link you send leads to an app or program, CheckSen may download it into memory to check it, then drops it. Files are downloaded to CheckSen's server, checked and deleted; only a file's fingerprint (hash) is sent to VirusTotal and MalwareBazaar, never the file itself. If you report a scam, CheckSen stores only that phone number, username, website or QR account, with your Telegram ID hashed. If you turn on /guard, messages in your private chats are checked only on CheckSen's server: they never go to AI or outside services, and aren't saved. Only if someone tags @CheckSen_bot in that chat can the tagged message go to AI. Tap /forget to delete your reports, anything you shared, and your saved language.",
+    "Link ត្រូវបានឆែកជាមួយបញ្ជីគេហទំព័រគ្រោះថ្នាក់របស់ Google និង URLhaus។ បើ link របស់អ្នកនាំទៅរក app ឬកម្មវិធី CheckSen អាចទាញយកវាចូលក្នុង memory ដើម្បីឆែក រួចលុបវាចោលវិញ។ ឯកសារត្រូវទាញយកមក server របស់ CheckSen ដើម្បីឆែក រួចលុបចោល គឺផ្ញើតែកូដសម្គាល់ឯកសារ (hash) ប៉ុណ្ណោះទៅ VirusTotal និង MalwareBazaar មិនដែលផ្ញើឯកសារនោះទៅទេ។ បើអ្នករាយការណ៍ការបោកប្រាស់ CheckSen រក្សាទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ ជាមួយលេខ Telegram របស់អ្នកដែលបានបំប្លែងជាកូដ (hash)។ បើអ្នកបើក /guard សារក្នុងឆាតឯកជនរបស់អ្នកត្រូវឆែកតែនៅលើម៉ាស៊ីនមេរបស់ CheckSen ប៉ុណ្ណោះ មិនផ្ញើទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកដែរ។ ទាល់តែមានអ្នក tag @CheckSen_bot ក្នុងឆាតនោះ ទើបសារដែលគេ tag នោះអាចនឹងត្រូវផ្ញើទៅ AI។ ក្នុងក្រុមដែល admin បើក /protect សារ និងរូបភាពដែលអាចជាការបោកប្រាស់ ក៏អាចត្រូវផ្ញើទៅ AI ដែរ។ Bot នឹងប្រាប់ក្រុម ពេលមុខងារនេះបើក ហើយ admin អាចបិទវាដោយផ្ញើ /protect noai។ ចុច /forget ដើម្បីលុបការរាយការណ៍របស់អ្នក អ្វីដែលអ្នកបានចែករំលែក និងភាសាដែលបានរក្សាទុក។",
+    "Links are checked against Google's and URLhaus's lists of dangerous sites. If a link you send leads to an app or program, CheckSen may download it into memory to check it, then drops it. Files are downloaded to CheckSen's server, checked and deleted; only a file's fingerprint (hash) is sent to VirusTotal and MalwareBazaar, never the file itself. If you report a scam, CheckSen stores only that phone number, username, website or QR account, with your Telegram ID hashed. If you turn on /guard, messages in your private chats are checked only on CheckSen's server: they never go to AI or outside services, and aren't saved. Only if someone tags @CheckSen_bot in that chat can the tagged message go to AI. In a group where an admin turned on /protect, messages and pictures that might be a scam can also go to AI. The bot tells the group when this is on, and an admin can turn it off with /protect noai. Tap /forget to delete your reports, anything you shared, and your saved language.",
 );
 const KEEPS: Text = text(
     "CheckSen មិនរក្សាទុកសារ រូបភាព ឬសារសំឡេងរបស់អ្នកទេ លុះត្រាតែអ្នកជ្រើសរើសចែករំលែកវា ក្រោយពេលចុច 👎។ CheckSen ចងចាំភាសាដែលអ្នកប្រើរយៈពេល ៣០ ថ្ងៃ ហើយក៏ចងចាំការរាយការណ៍ និង 👍/👎 របស់អ្នករហូតដល់អ្នកផ្ញើ /forget ដែរ។ ព័ត៌មានទាំងអស់នេះត្រូវបានរក្សាទុកដោយប្រើលេខ Telegram របស់អ្នកដែលបំប្លែងជាកូដ (hash)។",
@@ -373,11 +373,11 @@ pub const WEEKLY_DRAFT: Text = text(
     "Last week's numbers are ready. Check them, then post:",
 );
 pub const STATS_FAILED: Text = text("ទាញយកតួលេខមិនបានទេ។", "Couldn't load the numbers.");
-pub const PROTECT_ON: Text = text(
+const PROTECT_ON: Text = text(
     "🛡 CheckSen កំពុងការពារក្រុមនេះហើយ។ ខ្ញុំនឹងឆែកមើលសារ link សារដែលផ្ញើបន្ត QR និងឯកសារ ដោយស្ងាត់ៗ ហើយប្រាប់តែពេលឃើញអ្វីដែលដូចជាការបោកប្រាស់ច្បាស់ៗប៉ុណ្ណោះ។ ការឆែកស្ងាត់ៗទាំងនេះមិនដែលប្រើ AI ទេ ហើយខ្ញុំក៏មិនរក្សាទុកសារនៅទីនេះដែរ។ បើមានអ្នក tag ខ្ញុំ ឬផ្ញើ /check សារនោះអាចនឹងត្រូវផ្ញើទៅ AI។ ផ្ញើ /protect delete ដើម្បីឱ្យខ្ញុំលុបសារបោកប្រាស់ច្បាស់ៗ ឬ /unprotect ដើម្បីបិទ។",
     "🛡 CheckSen is now protecting this group. I'll quietly check messages, links, forwarded posts, QR codes and files, and only speak up when something clearly looks like a scam. These quiet checks never use AI, and messages here aren't saved. If someone tags me or sends /check, that message can go to AI. Send /protect delete to have me delete clear scams, or /unprotect to turn this off.",
 );
-pub const PROTECT_ON_DELETE: Text = text(
+const PROTECT_ON_DELETE: Text = text(
     "🛡 CheckSen កំពុងការពារក្រុមនេះហើយ។ ខ្ញុំនឹងឆែកមើលសារ link សារដែលផ្ញើបន្ត QR និងឯកសារ ដោយស្ងាត់ៗ។ សារដែលមានហានិភ័យខ្ពស់ ខ្ញុំនឹងលុបចេញ ហើយប្រាប់ក្រុមពីមូលហេតុ។ សារដែលគួរឱ្យសង្ស័យ ខ្ញុំគ្រាន់តែព្រមានប៉ុណ្ណោះ។ ការឆែកស្ងាត់ៗទាំងនេះមិនដែលប្រើ AI ទេ ហើយខ្ញុំក៏មិនរក្សាទុកសារនៅទីនេះដែរ។ បើមានអ្នក tag ខ្ញុំ ឬផ្ញើ /check សារនោះអាចនឹងត្រូវផ្ញើទៅ AI។ ផ្ញើ /protect warn ដើម្បីឈប់លុប ឬ /unprotect ដើម្បីបិទ។",
     "🛡 CheckSen is now protecting this group. I'll quietly check messages, links, forwarded posts, QR codes and files. I'll delete High risk messages and tell the group why, and only warn about Suspicious ones. These quiet checks never use AI, and messages here aren't saved. If someone tags me or sends /check, that message can go to AI. Send /protect warn to stop deleting, or /unprotect to turn this off.",
 );
@@ -385,6 +385,41 @@ pub const PROTECT_NEEDS_DELETE: Text = text(
     "🛡 ការការពារបានបើកហើយ។ ដើម្បីឱ្យខ្ញុំលុបសារបោកប្រាស់បាន សូមដាក់ខ្ញុំជា admin ដែលមានសិទ្ធិ «Delete messages»។ ទម្រាំដល់ពេលនោះ ខ្ញុំគ្រាន់តែព្រមានប៉ុណ្ណោះ។",
     "🛡 Protection is on. To let me delete scams, make me an admin with the \"Delete messages\" right. Until then, I'll only warn.",
 );
+const PROTECT_WARNS: Text = text(
+    "🛡 CheckSen កំពុងការពារក្រុមនេះហើយ។ ខ្ញុំនឹងឆែកមើលសារ link សារដែលផ្ញើបន្ត QR រូបភាព និងឯកសារ ដោយស្ងាត់ៗ ហើយប្រាប់តែពេលឃើញអ្វីដែលដូចជាការបោកប្រាស់ប៉ុណ្ណោះ។ ផ្ញើ /protect delete ដើម្បីឱ្យខ្ញុំលុបសារបោកប្រាស់ច្បាស់ៗ ឬ /unprotect ដើម្បីបិទ។",
+    "🛡 CheckSen is now protecting this group. I'll quietly check messages, links, forwarded posts, QR codes, pictures and files, and only speak up when something looks like a scam. Send /protect delete to have me delete clear scams, or /unprotect to turn this off.",
+);
+const PROTECT_DELETES: Text = text(
+    "🛡 CheckSen កំពុងការពារក្រុមនេះហើយ។ ខ្ញុំនឹងឆែកមើលសារ link សារដែលផ្ញើបន្ត QR រូបភាព និងឯកសារ ដោយស្ងាត់ៗ។ សារបោកប្រាស់ច្បាស់ៗ ខ្ញុំនឹងលុបចេញ ហើយប្រាប់ក្រុមពីមូលហេតុ។ បើមិនសូវច្បាស់ ខ្ញុំគ្រាន់តែព្រមានប៉ុណ្ណោះ។ ខ្ញុំមិនដែលលុបសារ ដោយផ្អែកលើ AI តែម្យ៉ាងទេ។ ផ្ញើ /protect warn ដើម្បីឈប់លុប ឬ /unprotect ដើម្បីបិទ។",
+    "🛡 CheckSen is now protecting this group. I'll quietly check messages, links, forwarded posts, QR codes, pictures and files. I'll delete clear scams and tell the group why, and only warn about anything less certain. I never delete a message because of AI alone. Send /protect warn to stop deleting, or /unprotect to turn this off.",
+);
+/// For everyone in a group whose quiet checks use AI.
+const GROUP_USES_AI: Text = text(
+    "🤖 AI ជួយឆែកក្រុមនេះ។ សារ និងរូបភាពដែលអាចជាការបោកប្រាស់ ដូចជាសារដែលផ្ញើបន្ត ឬមាន link លេខទូរស័ព្ទ ឬចំនួនលុយ អាចត្រូវផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ។ គេអាចយកវាទៅកែលម្អសេវារបស់គេ ហើយមនុស្សក៏អាចមើលឃើញដែរ។ CheckSen មិនរក្សាទុកសារទាំងនោះទេ។ សូមបិទលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួន។ Admin អាចផ្ញើ /protect noai ដើម្បីឈប់ប្រើ AI។",
+    "🤖 AI helps check this group. Messages and pictures that might be a scam, like ones that are forwarded or have a link, a phone number or an amount of money, may be sent to an outside company's AI service, which may use them to improve its service and let people see them. CheckSen doesn't save them. Please hide account numbers and personal details. An admin can send /protect noai to stop using AI.",
+);
+
+/// What a group is told when it is protected, or `missing` when the bot still lacks a right.
+pub fn protected(
+    delete: bool,
+    uses_ai: bool,
+    ai: Ai,
+    missing: Option<&Text>,
+    lang: Lang,
+) -> String {
+    let uses_ai = uses_ai && ai != Ai::Off;
+    let about = missing.unwrap_or(match (delete, uses_ai) {
+        (false, false) => &PROTECT_ON,
+        (true, false) => &PROTECT_ON_DELETE,
+        (false, true) => &PROTECT_WARNS,
+        (true, true) => &PROTECT_DELETES,
+    });
+    match uses_ai {
+        true => format!("{}\n\n{}", about.get(lang), GROUP_USES_AI.get(lang)),
+        false => about.get(lang).to_owned(),
+    }
+}
+
 /// Heads a group warning whose message was deleted.
 pub const REMOVED: Text = text(
     "🗑 ខ្ញុំបានលុបសារមួយចេញពីក្រុមនេះ ព្រោះវាមានហានិភ័យខ្ពស់។",

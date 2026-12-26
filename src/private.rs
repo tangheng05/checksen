@@ -167,7 +167,7 @@ async fn check(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
     let own = bot::own_page(&msg)
         || bot::own_answer(&msg, &me).is_some()
         || bot::from_alerts(&msg, &services);
-    if own || bot::sent_by_bot(&msg) || !bot::privately_checkable(&msg) {
+    if own || bot::sent_by_bot(&msg) || !bot::quietly_checkable(&msg) {
         return;
     }
     let Some(owner) = owner(&bot, id, &services.owners).await else {

@@ -733,11 +733,11 @@ impl Store {
         .await
     }
 
-    /// Each protected group, and whether it deletes High risk messages.
-    pub async fn protected_chats(&self) -> anyhow::Result<Vec<(i64, bool)>> {
+    /// Each protected group, with whether it deletes High risk messages and whether it uses AI.
+    pub async fn protected_chats(&self) -> anyhow::Result<Vec<(i64, bool, bool)>> {
         self.timed(async {
             Ok(
-                sqlx::query_as("SELECT chat_id, delete_high_risk FROM protected_chats")
+                sqlx::query_as("SELECT chat_id, delete_high_risk, uses_ai FROM protected_chats")
                     .fetch_all(&self.pool)
                     .await?,
             )
@@ -745,15 +745,15 @@ impl Store {
         .await
     }
 
-    /// Protects the group too, since only protected groups are checked.
-    pub async fn set_delete_high_risk(&self, chat: i64, delete: bool) -> anyhow::Result<()> {
+    pub async fn protect(&self, chat: i64, delete: bool, ai: bool) -> anyhow::Result<()> {
         self.timed(async {
             sqlx::query(
-                "INSERT INTO protected_chats (chat_id, delete_high_risk) VALUES ($1, $2)
-             ON CONFLICT (chat_id) DO UPDATE SET delete_high_risk = $2",
+                "INSERT INTO protected_chats (chat_id, delete_high_risk, uses_ai) VALUES ($1, $2, $3)
+             ON CONFLICT (chat_id) DO UPDATE SET delete_high_risk = $2, uses_ai = $3",
             )
             .bind(chat)
             .bind(delete)
+            .bind(ai)
             .execute(&self.pool)
             .await?;
             Ok(())
@@ -761,14 +761,12 @@ impl Store {
         .await
     }
 
-    pub async fn set_protected(&self, chat: i64, on: bool) -> anyhow::Result<()> {
+    pub async fn unprotect(&self, chat: i64) -> anyhow::Result<()> {
         self.timed(async {
-            let query = if on {
-                "INSERT INTO protected_chats (chat_id) VALUES ($1) ON CONFLICT DO NOTHING"
-            } else {
-                "DELETE FROM protected_chats WHERE chat_id = $1"
-            };
-            sqlx::query(query).bind(chat).execute(&self.pool).await?;
+            sqlx::query("DELETE FROM protected_chats WHERE chat_id = $1")
+                .bind(chat)
+                .execute(&self.pool)
+                .await?;
             Ok(())
         })
         .await
@@ -987,12 +985,8 @@ mod tests {
             Box::pin(store.totals(day, day).map(|done| done.is_err())),
             Box::pin(store.claim_week(day).map(|done| done.is_err())),
             Box::pin(store.protected_chats().map(|done| done.is_err())),
-            Box::pin(
-                store
-                    .set_delete_high_risk(1, true)
-                    .map(|done| done.is_err()),
-            ),
-            Box::pin(store.set_protected(1, true).map(|done| done.is_err())),
+            Box::pin(store.unprotect(1).map(|done| done.is_err())),
+            Box::pin(store.protect(1, false, true).map(|done| done.is_err())),
             Box::pin(store.unclaim_week(day).map(|done| done.is_err())),
             Box::pin(store.mark_posted(day, true).map(|done| done.is_err())),
             Box::pin(store.purge_shared().map(|done| done.is_err())),
@@ -1374,18 +1368,14 @@ mod tests {
             return;
         };
         let chat = -(unique_user() as i64 % 1_000_000_000_000);
-        store.set_protected(chat, true).await.unwrap();
-        store.set_protected(chat, true).await.unwrap();
-        assert!(
-            store
-                .protected_chats()
-                .await
-                .unwrap()
-                .contains(&(chat, false))
-        );
-        store.set_protected(chat, false).await.unwrap();
+        for (delete, ai) in [(false, false), (true, false), (true, true), (false, true)] {
+            store.protect(chat, delete, ai).await.unwrap();
+            let saved = store.protected_chats().await.unwrap();
+            assert!(saved.contains(&(chat, delete, ai)));
+        }
+        store.unprotect(chat).await.unwrap();
         let saved = store.protected_chats().await.unwrap();
-        assert!(!saved.iter().any(|(id, _)| *id == chat));
+        assert!(!saved.iter().any(|(id, ..)| *id == chat));
     }
 
     #[tokio::test]
@@ -1413,40 +1403,6 @@ mod tests {
         .unwrap();
         assert!(store.purge_languages().await.unwrap() >= 1);
         assert_eq!(store.language(old).await.unwrap(), None);
-    }
-
-    #[tokio::test]
-    async fn groups_that_delete_scams_keep_the_setting() {
-        let Some(store) = database().await else {
-            return;
-        };
-        let chat = -(unique_user() as i64 % 1_000_000_000_000) - 7;
-        store.set_delete_high_risk(chat, true).await.unwrap();
-        assert!(
-            store
-                .protected_chats()
-                .await
-                .unwrap()
-                .contains(&(chat, true))
-        );
-        // A plain /protect later doesn't turn deleting off.
-        store.set_protected(chat, true).await.unwrap();
-        assert!(
-            store
-                .protected_chats()
-                .await
-                .unwrap()
-                .contains(&(chat, true))
-        );
-        store.set_delete_high_risk(chat, false).await.unwrap();
-        assert!(
-            store
-                .protected_chats()
-                .await
-                .unwrap()
-                .contains(&(chat, false))
-        );
-        store.set_protected(chat, false).await.unwrap();
     }
 
     #[tokio::test]

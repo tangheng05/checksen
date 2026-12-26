@@ -38,6 +38,11 @@ const MODEL_CALLS_PER_DAY: u32 = 5_000;
 const SCREENSHOT_CALLS_PER_DAY: u32 = 1_000;
 const VOICE_CALLS_PER_DAY: u32 = 500;
 const PAGE_CALLS_PER_DAY: u32 = 1_000;
+/// Of all kinds together, for protected groups. Gemini's free tier allows about 1,000 a day over
+/// its two models, 15 a minute each, and people who ask need most of them.
+const GROUP_CALLS_PER_DAY: u32 = 300;
+const ONE_GROUP_CALLS_PER_DAY: u32 = 100;
+const GROUP_CALLS_PER_MINUTE: u32 = 6;
 // VirusTotal's free key allows 500 lookups a day.
 const FILE_LOOKUPS_PER_DAY: u32 = 450;
 /// Programs behind links: how many one person has downloaded, and how much everyone together.
@@ -81,6 +86,8 @@ pub struct Reply {
     pub android_app: bool,
     /// That app is the only sign found.
     pub only_app: bool,
+    /// It is High risk only with the model's opinion, which never deletes a message.
+    pub high_by_model: bool,
     /// The answer without what the program behind the link showed, for when this can't be sent.
     pub link_only: Option<Arc<Reply>>,
 }
@@ -617,6 +624,26 @@ impl Guard {
         calls.fetch_add(1, Ordering::Relaxed) < call.daily_limit()
     }
 
+    /// A call for a protected group's quiet check. Over a limit the rules check alone.
+    pub fn allow_group_call(&self, call: ModelCall, chat: i64) -> bool {
+        let under = |counts: &Cache<u64, Arc<AtomicU32>>, key: u64, limit: u32| {
+            let count = counts.get_with(key, Arc::default);
+            count.fetch_add(1, Ordering::Relaxed) < limit
+        };
+        let day = today();
+        under(
+            &self.shares,
+            self.key(("group ai", day, chat)),
+            ONE_GROUP_CALLS_PER_DAY,
+        ) && under(&self.minutes, self.key("groups ai"), GROUP_CALLS_PER_MINUTE)
+            && under(
+                &self.shares,
+                self.key(("groups ai", day)),
+                GROUP_CALLS_PER_DAY,
+            )
+            && self.allow_model_call(call, self.key(("group", chat)))
+    }
+
     /// For a program of at most `most` bytes, all of which count until it is known to be smaller.
     pub fn allow_program(&self, sender: u64, most: u64) -> Option<Allowance> {
         let day = today();
@@ -998,6 +1025,27 @@ pub mod tests {
         }
         assert!(!guard.allow_model_call(ModelCall::Text, u64::MAX));
         assert!(guard.allow_model_call(ModelCall::Screenshot, u64::MAX));
+    }
+
+    #[test]
+    fn groups_leave_most_model_calls_to_people_who_ask() {
+        let guard = Guard::new();
+        // The minute's limit is counted apart, so it is cleared between calls here.
+        let allowed = |chat| {
+            guard.minutes.invalidate_all();
+            guard.allow_group_call(ModelCall::Text, chat)
+        };
+        let one = (0..500).filter(|_| allowed(-1)).count() as u32;
+        assert_eq!(one, ONE_GROUP_CALLS_PER_DAY);
+        let rest = (0..2_000).filter(|n| allowed(-2 - n % 20)).count() as u32;
+        assert_eq!(one + rest, GROUP_CALLS_PER_DAY);
+        assert!(guard.allow_model_call(ModelCall::Text, 7));
+
+        let guard = Guard::new();
+        let burst = (0..50)
+            .filter(|chat| guard.allow_group_call(ModelCall::Screenshot, *chat))
+            .count() as u32;
+        assert_eq!(burst, GROUP_CALLS_PER_MINUTE);
     }
 
     #[test]

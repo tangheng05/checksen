@@ -282,7 +282,13 @@ mod tests {
             })
             .await;
             let services = with_files();
-            services.protected.set(ChatId(-5), true, Some(true));
+            services.protected.set(
+                ChatId(-5),
+                Some(crate::protect::Choice {
+                    delete: true,
+                    ai: false,
+                }),
+            );
             let still = async { assert!(services.protected.contains(ChatId(-5))) };
             behind_a_flood(group.clone(), (&bot, &services), vec![update], still).await;
             let now = [-5, -1005].map(|chat| services.protected.contains(ChatId(chat)));
