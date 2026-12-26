@@ -213,7 +213,8 @@ impl Outcome {
     }
 
     /// Pagodas and churches ask for donations with a QR too, so that alone gets a reminder
-    /// instead of a warning. Any other sign keeps it. Returns whether it was all there is.
+    /// instead of a warning, also when the model says so. Any other sign keeps it. Returns whether
+    /// it was all there is.
     fn excuse_donation(&mut self) -> bool {
         let Some(contacts) = self.donation.take() else {
             return false;
@@ -221,16 +222,21 @@ impl Outcome {
         let Body::Checks(checks) = &mut self.body else {
             return false;
         };
-        let signs = checks
-            .iter()
-            .flat_map(|check| &check.signals)
-            .filter(|signal| signal.weight() > 0.0);
-        let (asks, others): (Vec<&Signal>, Vec<&Signal>) =
-            signs.partition(|signal| **signal == Signal::DonationRequest);
-        if asks.is_empty() || !others.is_empty() {
+        let asks = |signal: &Signal| {
+            let charity = ScamCategory::Charity;
+            *signal == Signal::DonationRequest
+                || matches!(signal, Signal::Model { category, .. } if *category == charity)
+        };
+        // Not the page behind a link, which the model also judges.
+        let only_asks = |check: &Check| {
+            let mut signs = check.signals.iter().filter(|signal| signal.weight() > 0.0);
+            matches!(check.subject, Subject::Text) && signs.all(asks)
+        };
+        let mut flagged = checks.iter().filter(|check| is_flagged(check)).peekable();
+        if flagged.peek().is_none() || !flagged.all(only_asks) {
             return false;
         }
-        checks.retain(|check| !check.signals.contains(&Signal::DonationRequest));
+        checks.retain(|check| !check.signals.iter().any(asks));
         self.reportable = contacts;
         true
     }
@@ -5571,16 +5577,23 @@ pub mod tests {
             json["photo"][0]["file_size"] = 900.into();
             serde_json::from_value(json).unwrap()
         };
-        let checked = async |says: [&'static str; 2], ids: &[&str], caption, lang| {
+        // What the model answers, and whether it cites what the rules found.
+        type Answer = Option<(ScamCategory, bool)>;
+        let judged = async |says: [&'static str; 2], ids: &[&str], caption, lang, model: Answer| {
             let mut services = services();
             services.downloads = crate::downloads::Downloads::new(true);
             services.transcriber = Some(Arc::new(InTurn(says.to_vec())));
+            let judges = model.map(|(says, cites)| judged_by(&mut services, judges(says, cites)));
             let parts: Vec<Message> = ids.iter().map(|id| photo(id, caption)).collect();
             let album = if parts.len() > 1 { &parts[..] } else { &[] };
             let progress = Progress::silent(&bot, &parts[0], lang).asked_by(7);
             let (reply, _) = check(&bot, &parts[0], album, lang, &services, &progress).await;
+            assert!(judges.is_none_or(|judges| !judges.asked.lock().unwrap().is_empty()));
             reply
         };
+        let checked =
+            async |says, ids: &[&str], caption, lang| judged(says, ids, caption, lang, None).await;
+        let charity = [true, false].map(|cites| Some((ScamCategory::Charity, cites)));
         let clean = Level::NoKnownSignals.name();
         for (n, poster) in GIFT_POSTERS.into_iter().enumerate() {
             assert_eq!(text::check(poster).signals, [Signal::DonationRequest]);
@@ -5593,30 +5606,52 @@ pub mod tests {
             .enumerate()
             {
                 let lang = [Lang::Km, Lang::En][(n + form) % 2];
-                let reply = checked(says, ids, caption, lang).await;
-                let summary = reply.summary.unwrap();
-                assert_eq!(
-                    (summary.level, summary.signals.len()),
-                    (clean, 0),
-                    "{poster}"
-                );
-                assert!(reminds(&reply.text, lang), "{}", reply.text);
-                assert!(reply.text.contains("Jonh Smith"), "{}", reply.text);
+                let plain = checked(says, ids, caption, lang).await.text;
+                for model in [None].into_iter().chain(charity) {
+                    let reply = judged(says, ids, caption, lang, model).await;
+                    let summary = reply.summary.unwrap();
+                    assert_eq!(
+                        (summary.level, summary.signals.len(), summary.category),
+                        (clean, 0, ""),
+                        "{model:?}: {poster}"
+                    );
+                    assert!(reminds(&reply.text, lang), "{}", reply.text);
+                    assert!(reply.text.contains("Jonh Smith"), "{}", reply.text);
+                    assert_eq!(reply.text, plain, "{model:?}");
+                }
+                for cites in [true, false] {
+                    let model = Some((ScamCategory::Prize, cites));
+                    let reply = judged(says, ids, caption, lang, model).await;
+                    assert_ne!(reply.summary.unwrap().level, clean, "{poster}");
+                    assert!(!reminds(&reply.text, lang), "{}", reply.text);
+                }
             }
             // Nothing changes for the words alone, or beside something other than a payment QR.
             assert_eq!(verdict::decide(&text::check(poster)), Level::Suspicious);
             for ids in [&["1"][..], &["bad"], &["words"]] {
-                let reply = checked(["", poster], ids, None, Lang::En).await;
-                let level = reply.summary.unwrap().level;
-                let warns = [Level::Suspicious.name(), Level::HighRisk.name()];
-                assert!(warns.contains(&level), "{ids:?} {level}: {poster}");
-                assert!(!reminds(&reply.text, Lang::En));
+                for model in [None, charity[0]] {
+                    let reply = judged(["", poster], ids, None, Lang::En, model).await;
+                    let level = reply.summary.unwrap().level;
+                    let warns = [Level::Suspicious.name(), Level::HighRisk.name()];
+                    assert!(warns.contains(&level), "{ids:?} {level}: {poster}");
+                    assert!(!reminds(&reply.text, Lang::En));
+                }
             }
         }
         for poster in FAKE_GIFT_POSTERS {
-            let reply = checked([poster, ""], &["0"], None, Lang::En).await;
-            assert_ne!(reply.summary.unwrap().level, clean, "{poster}");
-            assert!(!reminds(&reply.text, Lang::En), "{}", reply.text);
+            for model in [None].into_iter().chain(charity) {
+                let reply = judged([poster, ""], &["0"], None, Lang::En, model).await;
+                assert_ne!(reply.summary.unwrap().level, clean, "{model:?}: {poster}");
+                assert!(!reminds(&reply.text, Lang::En), "{}", reply.text);
+            }
+        }
+        // Words that only the model takes for a donation.
+        let poster = "Kathina at Wat Sovann, 10 January, 7 in the morning. Bring your family";
+        assert_eq!(text::check(poster).signals, []);
+        for model in charity {
+            let reply = judged([poster, ""], &["0"], None, Lang::En, model).await;
+            assert_eq!(reply.summary.unwrap().level, clean);
+            assert!(reminds(&reply.text, Lang::En), "{}", reply.text);
         }
         // An ordinary shop's QR says nothing about donations.
         let reply = checked(["Dara Coffee. Scan to pay", ""], &["0"], None, Lang::En).await;
@@ -5647,7 +5682,44 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn a_page_the_model_calls_a_fake_charity_is_not_excused() {
+        let link = Url::parse("https://acme.example/").unwrap();
+        let link = LinkChecker::offline().unwrap().check(link).await;
+        let charity = Signal::Model {
+            category: ScamCategory::Charity,
+            cited: false,
+        };
+        let poster = Check {
+            subject: Subject::Text,
+            signals: vec![Signal::DonationRequest, charity],
+        };
+        for on_the_page in [false, true] {
+            let mut link = link.clone();
+            link.signals.extend(on_the_page.then_some(charity));
+            let mut outcome = Outcome {
+                donation: Some(Vec::new()),
+                ..Outcome::of(vec![link, poster.clone()])
+            };
+            assert_eq!(outcome.excuse_donation(), !on_the_page);
+        }
+    }
+
+    #[tokio::test]
     async fn a_tag_on_a_donation_poster_gets_the_reminder() {
+        for (model, reminded) in [
+            (None, true),
+            (Some((ScamCategory::Charity, true)), true),
+            (Some((ScamCategory::Charity, false)), true),
+            (Some((ScamCategory::Prize, true)), false),
+        ] {
+            let text = tagged_poster(model).await;
+            let reminds = reminds(&text, Lang::Km) || reminds(&text, Lang::En);
+            assert_eq!(reminds, reminded, "{model:?}: {text}");
+        }
+    }
+
+    /// The answer to a tag under a donation poster, with what the model says of it.
+    async fn tagged_poster(model: Option<(ScamCategory, bool)>) -> String {
         let folder = crate::downloads::tests::folder("donation-tag");
         let path = folder.join("poster");
         std::fs::write(&path, khqr_core::to_png(KHQR, 400).unwrap()).unwrap();
@@ -5673,12 +5745,14 @@ pub mod tests {
         .await;
         let mut services = services();
         services.downloads = crate::downloads::Downloads::new(true);
+        if let Some((says, cites)) = model {
+            judged_by(&mut services, judges(says, cites));
+        }
         let tag = serde_json::from_value(tag).unwrap();
         handle(bot, tag, me(), Arc::new(services)).await.unwrap();
         let mut shown = calls.of("sendMessage");
         shown.extend(calls.of("editMessageText"));
-        let text = shown.last().unwrap()["text"].as_str().unwrap();
-        assert!(reminds(text, Lang::Km) || reminds(text, Lang::En), "{text}");
+        shown.last().unwrap()["text"].as_str().unwrap().to_owned()
     }
 
     #[tokio::test(flavor = "multi_thread")]
