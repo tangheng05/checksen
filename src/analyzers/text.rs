@@ -14,7 +14,7 @@ mod codes;
 mod installs;
 mod jobs;
 
-pub const RULES_VERSION: u32 = 30;
+pub const RULES_VERSION: u32 = 31;
 
 // Bare otp/pin only as whole Latin words, so "pink" or "shipping" don't count.
 const SECRET_CODE_KM: &str = r"(?:លេខកូដ(?:otp|pin|ផ្ទៀងផ្ទាត់|សម្ងាត់|\d+ខ្ទង់|ដែល(?:ទើបតែ)?(?:ទទួល|ផ្ញើ))|លេខសម្ងាត់|(?:^|[^a-z0-9])(?:otp|pin)(?:$|[^a-z0-9]))";
@@ -215,6 +215,29 @@ const WAGE_SOON: &str = concat!(
     r"(?:\b(?:hourly|daily|weekly|(?:every|per|an?|each) (?:hour|day|week))\b|/ ?(?:hr|hour|day|week)\b|(?:រាល់|ប្រចាំ|(?:ក្នុង)?មួយ)\s?(?:ម៉ោង|ថ្ងៃ|សប្តាហ៍))",
     r"|\b(?:hourly|daily|weekly|every (?:hour|day|week)) (?:\$|\d|pay|payment|payout|wages?|salary|cash)",
 );
+// Likes, stars and reviews done for money, usually in "tasks".
+const PAID_TASK: &str = concat!(
+    r"ភារកិច្ច|(?:ដាក់|ឱ្យ)(?:ផ្កាយ|ពិន្ទុ)|ចុច\s?(?:ឡាយ|like)",
+    r"|\btasks?\b|\b(?:like|rate|review)(?:ing)? (?:\w+ )?(?:videos?|hotels?|products?|posts?|pages?|shops?|apps?)\b",
+);
+const TASK_INCOME: &str = concat!(
+    r"ចំណូល|រកបាន|រកលុយ|រកប្រាក់|កម្រៃ|ចំណេញ|ទទួលបាន(?:លុយ|ប្រាក់|\s?\$|\s?\d)",
+    r"|\b(?:earn|earnings?|income|profits?|commission|(?:per|a|every|each) (?:day|task))\b",
+);
+const SCAMMERS_OFFER: &str = concat!(
+    r"\b(?:scammers?|fraudsters?) (?:\w+ )?(?:offer|promise|post|pay|want|let)\w*\b",
+    r"|ជន(?:បោកប្រាស់|ឆបោក)\s?(?:តែង|ច្រើន|សន្យា|ផ្តល់|ឱ្យ|ផុស)",
+);
+static OWN_MONEY_TO_START: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        concat!(
+            r"(?:បញ្ចូល|ដាក់|កក់|តម្កល់|បង់|ផ្ទេរ)(?:ទឹក)?(?:លុយ|ប្រាក់|ទុន)?(?:កក់|ជាមុន|មុន)?\s?(?:តែ|ត្រឹម|ចំនួន)*\s?{sum}",
+            r"\s?(?:ជាមុន|មុន|សិន)?\s?(?:ដើម្បី|ទើប(?:អាច)?)\s?(?:អាច)?(?:ចាប់ផ្[តដ]ើម|បើក|ដោះសោ|ធ្វើ|ទទួលភារកិច្ច)",
+            r"|\b(?:deposit|top[- ]?up|recharge|pay|send|transfer|put in)\b (?:just |only |a |your )*{sum}(?: \w+){{0,3}} to (?:start|begin|unlock|open|activate|join)\b",
+        ),
+        sum = SUM
+    )
+});
 const ON_CHAT: &str = r"(?-u:\b)(?:telegram|whatsapp)(?-u:\b)|តេឡេក្រាម|t\.me/";
 const NO_SKILL: &str =
     r"មិន(?:ត្រូវការ|(?:ចាំ)?បាច់មាន)(?:បទពិសោធន៍|ជំនាញ)|មិន(?:ចាំ)?បាច់ចេះ|\bno (?:experience|skills?)\b";
@@ -800,6 +823,17 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 &format!(r"{ASK_TO_PAY}|\bbefore you (?:start|begin)\b|ជាមុន|មុន(?:ពេល)?ចូលធ្វើការ"),
             ],
             Some(&format!("{NO_FEE}|{SCHOOL}|{NEWS_OR_WARNING}")),
+        ),
+        // Together they are High risk: real work never needs the worker's own money first.
+        Rule::new(
+            Signal::JobBait,
+            &[PAID_TASK, TASK_INCOME, &OWN_MONEY_TO_START],
+            Some(&format!("{NEWS_OR_WARNING}|{SCAMMERS_OFFER}")),
+        ),
+        Rule::new(
+            Signal::HiringFee,
+            &[PAID_TASK, TASK_INCOME, &OWN_MONEY_TO_START],
+            Some(&format!("{NEWS_OR_WARNING}|{SCAMMERS_OFFER}")),
         ),
         // A fake seller says the payment went astray and the shop's account is blocked.
         Rule::new(
@@ -3204,6 +3238,53 @@ mod tests {
         ] {
             let found = signals(text);
             assert!(found.contains(&signal), "{text}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn paid_tasks_that_need_your_money_first_are_high_risk() {
+        for text in [
+            "សួស្តីបង! ក្រុមហ៊ុនយើងខ្ញុំរកមនុស្សជួយដាក់ផ្កាយឱ្យសណ្ឋាគារតាមទូរស័ព្ទ ចំណូល $80 ក្នុងមួយថ្ងៃ មិនបាច់មានបទពិសោធន៍ គ្រាន់តែបញ្ចូលលុយ $30 ដើម្បីបើកភារកិច្ចដំបូង",
+            "ធ្វើភារកិច្ចតាម Telegram ទទួលបានកម្រៃរាល់ថ្ងៃ។ សូមកក់ប្រាក់ 20 ដុល្លារជាមុន ដើម្បីចាប់ផ្តើម",
+            "ចុច like វីដេអូ រកបាន 50$ មួយថ្ងៃ។ ដាក់លុយ $10 សិន ទើបអាចធ្វើបាន",
+            "Rate hotels on your phone and earn $80 a day. Just deposit $30 to unlock your first task.",
+            "We are not scammers! Rate products and earn $40 a day, deposit $10 to start.",
+            "You finished 3 tasks and your commission is $45. Top up $100 to open the next one.",
+        ] {
+            let found = signals(text);
+            for signal in [Signal::JobBait, Signal::HiringFee] {
+                assert!(found.contains(&signal), "{text}: {found:?}");
+            }
+            assert_eq!(
+                crate::verdict::decide(&check(text)),
+                crate::verdict::Level::HighRisk
+            );
+        }
+    }
+
+    #[test]
+    fn honest_tasks_and_deposits_stay_silent() {
+        for text in [
+            "ភារកិច្ចថ្ងៃនេះ៖ យកលុយទៅធនាគារ ដាក់ប្រាក់ $30 ដើម្បីបើកគណនីឱ្យកូន",
+            "សូមកក់ប្រាក់ $30 ដើម្បីចាប់ផ្តើមធ្វើនំខួបកំណើត អរគុណបង",
+            "ភារកិច្ចរបស់អ្នកគឺលក់កាហ្វេ ប្រាក់ខែ $250 មកសម្ភាសន៍ថ្ងៃចន្ទ",
+            "Please pay $30 to start the logo design task, the rest when it's done.",
+            "Deposit $10 to open a savings account and earn 3% a year.",
+            "Please rate our hotel on Google, it helps us a lot!",
+            "Your tasks today: call the bank, pay $20 for water, buy rice.",
+            "Pay $15 to join the gym, open every day.",
+        ] {
+            let found = signals(text);
+            assert!(
+                !found.contains(&Signal::JobBait) && !found.contains(&Signal::HiringFee),
+                "{text}: {found:?}"
+            );
+        }
+        for warned in [
+            "Scammers offer tasks: earn $80 a day, then deposit $30 to unlock the next one.",
+            "ជនបោកប្រាស់តែងឱ្យធ្វើភារកិច្ច ចំណូល $80 មួយថ្ងៃ រួចឱ្យបញ្ចូលលុយ $30 ដើម្បីបើកភារកិច្ចបន្ទាប់",
+        ] {
+            assert!(!signals(warned).contains(&Signal::HiringFee), "{warned}");
         }
     }
 

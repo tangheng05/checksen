@@ -59,6 +59,9 @@ const QUIET_MAX_FILE_BYTES: u32 = 20 * 1024 * 1024;
 /// Files over this wait their turn, so a few people sending 150 MB files can't run the server out of memory.
 const BIG_FILE_BYTES: u32 = 20 * 1024 * 1024;
 const CLAMAV_BUDGET: Duration = Duration::from_secs(30);
+const APP_SIZE_BYTES: usize = 5 * 1024 * 1024;
+/// A 13 MB app takes clamd almost a minute the first time.
+const APP_SIZE_CLAMAV_BUDGET: Duration = Duration::from_secs(75);
 /// A little over clamd's own MaxScanTime.
 const BIG_CLAMAV_BUDGET: Duration = Duration::from_secs(190);
 const VIRUSTOTAL_BUDGET: Duration = Duration::from_secs(6);
@@ -2879,8 +2882,10 @@ async fn inspect_file(
 }
 
 fn clamav_budget(bytes: usize) -> Duration {
-    if bytes < BIG_FILE_BYTES as usize {
+    if bytes < APP_SIZE_BYTES {
         CLAMAV_BUDGET
+    } else if bytes < BIG_FILE_BYTES as usize {
+        APP_SIZE_CLAMAV_BUDGET
     } else {
         BIG_CLAMAV_BUDGET
     }
@@ -4808,6 +4813,8 @@ pub mod tests {
         let zip = 90 * 1024 * 1024;
         assert!(clamav_budget(zip) >= Duration::from_secs(100));
         assert!(clamav_budget(1024) <= Duration::from_secs(30));
+        // F-Droid's app, 13 MB: 56 seconds.
+        assert!(clamav_budget(13 * 1024 * 1024) >= Duration::from_secs(70));
     }
 
     fn target_id(msg: &Message) -> Option<i32> {
