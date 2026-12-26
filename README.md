@@ -17,13 +17,27 @@ A free Telegram bot that checks messages, links, KHQR codes, screenshots, voice 
 
 <a href="https://checksen.horizxon.tech"><img src="docs/images/website.png" alt="The CheckSen website" width="100%"></a>
 
+## Features
+
+- **Check anything:** forward a message, link, KHQR code, screenshot, voice message, contact or file and get a risk level, the reasons and what to do next.
+- **Khmer and English:** replies follow the language you write in, or the one you pick with `/lang`.
+- **Looks inside apps and files:** what an Android app can do, programs hidden in archives and documents, and apps behind links, with antivirus lookups. Files up to 150 MB with a local Bot API server.
+- **Guards groups:** `/protect` quietly watches a group and warns about clear scams, or deletes them.
+- **Guards private chats:** `/guard` tells only you when someone sends you a scam, using nothing outside CheckSen's server.
+- **Works in any chat:** reply to a message with `@CheckSen_bot` to check it on the spot, or type `@CheckSen_bot` and a link.
+- **Teaches:** `/scams` explains thirteen common scams, `/quiz` lets you practise and challenge a friend, and "📣 Warn my family" shares a ready-made warning.
+- **Community reports:** what 3 people report is flagged for everyone, then reviewed.
+- **Helps after a scam:** tell it "I already paid" and it says what to do first and how to report.
+- **Private by design:** messages aren't kept, and `/forget` deletes what is.
+- **Tells its team when something breaks,** without any message, name or link.
+
 ## What it checks
 
 | You send | It checks |
 |---|---|
 | **KHQR code** | Who it really pays, and whether the code is valid or was edited. Telegram login QRs are flagged. The text around the code is read by AI, like a screenshot |
 | **Link** | Known bad sites, where it really leads, domain age, bank and government lookalikes, app downloads, fake logins and "paste this command" pages. On a site it doesn't know, the page's text is read by AI if it asks for something, like a password, ID or payment |
-| **Text** | Khmer and English scam patterns: OTP requests, fees, threats, fake jobs and loans, account theft, remote-control apps and more |
+| **Text** | Khmer and English scam patterns: OTP requests, fees, threats, fake jobs and loans, paid "tasks" that need your money first, account theft, remote-control apps and more |
 | **Screenshot** | Its text, read by AI, plus QR codes and caption |
 | **Voice or audio** | What is said, up to 2 minutes and 5 MB |
 | **File** | Its real type, disguised names, programs hidden in archives and documents, Android app permissions, macros, scripts and fake login pages, plus antivirus lookups when set up |
@@ -72,13 +86,11 @@ Send `/guard` for the steps: in Telegram, open Settings → Chat Automation, add
 
 The other person never agreed to be checked, so these checks use nothing outside the server: no AI, VirusTotal, MalwareBazaar, Safe Browsing or URLhaus, and no link is opened. That means less is caught than when you forward a message yourself, and text in pictures and voice messages aren't read. Files over 20 MB are judged only by their name, type and caption. It checks up to 1,000 messages an hour for each person who connects it, 200 from the same contact, and warns at most 3 times an hour about one contact, plus 3 more for messages that are High risk. When the only sign is an account named like a bank, it warns once a day.
 
-Turn on Secretary Mode for the bot in [@BotFather](https://t.me/BotFather) first.
-
 ### In any chat
 
-Reply to a message with `@CheckSen_bot` and the bot answers once, right there, even if it isn't in that chat. The message is checked like one sent to the bot, so it may go to the AI, and everyone in the chat sees the answer. Turn on Guest Mode for the bot in [@BotFather](https://t.me/BotFather) first. It doesn't work in secret chats or chats that block copying.
+Reply to a message with `@CheckSen_bot` and the bot answers once, right there, even if it isn't in that chat. The message is checked like one sent to the bot, so it may go to the AI, and everyone in the chat sees the answer. It doesn't work in secret chats or chats that block copying.
 
-Type `@CheckSen_bot` and a message or link to get a short verdict you can send there. It uses the rules, reports and lists of dangerous sites, and never opens links. Turn inline mode on first with `/setinline` in [@BotFather](https://t.me/BotFather).
+Type `@CheckSen_bot` and a message or link to get a short verdict you can send there. It uses the rules, reports and lists of dangerous sites, and never opens links.
 
 With inline mode on, a High risk reply in your own chat can have a "📣 Warn my family" button, which sends a ready-made warning about that kind of scam, with nothing from your message.
 
@@ -121,7 +133,7 @@ Data, labels and how they were collected are in [`evals/`](evals/README.md). A p
 | Messages, images, audio, contact cards | Checked in memory, never saved. Replies are cached for an hour under a hash of the content. A message someone tags `@CheckSen_bot` on in any chat is treated the same, and nothing about that person or chat is saved |
 | AI | When on, text, pictures (screenshots and photos with a QR code), voice messages, short audio files and the text of a page behind a link you send go to Gemini's free tier, which Google may use to improve its products, so `/help` asks you to hide account numbers first. `GEMINI_PAID=true`, Claude, or `AI_MODE=off` avoid that; `/help` always describes the mode actually running. A picture where the bot finds a Telegram login QR is never sent |
 | Private chats you connect | With `/guard`, messages from others are checked only on the server: they never go to AI or outside services, and aren't saved. Only if someone tags `@CheckSen_bot` in that chat can the tagged message go to AI. ClamAV is used only if it runs on the same server. What the buttons under a warning would report or rate stays in memory for up to a day, and is saved only if you tap them. Who connected the bot stays in memory for an hour, and hashed counts and marks of who was warned about whom for up to a day |
-| Links | Sent to Safe Browsing and URLhaus when configured; links found in files go without their query string. Unknown sites are opened to see where they lead and read the title, but never the real sites of banks, email or sign-in services it knows. A site's name is looked up in domain registries to see how old it is. Quiet group checks do this too. If a link you send, or a plain link on its page, leads to an app or program, the bot may download it (up to 60 MB) into memory, check it like a file you send, and drop it. The page's text can go to the AI, without its address, for one link per check. Neither the download nor the AI happens in quiet group checks, private chats you connect, inline mode, or for links found in files. Apps behind links in QR codes, pictures and voice messages aren't downloaded either |
+| Links | Sent to Safe Browsing and URLhaus when configured; links found in files go without their query string. Unknown sites are opened to see where they lead and read the title, but the real sites of banks, wallets, email and sign-in services it knows get no request at all. A site's name is looked up in domain registries to see how old it is. Quiet group checks do this too. If a link you send, or a plain link on its page, leads to an app or program, the bot may download it (up to 60 MB) into memory, check it like a file you send, and drop it. The page's text can go to the AI, without its address, for one link per check. Neither the download nor the AI happens in quiet group checks, private chats you connect, inline mode, or for links found in files. Apps behind links in QR codes, pictures and voice messages aren't downloaded either |
 | Files | Downloaded into memory and discarded. A local Bot API server saves each file to its disk first: the bot deletes it once read, and every hour clears any left there for over an hour. After a restart it clears a folder once it has read a file from it, so a file left by a crash can stay until then. If a file can't be deleted, private chat checks stop fetching files until one can be. ClamAV runs on the same server; VirusTotal and MalwareBazaar get only the SHA-256 |
 | Reports | When you tap "No" on a KHQR check or "🚩 Report as a scam", stored against the account, number, username or site, linked to a keyed hash of your Telegram ID, until you send `/forget`. Shown only after 3 people report it |
 | 👍 / 👎 | Saves the level, rules version and signal names under the same hash until you send `/forget`, never the message |
@@ -142,7 +154,17 @@ docker compose up -d postgres        # optional, only for reports
 cargo run --release --bin checksen
 ```
 
-For systemd, ClamAV and files up to 150 MB, see [docs/self-hosting.md](docs/self-hosting.md).
+Some features need a switch in [@BotFather](https://t.me/BotFather). Restart the bot after changing one.
+
+| Switch | Needed for |
+|---|---|
+| Secretary Mode | `/guard` in private chats |
+| Guest Mode | Tagging the bot in chats it isn't in |
+| Inline mode (`/setinline`) | Typing `@CheckSen_bot` in any chat, "📣 Warn my family" and quiz challenges |
+
+In groups, make the bot an admin so it sees every message, with the "Delete messages" right for `/protect delete`.
+
+For systemd, ClamAV, crash messages and files up to 150 MB, see [docs/self-hosting.md](docs/self-hosting.md).
 
 ## Configuration
 
