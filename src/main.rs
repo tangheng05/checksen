@@ -821,29 +821,14 @@ mod tests {
         let tried = calls.of("sendMessage").len();
         assert_eq!(tried, 61, "none arrived, so none counts against the hour's");
         up.store(true, Ordering::SeqCst);
-        look(
-            &alerts,
-            &bot,
-            &counts,
-            &mut now,
-            1,
-            &[(Problem::Updates, 1)],
-        )
-        .await;
-        let told = &texts(&calls)[tried..];
-        assert_eq!(told.len(), 1);
-        assert!(
-            told[0].contains("Telegram gives no updates\nSince"),
-            "{}",
-            told[0]
-        );
-        assert!(told[0].contains("61 times"), "{}", told[0]);
-        // Both were over by then, or an hour old.
-        assert!(!told[0].contains("crashed") && !told[0].contains("started"));
         counts.add_well(Problem::Updates, 1);
-        look(&alerts, &bot, &counts, &mut now, 30, &[]).await;
-        assert_eq!(calls.of("sendMessage").len(), tried + 2);
-        assert!(texts(&calls)[tried + 1].starts_with("🟢 Working again"));
+        look(&alerts, &bot, &counts, &mut now, 60, &[]).await;
+        let told = &texts(&calls)[tried..];
+        assert_eq!(told.len(), 2, "{told:?}");
+        assert!(told[0].starts_with("🟢 No more checks crashed\nFrom "));
+        assert!(!told[0].contains("started"), "{}", told[0]);
+        assert!(told[1].starts_with("🟢 Telegram gives updates again\nFrom "));
+        assert!(told[1].contains("60 times"), "{}", told[1]);
         assert_eq!(calls.of("getChat").len(), 1);
     }
 
@@ -864,6 +849,26 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert!(texts(&calls)[0].contains("CheckSen started"));
+    }
+
+    #[tokio::test]
+    async fn a_message_that_may_have_arrived_is_not_sent_every_minute() {
+        let (bot, calls) = team(private_group(), || json!(["unreadable"])).await;
+        let (counts, mut now) = (Counts::new(), Utc::now());
+        let alerts = Alerts::new(Some(ChatId(TEAM)), now);
+        look(
+            &alerts,
+            &bot,
+            &counts,
+            &mut now,
+            1,
+            &[(Problem::GuestRefused, 1)],
+        )
+        .await;
+        look(&alerts, &bot, &counts, &mut now, 59, &[]).await;
+        // After 1, 2, 4, 9 minutes, and then every 10.
+        assert_eq!(calls.of("sendMessage").len(), 9);
+        assert!(texts(&calls).iter().all(|text| !text.starts_with("⏸")));
     }
 
     #[tokio::test]
@@ -1236,7 +1241,6 @@ mod tests {
             assert!(updates.next().await.unwrap().is_err());
         }
         assert_eq!(COUNTS.of(Problem::Updates), 3);
-        COUNTS.add(Problem::Updates, 2);
         for call in [
             ModelCall::Text,
             ModelCall::Screenshot,
@@ -1304,6 +1308,7 @@ mod tests {
         });
         for _ in 0..5 {
             now += TimeDelta::minutes(1);
+            COUNTS.add(Problem::Updates, 1);
             let readings = Readings {
                 system_disk: low,
                 files_disk: low,

@@ -30,24 +30,26 @@ const SEND_LIMIT: Duration = Duration::from_secs(20);
 const WINDOW: TimeDelta = TimeDelta::minutes(10);
 /// Between reminders, and how long old news is still worth telling.
 const HOUR: TimeDelta = TimeDelta::hours(1);
-const DAY: TimeDelta = TimeDelta::hours(24);
 const MESSAGES_PER_HOUR: usize = 20;
 /// Telegram takes 4,096; what doesn't fit is told a minute later.
 const MAX_CHARS: usize = 3_500;
+/// Minutes to wait after each message in a row that may have arrived.
+const PAUSES: [i64; 4] = [1, 2, 5, 10];
 const GIB: u64 = 1024 * 1024 * 1024;
 
+/// The words are for when it's over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Manner {
-    /// Like `Lasts`, for what is tried again and again: over only once it goes well.
-    Fails,
-    /// Told, reminded of every hour, and told again when it's over.
-    Lasts,
+    /// Tried again and again, so it's over only once it goes well. Reminded of every hour.
+    Fails(&'static str),
+    /// The same for what is only noted while it's on.
+    Lasts(&'static str),
     /// Never over before a restart.
     Stays,
-    /// Told once each time, since nothing is broken yet.
-    Nears,
-    /// Told at most once a day, so one busy post isn't told again and again.
-    Crowd,
+    /// Told once a day, which ends at midnight UTC like the limits.
+    Today,
+    /// Told at most once in this many hours, and not when it's over.
+    Every(i64),
 }
 
 struct Rule {
@@ -60,82 +62,88 @@ struct Rule {
 }
 
 macro_rules! problems {
-    ($($name:ident, $limit:literal, $manner:ident, $what:literal, $todo:literal;)*) => {
+    ($($name:ident, $limit:literal, $manner:expr, $what:literal, $todo:literal;)*) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub enum Problem { $($name,)* }
 
         const RULES: &[Rule] = &[$(Rule {
             problem: Problem::$name,
             limit: $limit,
-            manner: Manner::$manner,
+            manner: $manner,
             what: $what,
             todo: $todo,
         },)*];
     };
 }
 
+use Manner::{Every, Fails, Lasts, Stays, Today};
+
 problems! {
-    Database, 5, Fails, "The database fails or hangs",
+    Database, 5, Fails("The database works again"), "The database fails or hangs",
         "check that Postgres runs and that its disk isn't full.";
-    Updates, 5, Fails, "Telegram gives no updates",
+    Updates, 3, Fails("Telegram gives updates again"), "Telegram gives no updates",
         "check the server's connection, and that no second bot runs with this token.";
-    Replies, 10, Fails, "Replies can't be sent",
+    Replies, 10, Fails("Replies are sent again"), "Replies can't be sent",
         "check the server's connection and the bot's log.";
     GuestRefused, 1, Stays, "Tags in other chats aren't answered, because Telegram refused them at the start",
         "restart the bot when Telegram works.";
-    Panic, 1, Lasts, "A check crashed; the bot goes on",
+    Panic, 1, Lasts("No more checks crashed"), "A check crashed; the bot goes on",
         "find \"panicked at\" in the bot's log, which has the place in the code.";
-    Downloads, 5, Fails, "Files sent to the bot can't be downloaded",
+    Downloads, 5, Fails("Files can be downloaded again"), "Files sent to the bot can't be downloaded",
         "check the Bot API server and its disk.";
-    Inspection, 3, Fails, "Looking into files or pictures fails",
+    Inspection, 3, Fails("Files and pictures can be looked into again"), "Looking into files or pictures fails",
         "find \"failed\" in the bot's log; someone may be sending broken files.";
-    ClamAv, 3, Fails, "ClamAV fails",
+    ClamAv, 3, Fails("ClamAV works again"), "ClamAV fails",
         "check that clamav-daemon runs and has enough memory.";
-    Model, 5, Fails, "The AI (Gemini or Claude) fails",
+    Model, 5, Fails("The AI works again"), "The AI (Gemini or Claude) fails",
         "check its key, quota and status page. The rules still work.";
-    VirusTotal, 5, Fails, "VirusTotal fails", "check its key, quota and status page.";
-    MalwareBazaar, 5, Fails, "MalwareBazaar fails", "check the abuse.ch key and status page.";
-    SafeBrowsing, 5, Fails, "Google Safe Browsing fails", "check its key and quota.";
-    UrlHaus, 5, Fails, "URLhaus fails", "check the abuse.ch key and status page.";
-    TextNear, 1, Nears, "AI checks of text are at 80% of today's limit",
+    VirusTotal, 5, Fails("VirusTotal works again"), "VirusTotal fails",
+        "check its key, quota and status page.";
+    MalwareBazaar, 5, Fails("MalwareBazaar works again"), "MalwareBazaar fails",
+        "check the abuse.ch key and status page.";
+    SafeBrowsing, 5, Fails("Google Safe Browsing works again"), "Google Safe Browsing fails",
+        "check its key and quota.";
+    UrlHaus, 5, Fails("URLhaus works again"), "URLhaus fails",
+        "check the abuse.ch key and status page.";
+    TextNear, 1, Today, "AI checks of text are at 80% of today's limit",
         "nothing yet; look at /alerts later today.";
-    TextUsedUp, 1, Lasts, "AI checks of text are used up for today",
+    TextUsedUp, 1, Today, "AI checks of text are used up for today",
         "wait until 7:00 AM. The rules still work.";
-    ScreenshotsNear, 1, Nears, "AI readings of pictures are at 80% of today's limit",
+    ScreenshotsNear, 1, Today, "AI readings of pictures are at 80% of today's limit",
         "nothing yet; look at /alerts later today.";
-    ScreenshotsUsedUp, 1, Lasts, "AI readings of pictures are used up for today",
+    ScreenshotsUsedUp, 1, Today, "AI readings of pictures are used up for today",
         "wait until 7:00 AM. QR codes are still checked.";
-    VoiceNear, 1, Nears, "AI readings of voice messages are at 80% of today's limit",
+    VoiceNear, 1, Today, "AI readings of voice messages are at 80% of today's limit",
         "nothing yet; look at /alerts later today.";
-    VoiceUsedUp, 1, Lasts, "AI readings of voice messages are used up for today",
+    VoiceUsedUp, 1, Today, "AI readings of voice messages are used up for today",
         "wait until 7:00 AM.";
-    PagesNear, 1, Nears, "AI readings of web pages are at 80% of today's limit",
+    PagesNear, 1, Today, "AI readings of web pages are at 80% of today's limit",
         "nothing yet; look at /alerts later today.";
-    PagesUsedUp, 1, Lasts, "AI readings of web pages are used up for today",
+    PagesUsedUp, 1, Today, "AI readings of web pages are used up for today",
         "wait until 7:00 AM. Links are still checked.";
-    FileLookupsNear, 1, Nears, "VirusTotal lookups are at 80% of today's limit",
+    FileLookupsNear, 1, Today, "VirusTotal lookups are at 80% of today's limit",
         "nothing yet; look at /alerts later today.";
-    FileLookupsUsedUp, 1, Lasts, "VirusTotal lookups are used up for today",
+    FileLookupsUsedUp, 1, Today, "VirusTotal lookups are used up for today",
         "wait until 7:00 AM. Files are still inspected.";
-    ProgramsNear, 1, Nears, "Downloads of apps behind links are at 80% of today's limit",
+    ProgramsNear, 1, Today, "Downloads of apps behind links are at 80% of today's limit",
         "nothing yet; look at /alerts later today.";
-    ProgramsUsedUp, 1, Lasts, "Downloads of apps behind links are used up for today",
+    ProgramsUsedUp, 1, Today, "Downloads of apps behind links are used up for today",
         "wait until 7:00 AM. Links are still checked.";
-    SystemDisk, 1, Lasts, "The server's disk is almost full",
+    SystemDisk, 1, Lasts("The server's disk has room again"), "The server's disk is almost full",
         "delete old logs and builds, or make the disk bigger.";
-    FilesDisk, 1, Lasts, "The disk for files people send is almost full",
+    FilesDisk, 1, Lasts("The disk for files people send has room again"), "The disk for files people send is almost full",
         "check that the bot can delete files in the Bot API server's folder.";
-    Memory, 3, Lasts, "The server is almost out of memory",
+    Memory, 3, Lasts("The server has enough memory again"), "The server is almost out of memory",
         "see what uses it, and restart that.";
-    OnePerson, 1, Lasts, "One person or more keeps going over a limit",
+    OnePerson, 1, Every(6), "One person or more keeps going over a limit",
         "nothing, if the bot still answers others; they get no answers for now.";
-    OneGroup, 1, Lasts, "One group or more keeps going over a limit",
+    OneGroup, 1, Every(6), "One group or more keeps going over a limit",
         "nothing, if the bot still answers others; it may just be a busy group.";
-    NewPeople, 500, Crowd, "Unusually many new people",
+    NewPeople, 500, Every(24), "Unusually many new people",
         "look for a post about the bot, and at today's limits with /alerts.";
-    Tags, 300, Crowd, "Unusually many tags in other chats",
+    Tags, 300, Every(24), "Unusually many tags in other chats",
         "look for a post about the bot, and at today's limits with /alerts.";
-    NewGroups, 50, Crowd, "Unusually many new groups",
+    NewGroups, 50, Every(24), "Unusually many new groups",
         "look for a post about the bot; if there is none, someone may be adding it to spam groups.";
 }
 
@@ -291,7 +299,7 @@ impl Space {
 }
 
 /// What can be low without anything failing yet.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Readings {
     pub daily: Vec<Use>,
     pub system_disk: Option<Space>,
@@ -338,7 +346,7 @@ struct State {
     /// The last 10 minutes, and older failures that nothing went well after.
     recent: VecDeque<Minute>,
     spell: Option<Spell>,
-    /// When the team last heard that it's on; kept for a day after a crowd.
+    /// When the team last heard that it's on.
     told: Option<DateTime<Utc>>,
 }
 
@@ -350,80 +358,87 @@ impl State {
             let at = now;
             self.recent.push_back(Minute { at, failed, well });
         }
-        let tried = rule.manner == Manner::Fails;
-        while self
-            .recent
-            .front()
-            .is_some_and(|old| now - old.at >= WINDOW)
+        let tried = matches!(rule.manner, Fails(_));
+        while let Some(oldest) = self.recent.front()
+            && now - oldest.at >= WINDOW
             && (!tried || self.recent.iter().any(|minute| minute.well > 0))
         {
             self.recent.pop_front();
         }
         let sum: u64 = self.recent.iter().map(|minute| minute.failed).sum();
-        let is_on = match tried {
-            true => self.fails(rule.limit),
+        let reached = match tried {
+            true => self.fails(rule),
             false => sum >= rule.limit,
         };
-        let crowd = rule.manner == Manner::Crowd;
         let Some(spell) = &mut self.spell else {
-            let told_today = crowd && self.told.is_some_and(|told| now - told < DAY);
-            if is_on && !told_today {
-                self.told = None;
-                let first = self.recent.iter().find(|minute| minute.failed > 0);
-                self.spell = first.map(|first| Spell {
-                    from: first.at,
-                    last: now,
-                    times: sum,
-                    over: None,
-                });
-            }
+            let first = self.recent.iter().find(|minute| minute.failed > 0);
+            self.spell = first.filter(|_| reached).map(|first| Spell {
+                from: first.at,
+                last: now,
+                times: sum,
+                over: None,
+            });
             return;
         };
+        let is_on = match rule.manner {
+            Fails(_) | Lasts(_) => sum > 0,
+            Stays => true,
+            Today | Every(_) => reached,
+        };
         if failed > 0 {
-            spell.times += failed;
             spell.last = now;
         }
-        let over = match rule.manner {
-            Manner::Fails | Manner::Lasts | Manner::Nears => sum == 0,
-            Manner::Stays => false,
-            Manner::Crowd => !is_on,
+        spell.times = match rule.manner {
+            Every(_) => spell.times.max(sum),
+            _ => spell.times + failed,
         };
-        if crowd {
-            spell.times = sum;
-        }
-        spell.over = over.then(|| spell.over.unwrap_or(now));
-        // Nobody needs to hear the end of what they never heard of, or of what ended long ago.
-        let untold = self.told.is_none() || matches!(rule.manner, Manner::Nears | Manner::Crowd);
-        if spell.over.is_some_and(|over| untold || now - over >= HOUR) {
+        spell.over = (!is_on).then(|| spell.over.unwrap_or(now));
+        // Nobody needs to hear of what ended long ago, or the end of what has no words for it.
+        let told = self.told.is_some_and(|told| told >= spell.from);
+        let done = told && matches!(rule.manner, Today | Every(_));
+        if spell.over.is_some_and(|over| done || now - over >= HOUR) {
             self.spell = None;
-            self.told.take_if(|_| !crowd);
         }
     }
 
     /// Enough failures among all the tries, or in 3 minutes in a row, however far apart.
-    fn fails(&self, limit: u64) -> bool {
+    fn fails(&self, rule: &Rule) -> bool {
         let sum = |of: fn(&Minute) -> u64| self.recent.iter().map(of).sum::<u64>();
         let (failed, well) = (sum(|minute| minute.failed), sum(|minute| minute.well));
+        let times = match rule.problem {
+            // Asked again at once, so even a short outage fails many times.
+            Problem::Updates => sum(|minute| minute.failed.min(1)),
+            _ => failed,
+        };
         let lately = self.recent.iter().rev();
         let in_a_row = lately.take_while(|minute| minute.well == 0).count();
-        failed >= limit && failed * 4 >= well || in_a_row >= 3
+        times >= rule.limit && failed * 4 >= well || in_a_row >= 3
     }
 
     fn news(&self, rule: &'static Rule, now: DateTime<Utc>) -> Option<News> {
         let spell = self.spell.as_ref()?;
-        let told = self.told;
-        // Nobody may have tried what failed an hour ago.
-        let reminds = match rule.manner {
-            Manner::Fails | Manner::Lasts => told.is_some_and(|told| spell.last > told),
-            Manner::Stays => true,
-            Manner::Nears | Manner::Crowd => false,
+        let told = self.told.filter(|told| *told >= spell.from);
+        let heard = |lately: &dyn Fn(DateTime<Utc>) -> bool| self.told.is_some_and(lately);
+        // Told as past if it stays that way.
+        let went_well = || self.recent.back().is_some_and(|last| last.failed == 0);
+        let (news, is_due) = match (rule.manner, told) {
+            (Today, _) => {
+                let today = |told: DateTime<Utc>| told.date_naive() == now.date_naive();
+                (News::New(rule), !heard(&today))
+            }
+            (Every(hours), _) => {
+                let lately = |told| now - told < TimeDelta::hours(hours);
+                (News::New(rule), !heard(&lately))
+            }
+            _ if spell.over.is_some() => (News::Over(rule), true),
+            (_, None) => (News::New(rule), !went_well()),
+            // Nobody may have tried what failed an hour ago.
+            (manner, Some(told)) => (
+                News::Still(rule),
+                now - told >= HOUR && (manner == Stays || spell.last > told),
+            ),
         };
-        match told {
-            None => Some(News::New(rule)),
-            Some(_) if spell.over.is_some() => Some(News::Over(rule)),
-            Some(told) if reminds && now - told >= HOUR => Some(News::Still(rule)),
-            Some(_) => None,
-        }
+        is_due.then_some(news)
     }
 }
 
@@ -443,8 +458,12 @@ struct Watch {
     say_started: bool,
     say_moved: bool,
     states: [State; RULES.len()],
+    readings: Readings,
     /// The messages of the last hour.
     sent: VecDeque<DateTime<Utc>>,
+    /// Messages in a row that may or may not have arrived, and when to try again.
+    unsure: usize,
+    wait_until: DateTime<Utc>,
     held: Option<DateTime<Utc>>,
 }
 
@@ -455,7 +474,10 @@ impl Watch {
             say_started: true,
             say_moved: false,
             states: std::array::from_fn(|_| State::default()),
+            readings: Readings::default(),
             sent: VecDeque::new(),
+            unsure: 0,
+            wait_until: now,
             held: None,
         }
     }
@@ -524,29 +546,41 @@ impl Watch {
                     "⏸ More is wrong, but {MESSAGES_PER_HOUR} messages were sent in the last hour\nDo: send /alerts here to see everything."
                 );
             }
-            News::New(rule) if matches!(rule.manner, Manner::Nears | Manner::Crowd) => {
-                ("🟠 ", rule)
-            }
+            News::New(rule) if matches!(rule.manner, Today | Every(_)) => ("🟠 ", rule),
             News::New(rule) => ("🔴 ", rule),
             News::Still(rule) => ("🔴 Still: ", rule),
-            News::Over(rule) => ("🟢 Working again: ", rule),
+            News::Over(rule) => ("🟢 ", rule),
         };
         let Some(spell) = &self.states[rule.problem as usize].spell else {
             return String::new();
         };
         let (what, todo) = (rule.what, rule.todo);
         let (from, last) = (clock(spell.from, now), clock(spell.last, now));
-        let often = times(spell.times);
-        match news {
-            News::Over(_) => {
-                format!(
-                    "{sign}{what}\nFrom {from} to {last}, {often}. Not once in the 10 minutes since."
-                )
+        let much = self.how_much(rule, spell);
+        match (news, rule.manner) {
+            (News::Over(_), Fails(end) | Lasts(end)) => {
+                format!("{sign}{end}\nFrom {from} to {last}{much}.")
             }
-            _ if rule.manner == Manner::Crowd => {
-                format!("{sign}{what}\n{} in 10 minutes.\nDo: {todo}", spell.times)
-            }
-            _ => format!("{sign}{what}\nSince {from}, {often}.\nDo: {todo}"),
+            _ => format!("{sign}{what}\nSince {from}{much}.\nDo: {todo}"),
+        }
+    }
+
+    fn how_much(&self, rule: &Rule, spell: &Spell) -> String {
+        let space = match rule.problem {
+            Problem::SystemDisk => self.readings.system_disk,
+            Problem::FilesDisk => self.readings.files_disk,
+            Problem::Memory => self.readings.memory,
+            _ => None,
+        };
+        if let Some(space) = space {
+            let [free, total] = [space.free, space.total].map(|bytes| bytes as f64 / GIB as f64);
+            return format!(", {free:.1} of {total:.1} GB is free");
+        }
+        match (rule.manner, spell.times) {
+            (Today, _) => String::new(),
+            (Every(_), times) => format!(", up to {times} in 10 minutes"),
+            (_, 1) => ", once".to_owned(),
+            (_, times) => format!(", {times} times"),
         }
     }
 
@@ -555,6 +589,17 @@ impl Watch {
         match news {
             [News::Held] => self.held = Some(now),
             _ => self.sent.push_back(now),
+        }
+    }
+
+    /// The team may get the same message again, so not every minute.
+    fn pause(&mut self, unsure: bool, now: DateTime<Utc>) {
+        if unsure {
+            let minutes = PAUSES[self.unsure.min(PAUSES.len() - 1)];
+            self.wait_until = now + TimeDelta::minutes(minutes);
+            self.unsure += 1;
+        } else {
+            self.unsure = 0;
         }
     }
 
@@ -569,21 +614,21 @@ impl Watch {
                 }
                 News::Over(rule) => {
                     let state = &mut self.states[rule.problem as usize];
-                    (state.spell, state.told) = (None, None);
+                    state.spell = None;
                 }
                 News::Held => {}
             }
         }
     }
 
-    fn status(&self, daily: &[Use], now: DateTime<Utc>) -> String {
+    fn status(&self, now: DateTime<Utc>) -> String {
         let mut text = format!("CheckSen runs since {}.\n", clock(self.started, now));
         let states = self.states.iter().zip(RULES);
         let wrong: Vec<String> = states
             .filter_map(|(state, rule)| {
                 let spell = state.spell.as_ref().filter(|spell| spell.over.is_none())?;
-                let (from, often) = (clock(spell.from, now), times(spell.times));
-                Some(format!("\n🔴 {}, since {from}, {often}", rule.what))
+                let (from, much) = (clock(spell.from, now), self.how_much(rule, spell));
+                Some(format!("\n🔴 {}, since {from}{much}", rule.what))
             })
             .collect();
         text += match wrong.is_empty() {
@@ -592,7 +637,7 @@ impl Watch {
         };
         text.extend(wrong);
         text += "\n\nUsed today, until 7:00 AM:";
-        for today in daily {
+        for today in &self.readings.daily {
             let unit = match today.daily {
                 Daily::Programs => 1024 * 1024,
                 _ => 1,
@@ -601,13 +646,6 @@ impl Watch {
             text += &format!("\n{}: {used} of {limit}", today.daily.name());
         }
         text
-    }
-}
-
-fn times(times: u64) -> String {
-    match times {
-        1 => "once".to_owned(),
-        times => format!("{times} times"),
     }
 }
 
@@ -713,8 +751,9 @@ impl Alerts {
         readings.note(counts);
         let news = {
             let mut watch = self.watch();
+            watch.readings = readings.clone();
             watch.look(counts, now);
-            watch.news(now)
+            watch.news(now).filter(|_| now >= watch.wait_until)
         };
         let Some((text, news)) = news else {
             return;
@@ -737,6 +776,7 @@ impl Alerts {
         if sent == Sent::Yes {
             watch.told(&news, now);
         }
+        watch.pause(sent == Sent::Maybe, now);
     }
 
     async fn send(&self, bot: &Bot, text: String) -> Sent {
@@ -760,7 +800,11 @@ impl Alerts {
         if !self.is_team(chat) {
             return format!("To get alerts in this group, {set}");
         }
-        let status = self.watch().status(&readings.daily, now);
+        let status = {
+            let mut watch = self.watch();
+            watch.readings = readings.clone();
+            watch.status(now)
+        };
         match self.moved.load(Ordering::Relaxed) {
             true => format!("{status}\n\nThis group has a new id: {set}"),
             false => status,
@@ -890,7 +934,11 @@ mod tests {
             assert_eq!(rule.problem as usize, at);
             let mut team = Team::new();
             let limit = times_to_tell(rule);
-            assert_eq!(team.minute(&[(rule.problem, limit - 1)]), None);
+            if rule.problem == Problem::Updates {
+                assert!(team.minutes(2, &[(rule.problem, limit)]).is_empty());
+            } else {
+                assert_eq!(team.minute(&[(rule.problem, limit - 1)]), None);
+            }
             let told = team.minute(&[(rule.problem, 1)]).unwrap();
             assert!(
                 told.contains(rule.what) && told.contains(rule.todo),
@@ -943,13 +991,123 @@ mod tests {
         let mut team = Team::new();
         assert!(team.minute(&[(Problem::Model, 5)]).is_some());
         assert!(team.minutes(300, &[]).is_empty());
-        let status = team.watch.status(&[], team.now);
+        let status = team.watch.status(team.now);
         assert!(
             status.contains("The AI (Gemini or Claude) fails"),
             "{status}"
         );
         team.counts.add_well(Problem::Model, 1);
         assert!(team.minute(&[]).unwrap().contains("again"));
+    }
+
+    #[test]
+    fn telegram_gone_for_a_moment_is_no_alert() {
+        let mut team = Team::new();
+        assert_eq!(team.minute(&[(Problem::Updates, 5)]), None);
+        assert_eq!(team.minute(&[(Problem::Updates, 5)]), None);
+        team.went_well(Problem::Updates, 1);
+        assert!(team.minutes(30, &[]).is_empty());
+        assert!(team.minutes(2, &[(Problem::Updates, 5)]).is_empty());
+        assert!(team.minute(&[(Problem::Updates, 1)]).is_some());
+    }
+
+    #[test]
+    fn a_daily_limit_is_told_once_a_day() {
+        for problem in [Problem::VoiceNear, Problem::VoiceUsedUp] {
+            let mut team = Team::new();
+            let told = team.minutes(300, &[(problem, 1)]);
+            assert_eq!(told.len(), 1, "{told:?}");
+            assert!(told[0].contains("\nSince 3:31 PM.\nDo: "), "{}", told[0]);
+            assert!(team.minutes(60, &[]).is_empty(), "no end");
+            assert!(team.minutes(60, &[(problem, 1)]).is_empty(), "the same day");
+            assert!(team.minutes(12 * 60, &[]).is_empty());
+            assert_eq!(team.minutes(60, &[(problem, 1)]).len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_flood_is_told_at_most_every_6_hours_and_has_no_end() {
+        let mut team = Team::new();
+        let flood = [(Problem::OnePerson, 7)];
+        let told = team.minutes(6 * 60, &flood);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!(team.minutes(5 * 60, &flood).len(), 1);
+        assert!(team.minutes(30, &[]).is_empty(), "no end");
+        assert!(team.minutes(20, &flood).is_empty(), "too soon");
+    }
+
+    #[test]
+    fn what_works_again_is_said_in_its_own_words() {
+        for rule in RULES.iter().filter(|rule| rule.manner != Stays) {
+            let mut team = Team::new();
+            let limit = times_to_tell(rule);
+            for _ in 0..3 {
+                team.minute(&[(rule.problem, limit)]);
+            }
+            team.counts.add_well(rule.problem, 1);
+            let told = team.minutes(59, &[]);
+            let end = match rule.manner {
+                Manner::Fails(end) | Manner::Lasts(end) => end,
+                _ => {
+                    assert!(told.is_empty(), "{told:?}");
+                    continue;
+                }
+            };
+            assert_eq!(told.len(), 1, "{told:?}");
+            assert!(told[0].starts_with(&format!("🟢 {end}\n")), "{}", told[0]);
+            assert!(!told[0].contains(rule.what), "{}", told[0]);
+        }
+    }
+
+    #[test]
+    fn a_full_disk_is_told_with_what_is_free() {
+        let mut team = Team::new();
+        let space = |free, total| Some(Space { free, total });
+        team.watch.readings.system_disk = space(3 * GIB / 2, 40 * GIB);
+        let told = team.minute(&[(Problem::SystemDisk, 1)]).unwrap();
+        assert!(
+            told.contains("\nSince 3:31 PM, 1.5 of 40.0 GB is free.\n"),
+            "{told}"
+        );
+        team.watch.readings.system_disk = space(20 * GIB, 40 * GIB);
+        let over = team.minutes(10, &[]).concat();
+        assert!(over.contains(", 20.0 of 40.0 GB is free."), "{over}");
+    }
+
+    #[test]
+    fn what_ended_before_it_could_be_told_is_told_once_as_past() {
+        for problem in [Problem::Updates, Problem::Panic, Problem::NewPeople] {
+            let mut team = Team::new();
+            for minute in 0..14 {
+                team.now += TimeDelta::minutes(1);
+                if minute < 3 {
+                    team.counts.add(problem, 500);
+                } else {
+                    team.counts.add_well(problem, 1);
+                }
+                team.watch.look(&team.counts, team.now);
+            }
+            let told = team.minutes(100, &[]);
+            assert_eq!(told.len(), 1, "{told:?}");
+            assert!(told[0].contains("3:3"), "{}", told[0]);
+            assert!(!told[0].contains("🔴"), "{}", told[0]);
+        }
+        // Back after 5 minutes, it isn't said to be gone.
+        let mut team = Team::new();
+        for _ in 0..5 {
+            team.now += TimeDelta::minutes(1);
+            team.counts.add(Problem::Updates, 1);
+            team.watch.look(&team.counts, team.now);
+        }
+        team.counts.add_well(Problem::Updates, 1);
+        let told = team.minutes(60, &[]);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].starts_with("🟢 Telegram"), "{}", told[0]);
+        assert!(
+            told[0].contains("From 3:31 PM to 3:35 PM, 5 times."),
+            "{}",
+            told[0]
+        );
     }
 
     #[test]
@@ -967,7 +1125,7 @@ mod tests {
         team.went_well(Problem::Database, 1);
         assert!(team.minutes(8, &[]).is_empty());
         let over = team.minute(&[]).unwrap();
-        assert!(over.starts_with("🟢 Working again: The database"), "{over}");
+        assert!(over.starts_with("🟢 The database works again\n"), "{over}");
         assert!(
             over.contains("From 3:31 PM to 4:31 PM, 65 times."),
             "{over}"
@@ -981,7 +1139,7 @@ mod tests {
         let mut team = Team::new();
         team.minute(&[(Problem::Database, 5)]);
         team.counts.add_well(Problem::Database, 1);
-        let status = team.watch.status(&[], team.now);
+        let status = team.watch.status(team.now);
         assert_eq!(
             status,
             "CheckSen runs since 3:30 PM.\n\nWrong now:\n🔴 The database fails or hangs, since 3:31 PM, 5 times\n\nUsed today, until 7:00 AM:"
@@ -989,7 +1147,7 @@ mod tests {
         team.minutes(10, &[]);
         assert!(
             team.watch
-                .status(&[], team.now)
+                .status(team.now)
                 .contains("Nothing is wrong now.")
         );
     }
@@ -1018,7 +1176,8 @@ mod tests {
             .map(|rule| (rule.problem, times_to_tell(rule)))
             .collect();
         let mut team = Team::new();
-        let mut told = vec![team.minute(&all).unwrap()];
+        // The third minute is the first that counts for Telegram's updates.
+        let mut told = team.minutes(3, &all);
         told.extend(team.minutes(5, &[]));
         assert!(told.len() > 1, "one message can't hold them all");
         assert!(told.iter().all(|text| text.len() <= MAX_CHARS));
@@ -1043,7 +1202,7 @@ mod tests {
         assert!(hour.is_empty(), "{hour:?}");
         // What was held back is told once there is room.
         hour = team.minutes(5, &RULES[..25].iter().map(begin).collect::<Vec<_>>());
-        assert!(hour.concat().contains(RULES[20].what), "{hour:?}");
+        assert!(hour.concat().contains(RULES[21].what), "{hour:?}");
     }
 
     #[test]
@@ -1079,22 +1238,16 @@ mod tests {
     }
 
     #[test]
-    fn a_limit_near_its_end_is_told_once_a_day() {
-        let mut team = Team::new();
-        let near = [(Problem::VoiceNear, 1)];
-        let told = team.minutes(300, &near);
-        assert_eq!(told.len(), 1, "{told:?}");
-        assert!(team.minutes(60, &[]).is_empty());
-        assert_eq!(team.minutes(300, &near).len(), 1);
-    }
-
-    #[test]
     fn a_crowd_is_told_at_most_once_a_day() {
         let mut team = Team::new();
         let crowd = [(Problem::NewPeople, 60)];
         let told = team.minutes(12 * 60, &crowd);
         assert_eq!(told.len(), 1, "{told:?}");
-        assert!(told[0].contains("\n540 in 10 minutes."), "{}", told[0]);
+        assert!(
+            told[0].contains(", up to 540 in 10 minutes."),
+            "{}",
+            told[0]
+        );
         assert!(team.minutes(60, &[(Problem::NewPeople, 40)]).is_empty());
         assert!(team.minutes(10 * 60, &crowd).is_empty());
         assert_eq!(team.minutes(3 * 60, &crowd).len(), 1);
