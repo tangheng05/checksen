@@ -644,7 +644,7 @@ impl Outside {
         let mut chain = vec![url];
         while chain.len() <= MAX_REDIRECTS {
             let current = &chain[chain.len() - 1];
-            if !is_fetchable(current) {
+            if !is_fetchable(current) || never_visited(current) {
                 break;
             }
             let next = timeout_at(deadline, next_hop(&self.http, current))
@@ -1311,6 +1311,23 @@ fn downloaded(content_type: &str, disposition: &str) -> Option<FileKind> {
 }
 
 /// Where a link redirects. Some sites only answer a full request, which banks and logins never get.
+/// The real sites of banks, wallets, email and sign-ins get no request at all: ababank.com sends
+/// some visitors on to its Facebook page.
+fn never_visited(url: &Url) -> bool {
+    let host = url.host_str().unwrap_or_default();
+    let Some(site) = sites::identify(host) else {
+        return false;
+    };
+    let name = host.split('.').next().unwrap_or_default();
+    matches!(
+        site.kind,
+        Kind::Bank | Kind::Finance | Kind::Wallet | Kind::Email
+    ) || matches!(
+        name,
+        "account" | "accounts" | "appleid" | "login" | "signin"
+    )
+}
+
 async fn next_hop(http: &Client, url: &Url) -> Option<Url> {
     let mut response = http.head(url.clone()).send().await.ok()?;
     let status = response.status();
@@ -2460,6 +2477,30 @@ mod tests {
         let file = here().download(at(address), MOST, BUDGET, &received).await;
         let file = file.map(|file| (file.name, file.bytes));
         (file, received.into_inner())
+    }
+
+    #[tokio::test]
+    async fn real_banks_and_sign_ins_get_no_request() {
+        let (port, requests) = site(|_, _| to("https://www.facebook.com/some.page")).await;
+        for host in [
+            "www.ababank.com",
+            "www.pipay.com",
+            "mail.google.com",
+            "accounts.google.com",
+            "login.microsoftonline.com",
+        ] {
+            let url = Url::parse(&format!("http://{host}:{port}/")).unwrap();
+            let Subject::Link(link) = here().check(url).await.subject else {
+                panic!("not a link");
+            };
+            assert_eq!(link.redirected_to, None, "{host}");
+            assert_eq!(link.site, sites::identify(host));
+        }
+        assert!(requests.lock().unwrap().is_empty());
+
+        let shop = Url::parse(&format!("http://shop.example:{port}/")).unwrap();
+        here().check(shop).await;
+        assert!(!requests.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
