@@ -9,11 +9,14 @@ The README's [Quickstart](../README.md#quickstart) runs the bot locally. This pa
 [Unit]
 Description=CheckSen bot
 After=network-online.target
+# Never give up, also after many quick crashes.
+StartLimitIntervalSec=0
 
 [Service]
 WorkingDirectory=/opt/checksen
 ExecStart=/opt/checksen/target/release/checksen
 Restart=always
+RestartSec=5
 
 [Install]
 WantedBy=multi-user.target
@@ -44,7 +47,12 @@ ExecStopPost=-/bin/sh -c '[ "$$SERVICE_RESULT" = success ] || systemctl start --
 END
 sudo systemctl daemon-reload
 sudo systemctl start checksen-down   # try it once
-sudo systemctl stop checksen-down    # and let it speak again
+```
+
+After the message has arrived, let it speak again before the hour is over:
+
+```sh
+sudo systemctl stop checksen-down
 ```
 
 systemd runs `ExecStopPost=` each time the bot stops, whether or not it starts it again; a normal stop or restart is a `success` and says nothing. If no message comes, `journalctl -u checksen-down` says why.
