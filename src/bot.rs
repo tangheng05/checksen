@@ -2871,16 +2871,14 @@ async fn scan(bytes: &[u8], services: &Services, progress: &Progress<'_>) -> (Sc
     drop(heavy);
     let clamav = async {
         let clamav = progress.clamav(services)?;
-        let answer = tokio::time::timeout(clamav_budget(bytes.len()), clamav.is_clean(bytes)).await;
-        alerts::tried(Problem::ClamAv, matches!(answer, Ok(Ok(_))));
+        let answer = clamav.scan(bytes, clamav_budget(bytes.len())).await;
+        if !matches!(answer, Ok(None)) {
+            alerts::tried(Problem::ClamAv, answer.is_ok());
+        }
         match answer {
-            Ok(Ok(clean)) => Some(Ok(clean)),
-            Ok(Err(error)) => {
+            Ok(clean) => Some(clean.ok_or(())),
+            Err(error) => {
                 tracing::warn!(%error, "ClamAV scan failed");
-                Some(Err(()))
-            }
-            Err(_) => {
-                tracing::warn!("ClamAV scan timed out");
                 Some(Err(()))
             }
         }

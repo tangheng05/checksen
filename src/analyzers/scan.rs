@@ -1,4 +1,5 @@
 use std::net::SocketAddr;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, bail};
@@ -6,17 +7,22 @@ use reqwest::{Client, StatusCode};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::time::{Instant, timeout};
 
 use super::file::VirusTotal;
 use crate::env_var;
 
 const CHUNK_BYTES: usize = 64 * 1024;
 const MAX_REPLY_BYTES: u64 = 4 * 1024;
+const SKIP_AFTER_HANG: Duration = Duration::from_secs(60);
+const PING_LIMIT: Duration = Duration::from_secs(5);
 
 /// A clamd reached over its Unix socket (a path) or TCP (host:port). It gets the whole file, so it
 /// should run on this server.
 pub struct ClamAv {
     address: String,
+    /// When it last hung, or was last asked whether it still does.
+    hung: Mutex<Option<Instant>>,
 }
 
 impl ClamAv {
@@ -25,7 +31,10 @@ impl ClamAv {
     }
 
     pub fn at(address: String) -> Self {
-        Self { address }
+        Self {
+            address,
+            hung: Mutex::default(),
+        }
     }
 
     /// Whether files stay on this computer. A host name other than localhost may be anywhere.
@@ -41,7 +50,31 @@ impl ClamAv {
         }
     }
 
-    pub async fn is_clean(&self, bytes: &[u8]) -> anyhow::Result<bool> {
+    /// `None` when it was skipped: for a while after it hung, only one file at a time asks whether
+    /// it works again.
+    pub async fn scan(&self, bytes: &[u8], limit: Duration) -> anyhow::Result<Option<bool>> {
+        if let Some(hung) = self.hung().as_mut() {
+            if hung.elapsed() < SKIP_AFTER_HANG {
+                return Ok(None);
+            }
+            // The others skip it while this file asks.
+            *hung = Instant::now();
+        }
+        if let Ok(answer) = timeout(limit, self.is_clean(bytes)).await {
+            *self.hung() = None;
+            return answer.map(Some);
+        }
+        // A file that is slow to scan must not switch it off for everyone.
+        let hangs = timeout(PING_LIMIT, self.is_clean(b"ping")).await.is_err();
+        *self.hung() = hangs.then(Instant::now);
+        bail!("took too long")
+    }
+
+    fn hung(&self) -> MutexGuard<'_, Option<Instant>> {
+        self.hung.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn is_clean(&self, bytes: &[u8]) -> anyhow::Result<bool> {
         let reply = if self.address.starts_with('/') {
             #[cfg(unix)]
             {
@@ -155,6 +188,9 @@ fn parse_report(body: &[u8]) -> anyhow::Result<VirusTotal> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
     use super::*;
     use crate::analyzers::abusech::AbuseCh;
     use crate::analyzers::reputation::SafeBrowsing;
@@ -266,5 +302,71 @@ mod tests {
                 .await
                 .unwrap()
         );
+    }
+
+    /// Reads every file, and answers one only when `answers` says so.
+    async fn clamd(answers: impl Fn(&[u8]) -> bool + Send + Sync + 'static) -> ClamAv {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap().to_string();
+        let answers = Arc::new(answers);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = server.accept().await {
+                let answers = answers.clone();
+                tokio::spawn(async move {
+                    let mut got = Vec::new();
+                    while !got.ends_with(&[0; 4]) {
+                        socket.read_buf(&mut got).await.unwrap();
+                    }
+                    if !answers(&got) {
+                        std::future::pending::<()>().await;
+                    }
+                    socket.write_all(b"stream: OK\0").await.unwrap();
+                });
+            }
+        });
+        ClamAv::at(address)
+    }
+
+    const LIMIT: Duration = Duration::from_secs(30);
+
+    #[tokio::test(start_paused = true)]
+    async fn a_hung_clamd_is_skipped_until_one_file_gets_an_answer() {
+        let works = Arc::new(AtomicBool::new(false));
+        let asked = Arc::new(AtomicUsize::new(0));
+        let (answers, count) = (works.clone(), asked.clone());
+        let clamav = clamd(move |_| {
+            count.fetch_add(1, Ordering::SeqCst);
+            answers.load(Ordering::SeqCst)
+        })
+        .await;
+        assert!(clamav.scan(b"file", LIMIT).await.is_err());
+        let before = asked.load(Ordering::SeqCst);
+        let start = Instant::now();
+        assert_eq!(clamav.scan(b"file", LIMIT).await.unwrap(), None);
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert_eq!(asked.load(Ordering::SeqCst), before);
+
+        // A minute later only one file waits for it.
+        tokio::time::advance(SKIP_AFTER_HANG).await;
+        let (one, other) = tokio::join!(clamav.scan(b"1", LIMIT), clamav.scan(b"2", LIMIT));
+        assert!(one.is_err() && other.unwrap().is_none());
+        assert_eq!(asked.load(Ordering::SeqCst), before + 2, "it and a ping");
+        assert_eq!(clamav.scan(b"file", LIMIT).await.unwrap(), None);
+
+        works.store(true, Ordering::SeqCst);
+        tokio::time::advance(SKIP_AFTER_HANG).await;
+        tokio::time::resume();
+        assert_eq!(clamav.scan(b"file", LIMIT).await.unwrap(), Some(true));
+        let (one, other) = tokio::join!(clamav.scan(b"1", LIMIT), clamav.scan(b"2", LIMIT));
+        assert_eq!((one.unwrap(), other.unwrap()), (Some(true), Some(true)));
+    }
+
+    #[tokio::test]
+    async fn a_slow_file_does_not_switch_off_clamd() {
+        let slow = |file: &[u8]| !file.windows(4).any(|part| part == b"slow");
+        let clamav = clamd(slow).await;
+        let limit = Duration::from_millis(100);
+        assert!(clamav.scan(b"slow", limit).await.is_err());
+        assert_eq!(clamav.scan(b"file", LIMIT).await.unwrap(), Some(true));
     }
 }
