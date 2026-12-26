@@ -718,8 +718,20 @@ mod tests {
             }
         }
         let services = services();
-        services.protected.set(ChatId(WARNS), true, Some(false));
-        services.protected.set(ChatId(DELETES), true, Some(true));
+        services.protected.set(
+            ChatId(WARNS),
+            Some(crate::protect::Choice {
+                delete: false,
+                ai: false,
+            }),
+        );
+        services.protected.set(
+            ChatId(DELETES),
+            Some(crate::protect::Choice {
+                delete: true,
+                ai: false,
+            }),
+        );
         let (bot, calls) = telegram(gives(updates)).await;
         let warns = |text: &Value| text.as_str().is_some_and(|text| text.contains('🔴'));
         let missing = || {
@@ -959,7 +971,13 @@ mod tests {
             ),
         ];
         let services = services();
-        services.protected.set(ChatId(WARNS), true, Some(false));
+        services.protected.set(
+            ChatId(WARNS),
+            Some(crate::protect::Choice {
+                delete: false,
+                ai: false,
+            }),
+        );
         assert_eq!(answers(WARNS, chats.to_vec(), services).await, [""; 0]);
         let guarded = |(id, message): (u64, &Value)| {
             let message = with(
@@ -1095,7 +1113,13 @@ mod tests {
                 alert_channel: Some(ChatId(-1007).into()),
                 ..services()
             };
-            services.protected.set(ChatId(DELETES), true, Some(true));
+            services.protected.set(
+                ChatId(DELETES),
+                Some(crate::protect::Choice {
+                    delete: true,
+                    ai: false,
+                }),
+            );
             let message = with(
                 &quote(own, SCAM),
                 &json!({"external_reply": {"origin": post}}),

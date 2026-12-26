@@ -716,7 +716,13 @@ pub mod tests {
         let link = site.url("/a.apk");
         let (bot, calls) = stand_in().await;
         let services = Arc::new(services());
-        services.protected.set(ChatId(-5), true, Some(false));
+        services.protected.set(
+            ChatId(-5),
+            Some(crate::protect::Choice {
+                delete: false,
+                ai: false,
+            }),
+        );
 
         // A protected group's own check, and an edit.
         let quiet = sent(1, -5, 8, &link);
@@ -1731,7 +1737,13 @@ pub mod tests {
             programs: quick(4_000, 200),
             ..services()
         });
-        services.protected.set(ChatId(-5), true, Some(false));
+        services.protected.set(
+            ChatId(-5),
+            Some(crate::protect::Choice {
+                delete: false,
+                ai: false,
+            }),
+        );
         services.guard.language(8, Some(Lang::En));
         let (bot, calls) = stand_in().await;
         let asks = asks_in_group(1, -5, 8, &site.url("/slow.apk"));

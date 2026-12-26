@@ -186,6 +186,7 @@ async fn main() -> anyhow::Result<()> {
         big_files: tokio::sync::Semaphore::new(3),
         small_files: tokio::sync::Semaphore::new(8),
         quiet_files: tokio::sync::Semaphore::new(3),
+        quiet_big_files: tokio::sync::Semaphore::new(1),
         albums: bot::Albums::default(),
         admins,
         stats: stats.clone(),
@@ -606,7 +607,13 @@ mod tests {
             quiet_files: tokio::sync::Semaphore::new(3),
             ..services()
         };
-        services.protected.set(ChatId(-5), true, Some(false));
+        services.protected.set(
+            ChatId(-5),
+            Some(crate::protect::Choice {
+                delete: false,
+                ai: false,
+            }),
+        );
         let mut stopping = Instant::now();
         let taken = async {
             while !calls
@@ -679,12 +686,18 @@ mod tests {
         let now = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap();
         let from = -(now.as_micros() as i64) - 500;
         let to = from - 1;
-        direct.set_protected(from, true).await.unwrap();
+        direct.protect(from, false, false).await.unwrap();
         let services = bot::Services {
             store: Some(Arc::new(store)),
             ..services()
         };
-        services.protected.set(ChatId(from), true, Some(false));
+        services.protected.set(
+            ChatId(from),
+            Some(crate::protect::Choice {
+                delete: false,
+                ai: false,
+            }),
+        );
         let updates = json!([{"update_id": 1, "message": {
             "message_id": 1, "date": 0, "migrate_to_chat_id": to,
             "chat": {"id": from, "type": "group", "title": "Family"},
@@ -725,9 +738,9 @@ mod tests {
         )
         .await;
         let saved = direct.protected_chats().await.unwrap();
-        let saved: Vec<i64> = saved.into_iter().map(|(chat, _)| chat).collect();
+        let saved: Vec<i64> = saved.into_iter().map(|(chat, ..)| chat).collect();
         for chat in [from, to] {
-            direct.set_protected(chat, false).await.unwrap();
+            direct.unprotect(chat).await.unwrap();
         }
         assert!(saved.contains(&to) && !saved.contains(&from));
     }
@@ -1147,7 +1160,13 @@ mod tests {
             // A group is warned about each message once.
             extra["message_id"] = (id + 10).into();
             for chat in [TEAM, -5] {
-                services.protected.set(ChatId(chat), true, Some(true));
+                services.protected.set(
+                    ChatId(chat),
+                    Some(crate::protect::Choice {
+                        delete: true,
+                        ai: false,
+                    }),
+                );
                 let said = said_after(&services, chat, 7, extra.clone()).await;
                 assert_eq!(said.is_empty(), chat == TEAM, "{chat} {extra}: {said:?}");
             }
@@ -1450,7 +1469,13 @@ mod tests {
             "too late isn't broken"
         );
         // Each of these sends something without `bot::send`.
-        services.protected.set(ChatId(-5), true, Some(false));
+        services.protected.set(
+            ChatId(-5),
+            Some(crate::protect::Choice {
+                delete: false,
+                ai: false,
+            }),
+        );
         let who = json!({"id": 5, "is_bot": false, "first_name": "Zebra"});
         let group = json!({"id": -5, "type": "group", "title": "zebra"});
         let member = |status| {
@@ -1499,7 +1524,7 @@ mod tests {
             dispatch(&bot, &services, vec![read(&numbered)]).await;
             assert!(COUNTS.of(Problem::Replies) > before, "{update}");
         }
-        services.protected.set(ChatId(-5), false, None);
+        services.protected.set(ChatId(-5), None);
         let person = || assert!(!guard.admit_press(WHO));
         assert!((0..30).all(|_| guard.admit_press(WHO)));
         (0..19).for_each(|_| person());

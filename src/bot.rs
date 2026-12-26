@@ -54,7 +54,7 @@ const MAX_PHOTO_BYTES: u32 = file::BIG_PICTURE_BYTES as u32;
 /// Long enough for any scam call script; longer ones are music or lectures.
 const MAX_VOICE_SECONDS: u32 = 120;
 const MAX_VOICE_BYTES: u32 = 5 * 1024 * 1024;
-/// Groups share films and music; quiet checks leave big files to people who ask.
+/// Quiet checks fetch bigger files only when they are programs; the rest are judged by name.
 const QUIET_MAX_FILE_BYTES: u32 = 20 * 1024 * 1024;
 /// Files over this wait their turn, so a few people sending 150 MB files can't run the server out of memory.
 const BIG_FILE_BYTES: u32 = 20 * 1024 * 1024;
@@ -116,6 +116,7 @@ pub struct Services {
     pub small_files: tokio::sync::Semaphore,
     /// For checks nobody asked for, so people who ask don't wait for them.
     pub quiet_files: tokio::sync::Semaphore,
+    pub quiet_big_files: tokio::sync::Semaphore,
     pub albums: Albums,
     pub admins: Admins,
     pub stats: Arc<Stats>,
@@ -298,6 +299,16 @@ impl Outcome {
                         .map(|signal| format!("{signal:?}"))
                         .collect(),
                 });
+                let high = |check: &Check| verdict::decide(check) == Level::HighRisk;
+                let without_model = |check: &Check| {
+                    let mut check = check.clone();
+                    check
+                        .signals
+                        .retain(|signal| !matches!(signal, Signal::Model { .. }));
+                    check
+                };
+                let high_by_model = checks.iter().any(high)
+                    && !checks.iter().map(without_model).any(|check| high(&check));
                 let mut signs = checks
                     .iter()
                     .flat_map(|check| &check.signals)
@@ -332,6 +343,7 @@ impl Outcome {
                     only_name,
                     android_app,
                     only_app,
+                    high_by_model,
                     link_only: None,
                 }
             }
@@ -385,9 +397,9 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
     match command {
         Some(name @ ("protect" | "unprotect")) => {
             let on = name == "protect";
-            let delete = protect::mode(command_args(&msg)).filter(|_| on);
             let asker = (sender, lang);
-            return protect::command(&bot, &msg, &me, &services, on, delete, asker).await;
+            return protect::command(&bot, &msg, &me, &services, on, command_args(&msg), asker)
+                .await;
         }
         Some(name @ ("review" | "export" | "stats"))
             if msg.chat.is_private() && services.admins.contains(msg.from.as_ref()) =>
@@ -803,23 +815,13 @@ pub async fn watch_protected(
     Ok(())
 }
 
-/// Whether a protected group's message has something to check that isn't too big.
-fn quietly_checkable(msg: &Message) -> bool {
-    checkable(msg, QUIET_MAX_FILE_BYTES)
-}
-
-/// Whether a private chat's message has something to check. A big file is judged by its name and
-/// type, without fetching it.
-pub fn privately_checkable(msg: &Message) -> bool {
-    checkable(msg, u32::MAX)
-}
-
-fn checkable(msg: &Message, max_file_bytes: u32) -> bool {
+/// Whether a message nobody asked about has something to check. Videos and music don't.
+pub fn quietly_checkable(msg: &Message) -> bool {
     let file_ok = |found: Attachment| {
         let media = found
             .mime
             .is_some_and(|mime| mime.starts_with("video/") || mime.starts_with("audio/"));
-        found.file.size <= max_file_bytes && (!media || found.disguised())
+        !media || found.disguised()
     };
     msg.text().is_some()
         || msg.caption().is_some()
@@ -845,7 +847,7 @@ fn watch(
     }
 }
 
-/// Checks a message in a protected group. Nothing goes to the model and nothing is shown.
+/// Checks a message in a protected group, showing nothing. The model helps if the group uses it.
 async fn quiet_check(
     bot: &Bot,
     msg: &Message,
@@ -863,9 +865,13 @@ async fn quiet_check(
     }
     let guard = &services.guard;
     let lang = language(guard, sender_id(msg), msg);
-    // Quiet checks skip the model, so their replies mustn't mix with ordinary ones.
-    let key = guard.key(("quiet", cache_key(guard, msg, lang, Care::Group)?));
-    let progress = Progress::quiet(bot, msg, lang).opening(opened);
+    let choice = services.protected.choice(msg.chat.id).unwrap_or_default();
+    // These use the model less or not at all, so their replies mustn't mix with ordinary ones.
+    let about = cache_key(guard, msg, lang, Care::Group)?;
+    let key = guard.key(("quiet", choice.ai, msg.forward_origin().is_some(), about));
+    let progress = Progress::quiet(bot, msg, lang)
+        .with_ai(choice.ai)
+        .opening(opened);
     let reply = cached_or_checked(msg, &[], key, services, &progress).await;
     let found = GroupCheck {
         edited: msg.edit_date().copied(),
@@ -941,7 +947,7 @@ pub async fn check_private(
     lang: Lang,
     services: &Services,
 ) -> Option<Arc<Reply>> {
-    if !privately_checkable(msg) {
+    if !quietly_checkable(msg) {
         return None;
     }
     let guard = &services.guard;
@@ -962,6 +968,7 @@ pub async fn check_private(
 /// Only High risk messages are deleted, and only in groups that chose `/protect delete`.
 fn removes(reply: &Reply, deletes: bool) -> bool {
     deletes
+        && !reply.high_by_model
         && reply
             .summary
             .as_ref()
@@ -1036,11 +1043,10 @@ impl Albums {
     }
 }
 
-/// How long the model may take, and whose daily share it uses.
+/// How long the model may take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Turn {
     budget: Duration,
-    asker: u64,
     /// Whether the page behind a link may be read too; a post gets one page read at most.
     page: bool,
 }
@@ -1050,7 +1056,7 @@ struct Turn {
 enum Care {
     /// Someone asked for this check.
     Asked,
-    /// A protected group: no AI and no VirusTotal.
+    /// A protected group: no VirusTotal, and AI only if its admins use it.
     Group,
     /// Someone's private chat, whose other person never agreed: nothing leaves this server.
     Private,
@@ -1088,6 +1094,8 @@ struct Progress<'a> {
     lang: Lang,
     asker: u64,
     care: Care,
+    /// Whether the group uses AI.
+    ai: bool,
     silent: bool,
     added: Option<Added>,
     opened: Arc<Opened>,
@@ -1117,6 +1125,7 @@ impl<'a> Progress<'a> {
             lang,
             asker: sender_id(to),
             care: Care::Asked,
+            ai: false,
             silent: false,
             added: None,
             opened: Arc::default(),
@@ -1133,6 +1142,10 @@ impl<'a> Progress<'a> {
             care: Care::Group,
             ..Self::silent(bot, to, lang)
         }
+    }
+
+    fn with_ai(self, ai: bool) -> Self {
+        Self { ai, ..self }
     }
 
     /// For a message in `owner`'s private chat.
@@ -1190,7 +1203,8 @@ impl<'a> Progress<'a> {
     /// checks wait for each other, since all take the same order: `turns`, a line, `heavy`, `room`.
     async fn place<'s>(&self, big: bool, services: &'s Services) -> Place<'s> {
         let (name, line) = match (self.nobody_asked(), big) {
-            (true, _) => ("file", &services.quiet_files),
+            (true, true) => ("big file", &services.quiet_big_files),
+            (true, false) => ("file", &services.quiet_files),
             (false, true) => ("big file", &services.big_files),
             (false, false) => ("file", &services.small_files),
         };
@@ -1281,32 +1295,45 @@ impl<'a> Progress<'a> {
         link.get_or_init(visit).await.clone()
     }
 
-    /// How long the classifier may take and for whom, or None when it must not be asked.
+    /// How long the classifier may take, or None when it must not be asked.
     fn model(&self, budget: Duration) -> Option<Turn> {
+        self.uses_ai().then_some(Turn { budget, page: true })
+    }
+
+    fn uses_ai(&self) -> bool {
         match self.care {
-            Care::Asked => Some(Turn {
-                budget,
-                asker: self.asker,
-                page: true,
-            }),
-            Care::Group | Care::Private => None,
+            Care::Asked => true,
+            Care::Group => self.ai,
+            Care::Private => false,
         }
+    }
+
+    /// Whether the model may be asked this now, which counts against the day's limits.
+    fn may_call(&self, call: ModelCall, services: &Services) -> bool {
+        match self.care {
+            Care::Asked => services.guard.allow_model_call(call, self.asker),
+            Care::Group => self.ai && services.guard.allow_group_call(call, self.to.chat.id.0),
+            Care::Private => false,
+        }
+    }
+
+    /// Whether the model should judge these words. In a group only ones that might be a scam are
+    /// sent, and not when the rules are already sure.
+    fn worth_judging(&self, message: &str, found: &Check) -> bool {
+        self.care == Care::Asked
+            || verdict::decide(found) != Level::HighRisk
+                && (self.to.forward_origin().is_some() || might_be_scam(message, found))
     }
 
     fn classifier<'s>(&self, services: &'s Services) -> Option<&'s dyn Classifier> {
-        match self.care {
-            Care::Asked => services.classifier.as_deref(),
-            Care::Group | Care::Private => None,
-        }
+        services.classifier.as_deref().filter(|_| self.uses_ai())
     }
 
     fn transcriber<'s>(&self, services: &'s Services) -> Option<&'s dyn Transcriber> {
-        match self.care {
-            Care::Asked => services.transcriber.as_deref(),
-            Care::Group | Care::Private => None,
-        }
+        services.transcriber.as_deref().filter(|_| self.uses_ai())
     }
 
+    /// Only for someone who asked: a group's voice messages are too personal to send away.
     fn listener<'s>(&self, services: &'s Services) -> Option<&'s dyn Transcriber> {
         match self.care {
             Care::Asked => services.listener.as_deref(),
@@ -1330,9 +1357,10 @@ impl<'a> Progress<'a> {
     }
 
     /// The biggest file to fetch.
-    fn max_file_bytes(&self, services: &Services) -> u32 {
+    fn max_file_bytes(&self, name: &str, mime: Option<&str>, services: &Services) -> u32 {
         match self.care {
             Care::Asked => services.max_file_bytes,
+            Care::Group if file::named_program(name, mime) => services.max_file_bytes,
             Care::Group | Care::Private => services.max_file_bytes.min(QUIET_MAX_FILE_BYTES),
         }
     }
@@ -2273,7 +2301,7 @@ async fn behind_link(
         program,
         chat: progress.chat(services),
         asker: progress.asker,
-        max_file_bytes: progress.max_file_bytes(services),
+        max_file_bytes: services.max_file_bytes,
         links: progress.links(services),
         guard: &services.guard,
     };
@@ -2521,6 +2549,14 @@ async fn check_text(
     (outcome, reading.kind)
 }
 
+/// Whether words hold a sign the rules know, or what a scam needs: a link, a contact or money.
+fn might_be_scam(message: &str, found: &Check) -> bool {
+    found.signals.iter().any(|signal| signal.weight() > 0.0)
+        || !indicators::in_text(message).is_empty()
+        || indicators::names_bank_account(message)
+        || text::names_money(message)
+}
+
 /// Enough for the caption and a few pictures of an album.
 const MAX_CONTACTS: usize = 15;
 
@@ -2549,6 +2585,7 @@ async fn parted_text_checks(
 ) -> (Vec<Check>, Reading, Vec<Indicator>) {
     let text_check = text::check_with_parts(message, parts);
     // A bare link is covered by the link check; the model only sees real text.
+    let turn = turn.filter(|_| progress.worth_judging(message, &text_check));
     let classify = prose_chars(message) >= MIN_TEXT_CHARS || !text_check.signals.is_empty();
     let ((text_check, reading), link_checks) = tokio::join!(
         async {
@@ -2615,7 +2652,7 @@ async fn read_page(
     progress: &Progress<'_>,
     turn: Option<Turn>,
 ) -> bool {
-    let (Some(turn), Some(classifier)) =
+    let (Some(_), Some(classifier)) =
         (turn.filter(|turn| turn.page), progress.classifier(services))
     else {
         return false;
@@ -2627,7 +2664,7 @@ async fn read_page(
     let Some((check, page)) = first else {
         return false;
     };
-    if services.guard.allow_model_call(ModelCall::Page, turn.asker) {
+    if progress.may_call(ModelCall::Page, services) {
         page::judge(check, page, classifier, PAGE_BUDGET).await;
     } else {
         tracing::warn!("daily page budget used up");
@@ -2666,9 +2703,11 @@ async fn classify_text(
     turn: Turn,
 ) -> (Check, Reading) {
     match progress.classifier(services) {
-        Some(classifier) if services.guard.allow_model_call(ModelCall::Text, turn.asker) => {
+        Some(classifier) if progress.may_call(ModelCall::Text, services) => {
             llm::classify(text_check, message, classifier, turn.budget).await
         }
+        // The rules still checked it, and nobody waits for the model.
+        Some(_) if progress.care == Care::Group => (text_check, Reading::default()),
         Some(_) => {
             tracing::warn!("daily classifier budget used up");
             text_check.signals.push(Signal::ModelUnavailable);
@@ -2704,7 +2743,7 @@ async fn check_file(
         let outcome = with_caption(vec![named], Vec::new(), msg, services, progress).await;
         return (outcome, None);
     }
-    let max_bytes = progress.max_file_bytes(services);
+    let max_bytes = progress.max_file_bytes(name, mime, services);
     let turn = if file.size > max_bytes {
         None
     } else {
@@ -3150,7 +3189,12 @@ async fn check_decoded(
         (TRANSCRIBE_BUDGET, SCREENSHOT_CLASSIFIER_BUDGET)
     };
 
-    let transcriber = progress.transcriber(services);
+    let caption = msg.caption().unwrap_or_default();
+    let known = |check: &Check| verdict::decide(check) == Level::HighRisk;
+    let read = progress.care == Care::Asked
+        || !checks.iter().any(known)
+            && (has_qr || progress.worth_judging(caption, &text::check(caption)));
+    let transcriber = progress.transcriber(services).filter(|_| read);
     let mut texts: Vec<String> = msg.caption().map(str::to_owned).into_iter().collect();
     let mut beside_qr = Vec::new();
     let mut budget = CLASSIFIER_BUDGET;
@@ -3174,7 +3218,6 @@ async fn check_decoded(
 
     let own_text = texts.join("\n\n");
     texts.extend(beside_qr);
-    let caption = msg.caption().unwrap_or_default();
     let mut parts = vec![caption.to_owned(), own_text.clone()];
     // Only a caption can say that every picture is an example of a scam.
     let about_all = text::tells_of_scams(caption);
@@ -3273,10 +3316,7 @@ async fn read_picture(
     services: &Services,
     progress: &Progress<'_>,
 ) -> Result<Option<String>, ()> {
-    if !services
-        .guard
-        .allow_model_call(ModelCall::Screenshot, progress.asker)
-    {
+    if !progress.may_call(ModelCall::Screenshot, services) {
         tracing::warn!("daily screenshot budget used up");
         return Err(());
     }
@@ -3310,10 +3350,7 @@ async fn check_voice(
     if msg.voice().is_some_and(too_long) {
         return unheard(&verdict::VOICE_TOO_LONG, true).await;
     }
-    if !services
-        .guard
-        .allow_model_call(ModelCall::Voice, progress.asker)
-    {
+    if !progress.may_call(ModelCall::Voice, services) {
         tracing::warn!("daily voice budget used up");
         return unheard(&verdict::VOICE_UNHEARD, false).await;
     }
@@ -3499,7 +3536,7 @@ pub mod tests {
         .unwrap()
     }
 
-    fn message(chat: &str, text: &str, reply_to: Option<serde_json::Value>) -> Message {
+    pub fn message(chat: &str, text: &str, reply_to: Option<serde_json::Value>) -> Message {
         let mut json = serde_json::json!({
             "message_id": 2, "date": 0,
             "chat": {"id": -5, "type": chat, "title": "Family"},
@@ -3852,7 +3889,13 @@ pub mod tests {
             "check in reply",
         ] {
             let (services, site) = serving().await;
-            services.protected.set(ChatId(-5), true, Some(false));
+            services.protected.set(
+                ChatId(-5),
+                Some(crate::protect::Choice {
+                    delete: false,
+                    ai: false,
+                }),
+            );
             services.guard.language(7, Some(Lang::En));
             let link = site.url("go.example");
             let (before, tag) = match way {
@@ -3963,7 +4006,13 @@ pub mod tests {
                 }
             })
             .await;
-            services.protected.set(ChatId(-5), true, Some(false));
+            services.protected.set(
+                ChatId(-5),
+                Some(crate::protect::Choice {
+                    delete: false,
+                    ai: false,
+                }),
+            );
             services.guard.language(7, Some(Lang::En));
             let link = site.url("go.example");
             let mut sent = serde_json::to_value(message("group", &link, None)).unwrap();
@@ -4024,7 +4073,13 @@ pub mod tests {
             max_file_bytes: 1024,
             ..services()
         });
-        services.protected.set(ChatId(-5), true, Some(false));
+        services.protected.set(
+            ChatId(-5),
+            Some(crate::protect::Choice {
+                delete: false,
+                ai: false,
+            }),
+        );
         services.guard.language(7, Some(Lang::En));
         let mut file = serde_json::to_value(message("group", "x", None)).unwrap();
         file.as_object_mut().unwrap().remove("text");
@@ -4115,7 +4170,13 @@ pub mod tests {
                 })
                 .await;
                 let services = services();
-                services.protected.set(ChatId(-5), true, Some(false));
+                services.protected.set(
+                    ChatId(-5),
+                    Some(crate::protect::Choice {
+                        delete: false,
+                        ai: false,
+                    }),
+                );
                 let mut msg = serde_json::to_value(message(chat, text, None)).unwrap();
                 if edits {
                     msg.as_object_mut().unwrap().remove("text");
@@ -4167,7 +4228,13 @@ pub mod tests {
                 })
                 .await;
                 let services = services();
-                services.protected.set(ChatId(-5), true, Some(deletes));
+                services.protected.set(
+                    ChatId(-5),
+                    Some(crate::protect::Choice {
+                        delete: deletes,
+                        ai: false,
+                    }),
+                );
                 if used_up {
                     while services.guard.admit(7) != Admission::Silent {}
                 }
@@ -4222,9 +4289,136 @@ pub mod tests {
         assert_eq!(calls.methods(), ["getFile"]);
         msg["document"]["file_size"] = (60 * 1024 * 1024).into();
         msg["document"]["file_unique_id"] = "big".into();
-        let big = serde_json::from_value(msg).unwrap();
-        watch(bot, big, me(), services).await;
-        assert_eq!(calls.methods(), ["getFile"]);
+        let big = serde_json::from_value(msg.clone()).unwrap();
+        watch(bot.clone(), big, me(), services.clone()).await;
+        assert_eq!(calls.methods(), ["getFile", "getFile"]);
+        for name in ["photos.zip", "lesson.pdf"] {
+            msg["document"]["file_name"] = name.into();
+            msg["document"]["file_unique_id"] = name.into();
+            let other = serde_json::from_value(msg.clone()).unwrap();
+            watch(bot.clone(), other, me(), services.clone()).await;
+        }
+        assert_eq!(calls.methods(), ["getFile", "getFile"]);
+    }
+
+    /// What the group's quiet check finds, with an AI that calls everything a job scam.
+    async fn group_finds(
+        ai: bool,
+        cites: bool,
+        text: &str,
+        forwarded: bool,
+    ) -> (Arc<Reply>, Vec<String>) {
+        let mut services = services();
+        let judge = Judges {
+            cites,
+            ..judges(ScamCategory::Job, true)
+        };
+        let judges = judged_by(&mut services, judge);
+        let choice = crate::protect::Choice { delete: true, ai };
+        services.protected.set(ChatId(-5), Some(choice));
+        let mut msg = serde_json::to_value(message("group", text, None)).unwrap();
+        if forwarded {
+            msg["forward_origin"] = serde_json::json!({"type": "hidden_user", "date": 0,
+                "sender_user_name": "Someone"});
+        }
+        let msg = serde_json::from_value(msg).unwrap();
+        let reply = quiet_check(&Bot::new("0:test"), &msg, &me(), &services, Arc::default())
+            .await
+            .unwrap();
+        let asked = judges.asked.lock().unwrap().clone();
+        (reply, asked)
+    }
+
+    #[tokio::test]
+    async fn a_group_sends_ai_only_what_might_be_a_scam() {
+        let work = "We need helpers this week, message 012 345 678 to join our team";
+        let chat = "Good morning everyone, see you all at the river on Friday";
+        for (ai, text, forwarded, asks) in [
+            (true, work, false, true),
+            (
+                true,
+                "Bring $20 each for the trip to Kampot please",
+                false,
+                true,
+            ),
+            (true, "សូមបង់ប្រាក់ ២០ ដុល្លារ សម្រាប់ដំណើរកម្សាន្តទៅកំពត", false, true),
+            (true, chat, false, false),
+            (true, chat, true, true),
+            (true, "ok", true, false),
+            // The rules are sure already.
+            (true, OTP, false, false),
+            (false, work, false, false),
+            (false, work, true, false),
+        ] {
+            let (_, asked) = group_finds(ai, false, text, forwarded).await;
+            assert_eq!(asked.len(), usize::from(asks), "{ai} {forwarded} {text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn ai_alone_warns_a_group_but_never_deletes() {
+        let work = "We need helpers this week, message 012 345 678 to join our team";
+        let (reply, _) = group_finds(true, false, work, false).await;
+        assert!(worth_warning(&reply) && !removes(&reply, true));
+        let (reply, _) = group_finds(false, false, work, false).await;
+        assert!(!worth_warning(&reply));
+        // With a weak sign to cite, AI makes this High risk.
+        let lure = "Easy online job, earn $50 a day at home. Telegram 012 345 678";
+        let (reply, asked) = group_finds(true, true, lure, false).await;
+        assert_eq!(asked.len(), 1);
+        assert_eq!(severity(&reply), 2, "{:?}", reply.summary);
+        assert!(worth_warning(&reply) && !removes(&reply, true));
+        // The rules alone are sure.
+        let (reply, _) = group_finds(true, true, OTP, false).await;
+        assert!(removes(&reply, true) && !removes(&reply, false));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_group_sends_ai_only_forwarded_or_suspicious_pictures() {
+        use crate::guest::tests::{ok, telegram};
+        let (bot, _) = telegram(|_, _| {
+            ok(
+                serde_json::json!({"file_id": "f", "file_unique_id": "u", "file_size": 8,
+                                  "file_path": "files/1"}),
+            )
+        })
+        .await;
+        for (ai, forwarded, caption, reads) in [
+            (true, false, None, 0),
+            (
+                true,
+                false,
+                Some("Happy birthday my friend, see you soon"),
+                0,
+            ),
+            (true, false, Some("Call 012 345 678 to get your prize"), 1),
+            (true, true, None, 1),
+            (false, true, None, 0),
+        ] {
+            let (services, asked) = reading(|| Ok(None));
+            services.protected.set(
+                ChatId(-5),
+                Some(crate::protect::Choice { delete: false, ai }),
+            );
+            let mut msg = serde_json::to_value(message("group", "hello", None)).unwrap();
+            msg.as_object_mut().unwrap().remove("text");
+            msg["photo"] = serde_json::json!([{"file_id": "f", "file_unique_id": "p",
+                "file_size": 8, "width": 9, "height": 9}]);
+            if let Some(caption) = caption {
+                msg["caption"] = caption.into();
+            }
+            if forwarded {
+                msg["forward_origin"] = serde_json::json!({"type": "hidden_user", "date": 0,
+                    "sender_user_name": "Someone"});
+            }
+            let msg: Message = serde_json::from_value(msg).unwrap();
+            let progress = Progress::quiet(&bot, &msg, Lang::En).with_ai(ai);
+            let pictures = vec![Ok((NO_QR.to_vec(), Some(Vec::new())))];
+            check_decoded(pictures, true, &msg, Lang::En, &services, &progress).await;
+            let times = asked.asked.load(Ordering::Relaxed);
+            assert_eq!(times, reads, "{ai} {forwarded} {caption:?}");
+            assert!(progress.listener(&services).is_none());
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -4557,7 +4751,13 @@ pub mod tests {
     async fn watched(msg: Message) -> Vec<String> {
         use crate::guest::tests::{ok, telegram};
         let services = Arc::new(services());
-        services.protected.set(msg.chat.id, true, Some(true));
+        services.protected.set(
+            msg.chat.id,
+            Some(crate::protect::Choice {
+                delete: true,
+                ai: false,
+            }),
+        );
         let done = Arc::new(std::sync::Mutex::new(Vec::new()));
         let (seen, sent) = (done.clone(), serde_json::to_value(&msg).unwrap());
         let (bot, _calls) = telegram(move |method, _| {
@@ -4783,7 +4983,6 @@ pub mod tests {
                 .model(CLASSIFIER_BUDGET),
             Some(Turn {
                 budget: CLASSIFIER_BUDGET,
-                asker: 7,
                 page: true,
             })
         );
@@ -4798,7 +4997,6 @@ pub mod tests {
             silent.model(CLASSIFIER_BUDGET),
             Some(Turn {
                 budget: CLASSIFIER_BUDGET,
-                asker: 8,
                 page: true,
             })
         );
@@ -5048,6 +5246,7 @@ pub mod tests {
             big_files: tokio::sync::Semaphore::new(1),
             small_files: tokio::sync::Semaphore::new(1),
             quiet_files: tokio::sync::Semaphore::new(1),
+            quiet_big_files: tokio::sync::Semaphore::new(1),
             albums: Albums::default(),
             admins: Admins::default(),
             stats: Arc::default(),
@@ -6799,6 +6998,7 @@ pub mod tests {
             big_files: _,
             small_files: _,
             quiet_files: _,
+            quiet_big_files: _,
             albums: _,
             admins: _,
             stats: _,
@@ -7187,7 +7387,13 @@ pub mod tests {
             ..services()
         };
         for chat in [-5, -6] {
-            services.protected.set(ChatId(chat), true, Some(false));
+            services.protected.set(
+                ChatId(chat),
+                Some(crate::protect::Choice {
+                    delete: false,
+                    ai: false,
+                }),
+            );
         }
         let fetched: Arc<[AtomicUsize; 2]> = Arc::default();
         let (over, held) = std::sync::mpsc::channel::<()>();
@@ -7285,7 +7491,13 @@ pub mod tests {
                 max_file_bytes: 1024,
                 ..tests::services()
             });
-            services.protected.set(ChatId(-5), true, Some(deletes));
+            services.protected.set(
+                ChatId(-5),
+                Some(crate::protect::Choice {
+                    delete: deletes,
+                    ai: false,
+                }),
+            );
             let sent = serde_json::to_value(message("group", "sent", None)).unwrap();
             let (bot, calls) = telegram(move |method, _| match method {
                 "getMe" => ok(serde_json::to_value(me()).unwrap()),
@@ -7410,7 +7622,13 @@ pub mod tests {
             (vec![(1, OTP, 0), (1, lunch, 5)], 1, false),
         ] {
             let services = services();
-            services.protected.set(ChatId(-5), true, Some(false));
+            services.protected.set(
+                ChatId(-5),
+                Some(crate::protect::Choice {
+                    delete: false,
+                    ai: false,
+                }),
+            );
             let sent = serde_json::to_value(message("group", "sent", None)).unwrap();
             let (bot, calls) = telegram(move |_, _| ok(sent.clone())).await;
             let part = |id: i32, words: &str, edited: i64| -> Message {
@@ -7466,7 +7684,13 @@ pub mod tests {
             ([Some(lunch), Some(OTP), None], false, false, vec![1]),
         ] {
             let services = services();
-            services.protected.set(ChatId(-5), true, Some(deletes));
+            services.protected.set(
+                ChatId(-5),
+                Some(crate::protect::Choice {
+                    delete: deletes,
+                    ai: false,
+                }),
+            );
             while used_up && services.guard.admit(7) != Admission::Silent {}
             let mut sent = serde_json::to_value(message("group", "sent", None)).unwrap();
             sent["message_id"] = 900.into();
@@ -7542,7 +7766,13 @@ pub mod tests {
                 max_file_bytes: 1024,
                 ..services()
             };
-            services.protected.set(ChatId(-5), true, Some(false));
+            services.protected.set(
+                ChatId(-5),
+                Some(crate::protect::Choice {
+                    delete: false,
+                    ai: false,
+                }),
+            );
             services.guard.language(7, Some(Lang::En));
             let mut msg = serde_json::to_value(message("group", "x", reply_to)).unwrap();
             msg.as_object_mut().unwrap().remove("text");

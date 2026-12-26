@@ -7,18 +7,25 @@ use teloxide::prelude::*;
 use teloxide::types::{ChatMemberUpdated, Me, ReplyParameters};
 
 use checksen::alerts::{self, Problem};
-use checksen::verdict::{self, Lang, Text};
+use checksen::verdict::{self, Lang};
 
 use crate::bot::{self, Services};
 use crate::errors;
 use crate::guard::Guard;
 use crate::store::{self, Store};
 
-/// Groups where an admin turned on `/protect`, and whether each deletes High risk messages,
-/// kept in memory so every group message can be checked against it for free, and saved when
-/// reports are on.
+/// What a protected group's admins chose.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Choice {
+    /// Whether High risk messages are deleted.
+    pub delete: bool,
+    pub ai: bool,
+}
+
+/// Groups where an admin turned on `/protect`, kept in memory so every group message can be
+/// checked against it for free, and saved when reports are on.
 #[derive(Default)]
-pub struct Protected(RwLock<HashMap<ChatId, bool>>);
+pub struct Protected(RwLock<HashMap<ChatId, Choice>>);
 
 impl Protected {
     pub async fn load(store: Option<&Store>) -> anyhow::Result<Self> {
@@ -28,44 +35,50 @@ impl Protected {
         };
         let chats = chats
             .into_iter()
-            .map(|(chat, delete)| (ChatId(chat), delete))
+            .map(|(chat, delete, ai)| (ChatId(chat), Choice { delete, ai }))
             .collect();
         Ok(Self(RwLock::new(chats)))
     }
 
     pub fn contains(&self, chat: ChatId) -> bool {
-        self.read().contains_key(&chat)
+        self.choice(chat).is_some()
+    }
+
+    pub fn choice(&self, chat: ChatId) -> Option<Choice> {
+        let chats = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        chats.get(&chat).copied()
     }
 
     /// True when the group's admins chose `/protect delete`.
     pub fn deletes(&self, chat: ChatId) -> bool {
-        self.read().get(&chat).copied().unwrap_or(false)
+        self.choice(chat).is_some_and(|choice| choice.delete)
     }
 
-    fn read(&self) -> std::sync::RwLockReadGuard<'_, HashMap<ChatId, bool>> {
-        self.0.read().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Turning protection on keeps the group's choice about deleting.
-    pub fn set(&self, chat: ChatId, on: bool, delete: Option<bool>) {
+    /// None stops protecting the group.
+    pub fn set(&self, chat: ChatId, choice: Option<Choice>) {
         let mut chats = self.0.write().unwrap_or_else(PoisonError::into_inner);
-        if on {
-            let deletes = chats.entry(chat).or_insert(false);
-            if let Some(delete) = delete {
-                *deletes = delete;
-            }
-        } else {
-            chats.remove(&chat);
-        }
+        match choice {
+            Some(choice) => chats.insert(chat, choice),
+            None => chats.remove(&chat),
+        };
     }
 }
 
-/// What `/protect delete` or `/protect warn` asks for; anything else keeps the current choice.
-pub fn mode(args: Option<&str>) -> Option<bool> {
-    match args?.to_lowercase().as_str() {
-        "delete" => Some(true),
-        "warn" => Some(false),
-        _ => None,
+/// What `/protect` asks for. `delete` and `warn` keep the group's choice about AI, and `ai` and
+/// `noai` its choice about deleting. A group that is new or sends only `/protect` gets AI.
+pub fn asked(args: Option<&str>, now: Option<Choice>) -> Choice {
+    let args = args.unwrap_or_default().to_lowercase();
+    let words: Vec<&str> = args.split_whitespace().collect();
+    let has = |word: &str| words.contains(&word);
+    let (deletes, warns) = (has("delete"), has("warn"));
+    let no_ai = ["noai", "no", "off", "without"].into_iter().any(has);
+    let kept = now.unwrap_or(Choice {
+        delete: false,
+        ai: true,
+    });
+    Choice {
+        delete: if warns { false } else { deletes || kept.delete },
+        ai: !no_ai && (kept.ai || has("ai") || !(deletes || warns)),
     }
 }
 
@@ -76,7 +89,7 @@ pub async fn command(
     me: &Me,
     services: &Services,
     on: bool,
-    delete: Option<bool>,
+    args: Option<&str>,
     (sender, lang): (u64, Lang),
 ) -> ResponseResult<()> {
     let (protected, store) = (&services.protected, services.store.as_deref());
@@ -90,36 +103,46 @@ pub async fn command(
     };
     if let Some(refusal) = refusal {
         if bot::may_answer(bot, msg, (sender, lang), &services.guard).await? {
-            say(bot, msg, refusal, lang).await?;
+            say(bot, msg, refusal.get(lang)).await?;
         }
         return Ok(());
     }
     let saving = services.guard.turn(("protection", chat)).await;
-    let saved = save(store, chat, on, delete).await;
+    let choice = on.then(|| asked(args, protected.choice(chat)));
+    let saved = save(store, chat, choice).await;
     if saved.is_ok() {
-        protected.set(chat, on, delete);
+        protected.set(chat, choice);
     }
     drop(saving);
-    let reply = if let Err(error) = saved {
+    if let Err(error) = saved {
         tracing::warn!(%error, "could not save group protection");
-        &verdict::PROTECT_FAILED
-    } else {
-        let deletes = protected.deletes(chat);
-        match on {
-            true if deletes && !can_delete(bot, chat, me).await => &verdict::PROTECT_NEEDS_DELETE,
-            true if !sees_messages(bot, chat, me).await => &verdict::PROTECT_NEEDS_ADMIN,
-            true => protected_text(deletes),
-            false => &verdict::PROTECT_OFF,
-        }
-    };
-    say(bot, msg, reply, lang).await
-}
-
-fn protected_text(deletes: bool) -> &'static Text {
-    match deletes {
-        true => &verdict::PROTECT_ON_DELETE,
-        false => &verdict::PROTECT_ON,
+        return say(bot, msg, verdict::PROTECT_FAILED.get(lang)).await;
     }
+    let Some(choice) = choice else {
+        return say(bot, msg, verdict::PROTECT_OFF.get(lang)).await;
+    };
+    let missing = if choice.delete && !can_delete(bot, chat, me).await {
+        Some(&verdict::PROTECT_NEEDS_DELETE)
+    } else if !sees_messages(bot, chat, me).await {
+        Some(&verdict::PROTECT_NEEDS_ADMIN)
+    } else {
+        None
+    };
+    let text = verdict::protected(choice.delete, choice.ai, services.ai, missing, lang);
+    let told = say(bot, msg, &text).await;
+    if told.is_err() && choice.ai {
+        // Nobody in the group was told that AI is used.
+        let _saving = services.guard.turn(("protection", chat)).await;
+        let choice = Some(Choice {
+            ai: false,
+            ..choice
+        });
+        protected.set(chat, choice);
+        if let Err(error) = save(store, chat, choice).await {
+            tracing::warn!(%error, "could not save group protection");
+        }
+    }
+    told
 }
 
 /// Confirms protection once the bot is made an admin, and forgets a group that removes it.
@@ -134,16 +157,16 @@ pub async fn on_membership(
         alerts::note(Problem::NewGroups);
     }
     let protected = &services.protected;
-    if !protected.contains(chat) {
+    let Some(choice) = protected.choice(chat) else {
         return Ok(());
-    }
+    };
     if !update.new_chat_member.is_present() {
-        protected.set(chat, false, None);
+        protected.set(chat, None);
         keep_saving(services, [chat]);
     } else if update.new_chat_member.is_privileged() && !update.old_chat_member.is_privileged() {
         let lang = services.guard.language(update.from.id.0, None);
-        let text = protected_text(protected.deletes(chat));
-        bot::send(bot.send_message(chat, text.get(lang))).await?;
+        let text = verdict::protected(choice.delete, choice.ai, services.ai, None, lang);
+        bot::send(bot.send_message(chat, text)).await?;
     }
     Ok(())
 }
@@ -152,12 +175,11 @@ pub async fn on_membership(
 /// admin can trigger, so protection moves with it.
 pub fn migrate(services: Arc<Services>, from: ChatId, to: ChatId) {
     let protected = &services.protected;
-    if !protected.contains(from) {
+    let Some(choice) = protected.choice(from) else {
         return;
-    }
-    let delete = Some(protected.deletes(from));
-    protected.set(to, true, delete);
-    protected.set(from, false, None);
+    };
+    protected.set(to, Some(choice));
+    protected.set(from, None);
     keep_saving(services, [to, from]);
 }
 
@@ -171,8 +193,7 @@ fn keep_saving<const N: usize>(services: Arc<Services>, chats: [ChatId; N]) {
             let (protected, store) = (&services.protected, services.store.as_deref());
             for chat in chats {
                 let _saving = services.guard.turn(("protection", chat)).await;
-                let delete = protected.read().get(&chat).copied();
-                save(store, chat, delete.is_some(), delete).await?;
+                save(store, chat, protected.choice(chat)).await?;
             }
             Ok(())
         }
@@ -180,22 +201,17 @@ fn keep_saving<const N: usize>(services: Arc<Services>, chats: [ChatId; N]) {
 }
 
 /// Without a database, protection lasts until the bot restarts.
-async fn save(
-    store: Option<&Store>,
-    chat: ChatId,
-    on: bool,
-    delete: Option<bool>,
-) -> anyhow::Result<()> {
-    match (store, delete) {
-        (Some(store), Some(delete)) if on => store.set_delete_high_risk(chat.0, delete).await,
-        (Some(store), _) => store.set_protected(chat.0, on).await,
+async fn save(store: Option<&Store>, chat: ChatId, choice: Option<Choice>) -> anyhow::Result<()> {
+    match (store, choice) {
+        (Some(store), Some(choice)) => store.protect(chat.0, choice.delete, choice.ai).await,
+        (Some(store), None) => store.unprotect(chat.0).await,
         (None, _) => Ok(()),
     }
 }
 
-async fn say(bot: &Bot, msg: &Message, text: &Text, lang: Lang) -> ResponseResult<()> {
+async fn say(bot: &Bot, msg: &Message, text: &str) -> ResponseResult<()> {
     let reply = bot
-        .send_message(msg.chat.id, text.get(lang))
+        .send_message(msg.chat.id, text)
         .reply_parameters(ReplyParameters::new(msg.id).allow_sending_without_reply());
     bot::send(reply).await?;
     Ok(())
@@ -268,41 +284,112 @@ mod tests {
 
     use super::*;
 
+    const fn choice(delete: bool, ai: bool) -> Choice {
+        Choice { delete, ai }
+    }
+
     #[test]
     fn protection_turns_on_and_off_per_group() {
         let protected = Protected::default();
-        protected.set(ChatId(-1), true, None);
-        assert!(protected.contains(ChatId(-1)));
-        assert!(!protected.contains(ChatId(-2)));
-        protected.set(ChatId(-1), false, None);
+        protected.set(ChatId(-1), Some(choice(true, false)));
+        assert!(protected.deletes(ChatId(-1)));
+        assert!(!protected.contains(ChatId(-2)) && !protected.deletes(ChatId(-2)));
+        protected.set(ChatId(-1), None);
         assert!(!protected.contains(ChatId(-1)));
     }
 
     #[test]
-    fn deleting_is_chosen_with_protect_delete_and_kept_by_plain_protect() {
-        assert_eq!(mode(Some("delete")), Some(true));
-        assert_eq!(mode(Some("WARN")), Some(false));
-        assert_eq!(mode(Some("please")), None);
-        assert_eq!(mode(None), None);
-        let protected = Protected::default();
-        protected.set(ChatId(-1), true, None);
-        assert!(!protected.deletes(ChatId(-1)));
-        protected.set(ChatId(-1), true, Some(true));
-        assert!(protected.deletes(ChatId(-1)));
-        protected.set(ChatId(-1), true, None);
-        assert!(protected.deletes(ChatId(-1)));
-        protected.set(ChatId(-1), true, Some(false));
-        assert!(!protected.deletes(ChatId(-1)));
-        assert!(!protected.deletes(ChatId(-2)));
+    fn protect_uses_ai_unless_the_group_chose_otherwise() {
+        for (args, now, wants) in [
+            (None, None, choice(false, true)),
+            (Some("delete"), None, choice(true, true)),
+            (Some("noai"), None, choice(false, false)),
+            (Some("delete noai"), None, choice(true, false)),
+            (Some("no AI"), Some(choice(true, true)), choice(true, false)),
+            (Some("please"), None, choice(false, true)),
+            // These groups were told that AI isn't used, so only a clear ask changes it.
+            (
+                Some("delete"),
+                Some(choice(false, false)),
+                choice(true, false),
+            ),
+            (
+                Some("WARN"),
+                Some(choice(true, false)),
+                choice(false, false),
+            ),
+            (
+                Some("delete ai"),
+                Some(choice(false, false)),
+                choice(true, true),
+            ),
+            (Some("ai"), Some(choice(true, false)), choice(true, true)),
+            (None, Some(choice(true, false)), choice(true, true)),
+            (Some("warn"), Some(choice(true, true)), choice(false, true)),
+        ] {
+            assert_eq!(asked(args, now), wants, "{args:?} after {now:?}");
+        }
+    }
+
+    #[test]
+    fn a_group_that_uses_ai_is_always_told() {
+        use verdict::Ai;
+        for lang in [Lang::Km, Lang::En] {
+            for missing in [
+                None,
+                Some(&verdict::PROTECT_NEEDS_ADMIN),
+                Some(&verdict::PROTECT_NEEDS_DELETE),
+            ] {
+                for delete in [false, true] {
+                    let told = |ai, server| {
+                        verdict::protected(delete, ai, server, missing, lang)
+                            .contains("/protect noai")
+                    };
+                    assert!(told(true, Ai::Shared) && told(true, Ai::Private));
+                    assert!(!told(false, Ai::Shared) && !told(true, Ai::Off));
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_group_that_could_not_be_told_gets_no_ai() {
+        use crate::guest::tests::{ok, telegram};
+        for told in [true, false] {
+            let sent = serde_json::to_value(bot::tests::message("group", "sent", None)).unwrap();
+            let (bot, _) = telegram(move |method, _| match method {
+                "sendMessage" if told => ok(sent.clone()),
+                _ => {
+                    serde_json::json!({"ok": false, "error_code": 403, "description": "Forbidden"})
+                }
+            })
+            .await;
+            let mut msg =
+                serde_json::to_value(bot::tests::message("group", "/protect", None)).unwrap();
+            // An anonymous admin.
+            msg["sender_chat"] = msg["chat"].clone();
+            let msg: Message = serde_json::from_value(msg).unwrap();
+            let services = Services {
+                ai: verdict::Ai::Shared,
+                ..bot::tests::services()
+            };
+            let me = bot::tests::me();
+            let done = command(&bot, &msg, &me, &services, true, None, (7, Lang::En)).await;
+            assert_eq!(done.is_ok(), told);
+            assert_eq!(
+                services.protected.choice(msg.chat.id),
+                Some(choice(false, told))
+            );
+        }
     }
 
     #[tokio::test]
     async fn protection_follows_a_group_that_becomes_a_supergroup() {
         let services = Arc::new(bot::tests::services());
         let protected = &services.protected;
-        protected.set(ChatId(-1), true, Some(true));
+        protected.set(ChatId(-1), Some(choice(true, true)));
         migrate(services.clone(), ChatId(-1), ChatId(-1001));
-        assert!(protected.contains(ChatId(-1001)) && protected.deletes(ChatId(-1001)));
+        assert_eq!(protected.choice(ChatId(-1001)), Some(choice(true, true)));
         assert!(!protected.contains(ChatId(-1)));
         migrate(services.clone(), ChatId(-2), ChatId(-1002));
         assert!(!protected.contains(ChatId(-1002)));
@@ -321,12 +408,12 @@ mod tests {
         let now = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap();
         let from = ChatId(-(now.as_micros() as i64));
         let to = ChatId(from.0 - 1);
-        direct.set_delete_high_risk(from.0, true).await.unwrap();
+        direct.protect(from.0, true, true).await.unwrap();
         let services = Arc::new(Services {
             store: Some(Arc::new(store)),
             ..bot::tests::services()
         });
-        services.protected.set(from, true, Some(true));
+        services.protected.set(from, Some(choice(true, true)));
 
         hang.send_replace(true);
         migrate(services.clone(), from, to);
@@ -336,19 +423,19 @@ mod tests {
             let chats = direct.protected_chats().await.unwrap();
             chats
                 .into_iter()
-                .filter(|(chat, _)| [from.0, to.0].contains(chat))
+                .filter(|(chat, ..)| [from.0, to.0].contains(chat))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(saved().await, [(from.0, true)]);
+        assert_eq!(saved().await, [(from.0, true, true)]);
         hang.send_replace(false);
         let moved = async {
-            while saved().await != [(to.0, true)] {
+            while saved().await != [(to.0, true, true)] {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         };
         let moved = tokio::time::timeout(Duration::from_secs(60), moved).await;
         for chat in [from, to] {
-            direct.set_protected(chat.0, false).await.unwrap();
+            direct.unprotect(chat.0).await.unwrap();
         }
         assert!(moved.is_ok());
     }

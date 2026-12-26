@@ -469,7 +469,13 @@ pub mod tests {
                 };
                 async move {
                     if n < 2 {
-                        services.protected.set(ChatId(-5), true, Some(false));
+                        services.protected.set(
+                            ChatId(-5),
+                            Some(crate::protect::Choice {
+                                delete: false,
+                                ai: false,
+                            }),
+                        );
                     }
                     let refused = AtomicBool::new(false);
                     let (bot, calls) = telegram(move |method, body| {
@@ -511,7 +517,13 @@ pub mod tests {
         // One person, then many.
         for askers in [1, 40] {
             let services = Arc::new(bot::tests::services());
-            services.protected.set(ChatId(-5), true, Some(false));
+            services.protected.set(
+                ChatId(-5),
+                Some(crate::protect::Choice {
+                    delete: false,
+                    ai: false,
+                }),
+            );
             let sent = AtomicUsize::new(0);
             let (bot, calls) = telegram(move |method, body| {
                 if method == "sendMessage" && sent.fetch_add(1, Ordering::SeqCst) >= 20 {

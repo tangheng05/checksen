@@ -155,6 +155,11 @@ pub(super) const SUM: &str = concat!(
     r"|\b(?:(?:an?|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million)[ -](?:and )?)+(?:usd|dollars?|bucks|riels?)",
     r"|(?:មួយ|ពីរ|បី|បួន|ប្រាំ|ដប់|ម្ភៃ|(?:សាម|សែ|ហា|ហុក|ចិត|ប៉ែត|កៅ)សិប|រយ|ពាន់|ម៉ឺន|សែន)+\s?(?:ដុល្លារ|រៀល))",
 );
+/// Whether an amount of money is named.
+pub fn names_money(message: &str) -> bool {
+    static AMOUNT: LazyLock<Regex> = LazyLock::new(|| compile(SUM));
+    AMOUNT.is_match(&Normalized::new(message).spaced)
+}
 const BANK: &str =
     r"(?:bank|aba|acleda|wing|bakong|canadia|sathapana|prasac|true ?money|pi ?pay|wallet)\b";
 const BANK_KM: &str = r"(?:គណនី|កុង|aba|acleda|wing|អេស៊ីលីដា|វីង)";

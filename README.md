@@ -22,7 +22,7 @@ A free Telegram bot that checks messages, links, KHQR codes, screenshots, voice 
 - **Check anything:** forward a message, link, KHQR code, screenshot, voice message, contact or file and get a risk level, the reasons and what to do next.
 - **Khmer and English:** replies follow the language you write in, or the one you pick with `/lang`.
 - **Looks inside apps and files:** what an Android app can do, programs hidden in archives and documents, and apps behind links, with antivirus lookups. Files up to 150 MB with a local Bot API server.
-- **Guards groups:** `/protect` quietly watches a group and warns about clear scams, or deletes them.
+- **Guards groups:** `/protect` quietly watches a group with rules, AI and a virus scan, and warns about scams or deletes them.
 - **Guards private chats:** `/guard` tells only you when someone sends you a scam, using nothing outside CheckSen's server.
 - **Works in any chat:** type `@CheckSen_bot` and a message or link to get a short verdict you can send there.
 - **Teaches:** `/scams` explains thirteen common scams, `/quiz` lets you practise and challenge a friend, and "📣 Warn my family" shares a ready-made warning.
@@ -78,7 +78,7 @@ The bot never says anything is "safe". Replies about payments remind you to chec
 
 The bot replies when someone mentions it, replies to it, or sends `/check` in reply to a message.
 
-With `/protect`, it quietly checks every message and only speaks up when something is High risk, or Suspicious with a contact or account to pay. Nothing goes to the AI or VirusTotal, and it checks up to 200 messages an hour. `/protect delete` also deletes High risk messages, if the bot has the "Delete messages" right; `/protect warn` goes back to warnings only.
+With `/protect`, it quietly checks every message and only speaks up when something is High risk, or Suspicious with a contact or account to pay. Text and pictures that might be a scam (forwarded, or with a link, a contact, an amount of money or a warning sign) are also read by AI, up to 100 AI checks a day for one group and 300 for all groups together; after that the rules check alone. The bot tells the group that AI is used, and `/protect noai` turns it off. Voice messages are never sent, and nothing goes to VirusTotal. It checks up to 200 messages an hour, apps and programs up to the bot's full file limit, and other files over 20 MB only by name and type. `/protect delete` also deletes High risk messages, but never because of AI alone, if the bot has the "Delete messages" right; `/protect warn` goes back to warnings only.
 
 ### In your private chats
 

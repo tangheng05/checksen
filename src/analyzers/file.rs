@@ -463,6 +463,14 @@ pub fn is_program(kind: FileKind) -> bool {
     kind.is_dangerous() && kind != FileKind::WebPage
 }
 
+/// Whether a file's name or stated type says that it is a program.
+pub fn named_program(name: &str, mime: Option<&str>) -> bool {
+    [kind_from_name(name), mime.and_then(kind_from_mime)]
+        .into_iter()
+        .flatten()
+        .any(is_program)
+}
+
 /// What a program in an archive pretends to be. Code projects are full of names like "app.log.py".
 fn disguise_inside(name: &str) -> Option<Signal> {
     let real = kind_from_name(name).filter(|&kind| is_program(kind))?;
