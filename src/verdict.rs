@@ -160,12 +160,12 @@ const HOW_TO_REPORT: Text = text(
 );
 /// The rest of the privacy answer, after what CheckSen keeps and which AI sees messages.
 const PRIVACY_REST: Text = text(
-    "Link ត្រូវបានឆែកជាមួយបញ្ជីគេហទំព័រគ្រោះថ្នាក់របស់ Google និង URLhaus។ បើ link របស់អ្នកនាំទៅរក app ឬកម្មវិធី CheckSen អាចទាញយកវាចូលក្នុង memory ដើម្បីឆែក រួចលុបវាចោលវិញ។ ឯកសារត្រូវបានឆែកនៅក្នុងអង្គចងចាំ រួចលុបចោលវិញ គឺផ្ញើតែកូដសម្គាល់ឯកសារ (hash) ប៉ុណ្ណោះទៅ VirusTotal និង MalwareBazaar មិនដែលផ្ញើឯកសារនោះទៅទេ។ បើអ្នករាយការណ៍ការបោកប្រាស់ CheckSen រក្សាទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ ជាមួយលេខ Telegram របស់អ្នកដែលបានបំប្លែងជាកូដ (hash)។ បើអ្នកបើក /guard សារក្នុងឆាតឯកជនរបស់អ្នកត្រូវឆែកតែនៅលើម៉ាស៊ីនមេរបស់ CheckSen ប៉ុណ្ណោះ មិនផ្ញើទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកដែរ។ ចុច /forget ដើម្បីលុបការរាយការណ៍របស់អ្នក អ្វីដែលអ្នកបានចែករំលែក និងភាសាដែលបានរក្សាទុក។",
-    "Links are checked against Google's and URLhaus's lists of dangerous sites. If a link you send leads to an app or program, CheckSen may download it into memory to check it, then drops it. Files are checked in memory and deleted; only a file's fingerprint (hash) is sent to VirusTotal and MalwareBazaar, never the file itself. If you report a scam, CheckSen stores only that phone number, username, website or QR account, with your Telegram ID hashed. If you turn on /guard, messages in your private chats are checked only on CheckSen's server: they never go to AI or outside services, and aren't saved. Tap /forget to delete your reports, anything you shared, and your saved language.",
+    "Link ត្រូវបានឆែកជាមួយបញ្ជីគេហទំព័រគ្រោះថ្នាក់របស់ Google និង URLhaus។ បើ link របស់អ្នកនាំទៅរក app ឬកម្មវិធី CheckSen អាចទាញយកវាចូលក្នុង memory ដើម្បីឆែក រួចលុបវាចោលវិញ។ ឯកសារត្រូវទាញយកមក server របស់ CheckSen ដើម្បីឆែក រួចលុបចោល គឺផ្ញើតែកូដសម្គាល់ឯកសារ (hash) ប៉ុណ្ណោះទៅ VirusTotal និង MalwareBazaar មិនដែលផ្ញើឯកសារនោះទៅទេ។ បើអ្នករាយការណ៍ការបោកប្រាស់ CheckSen រក្សាទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ ជាមួយលេខ Telegram របស់អ្នកដែលបានបំប្លែងជាកូដ (hash)។ បើអ្នកបើក /guard សារក្នុងឆាតឯកជនរបស់អ្នកត្រូវឆែកតែនៅលើម៉ាស៊ីនមេរបស់ CheckSen ប៉ុណ្ណោះ មិនផ្ញើទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកដែរ។ ទាល់តែមានអ្នក tag @CheckSen_bot ក្នុងឆាតនោះ ទើបសារដែលគេ tag នោះអាចនឹងត្រូវផ្ញើទៅ AI។ ចុច /forget ដើម្បីលុបការរាយការណ៍របស់អ្នក អ្វីដែលអ្នកបានចែករំលែក និងភាសាដែលបានរក្សាទុក។",
+    "Links are checked against Google's and URLhaus's lists of dangerous sites. If a link you send leads to an app or program, CheckSen may download it into memory to check it, then drops it. Files are downloaded to CheckSen's server, checked and deleted; only a file's fingerprint (hash) is sent to VirusTotal and MalwareBazaar, never the file itself. If you report a scam, CheckSen stores only that phone number, username, website or QR account, with your Telegram ID hashed. If you turn on /guard, messages in your private chats are checked only on CheckSen's server: they never go to AI or outside services, and aren't saved. Only if someone tags @CheckSen_bot in that chat can the tagged message go to AI. Tap /forget to delete your reports, anything you shared, and your saved language.",
 );
 const KEEPS: Text = text(
-    "CheckSen មិនរក្សាទុកសារ រូបភាព ឬសារសំឡេងរបស់អ្នកទេ លុះត្រាតែអ្នកជ្រើសរើសចែករំលែកវា ក្រោយពេលចុច 👎។ ខ្ញុំចងចាំតែភាសាដែលអ្នកប្រើ រយៈពេល ៣០ ថ្ងៃ ជាមួយលេខ Telegram របស់អ្នកដែលបានបំប្លែងជាកូដ (hash)។",
-    "CheckSen doesn't keep your messages, images or voice messages, unless you choose to share one after tapping 👎. It remembers only the language you use, for 30 days, under a hashed Telegram ID.",
+    "CheckSen មិនរក្សាទុកសារ រូបភាព ឬសារសំឡេងរបស់អ្នកទេ លុះត្រាតែអ្នកជ្រើសរើសចែករំលែកវា ក្រោយពេលចុច 👎។ CheckSen ចងចាំភាសាដែលអ្នកប្រើរយៈពេល ៣០ ថ្ងៃ ហើយក៏ចងចាំការរាយការណ៍ និង 👍/👎 របស់អ្នករហូតដល់អ្នកផ្ញើ /forget ដែរ។ ព័ត៌មានទាំងអស់នេះត្រូវបានរក្សាទុកដោយប្រើលេខ Telegram របស់អ្នកដែលបំប្លែងជាកូដ (hash)។",
+    "CheckSen doesn't keep your messages, images or voice messages, unless you choose to share one after tapping 👎. It remembers the language you use for 30 days, and your reports and 👍/👎 until you send /forget. All of it is kept under your Telegram ID turned into a code (hash).",
 );
 const AI_SHARED: Text = text(
     "ដើម្បីឆែក អត្ថបទ រូបភាព (រួមទាំងរូបដែលមានកូដ QR) សារសំឡេង ឯកសារសំឡេងខ្លីៗ និងអត្ថបទលើទំព័រក្នុង link ដែលអ្នកផ្ញើ អាចត្រូវផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ។ គេអាចយកវាទៅកែលម្អសេវារបស់គេ ហើយមនុស្សក៏អាចមើលឃើញដែរ។ សូមបិទលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
@@ -176,8 +176,8 @@ const AI_PRIVATE: Text = text(
     "To check them, text, images (including ones with a QR code), voice messages, short audio files and the text of a page behind a link you send may be sent to an outside company's AI service, which doesn't use them to train its AI. Please still hide account numbers before sending.",
 );
 const AI_OFF: Text = text(
-    "CheckSen ឆែកសារដោយប្រើតែច្បាប់ផ្ទាល់របស់ខ្លួន នៅលើម៉ាស៊ីនមេផ្ទាល់ប៉ុណ្ណោះ។ គ្មានសេវា AI ណាមើលឃើញសារទេ។",
-    "Messages are checked only by CheckSen's own rules on its server; no AI service sees them.",
+    "CheckSen មិនប្រើ AI ទេ ដូច្នេះគ្មានសេវា AI ណាមើលឃើញសាររបស់អ្នកឡើយ។",
+    "CheckSen doesn't use AI, so no AI service sees your messages.",
 );
 
 /// Which AI service, if any, sees messages. What the bot says about privacy follows it.
@@ -337,8 +337,8 @@ pub const FEEDBACK_FAILED: Text = text(
     "Couldn't save your rating. Please try again later.",
 );
 pub const SHARE_ASK: Text = text(
-    "សូមទោសផងដែលខ្ញុំឆែកខុស។ តើអ្នកចង់ចែករំលែកសារនេះជាមួយក្រុមការងារ CheckSen ដើម្បីឱ្យពួកយើងកែតម្រូវទេ?\n\nបើអ្នកចុច «ចែករំលែក» សារនេះនឹងត្រូវរក្សាទុកយ៉ាងយូរ ៣០ ថ្ងៃ ហើយមានតែក្រុមការងារប៉ុណ្ណោះដែលមើលឃើញ។ ខ្លឹមសារក្នុងសារនេះអាចនឹងត្រូវយកទៅដាក់ក្នុងសារតេស្តសាធារណៈរបស់ CheckSen ដោយលុបព័ត៌មានផ្ទាល់ខ្លួនចេញ។ ផ្ញើ /forget ដើម្បីលុបវានៅពេលណាក៏បាន។",
-    "Sorry I got this wrong. Would you like to share this message with the CheckSen team so we can fix it?\n\nIf you tap Share, it's kept for up to 30 days and only the team can see it. Its text may be added to CheckSen's public test messages with personal details removed. Send /forget to delete it at any time.",
+    "សូមទោសផងដែលខ្ញុំឆែកខុស។ តើអ្នកចង់ចែករំលែកសារនេះជាមួយក្រុមការងារ CheckSen ដើម្បីឱ្យពួកយើងកែតម្រូវទេ?\n\nបើអ្នកចុច «ចែករំលែក» ក្រុមការងារយើងអាចអានសារនេះបាន។ សារនេះនឹងត្រូវលុបចេញពី bot ក្រោយ ៣០ ថ្ងៃ ឬភ្លាមៗពេលអ្នកផ្ញើ /forget។ ក្រុមការងារអាចទុកច្បាប់ចម្លងមួយដើម្បីកែ bot ហើយអត្ថបទក្នុងសារនេះអាចនឹងត្រូវដាក់បញ្ចូលក្នុងសារតេស្តសាធារណៈរបស់ CheckSen ដោយលុបព័ត៌មានផ្ទាល់ខ្លួនចេញ។ /forget មិនលុបច្បាប់ចម្លងទាំងនោះទេ។",
+    "Sorry I got this wrong. Would you like to share this message with the CheckSen team so we can fix it?\n\nIf you tap Share, our team can read this message. It's deleted from the bot after 30 days, or as soon as you send /forget. The team may keep a copy to fix the bot, and its text may be added to CheckSen's public test messages with personal details removed. /forget doesn't delete those copies.",
 );
 pub const SHARE_BUTTON: Text = text("📨 ចែករំលែក", "📨 Share");
 pub const NO_SHARE_BUTTON: Text = text("ទេ អរគុណ", "No thanks");
@@ -374,12 +374,12 @@ pub const WEEKLY_DRAFT: Text = text(
 );
 pub const STATS_FAILED: Text = text("ទាញយកតួលេខមិនបានទេ។", "Couldn't load the numbers.");
 pub const PROTECT_ON: Text = text(
-    "🛡 CheckSen កំពុងការពារក្រុមនេះហើយ។ ខ្ញុំនឹងឆែកមើលសារ link សារដែលផ្ញើបន្ត QR និងឯកសារ ដោយស្ងាត់ៗ ហើយប្រាប់តែពេលឃើញអ្វីដែលដូចជាការបោកប្រាស់ច្បាស់ៗប៉ុណ្ណោះ។ សារនៅទីនេះមិនដែលត្រូវបានផ្ញើទៅ AI ឬរក្សាទុកទេ។ ផ្ញើ /protect delete ដើម្បីឱ្យខ្ញុំលុបសារបោកប្រាស់ច្បាស់ៗ ឬ /unprotect ដើម្បីបិទ។",
-    "🛡 CheckSen is now protecting this group. I'll quietly check messages, links, forwarded posts, QR codes and files, and only speak up when something clearly looks like a scam. Messages here are never sent to AI or saved. Send /protect delete to have me delete clear scams, or /unprotect to turn this off.",
+    "🛡 CheckSen កំពុងការពារក្រុមនេះហើយ។ ខ្ញុំនឹងឆែកមើលសារ link សារដែលផ្ញើបន្ត QR និងឯកសារ ដោយស្ងាត់ៗ ហើយប្រាប់តែពេលឃើញអ្វីដែលដូចជាការបោកប្រាស់ច្បាស់ៗប៉ុណ្ណោះ។ ការឆែកស្ងាត់ៗទាំងនេះមិនដែលប្រើ AI ទេ ហើយខ្ញុំក៏មិនរក្សាទុកសារនៅទីនេះដែរ។ បើមានអ្នក tag ខ្ញុំ ឬផ្ញើ /check សារនោះអាចនឹងត្រូវផ្ញើទៅ AI។ ផ្ញើ /protect delete ដើម្បីឱ្យខ្ញុំលុបសារបោកប្រាស់ច្បាស់ៗ ឬ /unprotect ដើម្បីបិទ។",
+    "🛡 CheckSen is now protecting this group. I'll quietly check messages, links, forwarded posts, QR codes and files, and only speak up when something clearly looks like a scam. These quiet checks never use AI, and messages here aren't saved. If someone tags me or sends /check, that message can go to AI. Send /protect delete to have me delete clear scams, or /unprotect to turn this off.",
 );
 pub const PROTECT_ON_DELETE: Text = text(
-    "🛡 CheckSen កំពុងការពារក្រុមនេះហើយ។ ខ្ញុំនឹងឆែកមើលសារ link សារដែលផ្ញើបន្ត QR និងឯកសារ ដោយស្ងាត់ៗ។ សារដែលមានហានិភ័យខ្ពស់ ខ្ញុំនឹងលុបចេញ ហើយប្រាប់ក្រុមពីមូលហេតុ។ សារដែលគួរឱ្យសង្ស័យ ខ្ញុំគ្រាន់តែព្រមានប៉ុណ្ណោះ។ សារនៅទីនេះមិនដែលត្រូវបានផ្ញើទៅ AI ឬរក្សាទុកទេ។ ផ្ញើ /protect warn ដើម្បីឈប់លុប ឬ /unprotect ដើម្បីបិទ។",
-    "🛡 CheckSen is now protecting this group. I'll quietly check messages, links, forwarded posts, QR codes and files. I'll delete High risk messages and tell the group why, and only warn about Suspicious ones. Messages here are never sent to AI or saved. Send /protect warn to stop deleting, or /unprotect to turn this off.",
+    "🛡 CheckSen កំពុងការពារក្រុមនេះហើយ។ ខ្ញុំនឹងឆែកមើលសារ link សារដែលផ្ញើបន្ត QR និងឯកសារ ដោយស្ងាត់ៗ។ សារដែលមានហានិភ័យខ្ពស់ ខ្ញុំនឹងលុបចេញ ហើយប្រាប់ក្រុមពីមូលហេតុ។ សារដែលគួរឱ្យសង្ស័យ ខ្ញុំគ្រាន់តែព្រមានប៉ុណ្ណោះ។ ការឆែកស្ងាត់ៗទាំងនេះមិនដែលប្រើ AI ទេ ហើយខ្ញុំក៏មិនរក្សាទុកសារនៅទីនេះដែរ។ បើមានអ្នក tag ខ្ញុំ ឬផ្ញើ /check សារនោះអាចនឹងត្រូវផ្ញើទៅ AI។ ផ្ញើ /protect warn ដើម្បីឈប់លុប ឬ /unprotect ដើម្បីបិទ។",
+    "🛡 CheckSen is now protecting this group. I'll quietly check messages, links, forwarded posts, QR codes and files. I'll delete High risk messages and tell the group why, and only warn about Suspicious ones. These quiet checks never use AI, and messages here aren't saved. If someone tags me or sends /check, that message can go to AI. Send /protect warn to stop deleting, or /unprotect to turn this off.",
 );
 pub const PROTECT_NEEDS_DELETE: Text = text(
     "🛡 ការការពារបានបើកហើយ។ ដើម្បីឱ្យខ្ញុំលុបសារបោកប្រាស់បាន សូមដាក់ខ្ញុំជា admin ដែលមានសិទ្ធិ «Delete messages»។ ទម្រាំដល់ពេលនោះ ខ្ញុំគ្រាន់តែព្រមានប៉ុណ្ណោះ។",
@@ -411,16 +411,16 @@ pub const PROTECT_FAILED: Text = text(
     "Couldn't change that right now. Please try again.",
 );
 pub const GUARD_HOW: Text = text(
-    "🛡 ឱ្យ CheckSen ជួយមើលឆាតឯកជនរបស់អ្នក\n\n1. ក្នុង Telegram ចូល Settings → Chat Automation (លើ iPhone៖ Settings → Edit → Chat Automation)។\n2. វាយ @CheckSen_bot រួចចុច Add។\n3. ជ្រើសរើសឆាតដែលឱ្យខ្ញុំឆែក។ ខ្ញុំមិនត្រូវការសិទ្ធិអ្វីទេ អ្នកអាចបិទសិទ្ធិទាំងអស់បាន។\n\nពេលមានគេផ្ញើសារ link QR ឬឯកសារដែលមានសញ្ញាបោកប្រាស់ច្បាស់ៗមកអ្នក ខ្ញុំនឹងប្រាប់អ្នកនៅទីនេះ។ អ្នកផ្ញើមើលមិនឃើញអ្វីទេ ហើយខ្ញុំមិនដែលឆ្លើយជំនួសអ្នកទេ។\n\nសារទាំងនេះត្រូវឆែកតែលើម៉ាស៊ីនមេផ្ទាល់របស់ CheckSen ប៉ុណ្ណោះ។ ខ្ញុំមិនផ្ញើវាទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកវាដែរ។ បើចង់ឈប់ សូមដកខ្ញុំចេញនៅកន្លែងដដែល។",
-    "🛡 Let CheckSen watch your private chats\n\n1. In Telegram, open Settings → Chat Automation (on iPhone: Settings → Edit → Chat Automation).\n2. Type @CheckSen_bot and tap Add.\n3. Choose which chats I may check. I don't need any permissions, so you can turn them all off.\n\nWhen someone sends you a message, link, QR code or file with clear scam signs, I'll tell you here. The other person sees nothing, and I never reply for you.\n\nThese messages are checked only on CheckSen's own server. They never go to AI or any outside service, and I don't save them. To stop, remove me in the same place.",
+    "🛡 ឱ្យ CheckSen ជួយមើលឆាតឯកជនរបស់អ្នក\n\n1. ក្នុង Telegram ចូល Settings → Chat Automation (លើ iPhone៖ Settings → Edit → Chat Automation)។\n2. វាយ @CheckSen_bot រួចចុច Add។\n3. ជ្រើសរើសឆាតដែលឱ្យខ្ញុំឆែក។ ខ្ញុំមិនត្រូវការសិទ្ធិអ្វីទេ អ្នកអាចបិទសិទ្ធិទាំងអស់បាន។\n\nពេលមានគេផ្ញើសារ link QR ឬឯកសារដែលមានសញ្ញាបោកប្រាស់ច្បាស់ៗមកអ្នក ខ្ញុំនឹងប្រាប់អ្នកនៅទីនេះ។ អ្នកផ្ញើមើលមិនឃើញអ្វីទេ ហើយខ្ញុំមិនដែលឆ្លើយជំនួសអ្នកទេ។\n\nសារទាំងនេះត្រូវឆែកតែលើម៉ាស៊ីនមេផ្ទាល់របស់ CheckSen ប៉ុណ្ណោះ។ ខ្ញុំមិនផ្ញើវាទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកវាដែរ។ ទាល់តែមានអ្នក tag @CheckSen_bot ក្នុងឆាតនោះ ទើបសារដែលគេ tag នោះអាចនឹងត្រូវផ្ញើទៅ AI។ បើចង់ឈប់ សូមដកខ្ញុំចេញនៅកន្លែងដដែល។",
+    "🛡 Let CheckSen watch your private chats\n\n1. In Telegram, open Settings → Chat Automation (on iPhone: Settings → Edit → Chat Automation).\n2. Type @CheckSen_bot and tap Add.\n3. Choose which chats I may check. I don't need any permissions, so you can turn them all off.\n\nWhen someone sends you a message, link, QR code or file with clear scam signs, I'll tell you here. The other person sees nothing, and I never reply for you.\n\nThese messages are checked only on CheckSen's own server. They never go to AI or any outside service, and I don't save them. Only if someone tags @CheckSen_bot in that chat can the tagged message go to AI. To stop, remove me in the same place.",
 );
 pub const GUARD_IN_GROUP: Text = text(
     "សូមផ្ញើ /guard មកខ្ញុំក្នុងឆាតផ្ទាល់ (@CheckSen_bot) ខ្ញុំនឹងប្រាប់របៀបបើក។",
     "Send me /guard in our own chat (@CheckSen_bot) and I'll show you how to turn it on.",
 );
 pub const GUARD_ON: Text = text(
-    "🛡 បើករួចហើយ! ខ្ញុំកំពុងជួយមើលឆាតដែលអ្នកបានជ្រើសរើស។ បើឃើញសញ្ញាបោកប្រាស់ ខ្ញុំនឹងប្រាប់អ្នកនៅទីនេះ ហើយអ្នកផ្ញើមិនដឹងទេ។ ខ្ញុំមិនផ្ញើសារទាំងនោះទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកដែរ។",
-    "🛡 It's on. I'm watching the chats you chose. If I see scam signs, I'll tell you here, and the sender won't know. Those messages never go to AI or outside services, and I don't save them.",
+    "🛡 បើករួចហើយ! ខ្ញុំកំពុងជួយមើលឆាតដែលអ្នកបានជ្រើសរើស។ បើឃើញសញ្ញាបោកប្រាស់ ខ្ញុំនឹងប្រាប់អ្នកនៅទីនេះ ហើយអ្នកផ្ញើមិនដឹងទេ។ ខ្ញុំមិនផ្ញើសារទាំងនោះទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកដែរ។ ទាល់តែមានអ្នក tag @CheckSen_bot ក្នុងឆាតនោះ ទើបសារដែលគេ tag នោះអាចនឹងត្រូវផ្ញើទៅ AI។",
+    "🛡 It's on. I'm watching the chats you chose. If I see scam signs, I'll tell you here, and the sender won't know. Those messages never go to AI or outside services, and I don't save them. Only if someone tags @CheckSen_bot in that chat can the tagged message go to AI.",
 );
 pub const GUARD_OFF: Text = text(
     "ខ្ញុំឈប់មើលឆាតឯកជនរបស់អ្នកហើយ។ ចុច /guard បើចង់បើកម្តងទៀត។",

@@ -37,7 +37,7 @@
     ],
     [
       "Can CheckSen watch my private chats for scams?",
-      "Yes. Send /guard to @CheckSen_bot for the steps: you add it under Settings → Chat Automation in Telegram and choose which chats it may check. When someone sends you a message, link, QR code or file with clear scam signs, it tells only you, in your own chat with it. The other person sees nothing, and it never replies for you. These messages are checked only on CheckSen's own server. They never go to AI or any outside service, and aren't saved."
+      "Yes. Send /guard to @CheckSen_bot for the steps: you add it under Settings → Chat Automation in Telegram and choose which chats it may check. When someone sends you a message, link, QR code or file with clear scam signs, it tells only you, in your own chat with it. The other person sees nothing, and it never replies for you. These messages are checked only on CheckSen's own server. They never go to AI or any outside service, and aren't saved. Only if someone tags @CheckSen_bot in that chat can the tagged message go to AI."
     ]
   ],
   "details": [
@@ -47,11 +47,11 @@
     ],
     [
       "Links",
-      "CheckSen opens sites it doesn't know to see where they lead, but never banks, email or login pages. If your link leads to an app or program, CheckSen may download it into memory to check it, then drops it. The text of a page it opens can go to AI. Links are also checked with Google Safe Browsing and abuse.ch's URLhaus, which say whether they are known phishing or malware sites."
+      "CheckSen opens sites it doesn't know to see where they lead, but never the real sites of banks, email or sign-in services it knows. If your link leads to an app or program, CheckSen may download it into memory to check it, then drops it. The text of a page it opens can go to AI. Links are also checked with Google Safe Browsing and abuse.ch's URLhaus, which say whether they are known phishing or malware sites, and a site's name is looked up in public registers to see how old it is. In a group with /protect, links are checked the same way, but without AI and without downloading apps."
     ],
     [
       "Files",
-      "Checked in memory and deleted. ClamAV runs on our own server; VirusTotal and MalwareBazaar get only the file's fingerprint (a hash), never the file. Links inside are checked without being opened."
+      "Downloaded to our server, checked and deleted. ClamAV runs on our own server; VirusTotal and MalwareBazaar get only the file's fingerprint (a hash), never the file. Links inside are checked without being opened."
     ],
     [
       "AI checks",
@@ -59,7 +59,7 @@
     ],
     [
       "Private chats you connect",
-      "If you turn on <code>/guard</code>, messages in your private chats are checked only on CheckSen's server: they never go to AI or outside services, and aren't saved."
+      "If you turn on <code>/guard</code>, messages in your private chats are checked only on CheckSen's server: they never go to AI or outside services, and aren't saved. Only if someone tags @CheckSen_bot in that chat can the tagged message go to AI."
     ],
     [
       "Reports",
@@ -67,7 +67,7 @@
     ],
     [
       "Feedback",
-      "👍 or 👎 saves the risk level and the signals found, linked only to a keyed hash of your Telegram ID, never the message. After 👎 in a private chat you can choose to share the message with our team: it is kept for 30 days at most, and its text may join our public test messages with personal details removed. <code>/forget</code> deletes it."
+      "👍 or 👎 saves the risk level and the signals found, linked only to a keyed hash of your Telegram ID, never the message. After 👎 in a private chat you can choose to share the message with our team. It's deleted from the bot after 30 days, or as soon as you send <code>/forget</code>. The team may keep a copy to fix the bot, and its text may be added to our public test messages with personal details removed. Those copies aren't deleted by /forget."
     ],
     [
       "Language",
@@ -285,7 +285,7 @@
       "You send",
       "Messages, links, photos, files"
     ],
-    "bot": "Checked in memory, then deleted",
+    "bot": "Checked, then deleted",
     "to": [
       [
         "Links",
