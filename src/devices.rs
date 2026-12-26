@@ -36,7 +36,7 @@ pub async fn handle_callback(bot: Bot, query: CallbackQuery) -> ResponseResult<(
     let edit = bot
         .edit_message_text(message.chat.id, message.id, device.steps(lang))
         .reply_markup(keyboard());
-    if let Err(error) = edit.await {
+    if let Err(error) = errors::noted(edit.await) {
         tracing::debug!(error = errors::telegram(&error), "device steps not shown");
     }
     Ok(())

@@ -35,7 +35,7 @@ pub async fn ignore(bot: Bot, query: CallbackQuery) -> ResponseResult<()> {
 
 /// Stops the app's waiting sign. Telegram refuses this for an old press, which still does its work.
 pub async fn answer(request: <Bot as Requester>::AnswerCallbackQuery) {
-    if let Err(error) = request.await {
+    if let Err(error) = errors::noted(request.await) {
         tracing::debug!(
             error = errors::telegram(&error),
             "could not answer a button press"

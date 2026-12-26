@@ -139,7 +139,7 @@ pub async fn on_connection(
         true => &verdict::GUARD_ON,
         false => &verdict::GUARD_OFF,
     };
-    match bot.send_message(owner.chat, text.get(lang)).await {
+    match errors::noted(bot.send_message(owner.chat, text.get(lang)).await) {
         Ok(_) => *told = Some(is_on),
         Err(error) => {
             let error = errors::telegram(&error);
@@ -265,7 +265,7 @@ async fn look_up(bot: Bot, id: BusinessConnectionId, owners: Owners) {
         tokio::time::sleep(wait.duration()).await;
         found = request.clone().await;
     }
-    match found {
+    match errors::noted(found) {
         Ok(connection) => owners.found(&connection),
         Err(error) => {
             let error = errors::telegram(&error);

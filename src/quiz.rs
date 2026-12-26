@@ -202,7 +202,7 @@ pub async fn handle_callback(
         .edit_message_text(message.chat.id, message.id, text)
         .link_preview_options(no_preview())
         .reply_markup(keyboard);
-    if let Err(error) = edit.await {
+    if let Err(error) = errors::noted(edit.await) {
         tracing::debug!(error = errors::telegram(&error), "quiz not shown");
     }
     Ok(())

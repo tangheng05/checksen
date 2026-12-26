@@ -875,6 +875,56 @@ mod tests {
         assert!(texts(&calls).iter().all(|text| !text.starts_with("⏸")));
     }
 
+    /// Says that the team's group is private, and takes everything else without an answer.
+    async fn hanging_telegram() -> Bot {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", server.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = server.accept().await {
+                tokio::spawn(async move {
+                    let mut request = [0; 4096];
+                    let read = socket.read(&mut request).await.unwrap();
+                    if String::from_utf8_lossy(&request[..read]).contains("/GetChat ") {
+                        let body = ok(private_group()).to_string();
+                        let head =
+                            format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+                        socket.write_all((head + &body).as_bytes()).await.unwrap();
+                    }
+                    std::future::pending::<()>().await;
+                });
+            }
+        });
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .pool_max_idle_per_host(0);
+        Bot::with_client("1:x", client.build().unwrap()).set_api_url(address.parse().unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_telegram_that_never_answers_holds_nothing_up_for_long() {
+        let bot = hanging_telegram().await;
+        let now = Utc::now();
+        let alerts = Alerts::new(Some(ChatId(TEAM)), now);
+        assert!(alerts.may_start(&bot, now).await && alerts.is_team(ChatId(TEAM)));
+        tokio::time::pause();
+        let start = tokio::time::Instant::now();
+        let later = now + TimeDelta::minutes(1);
+        alerts
+            .look(&bot, &Counts::new(), &Readings::default(), later)
+            .await;
+        let took = start.elapsed();
+        assert!(
+            took >= Duration::from_secs(20) && took < Duration::from_secs(22),
+            "{took:?}"
+        );
+        let error = alerts::say_down(&bot, ChatId(TEAM), false)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("doesn't answer"), "{error}");
+        assert!(start.elapsed() < Duration::from_secs(43));
+    }
+
     #[tokio::test]
     async fn alerts_go_on_in_a_group_with_a_new_id_and_say_so_once() {
         let (bot, calls) = telegram(|method, body| match (method, body["chat_id"].as_i64()) {
@@ -1378,6 +1428,57 @@ mod tests {
         assert_eq!(COUNTS.of(Problem::Replies), unsent);
         guest::tests::answer_a_tag(bot.clone(), &services).await;
         assert_eq!(COUNTS.of(Problem::Replies), unsent + 1);
+        // Each of these sends something without `bot::send`.
+        services.protected.set(ChatId(-5), true, Some(false));
+        let who = json!({"id": 5, "is_bot": false, "first_name": "Zebra"});
+        let group = json!({"id": -5, "type": "group", "title": "zebra"});
+        let member = |status| {
+            json!({"status": status, "user": {"id": 99, "is_bot": true,
+            "first_name": "CheckSen"}})
+        };
+        let mut admin = member("administrator");
+        for right in [
+            "can_be_edited",
+            "is_anonymous",
+            "can_manage_chat",
+            "can_change_info",
+            "can_post_messages",
+            "can_edit_messages",
+            "can_delete_messages",
+            "can_manage_video_chats",
+            "can_invite_users",
+            "can_restrict_members",
+            "can_pin_messages",
+            "can_promote_members",
+            "can_manage_topics",
+            "can_post_stories",
+            "can_edit_stories",
+            "can_delete_stories",
+        ] {
+            admin[right] = true.into();
+        }
+        for update in [
+            json!({"inline_query": {"id": "1", "from": who, "query": "zebra", "offset": ""}}),
+            json!({"callback_query": {"id": "1", "from": who, "chat_instance": "1", "data": "x"}}),
+            json!({"message": {"message_id": 1, "date": 0, "text": "/protect", "chat": group,
+                "from": who, "sender_chat": group}}),
+            json!({"message": {"message_id": 2, "date": 0, "text": "/lang en", "from": who,
+                "chat": {"id": 5, "type": "private", "first_name": "Zebra"}}}),
+            json!({"my_chat_member": {"chat": group, "from": who, "date": 0,
+                "old_chat_member": member("member"), "new_chat_member": admin}}),
+            json!({"business_message": {"message_id": 3, "date": 0, "text": "zebra",
+                "business_connection_id": "c1", "from": who,
+                "chat": {"id": 5, "type": "private", "first_name": "Zebra"}}}),
+            json!({"business_connection": {"id": "c2", "user": who, "user_chat_id": 5, "date": 0,
+                "can_reply": false, "is_enabled": true}}),
+        ] {
+            let before = COUNTS.of(Problem::Replies);
+            let mut numbered = update.clone();
+            numbered["update_id"] = 1.into();
+            dispatch(&bot, &services, vec![read(&numbered)]).await;
+            assert!(COUNTS.of(Problem::Replies) > before, "{update}");
+        }
+        services.protected.set(ChatId(-5), false, None);
         let person = || assert!(!guard.admit_press(WHO));
         assert!((0..30).all(|_| guard.admit_press(WHO)));
         (0..19).for_each(|_| person());

@@ -6,6 +6,7 @@ use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup,
 use checksen::verdict::{self, Lang, Text};
 
 use crate::bot::{self, Services};
+use crate::errors;
 use crate::press;
 use crate::store::Store;
 
@@ -97,10 +98,11 @@ async fn rate(
         ),
     ]]);
     // Replying to the original lets the Share button read it then, so nothing is held before.
-    bot.send_message(message.chat.id, verdict::SHARE_ASK.get(lang))
+    let question = bot
+        .send_message(message.chat.id, verdict::SHARE_ASK.get(lang))
         .reply_parameters(ReplyParameters::new(original.id))
-        .reply_markup(keyboard)
-        .await?;
+        .reply_markup(keyboard);
+    errors::noted(question.await)?;
     Ok(())
 }
 
@@ -131,8 +133,8 @@ async fn answer_share(
             None => &verdict::FEEDBACK_EXPIRED,
         }
     };
-    bot.edit_message_text(message.chat.id, message.id, reply.get(lang))
-        .await?;
+    let edit = bot.edit_message_text(message.chat.id, message.id, reply.get(lang));
+    errors::noted(edit.await)?;
     Ok(())
 }
 

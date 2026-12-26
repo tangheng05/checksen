@@ -51,7 +51,7 @@ pub async fn command(
     if let Some(buttons) = buttons {
         reply = reply.reply_markup(buttons);
     }
-    reply.await?;
+    errors::noted(reply.await)?;
     Ok(())
 }
 

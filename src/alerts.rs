@@ -639,7 +639,7 @@ impl Watch {
             false => "\nWrong now:",
         };
         text.extend(wrong);
-        text += "\n\nUsed today, until 7:00 AM:";
+        text += "\n\nUsed today, until 7:00 AM and since the start:";
         for today in &self.readings.daily {
             let unit = match today.daily {
                 Daily::Programs => 1024 * 1024,
@@ -1214,7 +1214,7 @@ mod tests {
         let status = team.watch.status(team.now);
         assert_eq!(
             status,
-            "CheckSen runs since 3:30 PM.\n\nWrong now:\n🔴 The database fails or hangs, since 3:31 PM, 5 times\n\nUsed today, until 7:00 AM:"
+            "CheckSen runs since 3:30 PM.\n\nWrong now:\n🔴 The database fails or hangs, since 3:31 PM, 5 times\n\nUsed today, until 7:00 AM and since the start:"
         );
         team.minutes(10, &[]);
         assert!(

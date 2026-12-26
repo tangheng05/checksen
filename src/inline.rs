@@ -16,6 +16,7 @@ use checksen::analyzers::{self, Check, khqr, text};
 use checksen::verdict;
 
 use crate::bot::{self, Services};
+use crate::errors;
 use crate::reports;
 use crate::share;
 
@@ -40,10 +41,11 @@ pub async fn handle(bot: Bot, query: InlineQuery, services: Arc<Services>) -> Re
             None => Vec::new(),
         }
     };
-    bot.answer_inline_query(query.id, results)
+    let answer = bot
+        .answer_inline_query(query.id, results)
         .cache_time(CACHE_SECONDS)
-        .is_personal(true)
-        .await?;
+        .is_personal(true);
+    errors::noted(answer.await)?;
     Ok(())
 }
 

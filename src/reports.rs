@@ -8,6 +8,7 @@ use checksen::analyzers::{Check, Signal, Subject};
 use checksen::verdict::{self, Lang};
 
 use crate::bot::{self, Services};
+use crate::errors;
 use crate::guard::{Guard, Reply};
 use crate::press;
 use crate::store::{REPORT_THRESHOLD, ReportOutcome, Reports, Review, Store};
@@ -117,7 +118,8 @@ pub async fn handle_callback(
             }
         }
     };
-    bot.send_message(message.chat.id, reply.get(lang)).await?;
+    let reply = bot.send_message(message.chat.id, reply.get(lang));
+    errors::noted(reply.await)?;
     Ok(())
 }
 

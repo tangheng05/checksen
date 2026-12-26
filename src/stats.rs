@@ -150,7 +150,7 @@ async fn send_draft(
                 ),
             ]]));
         }
-        draft.await?;
+        errors::noted(draft.await)?;
     }
     Ok(())
 }
@@ -241,9 +241,7 @@ pub async fn handle_callback(
     let posted = match store.mark_posted(week, true).await {
         Ok(false) => Ok(()),
         Ok(true) => match post(store, week, &me).await {
-            Ok(Some(post)) => bot
-                .send_message(channel, post)
-                .await
+            Ok(Some(post)) => errors::noted(bot.send_message(channel, post).await)
                 .map(drop)
                 .map_err(Into::into),
             Ok(None) => Ok(()),
