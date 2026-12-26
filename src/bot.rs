@@ -3416,7 +3416,8 @@ fn urls_in(msg: &Message) -> Vec<Url> {
     for url in preview.into_iter().chain(linked).chain(buttons) {
         // One link per site, so a different site further down still gets checked.
         let repeats = |seen: &Url| {
-            seen.host() == url.host() && (link::stands_out(seen) || !link::stands_out(&url))
+            bare_host(seen) == bare_host(&url)
+                && (link::stands_out(seen) || !link::stands_out(&url))
         };
         if !urls.iter().any(repeats) {
             urls.push(url);
@@ -3427,6 +3428,11 @@ fn urls_in(msg: &Message) -> Vec<Url> {
     }
     urls.truncate(MAX_LINKS_PER_MESSAGE);
     urls
+}
+
+fn bare_host(url: &Url) -> Option<&str> {
+    url.host_str()
+        .map(|host| host.strip_prefix("www.").unwrap_or(host))
 }
 
 /// The message without its links, which are Latin letters whatever language the sender speaks.
@@ -3674,6 +3680,12 @@ pub mod tests {
             .map(Url::to_string)
             .collect();
         assert_eq!(urls, ["https://recover-account.example/start"]);
+    }
+
+    #[test]
+    fn a_site_with_and_without_www_is_checked_once() {
+        let two = ["https://www.ababank.com", "https://ababank.com"].map(str::to_owned);
+        assert_eq!(urls_in(&links(&two)).len(), 1);
     }
 
     #[test]
