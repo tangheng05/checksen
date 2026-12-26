@@ -23,31 +23,31 @@ Keep the keys in `.env` to yourself with `chmod 600 /opt/checksen/.env`. Then `s
 
 ### Told when it stops
 
-With `TEAM_GROUP` set, the bot tells that group what goes wrong, but it can't say that it crashed. `checksen --down` says it instead, and systemd can run that:
+With `TEAM_GROUP` set, the bot tells that group what goes wrong, but it can't say that it crashed. `checksen --down` says it instead:
 
 ```ini
 # /etc/systemd/system/checksen-down.service
 [Unit]
 Description=Tell the team that CheckSen stopped
-After=network-online.target
-# At most once an hour.
-StartLimitIntervalSec=1h
-StartLimitBurst=1
 
 [Service]
-Type=oneshot
 WorkingDirectory=/opt/checksen
-ExecStart=/opt/checksen/target/release/checksen --down
+# Stays on for an hour once the team was told, so a bot that keeps crashing says it once an hour.
+ExecStart=/bin/sh -c '/opt/checksen/target/release/checksen --down && exec sleep 3600'
 ```
 
 ```sh
 sudo mkdir -p /etc/systemd/system/checksen.service.d
-printf '[Unit]\nOnFailure=checksen-down.service\n' | sudo tee /etc/systemd/system/checksen.service.d/down.conf
+sudo tee /etc/systemd/system/checksen.service.d/down.conf <<'END'
+[Service]
+ExecStopPost=-/bin/sh -c '[ "$$SERVICE_RESULT" = success ] || systemctl start --no-block checksen-down'
+END
 sudo systemctl daemon-reload
 sudo systemctl start checksen-down   # try it once
+sudo systemctl stop checksen-down    # and let it speak again
 ```
 
-Some versions of systemd run it at every crash, others only when they give up restarting the bot, which `StartLimitIntervalSec=0` below turns off. Either way, a bot that is back says "CheckSen started" after a minute.
+systemd runs `ExecStopPost=` each time the bot stops, whether or not it starts it again; a normal stop or restart is a `success` and says nothing. If no message comes, `journalctl -u checksen-down` says why.
 
 ## ClamAV
 

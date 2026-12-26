@@ -1075,6 +1075,40 @@ mod tests {
         assert_eq!(calls.of("sendMessage")[0]["chat_id"], -1001);
     }
 
+    #[tokio::test]
+    async fn saying_the_bot_is_down_names_what_is_wrong() {
+        for (code, words, says) in [
+            (401, "Unauthorized", "TELOXIDE_TOKEN is wrong"),
+            (429, "Too Many Requests: retry after 7", "slow down"),
+            (400, "Bad Request: chat not found", "wrong id"),
+            (
+                403,
+                "Forbidden: bot was kicked from the group chat",
+                "isn't in the group",
+            ),
+            (403, "Forbidden: zebra", "isn't in the group"),
+            (400, "Bad Request: zebra", "refused"),
+        ] {
+            let (bot, _) = telegram(move |_, _| {
+                let mut error = json!({"ok": false, "error_code": code, "description": words});
+                if code == 429 {
+                    error["parameters"] = json!({"retry_after": 7});
+                }
+                error
+            })
+            .await;
+            let error = alerts::say_down(&bot, ChatId(TEAM), false)
+                .await
+                .unwrap_err();
+            let shown = format!("{error:?}");
+            assert!(shown.contains(says), "{words}: {shown}");
+            assert!(
+                !shown.contains("zebra") && !shown.contains("NOT-A-REAL"),
+                "{shown}"
+            );
+        }
+    }
+
     const ALONE: &str = "CHECKSEN_TEST_SAYS_DOWN_HERE";
 
     /// As another process, with the settings a server would have.

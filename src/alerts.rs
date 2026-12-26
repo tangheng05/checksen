@@ -10,10 +10,10 @@ use std::time::Duration;
 use anyhow::{Context, bail, ensure};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
-use teloxide::RequestError;
 use teloxide::prelude::*;
 use teloxide::requests::{JsonRequest, Payload};
 use teloxide::types::Chat;
+use teloxide::{ApiError, RequestError};
 use tokio::time::MissedTickBehavior;
 
 use crate::env_var;
@@ -828,6 +828,30 @@ fn parse_group(group: &str) -> anyhow::Result<ChatId> {
     Ok(ChatId(id))
 }
 
+const NO_ANSWER: &str = "Telegram doesn't answer";
+
+/// In fixed words, since Telegram's can hold the address, which has the token.
+fn why_not(error: &RequestError) -> &'static str {
+    use ApiError::{BotKicked, BotKickedFromSupergroup, ChatNotFound, InvalidToken, Unknown};
+    match error {
+        RequestError::Network(_) => NO_ANSWER,
+        RequestError::RetryAfter(_) => "Telegram asks the bot to slow down",
+        RequestError::MigrateToChatId(_) => "the team's group has a new id",
+        RequestError::Api(InvalidToken) => "TELOXIDE_TOKEN is wrong",
+        RequestError::Api(ChatNotFound) => {
+            "TEAM_GROUP is a wrong id, or the bot was never in that group"
+        }
+        RequestError::Api(BotKicked | BotKickedFromSupergroup) => NOT_THERE,
+        RequestError::Api(Unknown(words))
+            if words.starts_with("Forbidden") || words.contains("not enough rights") =>
+        {
+            NOT_THERE
+        }
+        _ => "Telegram refused it",
+    }
+}
+
+const NOT_THERE: &str = "the bot isn't in the group, or may not write there";
 const DOWN: &str = "🔴 CheckSen stopped by itself\nDo: if no message says that it started again, read its log on the server, then start it.";
 
 /// `checksen --down`, for when the bot can't say it itself.
@@ -846,7 +870,6 @@ pub async fn say_down_from_env() -> anyhow::Result<()> {
     say_down(&bot, group, api_url.is_some()).await
 }
 
-/// Its errors are fixed words, since Telegram's hold the address, which has the token.
 pub async fn say_down(bot: &Bot, group: ChatId, local_server: bool) -> anyhow::Result<()> {
     let tell = async |group| {
         if !is_private_group(bot, group).await? {
@@ -873,10 +896,8 @@ pub async fn say_down(bot: &Bot, group: ChatId, local_server: bool) -> anyhow::R
         Err(_) | Ok(Err(RequestError::Network(_))) if local_server => bail!(
             "the local Bot API server doesn't answer, and Telegram's own doesn't know a bot that uses one; nothing was sent"
         ),
-        Err(_) | Ok(Err(RequestError::Network(_))) => {
-            bail!("Telegram doesn't answer; nothing was sent")
-        }
-        Ok(Err(_)) => bail!("Telegram refused the alert; is the bot in the group?"),
+        Err(_) => bail!("{NO_ANSWER}; nothing was sent"),
+        Ok(Err(error)) => bail!("{}; nothing was sent", why_not(&error)),
     }
 }
 
