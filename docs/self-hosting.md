@@ -19,7 +19,35 @@ Restart=always
 WantedBy=multi-user.target
 ```
 
-Then `systemctl enable --now checksen`. To update: `git pull && cargo build --release && systemctl restart checksen`.
+Keep the keys in `.env` to yourself with `chmod 600 /opt/checksen/.env`. Then `systemctl enable --now checksen`. To update: `git pull && cargo build --release && systemctl restart checksen`.
+
+### Told when it stops
+
+With `TEAM_GROUP` set, the bot tells that group what goes wrong, but it can't say that it crashed. `checksen --down` says it instead:
+
+```ini
+# /etc/systemd/system/checksen-down.service
+[Unit]
+Description=Tell the team that CheckSen stopped
+
+[Service]
+WorkingDirectory=/opt/checksen
+# Stays on for an hour once the team was told, so a bot that keeps crashing says it once an hour.
+ExecStart=/bin/sh -c '/opt/checksen/target/release/checksen --down && exec sleep 3600'
+```
+
+```sh
+sudo mkdir -p /etc/systemd/system/checksen.service.d
+sudo tee /etc/systemd/system/checksen.service.d/down.conf <<'END'
+[Service]
+ExecStopPost=-/bin/sh -c '[ "$$SERVICE_RESULT" = success ] || systemctl start --no-block checksen-down'
+END
+sudo systemctl daemon-reload
+sudo systemctl start checksen-down   # try it once
+sudo systemctl stop checksen-down    # and let it speak again
+```
+
+systemd runs `ExecStopPost=` each time the bot stops, whether or not it starts it again; a normal stop or restart is a `success` and says nothing. If no message comes, `journalctl -u checksen-down` says why.
 
 ## ClamAV
 

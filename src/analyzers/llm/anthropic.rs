@@ -1,13 +1,13 @@
 use std::time::Duration;
 
-use anyhow::{Context, ensure};
+use anyhow::{Context, bail, ensure};
 use futures::future::BoxFuture;
 use reqwest::Client;
 use serde_json::{Value, json};
 
 use super::{
-    Classification, Classifier, SYSTEM_PROMPT, output_schema, parse_classification,
-    send_with_retry, user_prompt,
+    Classification, Classifier, Refused, SYSTEM_PROMPT, output_schema, parse_classification,
+    read_answer, send_with_retry, user_prompt,
 };
 use crate::analyzers::Signal;
 use crate::env_var;
@@ -71,8 +71,11 @@ fn schema() -> Value {
 }
 
 fn parse_response(body: &[u8]) -> anyhow::Result<Classification> {
-    let response: Value = serde_json::from_slice(body)?;
+    let response: Value = read_answer(body)?;
     let stop_reason = response["stop_reason"].as_str();
+    if stop_reason == Some("refusal") {
+        bail!(Refused);
+    }
     ensure!(
         stop_reason == Some("end_turn"),
         "stop_reason {stop_reason:?}"
@@ -101,6 +104,14 @@ mod tests {
         let body = br#"{"stop_reason":"end_turn","usage":{"input_tokens":900,"output_tokens":20},
             "content":[{"type":"text","text":"{\"category\":\"otp\",\"confidence\":\"high\",\"cited_signals\":[]}"}]}"#;
         assert_eq!(parse_response(body).unwrap().category, ScamCategory::Otp);
+    }
+
+    #[test]
+    fn an_answer_of_the_wrong_shape_is_not_quoted() {
+        let text = r#"{"category":"zebra private words","confidence":"high","cited_signals":[]}"#;
+        let body = json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": text}]});
+        let error = parse_response(body.to_string().as_bytes()).err().unwrap();
+        assert!(!format!("{error:?}").contains("zebra"), "{error:?}");
     }
 
     #[test]

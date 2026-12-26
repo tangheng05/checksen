@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use anyhow::{Context, anyhow, ensure};
+use anyhow::{Context, anyhow, bail, ensure};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use futures::future::BoxFuture;
@@ -9,15 +9,25 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    Classification, Classifier, LISTEN_PROMPT, Media, OUTPUT_FIELDS, SYSTEM_PROMPT,
-    TRANSCRIBE_PROMPT, Transcriber, output_schema, parse_classification, send_with_retry,
-    user_prompt,
+    Classification, Classifier, LISTEN_PROMPT, Media, OUTPUT_FIELDS, Refused, SYSTEM_PROMPT,
+    TRANSCRIBE_PROMPT, Transcriber, output_schema, parse_classification, read_answer,
+    send_with_retry, user_prompt,
 };
 use crate::analyzers::Signal;
 use crate::env_var;
 
 // Each model has its own free-tier quota, so later ones take over when earlier ones run out.
 const DEFAULT_MODELS: &str = "gemini-3.5-flash-lite,gemini-3.1-flash-lite";
+
+/// Gemini's reasons for not answering that are about the message.
+const REFUSALS: [&str; 6] = [
+    "SAFETY",
+    "RECITATION",
+    "LANGUAGE",
+    "BLOCKLIST",
+    "PROHIBITED_CONTENT",
+    "SPII",
+];
 
 // Gemini's free tier trains on and lets humans review the text and screenshots it is sent; /help and the README disclose this.
 pub struct GeminiClassifier {
@@ -164,14 +174,19 @@ struct Transcript {
 }
 
 fn parse_transcript(body: &[u8]) -> anyhow::Result<Option<String>> {
-    let transcript: Transcript = serde_json::from_str(&response_text(body)?)?;
+    let transcript: Transcript = read_answer(response_text(body)?.as_bytes())?;
     Ok(transcript.is_message.then_some(transcript.text))
 }
 
 fn response_text(body: &[u8]) -> anyhow::Result<String> {
-    let response: Value = serde_json::from_slice(body)?;
+    let response: Value = read_answer(body)?;
     let candidate = &response["candidates"][0];
     let finish_reason = candidate["finishReason"].as_str();
+    if response["promptFeedback"]["blockReason"].is_string()
+        || finish_reason.is_some_and(|reason| REFUSALS.contains(&reason))
+    {
+        bail!(Refused);
+    }
     ensure!(
         finish_reason == Some("STOP"),
         "finishReason {finish_reason:?}"
@@ -317,13 +332,40 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_of_the_wrong_shape_is_not_quoted() {
+        let body = |text: &str| {
+            json!({"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": text}]}}]})
+                .to_string()
+        };
+        let quotes = |error: anyhow::Error| format!("{error:?}").contains("zebra");
+        for text in [
+            r#"{"is_message":"zebra private words","text":"x"}"#,
+            r#""zebra private words""#,
+        ] {
+            assert!(!quotes(
+                parse_transcript(body(text).as_bytes()).unwrap_err()
+            ));
+        }
+        for text in [
+            r#"{"category":"zebra private words","confidence":"high","cited_signals":[]}"#,
+            r#"{"category":"job","confidence":"high","cited_signals":"zebra private words"}"#,
+        ] {
+            assert!(!quotes(
+                parse_response(body(text).as_bytes()).err().unwrap()
+            ));
+        }
+    }
+
+    #[test]
     fn blocked_or_truncated_responses_are_errors() {
         for reason in ["SAFETY", "MAX_TOKENS"] {
             let body = format!(
                 r#"{{"candidates":[{{"finishReason":"{reason}","content":{{"parts":[]}}}}]}}"#
             );
-            assert!(parse_response(body.as_bytes()).is_err());
+            let error = parse_response(body.as_bytes()).err().unwrap();
+            assert_eq!(error.is::<Refused>(), reason == "SAFETY", "{reason}");
         }
-        assert!(parse_response(br#"{"promptFeedback":{"blockReason":"SAFETY"}}"#).is_err());
+        let blocked = parse_transcript(br#"{"promptFeedback":{"blockReason":"OTHER"}}"#);
+        assert!(blocked.unwrap_err().is::<Refused>());
     }
 }

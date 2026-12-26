@@ -10,8 +10,10 @@ use checksen::env_var;
 use checksen::verdict::{self, Lang};
 
 use crate::bot::Services;
+use crate::errors;
 use crate::guard::Guard;
-use crate::store::{Decision, Labelled, Queue, Review, Store};
+use crate::press;
+use crate::store::{self, Decision, Labelled, Queue, Review, Store};
 
 /// The people in `ADMIN_IDS`, who review reported contacts.
 #[derive(Default)]
@@ -33,6 +35,11 @@ impl Admins {
             .map(Self)
     }
 
+    #[cfg(test)]
+    pub fn of(ids: Vec<UserId>) -> Self {
+        Self(ids)
+    }
+
     pub fn ids(&self) -> &[UserId] {
         &self.0
     }
@@ -52,14 +59,23 @@ impl Admins {
                 .send_message(*admin, verdict::REVIEW_DUE.get(lang))
                 .await
             {
-                tracing::warn!(%error, "could not tell a reviewer about new reports");
+                tracing::warn!(
+                    error = errors::telegram(&error),
+                    "could not tell a reviewer about new reports"
+                );
             }
         }
     }
 }
 
 /// Sends labelled shared texts as eval rows, then deletes them, so they're kept in one place.
-pub async fn export(bot: &Bot, chat: ChatId, store: &Store, lang: Lang) -> ResponseResult<()> {
+pub async fn export(
+    bot: &Bot,
+    chat: ChatId,
+    store: &Arc<Store>,
+    services: &Services,
+    lang: Lang,
+) -> ResponseResult<()> {
     let labelled = match store.labelled().await {
         Ok(labelled) => labelled,
         Err(error) => {
@@ -82,10 +98,16 @@ pub async fn export(bot: &Bot, chat: ChatId, store: &Store, lang: Lang) -> Respo
     bot.send_document(chat, InputFile::memory(rows.into_bytes()).file_name(name))
         .caption(verdict::EXPORT_CAPTION.get(lang))
         .await?;
-    let ids: Vec<i64> = labelled.iter().map(|labelled| labelled.id).collect();
-    if let Err(error) = store.delete_shared(&ids).await {
-        tracing::warn!(%error, "could not delete exported messages");
-    }
+    let ids: Arc<[i64]> = labelled.iter().map(|labelled| labelled.id).collect();
+    let store = store.clone();
+    store::keep_saving(
+        &services.running,
+        "the deletion of exported messages",
+        move || {
+            let (store, ids) = (store.clone(), ids.clone());
+            async move { store.delete_shared(&ids).await }
+        },
+    );
     Ok(())
 }
 
@@ -225,14 +247,14 @@ pub async fn handle_callback(
         query.regular_message(),
         query.data.as_deref(),
     ) else {
-        bot.answer_callback_query(query.id.clone()).await?;
+        press::answer(bot.answer_callback_query(query.id.clone())).await;
         return Ok(());
     };
     let review = store.verify_review_callback(data);
     let Some((queue, decision, id, skipped)) =
         review.filter(|_| services.admins.contains(Some(&query.from)))
     else {
-        bot.answer_callback_query(query.id.clone()).await?;
+        press::answer(bot.answer_callback_query(query.id.clone())).await;
         return Ok(());
     };
     let lang = services.guard.language(query.from.id.0, None);
@@ -258,9 +280,10 @@ pub async fn handle_callback(
         Ok(done) => done,
         Err(error) => {
             tracing::warn!(%error, "could not save a review");
-            bot.answer_callback_query(query.id.clone())
-                .text(verdict::REVIEW_FAILED.get(lang))
-                .await?;
+            let toast = bot
+                .answer_callback_query(query.id.clone())
+                .text(verdict::REVIEW_FAILED.get(lang));
+            press::answer(toast).await;
             return Ok(());
         }
     };
@@ -268,7 +291,7 @@ pub async fn handle_callback(
     if decision != Decision::Skip {
         answer = answer.text(verdict::REVIEW_SAVED.get(lang));
     }
-    answer.await?;
+    press::answer(answer).await;
     let edited = match done {
         Some(text) => bot
             .edit_message_text(chat, message.id, text)
@@ -281,7 +304,10 @@ pub async fn handle_callback(
             .map(drop),
     };
     if let Err(error) = edited {
-        tracing::warn!(%error, "could not mark a review as done");
+        tracing::warn!(
+            error = errors::telegram(&error),
+            "could not mark a review as done"
+        );
     }
     // A decided item leaves the queue; a skipped one stays, so step past it.
     let skipped = skipped + i64::from(decision == Decision::Skip);

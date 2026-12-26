@@ -3,6 +3,8 @@ use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup}
 
 use checksen::verdict::{Device, Lang};
 
+use crate::{errors, press};
+
 const PREFIX: &str = "d:";
 
 fn data(device: Device) -> String {
@@ -22,7 +24,7 @@ pub fn is_device(query: CallbackQuery) -> bool {
 }
 
 pub async fn handle_callback(bot: Bot, query: CallbackQuery) -> ResponseResult<()> {
-    bot.answer_callback_query(query.id.clone()).await?;
+    press::answer(bot.answer_callback_query(query.id.clone())).await;
     let device = Device::ALL
         .into_iter()
         .find(|&device| query.data.as_deref() == Some(data(device).as_str()));
@@ -34,8 +36,8 @@ pub async fn handle_callback(bot: Bot, query: CallbackQuery) -> ResponseResult<(
     let edit = bot
         .edit_message_text(message.chat.id, message.id, device.steps(lang))
         .reply_markup(keyboard());
-    if let Err(error) = edit.await {
-        tracing::debug!(%error, "device steps not shown");
+    if let Err(error) = errors::noted(edit.await) {
+        tracing::debug!(error = errors::telegram(&error), "device steps not shown");
     }
     Ok(())
 }

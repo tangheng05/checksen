@@ -91,7 +91,7 @@ pub fn phone(number: &str) -> Option<Indicator> {
     })
 }
 
-/// Phone numbers and Telegram usernames in a message, without Telegram's own accounts.
+/// Phone numbers and Telegram usernames in a message, without Telegram's own accounts or the bot.
 pub fn in_text(message: &str) -> Vec<Indicator> {
     let digits: String = message
         .chars()
@@ -115,7 +115,8 @@ pub fn in_text(message: &str) -> Vec<Indicator> {
         });
     let usernames = text::telegram_usernames(message)
         .into_iter()
-        .filter(|name| !link::is_official_telegram(name))
+        // The bot's shared warnings name it, and nobody should report it for that.
+        .filter(|name| !link::is_own_account(name) && !link::is_official_telegram(name))
         .map(|name| Indicator {
             kind: IndicatorKind::TelegramUsername,
             value: name,
@@ -130,6 +131,19 @@ pub fn in_text(message: &str) -> Vec<Indicator> {
         }
     }
     found
+}
+
+/// Whether a message gives an account at a bank, like "ABA 000 111 222".
+pub fn names_bank_account(message: &str) -> bool {
+    static ACCOUNT: LazyLock<Regex> = LazyLock::new(|| {
+        let bank = r"(?:(?-u:\b)(?:aba|acleda|wing|canadia|sathapana|vattanac|hattha|prasac|chip ?mong|truemoney)(?: ?bank)?(?-u:\b)|អេប៊ីអេ|អេស៊ីលីដា|វីង|កាណាឌីយ៉ា|ស្ថាបនា|ប្រាសាក់)";
+        let number = r"(?-u:\b)\d(?:[ .-]?\d){8,15}(?-u:\b)";
+        Regex::new(&format!(
+            r"{bank}[^\d]{{0,30}}{number}|{number}[^\d]{{0,15}}{bank}"
+        ))
+        .expect("valid regex")
+    });
+    ACCOUNT.is_match(&text::Normalized::new(message).spaced)
 }
 
 #[cfg(test)]
@@ -154,10 +168,48 @@ mod tests {
     }
 
     #[test]
+    fn a_banks_name_with_an_account_number_is_an_account() {
+        for message in [
+            "send it back to ABA 000 111 222",
+            "ABA account number: 000111222",
+            "Pay to 000-111-222 (ABA)",
+            "ACLEDA 0001 2345 6789 12",
+            "គណនីABA៖ ០០០ ១១១ ២២២",
+            "ផ្ញើមកអេស៊ីលីដា 000111222 វិញ",
+            "Wing\n000 111 222",
+        ] {
+            assert!(names_bank_account(message), "{message}");
+        }
+        for message in [
+            "ABA",
+            "Order 000 111 222",
+            "ABA branch on street 271, open until 5",
+            "ABA gave me 15,000,000 riel",
+            "Baba sent 000 111 222",
+            "I paid with ABA. The parcel number is on the box and it is long: 000 111 222",
+            "ABA 0001112223334445556667778",
+        ] {
+            assert!(!names_bank_account(message), "{message}");
+        }
+    }
+
+    #[test]
     fn usernames_are_found_but_not_telegrams_own() {
         assert_eq!(
             values("Contact @ABA_Support_KH or t.me/fast_loan_kh, not @telegram"),
             ["aba_support_kh", "fast_loan_kh"]
+        );
+    }
+
+    #[test]
+    fn the_bots_own_username_is_never_offered_for_reporting() {
+        assert_eq!(
+            values("Ask @CheckSen_bot or t.me/checksen_bot first, https://t.me/CHECKSEN_BOT"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            values("Not @CheckSen_bot, message @fast_loan_kh or call 012 345 678"),
+            ["85512345678", "fast_loan_kh"]
         );
     }
 

@@ -6,6 +6,8 @@ use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup,
 use checksen::verdict::{self, Lang, Text};
 
 use crate::bot::{self, Services};
+use crate::errors;
+use crate::press;
 use crate::store::Store;
 
 pub fn is_feedback(query: CallbackQuery) -> bool {
@@ -24,17 +26,17 @@ pub async fn handle_callback(
         query.regular_message(),
         query.data.as_deref(),
     ) else {
-        bot.answer_callback_query(query.id.clone()).await?;
+        press::answer(bot.answer_callback_query(query.id.clone())).await;
         return Ok(());
     };
     let lang = message.text().and_then(Lang::of).unwrap_or(Lang::Km);
     if let Some((helpful, id)) = store.verify_feedback_callback(data) {
         rate(&bot, &query, message, store, &services, helpful, id, lang).await
     } else if let Some((share, feedback)) = store.verify_share_callback(data) {
-        bot.answer_callback_query(query.id.clone()).await?;
+        press::answer(bot.answer_callback_query(query.id.clone())).await;
         answer_share(&bot, &query, message, store, share, feedback, lang).await
     } else {
-        bot.answer_callback_query(query.id.clone()).await?;
+        press::answer(bot.answer_callback_query(query.id.clone())).await;
         Ok(())
     }
 }
@@ -55,7 +57,7 @@ async fn rate(
             .text(text.get(lang))
     };
     let Some(summary) = services.guard.rated_by_button(id) else {
-        toast(&verdict::FEEDBACK_EXPIRED).await?;
+        press::answer(toast(&verdict::FEEDBACK_EXPIRED)).await;
         return Ok(());
     };
     let feedback = match store
@@ -64,12 +66,12 @@ async fn rate(
     {
         Ok(Some(feedback)) => feedback,
         Ok(None) => {
-            toast(&verdict::FEEDBACK_LIMIT).await?;
+            press::answer(toast(&verdict::FEEDBACK_LIMIT)).await;
             return Ok(());
         }
         Err(error) => {
             tracing::warn!(%error, "could not save feedback");
-            toast(&verdict::FEEDBACK_FAILED).await?;
+            press::answer(toast(&verdict::FEEDBACK_FAILED)).await;
             return Ok(());
         }
     };
@@ -81,10 +83,10 @@ async fn rate(
         .reply_to_message()
         .filter(|original| !helpful && message.chat.is_private() && shareable(original).is_some());
     let Some(original) = original else {
-        toast(&verdict::FEEDBACK_THANKS).await?;
+        press::answer(toast(&verdict::FEEDBACK_THANKS)).await;
         return Ok(());
     };
-    bot.answer_callback_query(query.id.clone()).await?;
+    press::answer(bot.answer_callback_query(query.id.clone())).await;
     let keyboard = InlineKeyboardMarkup::new([[
         InlineKeyboardButton::callback(
             verdict::SHARE_BUTTON.get(lang),
@@ -96,10 +98,11 @@ async fn rate(
         ),
     ]]);
     // Replying to the original lets the Share button read it then, so nothing is held before.
-    bot.send_message(message.chat.id, verdict::SHARE_ASK.get(lang))
+    let question = bot
+        .send_message(message.chat.id, verdict::SHARE_ASK.get(lang))
         .reply_parameters(ReplyParameters::new(original.id))
-        .reply_markup(keyboard)
-        .await?;
+        .reply_markup(keyboard);
+    errors::noted(question.await)?;
     Ok(())
 }
 
@@ -118,18 +121,20 @@ async fn answer_share(
         match message.reply_to_message().and_then(shareable) {
             Some((text, photo)) => {
                 match store.share(feedback, query.from.id.0, text, photo).await {
-                    Ok(()) => &verdict::SHARED,
+                    Ok(true) => &verdict::SHARED,
+                    Ok(false) => &verdict::FEEDBACK_EXPIRED,
                     Err(error) => {
                         tracing::warn!(%error, "could not save a shared message");
                         &verdict::SHARE_FAILED
                     }
                 }
             }
-            None => &verdict::SHARE_FAILED,
+            // The message was deleted.
+            None => &verdict::FEEDBACK_EXPIRED,
         }
     };
-    bot.edit_message_text(message.chat.id, message.id, reply.get(lang))
-        .await?;
+    let edit = bot.edit_message_text(message.chat.id, message.id, reply.get(lang));
+    errors::noted(edit.await)?;
     Ok(())
 }
 

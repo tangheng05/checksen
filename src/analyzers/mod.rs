@@ -8,6 +8,7 @@ pub mod khqr;
 pub mod link;
 pub mod llm;
 mod packed;
+pub mod page;
 pub mod pictures;
 pub(crate) mod rar;
 pub mod reputation;
@@ -26,13 +27,13 @@ use reputation::Threat;
 use link::{LinkChecker, LinkInfo};
 use llm::ScamCategory;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Check {
     pub subject: Subject,
     pub signals: Vec<Signal>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Subject {
     Unreadable,
     Text,
@@ -78,7 +79,11 @@ pub enum Signal {
     ReportedScam(IndicatorKind, u32),
     ConfirmedScam(IndicatorKind),
     OtpRequest,
+    /// Asked for a door's or a ticket's code that came to the reader's phone, as relatives do too.
+    EverydayCode,
     UpfrontFee,
+    /// A fee asked of someone who was just told they got a job.
+    HiringFee,
     MoveMoneyOut,
     AccountRental,
     AuthorityThreat,
@@ -99,17 +104,28 @@ pub enum Signal {
     PayBeforeMeeting,
     ShopBait,
     WrongTransfer,
+    ReturnTransfer,
     FakeDocument,
     RecoveryScam,
     IdPhotoRequest,
     VoteLure,
+    PayToVerify,
+    PayToVerifyForWork,
+    FakeHiring,
     PasteCommand,
     RemoteAccess,
+    /// Told to install an office's or bank's app from outside the store.
+    InstallFromLink,
+    /// Told to go past the phone's warning, as testers of an honest app are too.
+    PastTheWarning,
     Urgency,
     BrandClaim(&'static str),
     PasswordPage,
     ImpersonatedAccount(&'static str),
+    /// Forwarded from an account named like a brand.
     ImpersonatedSender(&'static str),
+    /// Written by an account named like a brand.
+    ImpersonatedWriter(&'static str),
     DisguisedFile {
         shown: FileKind,
         real: FileKind,
@@ -172,6 +188,8 @@ impl Signal {
     pub fn weight(self) -> f32 {
         match self {
             Self::NotKhqr | Self::ModelUnavailable | Self::LockedDocument => 0.0,
+            // A bank's agent may use its name, but only a copycat uses the bot's.
+            Self::ImpersonatedAccount("CheckSen") => 0.5,
             Self::Urgency
             | Self::PasswordPage
             | Self::ImpersonatedAccount(_)
@@ -208,20 +226,29 @@ impl Signal {
             | Self::FamilyImpersonation
             | Self::PaymentRedirect
             | Self::FaceScan
+            | Self::InstallFromLink
+            | Self::PastTheWarning
+            | Self::EverydayCode
             | Self::IdPhotoRequest
             | Self::VoteLure
+            | Self::ReturnTransfer
             | Self::Model { .. } => 0.5,
             Self::Lookalike(_)
             | Self::DisguisedLink
             | Self::BrandClaim(_)
             | Self::ImpersonatedSender(_)
+            | Self::ImpersonatedWriter(_)
             | Self::Reported(_)
             | Self::ReportedScam(..)
             | Self::UpfrontFee
+            | Self::HiringFee
             | Self::MoveMoneyOut
             | Self::AccountRental
             | Self::TelegramTakeover
             | Self::Extortion
+            | Self::PayToVerify
+            | Self::PayToVerifyForWork
+            | Self::FakeHiring
             | Self::PayBeforeMeeting
             | Self::WrongTransfer
             | Self::RecoveryScam
@@ -254,9 +281,11 @@ impl Signal {
     }
 }
 
-const TEXT_RULE_SIGNALS: [(Signal, &str); 29] = [
+const TEXT_RULE_SIGNALS: [(Signal, &str); 37] = [
     (Signal::OtpRequest, "otp_request"),
+    (Signal::EverydayCode, "everyday_code_request"),
     (Signal::UpfrontFee, "upfront_fee"),
+    (Signal::HiringFee, "hiring_fee"),
     (Signal::MoveMoneyOut, "move_money_out"),
     (Signal::AccountRental, "account_rental"),
     (Signal::AuthorityThreat, "authority_threat"),
@@ -277,12 +306,18 @@ const TEXT_RULE_SIGNALS: [(Signal, &str); 29] = [
     (Signal::PayBeforeMeeting, "pay_before_meeting"),
     (Signal::ShopBait, "shop_bait"),
     (Signal::WrongTransfer, "wrong_transfer"),
+    (Signal::ReturnTransfer, "return_transfer"),
     (Signal::FakeDocument, "fake_document"),
     (Signal::RecoveryScam, "recovery_scam"),
     (Signal::IdPhotoRequest, "id_photo_request"),
     (Signal::VoteLure, "vote_lure"),
     (Signal::PasteCommand, "paste_command"),
     (Signal::RemoteAccess, "remote_access"),
+    (Signal::InstallFromLink, "install_from_link"),
+    (Signal::PastTheWarning, "ignore_phone_warning"),
+    (Signal::PayToVerify, "pay_to_verify"),
+    (Signal::PayToVerifyForWork, "pay_to_verify_for_work"),
+    (Signal::FakeHiring, "fake_hiring"),
     (Signal::Urgency, "urgency"),
 ];
 
@@ -314,9 +349,26 @@ pub async fn check_packed_qr(payload: &str, links: &LinkChecker) -> Check {
     }
 }
 
-pub async fn check_qr_payload(payload: &str, links: &LinkChecker) -> Check {
-    match link::parse_http_url(payload) {
-        Some(url) => links.check(url).await,
-        None => khqr::check(payload),
+/// Moves being told to install an office's app to the link or file it came with, when that looks
+/// bad too, so together they are High risk.
+pub fn join_install(text: &mut Check, brought: &mut [Check]) {
+    let asks = |signal: &Signal| *signal == Signal::InstallFromLink;
+    if !text.signals.iter().any(asks) {
+        return;
+    }
+    let looks_bad = |check: &&mut Check| {
+        // A bank's name there may be the bank's own.
+        let names_count = match &check.subject {
+            Subject::Link(link) => !sites::opens_apps(&link.host) || link.redirected_to.is_some(),
+            Subject::File(_) => true,
+            _ => return false,
+        };
+        let counts = |signal: &&Signal| names_count || !matches!(signal, Signal::Lookalike(_));
+        let mut signals = check.signals.iter().filter(counts);
+        signals.any(|signal| signal.weight() >= page::LINK_LOOKS_BAD)
+    };
+    if let Some(check) = brought.iter_mut().find(looks_bad) {
+        text.signals.retain(|signal| !asks(signal));
+        check.signals.push(Signal::InstallFromLink);
     }
 }

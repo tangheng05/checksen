@@ -6,10 +6,13 @@ use teloxide::prelude::*;
 
 use teloxide::types::{ChatMemberUpdated, Me, ReplyParameters};
 
+use checksen::alerts::{self, Problem};
 use checksen::verdict::{self, Lang, Text};
 
-use crate::bot::Services;
-use crate::store::Store;
+use crate::bot::{self, Services};
+use crate::errors;
+use crate::guard::Guard;
+use crate::store::{self, Store};
 
 /// Groups where an admin turned on `/protect`, and whether each deletes High risk messages,
 /// kept in memory so every group message can be checked against it for free, and saved when
@@ -44,7 +47,7 @@ impl Protected {
     }
 
     /// Turning protection on keeps the group's choice about deleting.
-    fn set(&self, chat: ChatId, on: bool, delete: Option<bool>) {
+    pub fn set(&self, chat: ChatId, on: bool, delete: Option<bool>) {
         let mut chats = self.0.write().unwrap_or_else(PoisonError::into_inner);
         if on {
             let deletes = chats.entry(chat).or_insert(false);
@@ -74,19 +77,33 @@ pub async fn command(
     services: &Services,
     on: bool,
     delete: Option<bool>,
-    lang: Lang,
+    (sender, lang): (u64, Lang),
 ) -> ResponseResult<()> {
     let (protected, store) = (&services.protected, services.store.as_deref());
     let chat = msg.chat.id;
-    let reply = if msg.chat.is_private() || msg.chat.is_channel() {
-        &verdict::PROTECT_GROUPS_ONLY
-    } else if !sent_by_admin(bot, msg).await {
-        &verdict::PROTECT_ADMINS_ONLY
-    } else if let Err(error) = save(store, chat, on, delete).await {
+    let refusal = if msg.chat.is_private() || msg.chat.is_channel() {
+        Some(&verdict::PROTECT_GROUPS_ONLY)
+    } else if !sent_by_admin(bot, msg, &services.guard).await {
+        Some(&verdict::PROTECT_ADMINS_ONLY)
+    } else {
+        None
+    };
+    if let Some(refusal) = refusal {
+        if bot::may_answer(bot, msg, (sender, lang), &services.guard).await? {
+            say(bot, msg, refusal, lang).await?;
+        }
+        return Ok(());
+    }
+    let saving = services.guard.turn(("protection", chat)).await;
+    let saved = save(store, chat, on, delete).await;
+    if saved.is_ok() {
+        protected.set(chat, on, delete);
+    }
+    drop(saving);
+    let reply = if let Err(error) = saved {
         tracing::warn!(%error, "could not save group protection");
         &verdict::PROTECT_FAILED
     } else {
-        protected.set(chat, on, delete);
         let deletes = protected.deletes(chat);
         match on {
             true if deletes && !can_delete(bot, chat, me).await => &verdict::PROTECT_NEEDS_DELETE,
@@ -112,39 +129,54 @@ pub async fn on_membership(
     services: Arc<Services>,
 ) -> ResponseResult<()> {
     let chat = update.chat.id;
+    let joined = update.new_chat_member.is_present() && !update.old_chat_member.is_present();
+    if joined && (update.chat.is_group() || update.chat.is_supergroup()) {
+        alerts::note(Problem::NewGroups);
+    }
     let protected = &services.protected;
     if !protected.contains(chat) {
         return Ok(());
     }
     if !update.new_chat_member.is_present() {
         protected.set(chat, false, None);
-        if let Err(error) = save(services.store.as_deref(), chat, false, None).await {
-            tracing::warn!(%error, "could not forget a group that removed the bot");
-        }
+        keep_saving(services, [chat]);
     } else if update.new_chat_member.is_privileged() && !update.old_chat_member.is_privileged() {
         let lang = services.guard.language(update.from.id.0, None);
         let text = protected_text(protected.deletes(chat));
-        bot.send_message(chat, text.get(lang)).await?;
+        errors::noted(bot.send_message(chat, text.get(lang)).await)?;
     }
     Ok(())
 }
 
 /// Telegram gives a group a new id when it becomes a supergroup, which making the bot an
 /// admin can trigger, so protection moves with it.
-pub async fn migrate(protected: &Protected, store: Option<&Store>, from: ChatId, to: ChatId) {
+pub fn migrate(services: Arc<Services>, from: ChatId, to: ChatId) {
+    let protected = &services.protected;
     if !protected.contains(from) {
         return;
     }
     let delete = Some(protected.deletes(from));
     protected.set(to, true, delete);
     protected.set(from, false, None);
-    let saved = async {
-        save(store, to, true, delete).await?;
-        save(store, from, false, None).await
-    };
-    if let Err(error) = saved.await {
-        tracing::warn!(%error, "could not move group protection to the new group id");
-    }
+    keep_saving(services, [to, from]);
+}
+
+/// Saves what is in memory for these groups, however long it takes, since nobody is told when it
+/// fails. The turn keeps this from ending after a newer choice.
+fn keep_saving<const N: usize>(services: Arc<Services>, chats: [ChatId; N]) {
+    let running = services.running.clone();
+    store::keep_saving(&running, "group protection", move || {
+        let services = services.clone();
+        async move {
+            let (protected, store) = (&services.protected, services.store.as_deref());
+            for chat in chats {
+                let _saving = services.guard.turn(("protection", chat)).await;
+                let delete = protected.read().get(&chat).copied();
+                save(store, chat, delete.is_some(), delete).await?;
+            }
+            Ok(())
+        }
+    });
 }
 
 /// Without a database, protection lasts until the bot restarts.
@@ -162,14 +194,15 @@ async fn save(
 }
 
 async fn say(bot: &Bot, msg: &Message, text: &Text, lang: Lang) -> ResponseResult<()> {
-    bot.send_message(msg.chat.id, text.get(lang))
-        .reply_parameters(ReplyParameters::new(msg.id).allow_sending_without_reply())
-        .await?;
+    let reply = bot
+        .send_message(msg.chat.id, text.get(lang))
+        .reply_parameters(ReplyParameters::new(msg.id).allow_sending_without_reply());
+    errors::noted(reply.await)?;
     Ok(())
 }
 
 /// An anonymous admin writes as the group itself.
-async fn sent_by_admin(bot: &Bot, msg: &Message) -> bool {
+async fn sent_by_admin(bot: &Bot, msg: &Message, guard: &Guard) -> bool {
     if msg
         .sender_chat
         .as_ref()
@@ -180,10 +213,20 @@ async fn sent_by_admin(bot: &Bot, msg: &Message) -> bool {
     let Some(user) = &msg.from else {
         return false;
     };
+    if guard.refused_admin(msg.chat.id.0, user.id.0) {
+        return false;
+    }
     match bot.get_chat_member(msg.chat.id, user.id).await {
-        Ok(member) => member.is_privileged(),
+        Ok(member) if member.is_privileged() => true,
+        Ok(_) => {
+            guard.refuse_admin(msg.chat.id.0, user.id.0);
+            false
+        }
         Err(error) => {
-            tracing::warn!(%error, "could not check a group admin");
+            tracing::warn!(
+                error = errors::telegram(&error),
+                "could not check a group admin"
+            );
             false
         }
     }
@@ -197,7 +240,10 @@ async fn sees_messages(bot: &Bot, chat: ChatId, me: &Me) -> bool {
     match bot.get_chat_member(chat, me.id).await {
         Ok(member) => member.is_privileged(),
         Err(error) => {
-            tracing::warn!(%error, "could not check the bot's own rights");
+            tracing::warn!(
+                error = errors::telegram(&error),
+                "could not check the bot's own rights"
+            );
             false
         }
     }
@@ -207,7 +253,10 @@ async fn can_delete(bot: &Bot, chat: ChatId, me: &Me) -> bool {
     match bot.get_chat_member(chat, me.id).await {
         Ok(member) => member.kind.can_delete_messages(),
         Err(error) => {
-            tracing::warn!(%error, "could not check the bot's own rights");
+            tracing::warn!(
+                error = errors::telegram(&error),
+                "could not check the bot's own rights"
+            );
             false
         }
     }
@@ -215,6 +264,8 @@ async fn can_delete(bot: &Bot, chat: ChatId, me: &Me) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
@@ -247,12 +298,58 @@ mod tests {
 
     #[tokio::test]
     async fn protection_follows_a_group_that_becomes_a_supergroup() {
-        let protected = Protected::default();
+        let services = Arc::new(bot::tests::services());
+        let protected = &services.protected;
         protected.set(ChatId(-1), true, Some(true));
-        migrate(&protected, None, ChatId(-1), ChatId(-1001)).await;
+        migrate(services.clone(), ChatId(-1), ChatId(-1001));
         assert!(protected.contains(ChatId(-1001)) && protected.deletes(ChatId(-1001)));
         assert!(!protected.contains(ChatId(-1)));
-        migrate(&protected, None, ChatId(-2), ChatId(-1002)).await;
+        migrate(services.clone(), ChatId(-2), ChatId(-1002));
         assert!(!protected.contains(ChatId(-1002)));
+    }
+
+    #[tokio::test]
+    async fn a_new_id_is_saved_once_the_database_answers_again() {
+        let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+            return;
+        };
+        let secret = "test-secret-that-is-at-least-32-bytes";
+        let direct = Store::connect(&url, secret).await.unwrap();
+        let (hang, hangs) = tokio::sync::watch::channel(false);
+        let proxied = crate::guard::tests::hanging_database(&url, hangs).await;
+        let store = Store::connect(&proxied, secret).await.unwrap();
+        let now = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap();
+        let from = ChatId(-(now.as_micros() as i64));
+        let to = ChatId(from.0 - 1);
+        direct.set_delete_high_risk(from.0, true).await.unwrap();
+        let services = Arc::new(Services {
+            store: Some(Arc::new(store)),
+            ..bot::tests::services()
+        });
+        services.protected.set(from, true, Some(true));
+
+        hang.send_replace(true);
+        migrate(services.clone(), from, to);
+        // Longer than the first try may take.
+        tokio::time::sleep(Duration::from_millis(2_200)).await;
+        let saved = async || {
+            let chats = direct.protected_chats().await.unwrap();
+            chats
+                .into_iter()
+                .filter(|(chat, _)| [from.0, to.0].contains(chat))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(saved().await, [(from.0, true)]);
+        hang.send_replace(false);
+        let moved = async {
+            while saved().await != [(to.0, true)] {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        let moved = tokio::time::timeout(Duration::from_secs(60), moved).await;
+        for chat in [from, to] {
+            direct.set_protected(chat.0, false).await.unwrap();
+        }
+        assert!(moved.is_ok());
     }
 }

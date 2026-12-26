@@ -8,7 +8,9 @@ use checksen::analyzers::{Check, Signal, Subject};
 use checksen::verdict::{self, Lang};
 
 use crate::bot::{self, Services};
+use crate::errors;
 use crate::guard::{Guard, Reply};
+use crate::press;
 use crate::store::{REPORT_THRESHOLD, ReportOutcome, Reports, Review, Store};
 
 /// A KHQR reply asks whether the payee is who they meant to pay; any phone number, username
@@ -73,7 +75,7 @@ pub async fn handle_callback(
     query: CallbackQuery,
     services: Arc<Services>,
 ) -> ResponseResult<()> {
-    bot.answer_callback_query(query.id.clone()).await?;
+    press::answer(bot.answer_callback_query(query.id.clone())).await;
     let (Some(store), Some(message), Some(data)) = (
         services.store.as_deref(),
         query.regular_message(),
@@ -116,7 +118,8 @@ pub async fn handle_callback(
             }
         }
     };
-    bot.send_message(message.chat.id, reply.get(lang)).await?;
+    let reply = bot.send_message(message.chat.id, reply.get(lang));
+    errors::noted(reply.await)?;
     Ok(())
 }
 
@@ -139,20 +142,36 @@ async fn notify_if_due(bot: &Bot, store: &Store, services: &Services, indicators
 }
 
 pub async fn with_reports(mut checks: Vec<Check>, store: Option<&Store>) -> Vec<Check> {
-    let Some(store) = store else {
+    let (mut payments, accounts): (Vec<&mut Check>, Vec<Indicator>) = checks
+        .iter_mut()
+        .filter_map(|check| {
+            let Subject::Khqr(payee) = &check.subject else {
+                return None;
+            };
+            let account = Indicator::khqr_account(&payee.bakong_account_id);
+            Some((check, account))
+        })
+        .unzip();
+    let Some(store) = store.filter(|_| !accounts.is_empty()) else {
         return checks;
     };
-    for check in &mut checks {
-        let Subject::Khqr(payee) = &check.subject else {
-            continue;
-        };
-        let account = Indicator::khqr_account(&payee.bakong_account_id);
-        match store.reporters(&account).await {
-            Ok(reports) => check.signals.extend(signal(account.kind, reports)),
-            Err(error) => tracing::warn!(%error, "report lookup failed"),
-        }
+    let reports = look_up(store, &accounts).await;
+    for ((check, account), reports) in payments.iter_mut().zip(&accounts).zip(reports) {
+        check.signals.extend(signal(account.kind, reports));
     }
     checks
+}
+
+/// Nothing when the database is slow or down, so the rest of the check still gets an answer.
+async fn look_up(store: &Store, indicators: &[Indicator]) -> Vec<Reports> {
+    store
+        .reporters_of(indicators)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "report lookup failed");
+            store.lookup_failed();
+            Vec::new()
+        })
 }
 
 /// A reviewer's decision wins; until there is one, enough reporters make it suspicious.
@@ -190,13 +209,7 @@ pub async fn flag_reported(
     let Some(store) = store.filter(|_| !indicators.is_empty()) else {
         return;
     };
-    let reports = match store.reporters_of(indicators).await {
-        Ok(reports) => reports,
-        Err(error) => {
-            tracing::warn!(%error, "report lookup failed");
-            return;
-        }
-    };
+    let reports = look_up(store, indicators).await;
     for (indicator, reports) in indicators.iter().zip(reports) {
         let Some(signal) = signal(indicator.kind, reports) else {
             continue;
@@ -230,6 +243,8 @@ mod tests {
 
     use super::*;
 
+    const KHQR: &str = "00020101021229180014jonhsmith@nbcq52045999530311654035005802KH5910Jonh Smith6010PHNOM PENH99170013173949577872263046894";
+
     #[test]
     fn a_review_decides_over_the_report_count() {
         let reports = |reporters, review| Reports { reporters, review };
@@ -257,6 +272,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_database_that_is_down_does_not_hold_up_a_check() {
+        let store = Store::down();
+        let codes = [(); 3].map(|()| checksen::analyzers::khqr::check(KHQR));
+        let started = std::time::Instant::now();
+        let checks = with_reports(codes.into(), Some(&store)).await;
+        assert_eq!(checks.len(), 3);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[tokio::test]
     async fn a_qr_and_the_contacts_in_its_caption_can_both_be_reported() {
         let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
             return;
@@ -265,13 +290,10 @@ mod tests {
             .await
             .unwrap();
         let reply = Reply {
-            text: String::new(),
             account: Some("sok@abaa".to_owned()),
             reportable: checksen::analyzers::indicators::in_text("call 012 345 678"),
             html: true,
-            summary: None,
-            devices: false,
-            context: None,
+            ..Reply::default()
         };
         let keyboard = keyboard(Some(&store), &Guard::new(), &reply, Lang::En).unwrap();
         assert_eq!(keyboard.inline_keyboard.len(), 2);

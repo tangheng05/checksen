@@ -1,12 +1,13 @@
 use std::io::Cursor;
 use std::sync::LazyLock;
+use std::time::Instant;
 
 use regex::bytes::Regex;
 use url::Url;
 
 use super::inside::{self, OLE, Power};
 use super::pictures::{self, Pictures};
-use super::{Check, Signal, Subject, khqr, packed, rar};
+use super::{Check, Signal, Subject, khqr, packed, rar, scan};
 
 pub(super) const RTF: &[u8] = br"{\rt";
 /// Pictures up to this size get the full photo check instead.
@@ -105,6 +106,8 @@ pub enum Unread {
     Archive,
     /// Locked with a password.
     Locked,
+    /// A picture that is damaged, of a kind the bot can't open, or takes too much memory.
+    Picture,
     /// Only some of what's inside was seen.
     Part,
     UnknownType,
@@ -115,7 +118,7 @@ impl Unread {
     pub fn hides_all(self) -> bool {
         matches!(
             self,
-            Self::TooBig(_) | Self::DownloadFailed | Self::Archive | Self::Locked
+            Self::TooBig(_) | Self::DownloadFailed | Self::Archive | Self::Locked | Self::Picture
         )
     }
 }
@@ -140,25 +143,33 @@ pub struct Packed {
     pub malwarebazaar: Option<bool>,
 }
 
-/// The first program packed in a zip or 7z, unpacked so its fingerprint can be looked up: archives are
-/// repacked all the time, but the program inside is often already known.
-pub fn packed_program(bytes: &[u8]) -> Option<(String, Vec<u8>)> {
-    let unpack = if bytes.starts_with(packed::SEVEN_Z) {
-        packed::sevenz_entry
-    } else if bytes.starts_with(b"PK\x03\x04") && zip_kind(bytes) == FileKind::Archive {
-        inside::zip_entry
-    } else {
+/// The name and fingerprint of the first program packed in a zip or 7z: archives are repacked all
+/// the time, but the program inside is often already known.
+pub fn packed_fingerprint(bytes: &[u8]) -> Option<(String, String)> {
+    let is_7z = bytes.starts_with(packed::SEVEN_Z);
+    if !is_7z && !(bytes.starts_with(b"PK\x03\x04") && zip_kind(bytes) == FileKind::Archive) {
         return None;
-    };
-    archive_entries(bytes)?
-        .names
-        .into_iter()
-        .filter(|name| kind_from_name(name).is_some_and(is_program))
-        .take(3)
-        .find_map(|name| {
-            let program = unpack(bytes, &name, MAX_PACKED_BYTES)?;
-            Some((name, program))
-        })
+    }
+    let names = archive_entries(bytes)?.names.into_iter();
+    let mut started = Instant::now();
+    let programs = names.filter(|name| kind_from_name(name).is_some_and(is_program));
+    for name in programs.take(3) {
+        if started.elapsed() > inside::ARCHIVE_BUDGET {
+            break;
+        }
+        let (_room, program) = if is_7z {
+            let room = pictures::room(packed::MAX_7Z_COST, &mut started);
+            (room, packed::sevenz_entry(bytes, &name, MAX_PACKED_BYTES))
+        } else {
+            let most = pictures::unpacked(bytes, MAX_PACKED_BYTES);
+            let room = pictures::room(most, &mut started);
+            (room, inside::zip_entry(bytes, &name, MAX_PACKED_BYTES))
+        };
+        if let Some(program) = program {
+            return Some((name, scan::fingerprint(&program)));
+        }
+    }
+    None
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -417,7 +428,7 @@ fn archive_entries(bytes: &[u8]) -> Option<Entries> {
     } else if bytes.starts_with(packed::GZIP) {
         packed::gzip_entries(bytes, max)
     } else if packed::is_tar(bytes) {
-        Some(packed::tar_entries(bytes, max))
+        Some(packed::tar_entries(bytes, bytes.len() as u64, max))
     } else {
         zip_entries(bytes)
     }?;
@@ -448,7 +459,7 @@ fn zip_entries(bytes: &[u8]) -> Option<Entries> {
     })
 }
 
-pub(super) fn is_program(kind: FileKind) -> bool {
+pub fn is_program(kind: FileKind) -> bool {
     kind.is_dangerous() && kind != FileKind::WebPage
 }
 
@@ -490,7 +501,16 @@ pub fn inspect(name: &str, mime: Option<&str>, content: Content, scans: Scans) -
             Some(named @ (FileKind::WindowsProgram | FileKind::OtherProgram)),
         ) => Some(named),
         (Some(real), _) => Some(real),
-        (None, _) => mime.and_then(kind_from_mime).or(named),
+        // Downloaders name videos after their site, like "y2mate.com".
+        (None, _) if bytes.is_none() && named_after_a_site(name) && mime.is_some_and(is_media) => {
+            mime.and_then(kind_from_mime).or(Some(FileKind::Audio))
+        }
+        (None, _) => {
+            let stated = [mime.and_then(kind_from_mime), named];
+            let mut kinds = stated.into_iter().flatten();
+            let dangerous = kinds.clone().find(|kind| kind.is_dangerous());
+            dangerous.or_else(|| kinds.next())
+        }
     };
     let decoy = decoy_extension(name).or(named.filter(|kind| kind.is_harmless_looking()));
     match (decoy, real) {
@@ -559,13 +579,17 @@ pub fn inspect(name: &str, mime: Option<&str>, content: Content, scans: Scans) -
     }
 
     let inside = match (real, bytes) {
-        (Some(FileKind::Image), Some(bytes)) if bytes.len() > BIG_PICTURE_BYTES => inside::Inside {
-            qrs: pictures::open(bytes)
-                .map(khqr::payloads_from_gray)
-                .unwrap_or_default(),
-            cut: true,
-            ..inside::Inside::default()
-        },
+        (Some(FileKind::Image), Some(bytes)) if bytes.len() > BIG_PICTURE_BYTES => {
+            let qrs = khqr::payloads_from_image(bytes);
+            if qrs.is_none() {
+                unread = Some(Unread::Picture);
+            }
+            inside::Inside {
+                qrs: qrs.unwrap_or_default(),
+                cut: true,
+                ..inside::Inside::default()
+            }
+        }
         (Some(real), Some(bytes)) => inside::look(real, bytes),
         _ => inside::Inside::default(),
     };
@@ -608,6 +632,17 @@ pub fn inspect(name: &str, mime: Option<&str>, content: Content, scans: Scans) -
         })),
         signals: unique,
     }
+}
+
+fn named_after_a_site(name: &str) -> bool {
+    let end = name.rsplit_once('.').map(|(_, end)| end.trim());
+    end.is_some_and(|end| end.eq_ignore_ascii_case("com"))
+        && decoy_extension(name).is_none()
+        && super::link::app_brand(name).is_none()
+}
+
+fn is_media(mime: &str) -> bool {
+    mime.starts_with("video/") || mime.starts_with("audio/")
 }
 
 fn is_plain_text(bytes: &[u8]) -> bool {
@@ -888,6 +923,63 @@ mod tests {
     }
 
     #[test]
+    fn an_unread_file_cannot_hide_a_dangerous_name_behind_its_type() {
+        let unread = Content::Unread(Unread::TooBig(20));
+        let zip = zip_with(&[("AndroidManifest.xml", false)]);
+        for (name, warns) in [
+            ("ABA Mobile.apk", true),
+            ("movie.mp4.apk", true),
+            ("setup.exe", true),
+            ("holiday.mp4", false),
+            ("menu.pdf", false),
+        ] {
+            for mime in ["video/mp4", "application/pdf", "image/jpeg"] {
+                let found = inspect(name, Some(mime), unread, Scans::default()).signals;
+                assert_eq!(!found.is_empty(), warns, "{name} as {mime}: {found:?}");
+                if name.ends_with(".apk") {
+                    assert_eq!(found, signals(name, &zip), "{name} as {mime}");
+                }
+            }
+        }
+        let app = Some("application/vnd.android.package-archive");
+        let found = inspect("photo.jpg", app, unread, Scans::default()).signals;
+        let disguised = Signal::DisguisedFile {
+            shown: FileKind::Image,
+            real: FileKind::AndroidApp,
+        };
+        assert_eq!(found, [disguised]);
+    }
+
+    #[test]
+    fn an_unread_video_named_after_a_site_is_no_program() {
+        let unread = Content::Unread(Unread::TooBig(20));
+        let found = |name, mime, content| inspect(name, Some(mime), content, Scans::default());
+        for name in ["y2mate.com", "Video from youtube.com", "Y2MATE.COM"] {
+            for mime in ["video/mp4", "audio/mpeg"] {
+                assert_eq!(found(name, mime, unread).signals, [], "{name} as {mime}");
+            }
+        }
+        for (name, mime, content) in [
+            ("invoice.pdf.com", "application/pdf", unread),
+            ("movie.mp4.com", "video/mp4", unread),
+            ("invoice.pdf.com", "video/mp4", unread),
+            ("photo.jpg.com", "audio/mpeg", unread),
+            ("ABA Mobile.com", "video/mp4", unread),
+            ("y2mate.com", "image/jpeg", unread),
+            ("y2mate.exe", "video/mp4", unread),
+            ("y2mate.apk", "audio/mpeg", unread),
+            ("y2mate.com", "video/mp4", Content::Bytes(b"MZ")),
+            (
+                "y2mate.com",
+                "video/mp4",
+                Content::Bytes(b"\xb4\x09\xcd\x21"),
+            ),
+        ] {
+            assert_ne!(found(name, mime, content).signals, [], "{name} as {mime}");
+        }
+    }
+
+    #[test]
     fn reversed_names_are_flagged() {
         let name = "photo\u{202E}gpj.exe";
         assert!(signals(name, b"MZ").contains(&Signal::HiddenFileName));
@@ -927,15 +1019,21 @@ mod tests {
         use crate::analyzers::rar::tests::rar5_with;
         let zip = zipped(&[("readme.txt", b"hi"), ("course.pdf.exe", b"MZ program")]);
         assert_eq!(
-            packed_program(&zip),
-            Some(("course.pdf.exe".to_owned(), b"MZ program".to_vec()))
+            packed_fingerprint(&zip),
+            Some((
+                "course.pdf.exe".to_owned(),
+                scan::fingerprint(b"MZ program")
+            ))
         );
-        assert_eq!(packed_program(&zipped(&[("a.jpg", b"x")])), None);
+        assert_eq!(packed_fingerprint(&zipped(&[("a.jpg", b"x")])), None);
         assert_eq!(
-            packed_program(&zipped(&[("AndroidManifest.xml", b"")])),
+            packed_fingerprint(&zipped(&[("AndroidManifest.xml", b"")])),
             None
         );
-        assert_eq!(packed_program(&rar5_with(&[("a.exe", b"MZ", false)])), None);
+        assert_eq!(
+            packed_fingerprint(&rar5_with(&[("a.exe", b"MZ", false)])),
+            None
+        );
 
         let scans = Scans {
             packed: Some(Packed {
@@ -1104,6 +1202,31 @@ mod tests {
         assert_eq!((found.qrs.len(), found.pictures), (1, Pictures::Searched));
         pdf.extend(b"trailer<</Encrypt 5 0 R>>");
         assert_eq!(info("a.pdf", &pdf).pictures, Pictures::None);
+    }
+
+    #[test]
+    fn a_file_with_nothing_to_unpack_waits_for_no_other() {
+        let _all = pictures::room(u64::MAX, &mut Instant::now());
+        let reading = std::thread::spawn(|| {
+            let page: &[u8] = b"<html>";
+            for (name, bytes) in [
+                ("a.txt", b"See you at the river".to_vec()),
+                (
+                    "a.pdf",
+                    b"%PDF-1.7\n4 0 obj<<>>stream\nx\nendstream".to_vec(),
+                ),
+                ("a.zip", zipped(&[("a.html", page), ("a.jpg", b"x")])),
+            ] {
+                assert_eq!(packed_fingerprint(&bytes), None, "{name}");
+                signals(name, &bytes);
+            }
+        });
+        let started = Instant::now();
+        while !reading.is_finished() && started.elapsed().as_secs() < 60 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(reading.is_finished());
+        reading.join().unwrap();
     }
 
     #[test]
@@ -1305,10 +1428,13 @@ mod tests {
     fn programs_packed_in_7z_are_unpacked_for_lookups() {
         let packed = sevenz_with(&[("readme.txt", b"hi"), ("course.pdf.exe", b"MZ program")]);
         assert_eq!(
-            packed_program(&packed),
-            Some(("course.pdf.exe".to_owned(), b"MZ program".to_vec()))
+            packed_fingerprint(&packed),
+            Some((
+                "course.pdf.exe".to_owned(),
+                scan::fingerprint(b"MZ program")
+            ))
         );
-        assert_eq!(packed_program(&sevenz_with(&[("a.jpg", b"x")])), None);
+        assert_eq!(packed_fingerprint(&sevenz_with(&[("a.jpg", b"x")])), None);
     }
 
     #[test]

@@ -2,22 +2,35 @@
 
 use std::io::Read;
 use std::sync::LazyLock;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use flate2::read::ZlibDecoder;
-use image::GrayImage;
+use image::{DynamicImage, GrayImage, ImageDecoder};
 use regex::bytes::Regex;
+use tokio::sync::{Semaphore, SemaphorePermit};
 
+use super::inside::ARCHIVE_BUDGET;
 use super::khqr;
 
 const MAX_HEADER: usize = 2_000;
 const MAX_PIXELS: u64 = 60_000_000;
 const MAX_RAW_BYTES: u64 = 256 * 1024 * 1024;
+/// Room for a 108-megapixel phone photo, also a progressive one.
+const MAX_OPEN_BYTES: u64 = 640 * MB;
+/// A progressive JPEG goes over its pixels again for every scan; most have about ten.
+const MAX_SCANNED_PIXELS: u64 = 2_000_000_000;
+/// The biggest JPEG packed once more in a PDF.
+const MAX_PACKED_JPEG_BYTES: u64 = 32 * MB;
+const MAX_EXTRAS_BYTES: u64 = 8 * MB;
+/// The code tables of a real WebP take far less.
+const MAX_TABLES_BYTES: usize = 512 * 1024;
+/// Where the packed data of a WebP with nothing else in it starts.
+const WEBP_DATA: usize = 20;
+const MB: u64 = 1024 * 1024;
 /// The smallest QR code has 21 squares a side, and some PDFs store one pixel per square.
 const MIN_SIDE: u32 = 21;
 /// Below this a picture is likely an icon, so failing to open it isn't worth a mention.
 const ICON_SIDE: u32 = 100;
-const BUDGET: Duration = Duration::from_secs(15);
 
 static STREAM_START: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?-u)>>\s*stream\r?\n").expect("valid regex"));
@@ -36,6 +49,23 @@ static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
 });
 static MASK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?-u)/ImageMask\s+true").expect("valid regex"));
+
+/// Held while up to `bytes` are unpacked or decoded, so many files at once can't fill the memory.
+/// Less than a megabyte never waits. Moves `started` on by the wait, which counts for no budget.
+pub(super) fn room(bytes: u64, started: &mut Instant) -> SemaphorePermit<'static> {
+    static ROOM: Semaphore = Semaphore::const_new((MAX_OPEN_BYTES / MB) as usize);
+    let asked = Instant::now();
+    let room = ROOM.acquire_many((bytes.min(MAX_OPEN_BYTES) / MB) as u32);
+    let room = futures::executor::block_on(tokio::task::unconstrained(room));
+    *started += asked.elapsed();
+    room.expect("never closed")
+}
+
+/// The most that `bytes` can unpack to, but at most `cap`.
+pub(super) fn unpacked(bytes: &[u8], cap: u64) -> u64 {
+    const MAX_RATIO: u64 = 1032;
+    (bytes.len() as u64 * MAX_RATIO).min(cap)
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Pictures {
@@ -60,8 +90,9 @@ pub(super) fn streams(bytes: &[u8]) -> impl Iterator<Item = Stream<'_>> {
     std::iter::from_fn(move || {
         let start = STREAM_START.find_at(bytes, from)?;
         let end = STREAM_END.find_at(bytes, start.end())?;
+        let earliest = start.start().saturating_sub(MAX_HEADER).max(from);
         from = end.end();
-        let before = &bytes[start.start().saturating_sub(MAX_HEADER)..start.end()];
+        let before = &bytes[earliest..start.end()];
         let object = before.windows(3).rposition(|part| part == b"obj");
         Some(Stream {
             settings: &before[object.unwrap_or(0)..],
@@ -80,27 +111,53 @@ impl Stream<'_> {
         std::str::from_utf8(&found[2]).ok()?.parse().ok()
     }
 
-    fn picture(&self) -> Option<GrayImage> {
+    /// `started` is as in `room`.
+    fn picture(&self, started: &mut Instant) -> Option<Opened> {
         let filters: Vec<&[u8]> = FILTER
             .captures_iter(self.settings)
             .filter_map(|found| Some(found.get(1)?.as_bytes()))
             .collect();
         match filters.as_slice() {
-            [b"DCT"] => open(self.data),
-            [b"Flate", b"DCT"] => open(&inflate(self.data, MAX_RAW_BYTES)),
-            [b"Flate"] => self.plain(inflate(self.data, MAX_RAW_BYTES)),
-            [] => self.plain(self.data.to_vec()),
+            [b"DCT"] => open(self.data, started),
+            [b"Flate", b"DCT"] => {
+                // All of it, since what the JPEG takes is only known once it is unpacked.
+                let room = room(MAX_OPEN_BYTES, started);
+                let jpeg = inflate(self.data, MAX_PACKED_JPEG_BYTES);
+                let decoder = decoder(&jpeg)?;
+                cost(&jpeg, &decoder)?;
+                tables_come_early(&jpeg).then_some(())?;
+                decode(decoder, room)
+            }
+            [b"Flate"] => {
+                let raw = unpacked(self.data, self.plain_cap()?);
+                let room = room(self.plain_cost(raw)?, started);
+                Some(ready(self.plain(inflate(self.data, raw))?, room))
+            }
+            [] => {
+                let room = room(self.plain_cost(self.data.len() as u64)?, started);
+                Some(ready(self.plain(self.data.to_vec())?, room))
+            }
             _ => None,
         }
+    }
+
+    /// The memory `plain` takes: the bytes twice, for the copy without its row filters, and the
+    /// pixels as numbers and as shades.
+    fn plain_cost(&self, raw: u64) -> Option<u64> {
+        let pixels = u64::from(self.number("Width")?) * u64::from(self.number("Height")?);
+        (pixels <= MAX_PIXELS).then_some(2 * raw + 3 * pixels)
+    }
+
+    /// The most bytes `plain` accepts, plus one to tell when there are more.
+    fn plain_cap(&self) -> Option<u64> {
+        let (width, height) = (self.number("Width")?, self.number("Height")?);
+        Some(((u64::from(width) * 4 + 1) * u64::from(height) + 3).min(MAX_RAW_BYTES))
     }
 
     /// A picture stored as bare pixels, as shades of gray stretched from black to white. A palette's
     /// colours aren't looked up, since stretching its numbers already tells two colours apart.
     fn plain(&self, mut raw: Vec<u8>) -> Option<GrayImage> {
         let (width, height) = (self.number("Width")?, self.number("Height")?);
-        if u64::from(width) * u64::from(height) > MAX_PIXELS {
-            return None;
-        }
         let bits = match self.number("BitsPerComponent") {
             _ if MASK.is_match(self.settings) => 1,
             Some(bits @ (1 | 2 | 4 | 8)) => bits as usize,
@@ -127,12 +184,12 @@ impl Stream<'_> {
             let bit = at * bits;
             let shift = 8 - bits - bit % 8;
             let value = (line[bit / 8] >> shift) & (0xffu16 >> (8 - bits)) as u8;
-            u32::from(value)
+            u16::from(value)
         };
         let mut shades = Vec::with_capacity(columns * rows);
         for line in raw.chunks_exact(row).take(rows) {
             shades.extend((0..columns).map(|column| {
-                let sum: u32 = (0..colors.min(3))
+                let sum: u16 = (0..colors.min(3))
                     .map(|color| sample(line, column * colors + color))
                     .sum();
                 let ink = if colors == 4 {
@@ -147,7 +204,7 @@ impl Stream<'_> {
         let spread = (high - low).max(1);
         let gray = shades
             .iter()
-            .map(|shade| ((shade - low) * 255 / spread) as u8)
+            .map(|shade| (u32::from(shade - low) * 255 / u32::from(spread)) as u8)
             .collect();
         GrayImage::from_raw(width, height, gray)
     }
@@ -199,15 +256,167 @@ fn paeth(left: u8, up: u8, corner: u8) -> u8 {
     }
 }
 
-/// A JPEG, PNG or WebP in shades of gray, with a cap on the memory it may take.
-pub(super) fn open(bytes: &[u8]) -> Option<GrayImage> {
+/// A picture ready to be searched, and the room to do it in.
+type Opened = (GrayImage, SemaphorePermit<'static>);
+
+fn ready(picture: GrayImage, mut room: SemaphorePermit<'static>) -> Opened {
+    let picture = khqr::framed(picture);
+    // The search makes a copy and a map of it.
+    let needed = (3 * picture.len() as u64).div_ceil(MB) as usize;
+    let kept = room.split(needed.min(room.num_permits()));
+    (picture, kept.unwrap_or(room))
+}
+
+/// A JPEG, PNG or WebP in shades of gray, unless opening it takes too much memory or work.
+/// `started` is as in `room`.
+pub(super) fn open(bytes: &[u8], started: &mut Instant) -> Option<Opened> {
+    let decoder = decoder(bytes)?;
+    let room = room(cost(bytes, &decoder)?, started);
+    tables_come_early(bytes).then_some(())?;
+    decode(decoder, room)
+}
+
+fn decoder(bytes: &[u8]) -> Option<impl ImageDecoder> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
     let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MAX_RAW_BYTES);
+    // For what a PNG holds beside its pixels, which is unpacked right here.
+    limits.max_alloc = Some(MAX_EXTRAS_BYTES);
     reader.limits(limits);
-    Some(reader.decode().ok()?.into_luma8())
+    reader.into_decoder().ok()
+}
+
+/// Whether the code tables of a big lossless WebP all fit into its start, as `webp_kept` counts on.
+/// Only then does unpacking just the start give any pixels.
+fn tables_come_early(bytes: &[u8]) -> bool {
+    let end = WEBP_DATA + MAX_TABLES_BYTES;
+    if !is_plain_lossless(bytes) || bytes.len() <= end {
+        return true;
+    }
+    let mut start = bytes[..end].to_vec();
+    start[4..8].copy_from_slice(&(end as u32 - 8).to_le_bytes());
+    start[16..20].copy_from_slice(&(MAX_TABLES_BYTES as u32).to_le_bytes());
+    // Marked as see-through, it is unpacked right into `pixels`, which keep what came before the end.
+    start[WEBP_DATA + 4] |= 0x10;
+    let Some(decoder) = decoder(&start) else {
+        return false;
+    };
+    let mut pixels = vec![0; decoder.total_bytes() as usize];
+    let _ = decoder.read_image(&mut pixels);
+    pixels.iter().any(|&byte| byte != 0)
+}
+
+/// A WebP that is nothing but one lossless picture.
+fn is_plain_lossless(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"RIFF") && bytes.get(8..16) == Some(b"WEBPVP8L")
+}
+
+fn decode(decoder: impl ImageDecoder, room: SemaphorePermit<'static>) -> Option<Opened> {
+    let picture = DynamicImage::from_decoder(decoder).ok()?;
+    Some(ready(gray(picture)?, room))
+}
+
+/// The memory it takes to decode a picture, or None when that is too much memory or work.
+fn cost(bytes: &[u8], decoder: &impl ImageDecoder) -> Option<u64> {
+    let (width, height) = decoder.dimensions();
+    let pixels = u64::from(width) * u64::from(height);
+    let kept = match bytes {
+        [0xff, 0xd8, ..] => jpeg_kept(bytes, width, height)?,
+        [b'R', b'I', b'F', b'F', ..] => webp_kept(bytes, pixels),
+        _ => 0,
+    };
+    // Then it is turned gray, in two steps when parts are see-through.
+    let copies = 1 + u64::from(decoder.color_type().has_alpha());
+    let cost = decoder.total_bytes() + kept.max(copies * pixels);
+    (cost <= MAX_OPEN_BYTES).then_some(cost)
+}
+
+/// The memory a WebP needs beside its pixels: copies of them, more for an animation, and tables of
+/// up to 4 KB that a lossless one can ask for in 12 bytes each. A lossy one is unpacked by the
+/// size it gives itself, which may not be the picture's.
+fn webp_kept(bytes: &[u8], pixels: u64) -> u64 {
+    if is_plain_lossless(bytes) {
+        return 8 * pixels + 360 * bytes.len().min(MAX_TABLES_BYTES) as u64;
+    }
+    let copies = match bytes.windows(4).any(|part| part == b"ANMF") {
+        true => 12,
+        false => 8,
+    };
+    let (mut packed, mut inner) = (0, 0);
+    for at in 0..bytes.len().saturating_sub(8) {
+        match &bytes[at..at + 4] {
+            b"VP8L" | b"ALPH" => {
+                let size = [at + 4, at + 5, at + 6, at + 7].map(|at| bytes[at]);
+                packed = packed.max(u32::from_le_bytes(size));
+            }
+            b"VP8 " if bytes.len() >= at + 18 => {
+                let side = |at: usize| u64::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]));
+                let sides = (side(at + 14) & 0x3fff, side(at + 16) & 0x3fff);
+                inner = inner.max(sides.0 * sides.1);
+            }
+            _ => {}
+        }
+    }
+    let packed = u64::from(packed).min(bytes.len() as u64);
+    copies * pixels + 2 * inner + 360 * packed
+}
+
+/// The memory a JPEG needs beside its pixels, which is a lot when its scans build on each other,
+/// or None when there are too many scans. Reads more into odd bytes rather than less, since a
+/// crafted file may hide its real start from us.
+fn jpeg_kept(bytes: &[u8], width: u32, height: u32) -> Option<u64> {
+    let pixels = u64::from(width) * u64::from(height);
+    let is_scan = |part: &&[u8]| {
+        part[..2] == [0xda, 0] && (1..=4).contains(&part[3]) && part[2] == 6 + 2 * part[3]
+    };
+    let scans: Vec<u8> = bytes
+        .windows(4)
+        .filter(is_scan)
+        .map(|part| part[3])
+        .collect();
+    let ([_, _, h1, h2], [_, _, w1, w2]) = (height.to_be_bytes(), width.to_be_bytes());
+    let mut most = None;
+    for at in 3..bytes.len().saturating_sub(5) {
+        if bytes[at..at + 5] != [8, h1, h2, w1, w2] {
+            continue;
+        }
+        let colors = bytes[at + 5];
+        let samples = || {
+            let parts = bytes[at + 6..]
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .take(colors.into());
+            parts.map(|part| (u64::from(part[1] >> 4), u64::from(part[1] & 15)))
+        };
+        let builds_on = !matches!(bytes[at - 3], 0xc0 | 0xc1) || scans.iter().any(|&n| n < colors);
+        let kept = if builds_on {
+            if pixels * scans.len() as u64 > MAX_SCANNED_PIXELS {
+                return None;
+            }
+            let across = samples().map(|(across, _)| across).max()?;
+            let down = samples().map(|(_, down)| down).max()?;
+            let all: u64 = samples().map(|(across, down)| across * down).sum();
+            2 * pixels * all / (across * down).max(1)
+        } else {
+            0
+        };
+        most = most.max(Some(kept));
+    }
+    most
+}
+
+fn gray(picture: DynamicImage) -> Option<GrayImage> {
+    if !picture.color().has_alpha() {
+        return Some(picture.into_luma8());
+    }
+    let picture = picture.into_luma_alpha8();
+    let (width, height) = picture.dimensions();
+    let on_white = |&image::LumaA([shade, alpha]): &image::LumaA<u8>| {
+        ((u32::from(shade) * u32::from(alpha) + 255 * (255 - u32::from(alpha))) / 255) as u8
+    };
+    GrayImage::from_raw(width, height, picture.pixels().map(on_white).collect())
 }
 
 pub(super) fn is_picture(stream: &Stream) -> bool {
@@ -215,7 +424,7 @@ pub(super) fn is_picture(stream: &Stream) -> bool {
 }
 
 pub(super) fn qr_codes(bytes: &[u8]) -> (Vec<String>, Pictures) {
-    let started = Instant::now();
+    let mut started = Instant::now();
     let mut found: Vec<String> = Vec::new();
     let mut state = Pictures::None;
     for stream in streams(bytes).filter(is_picture) {
@@ -227,17 +436,19 @@ pub(super) fn qr_codes(bytes: &[u8]) -> (Vec<String>, Pictures) {
         if side < MIN_SIDE {
             continue;
         }
-        let picture = (started.elapsed() < BUDGET)
-            .then(|| stream.picture())
+        let picture = (started.elapsed() < ARCHIVE_BUDGET)
+            .then(|| stream.picture(&mut started))
             .flatten();
         match picture {
-            Some(picture) => {
-                for payload in khqr::payloads_from_gray(picture) {
+            Some((picture, _room)) => {
+                for payload in khqr::payloads_from_framed(picture, started + ARCHIVE_BUDGET) {
                     if !found.contains(&payload) {
                         found.push(payload);
                     }
                 }
-                if side >= ICON_SIDE && state == Pictures::None {
+                if started.elapsed() > ARCHIVE_BUDGET {
+                    state = Pictures::Unread;
+                } else if side >= ICON_SIDE && state == Pictures::None {
                     state = Pictures::Searched;
                 }
             }
@@ -252,6 +463,7 @@ pub(super) fn qr_codes(bytes: &[u8]) -> (Vec<String>, Pictures) {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::io::Write;
+    use std::time::Duration;
 
     use super::*;
     use crate::analyzers::khqr::tests::ABA_MERCHANT;
@@ -289,6 +501,153 @@ pub(crate) mod tests {
             &jpeg,
         ));
         pdf
+    }
+
+    /// The start of a JPEG: its kind of frame, sides, the sampling of each colour, and how many
+    /// scans there are, each with one colour after the first `whole` ones.
+    fn jpeg(
+        kind: u8,
+        (width, height): (u16, u16),
+        samples: &[u8],
+        whole: usize,
+        scans: usize,
+    ) -> Vec<u8> {
+        let colors = samples.len() as u8;
+        let mut out = vec![0xff, 0xd8, 0xff, 0xdb, 0, 67, 0];
+        out.extend([1; 64]);
+        out.extend([0xff, kind, 0, 8 + 3 * colors, 8]);
+        out.extend(height.to_be_bytes());
+        out.extend(width.to_be_bytes());
+        out.push(colors);
+        out.extend((1..).zip(samples).flat_map(|(id, &sample)| [id, sample, 0]));
+        for scan in 0..scans {
+            let colors = if scan < whole { colors } else { 1 };
+            out.extend([0xff, 0xda, 0, 6 + 2 * colors, colors]);
+            out.extend((1..=colors).flat_map(|id| [id, 0]));
+            out.extend([0, 63, 0, 0]);
+        }
+        out
+    }
+
+    #[test]
+    fn pictures_that_take_too_much_to_open_are_refused() {
+        let (baseline, progressive) = (0xc0, 0xc2);
+        let (rgb, phone) = (&[0x11, 0x11, 0x11][..], &[0x22, 0x11, 0x11][..]);
+        let (small, big) = ((4000, 3000), (12000, 9000));
+        for (kind, sides, samples, whole, scans, opened) in [
+            (baseline, small, phone, 1, 1, true),
+            (baseline, big, phone, 1, 1, true),
+            (baseline, big, rgb, 1, 1, true),
+            (progressive, small, rgb, 1, 10, true),
+            (progressive, big, phone, 1, 10, true),
+            (progressive, (65000, 8000), &[0x11][..], 1, 1, false),
+            (progressive, big, phone, 1, 90, false),
+            // Its colours come one after another, so all of it is kept until the last.
+            (baseline, (12000, 12000), rgb, 1, 1, true),
+            (baseline, (12000, 12000), rgb, 0, 3, false),
+            (baseline, (20000, 20000), phone, 1, 1, false),
+        ] {
+            let jpeg = jpeg(kind, sides, samples, whole, scans);
+            let reader = image::ImageReader::new(std::io::Cursor::new(&jpeg));
+            let decoder = reader
+                .with_guessed_format()
+                .unwrap()
+                .into_decoder()
+                .unwrap();
+            let case = format!("{kind:x} {sides:?} {samples:?} {scans}");
+            assert_eq!(cost(&jpeg, &decoder).is_some(), opened, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_webp_is_counted_with_all_it_unpacks() {
+        let chunk = |name: &[u8; 4], body: &[u8]| {
+            let size = (body.len() as u32).to_le_bytes();
+            [name, &size, body].concat()
+        };
+        let webp = |chunks: &[Vec<u8>]| {
+            let body = chunks.concat();
+            let size = (body.len() as u32 + 4).to_le_bytes();
+            [b"RIFF", &size, &b"WEBP"[..], &body].concat()
+        };
+        let lossless = |side: u32, rest: usize| {
+            let sides = (side - 1) | (side - 1) << 14;
+            let body = [&[0x2f], &sides.to_le_bytes()[..], &vec![0; rest]].concat();
+            chunk(b"VP8L", &body)
+        };
+        let canvas = |flags: u8, side: u32| {
+            let side = &(side - 1).to_le_bytes()[..3];
+            chunk(b"VP8X", &[&[flags, 0, 0, 0], side, side].concat())
+        };
+        let animated = |side: u32| {
+            let sides = (side - 1).to_le_bytes();
+            let place = [&[0; 6], &sides[..3], &sides[..3], &[0; 4]].concat();
+            let frame = chunk(b"ANMF", &[place, lossless(side, 9)].concat());
+            webp(&[canvas(2, side), chunk(b"ANIM", &[0; 6]), frame])
+        };
+        let lossy = |side: u16| {
+            let side = side.to_le_bytes();
+            chunk(
+                b"VP8 ",
+                &[&[0x10, 0, 0, 0x9d, 1, 0x2a], &side[..], &side].concat(),
+            )
+        };
+        for (case, bytes, opened) in [
+            ("sticker", webp(&[lossless(512, 100_000)]), true),
+            ("photo", webp(&[lossless(4_000, 1_000_000)]), true),
+            ("flat", webp(&[lossless(12_900, 9)]), false),
+            (
+                "many tables",
+                webp(&[canvas(0, 8), lossless(8, 3_000_000)]),
+                false,
+            ),
+            ("animation", animated(5_000), true),
+            ("big animation", animated(6_900), false),
+            (
+                "the same size",
+                webp(&[canvas(0, 4_000), lossy(4_000)]),
+                true,
+            ),
+        ] {
+            let decoder = decoder(&bytes).expect(case);
+            assert_eq!(cost(&bytes, &decoder).is_some(), opened, "{case}");
+        }
+        let endless = webp(&[lossless(8, 3_000_000)]);
+        assert!(!tables_come_early(&endless));
+        // What is unpacked is much bigger than the picture says it is.
+        let bytes = webp(&[canvas(0, 8), lossy(16_383)]);
+        assert!(cost(&bytes, &decoder(&bytes).unwrap()).unwrap() > 400 * MB);
+    }
+
+    #[test]
+    fn a_big_colour_profile_is_not_unpacked() {
+        let mut png = Vec::new();
+        let picture = image::GrayImage::new(8, 8);
+        let mut out = std::io::Cursor::new(&mut png);
+        picture.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        let profile = deflated(&vec![0; 2 * MAX_EXTRAS_BYTES as usize]);
+        let chunk = [&b"iCCPp\0\0"[..], &profile].concat();
+        let mut crc = flate2::Crc::new();
+        crc.update(&chunk);
+        let size = (chunk.len() as u32 - 4).to_be_bytes();
+        let chunk = [&size[..], &chunk, &crc.sum().to_be_bytes()].concat();
+        png.splice(33..33, chunk);
+        let mut decoder = decoder(&png).expect("a picture without its profile");
+        assert!(decoder.icc_profile().unwrap().is_none());
+    }
+
+    #[test]
+    fn waiting_for_room_uses_up_no_budget() {
+        let held = room(u64::MAX, &mut Instant::now());
+        let waiting = std::thread::spawn(|| {
+            let asked = Instant::now();
+            let mut started = asked;
+            drop(room(MB, &mut started));
+            started - asked
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        drop(held);
+        assert!(waiting.join().unwrap() >= Duration::from_millis(100));
     }
 
     #[test]

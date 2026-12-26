@@ -1,3 +1,6 @@
+pub mod quiz;
+
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use khqr_core::{Currency, DecodedKhqr};
@@ -9,9 +12,11 @@ use crate::analyzers::inside::Power;
 use crate::analyzers::intent::Intent;
 use crate::analyzers::link::{self, LinkInfo};
 use crate::analyzers::llm::{MessageKind, ScamCategory};
+use crate::analyzers::page::ASKS;
 use crate::analyzers::pictures::Pictures;
 use crate::analyzers::reputation::Threat;
 use crate::analyzers::sites::{Kind, Site};
+use crate::analyzers::text::is_blank;
 use crate::analyzers::{Check, Signal, Subject};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -71,35 +76,35 @@ const fn text(km: &'static str, en: &'static str) -> Text {
 
 /// What CheckSen does; `help` adds what it keeps and which AI sees messages.
 const HELP_BODY: Text = text(
-    "សូមផ្ញើសារ តំណ (link) កូដ KHQR រូបថតអេក្រង់ ឬឯកសារ ដែលអ្នកសង្ស័យ មកទីនេះ។ ខ្ញុំនឹងប្រាប់ថា QR បង់ប្រាក់ទៅអ្នកណា តំណនាំទៅគេហទំព័រណា ឯកសារនោះជាអ្វីពិតប្រាកដ និងសារនោះមានសញ្ញាបោកប្រាស់ឬអត់។\n\nបើអ្នកដឹងថាវាជាការបោកប្រាស់ ចុច 🚩 នៅក្រោមចម្លើយរបស់ខ្ញុំ។ ពេលមានអ្នក ៣ នាក់រាយការណ៍ CheckSen នឹងព្រមានអ្នកដទៃ ហើយក្រុមការងាររបស់យើងនឹងពិនិត្យវា។ បើខ្ញុំឆ្លើយខុស សូមចុច 👎។\n\nក្នុងក្រុម admin អាចផ្ញើ /protect ហើយខ្ញុំនឹងព្រមានក្រុមដោយស្ងាត់ៗ ពេលឃើញសារបោកប្រាស់។\n\nផ្ញើ /scams ដើម្បីស្គាល់ល្បិចបោកប្រាស់ទូទៅ និងរបៀបសម្គាល់វា។",
-    "Send me a message, link, KHQR code, screenshot or file you're unsure about. I'll tell you who a QR really pays, where a link goes, what a file really is, and whether a message has scam signs.\n\nIf you know it's a scam, tap 🚩 under my reply. Once 3 people report it, CheckSen warns others, and our team reviews it. If I got something wrong, tap 👎.\n\nIn a group, an admin can send /protect and I'll quietly warn the group about scams.\n\nSend /scams to learn the most common scams and how to spot them.",
+    "ផ្ញើសារ link កូដ KHQR រូបថតអេក្រង់ ឬឯកសារដែលអ្នកមិនច្បាស់ មកឱ្យខ្ញុំ។ ខ្ញុំនឹងប្រាប់ថា QR នោះបង់ប្រាក់ទៅអ្នកណា link នាំទៅគេហទំព័រណា ឯកសារនោះជាអ្វីពិតប្រាកដ និងថាសារនោះមានសញ្ញាបោកប្រាស់ឬអត់។\n\nបើអ្នកដឹងថាវាជាការបោកប្រាស់ សូមចុច 🚩 នៅក្រោមចម្លើយរបស់ខ្ញុំ។ ពេលមានអ្នករាយការណ៍គ្រប់ ៣ នាក់ CheckSen នឹងព្រមានអ្នកដទៃ ហើយក្រុមការងាររបស់យើងនឹងពិនិត្យមើលវា។ បើខ្ញុំប្រាប់ខុស សូមចុច 👎។\n\nក្នុងក្រុម admin អាចផ្ញើ /protect នោះខ្ញុំនឹងជួយព្រមានក្រុមដោយស្ងាត់ៗ ពេលឃើញសារបោកប្រាស់។\n\nផ្ញើ /guard ដើម្បីឱ្យខ្ញុំជួយមើលឆាតឯកជនរបស់អ្នក ហើយប្រាប់តែអ្នក ពេលឃើញសញ្ញាបោកប្រាស់។\n\nក្នុងឆាតណាក៏បាន ឆ្លើយតបទៅសារណាមួយ ហើយវាយ @CheckSen_bot ខ្ញុំនឹងឆែកវានៅទីនោះ។\n\nផ្ញើ /scams ដើម្បីស្គាល់ល្បិចបោកប្រាស់ដែលឧស្សាហ៍ជួបជាងគេ និងរបៀបសម្គាល់វា។",
+    "Send me a message, link, KHQR code, screenshot or file you're unsure about. I'll tell you who a QR really pays, where a link goes, what a file really is, and whether a message has scam signs.\n\nIf you know it's a scam, tap 🚩 under my reply. Once 3 people report it, CheckSen warns others, and our team reviews it. If I got something wrong, tap 👎.\n\nIn a group, an admin can send /protect and I'll quietly warn the group about scams.\n\nSend /guard and I'll watch your private chats and tell only you when something has scam signs.\n\nIn any chat, reply to a message with @CheckSen_bot and I'll check it there.\n\nSend /scams to learn the most common scams and how to spot them.",
 );
 pub const WELCOME: Text = text(
-    "សួស្តី! ខ្ញុំជា CheckSen 👋\nមុនចុចតំណ ឬបង់ប្រាក់ ផ្ញើវាមកខ្ញុំពិនិត្យសិន៖\n• សារដែលអ្នកសង្ស័យ (forward មកក៏បាន)\n• តំណ (link)\n• រូប KHQR ឬរូបថតអេក្រង់\n• ឯកសារ ដូចជា .apk\n\nខ្ញុំនឹងប្រាប់កម្រិតហានិភ័យ និងហេតុផល ក្នុងរយៈពេលប៉ុន្មានវិនាទី។ ចុច /help ដើម្បីដឹងបន្ថែម។\n\nI reply in English too: just write to me in English.",
+    "សួស្តី! ខ្ញុំជា CheckSen 👋\nមុននឹងចុច link ឬបង់ប្រាក់ សូមផ្ញើវាមកឱ្យខ្ញុំឆែកសិន៖\n• សារដែលអ្នកមិនច្បាស់ (forward មកក៏បាន)\n• link\n• កូដ KHQR ឬរូបថតអេក្រង់\n• ឯកសារ ដូចជា .apk\n\nក្នុងរយៈពេលប៉ុន្មានវិនាទី ខ្ញុំនឹងប្រាប់កម្រិតហានិភ័យ និងមូលហេតុ។ ចុច /help ដើម្បីដឹងបន្ថែម។\n\nI reply in English too: just write to me in English.",
     "Hi! I'm CheckSen 👋\nBefore you click a link or pay, send it to me first:\n• a message you're unsure about (forwarding works)\n• a link\n• a KHQR code or a screenshot\n• a file, like an .apk\n\nWithin seconds I'll tell you the risk level and why. Tap /help to learn more.",
 );
 pub const GREETING: Text = text(
-    "សួស្តី! 👋 ផ្ញើសារ តំណ QR ឬរូបថតអេក្រង់ ដែលអ្នកសង្ស័យ មកខ្ញុំពិនិត្យឱ្យ។",
+    "សួស្តី! 👋 ផ្ញើសារ link កូដ QR ឬរូបថតអេក្រង់ដែលអ្នកមិនច្បាស់ មកឱ្យខ្ញុំឆែក។",
     "Hi! 👋 Send me a message, link, QR code or screenshot you're unsure about, and I'll check it.",
 );
 pub const CANT_LISTEN: Text = text(
-    "ខ្ញុំមិនទាន់អាចស្តាប់ ឬមើលវាបានទេ។ សូមវាយអក្សរនូវអ្វីដែលគេនិយាយ ឬផ្ញើរូបថតអេក្រង់មកវិញ។",
+    "ខ្ញុំមិនទាន់អាចស្តាប់ ឬមើលវាបានទេ។ សូមវាយប្រាប់អ្វីដែលគេនិយាយ ឬផ្ញើរូបថតអេក្រង់មកវិញ។",
     "I can't listen to or watch this yet. Type what they said, or send me a screenshot instead.",
 );
 pub const VOICE_TOO_LONG: Text = text(
-    "សារសំឡេងនេះវែងពេក (លើស ២ នាទី)។ សូមវាយអក្សរនូវផ្នែកសំខាន់ ឬផ្ញើរូបថតអេក្រង់មកវិញ។",
+    "សារសំឡេងនេះវែងពេកសម្រាប់ខ្ញុំ (លើស ២ នាទី)។ សូមវាយប្រាប់ត្រង់ចំណុចសំខាន់ ឬផ្ញើរូបថតអេក្រង់មកវិញ។",
     "This voice message is too long for me (over 2 minutes). Type the important part, or send a screenshot instead.",
 );
 pub const VOICE_UNHEARD: Text = text(
-    "ខ្ញុំស្តាប់មិនបានច្បាស់ពាក្យក្នុងសារសំឡេងនេះទេ។ សូមវាយអក្សរនូវអ្វីដែលគេនិយាយ។",
+    "ខ្ញុំស្តាប់ពាក្យក្នុងសារសំឡេងនេះមិនច្បាស់ទេ។ សូមវាយប្រាប់អ្វីដែលគេនិយាយ។",
     "I couldn't make out the words in this voice message. Please type what they said.",
 );
 pub const ABOUT_CONTACT: Text = text(
-    "ដើម្បីពិនិត្យលេខមួយ សូមចែករំលែកទំនាក់ទំនង (Share contact) របស់គេមកខ្ញុំ ឬ forward សាររបស់គេមក។ ខ្ញុំនឹងប្រាប់ថាមានអ្នកផ្សេងរាយការណ៍លេខនោះឬអត់។ តែលេខមួយ មិនអាចបង្ហាញថាអ្នកណាជាម្ចាស់ពិតប្រាកដបានទេ៖\n• បើគេអះអាងថាមកពីធនាគារ ឬក្រុមហ៊ុន សូមតេទៅលេខដែលមានក្នុងកម្មវិធី ឬគេហទំព័រផ្លូវការរបស់គេ មិនមែនលេខដែលគេឱ្យអ្នកទេ។\n• បើគេឱ្យបង់ប្រាក់ សូមផ្ញើ QR ឬសារដែលគេផ្ញើមក ឱ្យខ្ញុំពិនិត្យ។",
+    "ដើម្បីឆែកលេខណាមួយ សូម Share contact របស់គេមកឱ្យខ្ញុំ ឬ forward សាររបស់គេមក ហើយខ្ញុំនឹងប្រាប់ថាមានអ្នកដទៃធ្លាប់រាយការណ៍លេខនោះឬអត់។ ប៉ុន្តែលេខតែមួយមុខ មិនអាចបង្ហាញថាអ្នកណានៅពីក្រោយពិតប្រាកដបានទេ៖\n• បើគេថាគេមកពីធនាគារ ឬក្រុមហ៊ុនណាមួយ សូមតេទៅលេខដែលមានក្នុង app ឬគេហទំព័រផ្លូវការរបស់ក្រុមហ៊ុននោះ កុំតេទៅលេខដែលគេឱ្យអ្នក។\n• បើគេឱ្យអ្នកបង់ប្រាក់ សូមផ្ញើកូដ QR ឬសារដែលគេផ្ញើមក មកឱ្យខ្ញុំឆែក។",
     "To check a number, share their contact card with me or forward a message from them, and I'll tell you whether others reported it. But a number alone can't show who's really behind it:\n• If they say they're from a bank or company, call the number in that company's official app or website, not a number they gave you.\n• If they want you to pay, send me their QR code or the message they sent, and I'll check it.",
 );
 pub const NOTHING_IN_PHOTO: Text = text(
-    "រូបនេះមិនមាន QR កូដ ឬអក្សរសារ ដែលខ្ញុំអាចពិនិត្យបានទេ។ បើជារូប QR សូមថតឱ្យច្បាស់ ឱ្យឃើញ QR ទាំងមូល។ បើជាសារ សូមផ្ញើរូបថតអេក្រង់សារនោះ ឬចម្លងអក្សរមក។",
+    "រូបនេះមិនមានកូដ QR ឬអក្សរសារសម្រាប់ឱ្យខ្ញុំឆែកទេ។ បើជារូប QR សូមថតឱ្យច្បាស់ ឱ្យឃើញកូដទាំងមូល។ បើជាសារ សូមផ្ញើរូបថតអេក្រង់សារនោះ ឬ paste អក្សរសារនោះមក។",
     "This photo has no QR code or message text for me to check. If it's a QR, take a clear photo of the whole code. If it's a message, send a screenshot of it or paste the text.",
 );
 /// For messages forwarded from Telegram's own service account, which nobody else can send as.
@@ -108,36 +113,36 @@ pub const FROM_TELEGRAM: Text = text(
     "ℹ️ This message really is from Telegram's official account.\n👉 Never give the code in it to anyone, even someone who says they're from Telegram. If you didn't ask for this code, someone is trying to get into your account: turn on Two-Step Verification in Settings → Privacy and Security.",
 );
 pub const TOO_SHORT: Text = text(
-    "ខ្ញុំមិនអាចពិនិត្យពាក្យខ្លីៗបែបនេះបានទេ។ សូមផ្ញើសារទាំងមូល Link ឬ KHQR ដែលអ្នកបានទទួល មកខ្ញុំពិនិត្យ។",
+    "ខ្ញុំមិនអាចឆែកតែប៉ុណ្ណឹងបានទេ។ សូម forward សារទាំងមូល link ឬ KHQR ដែលអ្នកទទួលបាន មកឱ្យខ្ញុំ។",
     "I can't check this on its own. Forward me the whole message, link or KHQR you got.",
 );
 pub const NOTHING_TO_CHECK: Text = text(
-    "គ្មានអ្វីត្រូវពិនិត្យក្នុងទីតាំងទេ។ សូមផ្ញើសារ តំណ ឬ QR ដែលអ្នកសង្ស័យ មកវិញ។",
+    "ទីតាំង (location) មិនមានអ្វីត្រូវឆែកទេ។ សូមផ្ញើសារ link ឬកូដ QR ដែលអ្នកមិនច្បាស់ មកឱ្យខ្ញុំ។",
     "There's nothing to check in a location. Send me a message, link or QR code you're unsure about.",
 );
 const QR_IN_CHAT: Text = text(
-    "ផ្ញើ QR នេះទៅ CheckSen ក្នុងការជជែកផ្ទាល់ ដើម្បីដឹងថាវាបង់ទៅអ្នកណា។",
+    "ផ្ញើ QR នេះទៅ CheckSen ក្នុងឆាតផ្ទាល់ខ្លួន ដើម្បីដឹងថាវាបង់ទៅអ្នកណាពិតប្រាកដ។",
     "Send this QR to CheckSen in a private chat to see who it really pays.",
 );
 pub const LANG_ASK: Text = text(
     "🌐 តើអ្នកចង់ឱ្យខ្ញុំឆ្លើយជាភាសាអ្វី?",
     "🌐 Which language should I reply in?",
 );
-pub const LANG_SET: Text = text("យល់ព្រម ខ្ញុំនឹងឆ្លើយជាភាសាខ្មែរ។", "OK, I'll reply in English.");
+pub const LANG_SET: Text = text("បាន ខ្ញុំនឹងឆ្លើយជាភាសាខ្មែរ។", "OK, I'll reply in English.");
 pub const LANG_FAILED: Text = text(
-    "មិនអាចរក្សាទុកភាសាបានទេពេលនេះ។ សូមសាកម្តងទៀត។",
+    "ពេលនេះមិនអាចរក្សាទុកភាសាបានទេ។ សូមសាកម្តងទៀត។",
     "Couldn't save your language right now. Please try again.",
 );
 pub const UNCHECKABLE: Text = text(
-    "គ្មានអ្វីត្រូវពិនិត្យក្នុងនេះទេ។ សូម forward សារ តំណ ឬឯកសារ ដែលអ្នកសង្ស័យ មកខ្ញុំ។",
+    "ក្នុងនេះគ្មានអ្វីឱ្យខ្ញុំឆែកទេ។ សូម forward សារ link ឬឯកសារដែលអ្នកសង្ស័យ មកខ្ញុំ។",
     "There's nothing here for me to check. Forward me the message, link or file you're unsure about.",
 );
 const THANKS: Text = text(
-    "រីករាយបានជួយ! ពេលណាអ្នកសង្ស័យសារ តំណ ឬ QR ណាមួយទៀត ផ្ញើមកខ្ញុំបានជានិច្ច។",
+    "រីករាយដែលបានជួយ! ពេលណាអ្នកសង្ស័យសារ link ឬ QR ណាមួយទៀត ផ្ញើមកខ្ញុំបានជានិច្ច។",
     "Happy to help! Whenever you're unsure about a message, link or QR code, send it to me.",
 );
 const ALREADY_SCAMMED: Text = text(
-    "សូមធ្វើតាមនេះភ្លាមៗ៖\n1. តេទៅធនាគាររបស់អ្នកឥឡូវនេះ តាមលេខក្នុងកម្មវិធី ឬនៅខាងក្រោយកាត ហើយសុំឱ្យគេបញ្ឈប់ការផ្ទេរ ឬបង្កកគណនីសិន។\n2. បើអ្នកបានប្រាប់លេខកូដ ឬលេខសម្ងាត់ សូមប្តូរលេខសម្ងាត់ភ្លាម។ ក្នុង Telegram ចូល Settings → Devices ហើយបិទឧបករណ៍ផ្សេងទាំងអស់ រួចបើក Two-Step Verification។\n3. កុំបង់លុយឱ្យអ្នកណាដែលសន្យាថាអាចយកលុយមកវិញឱ្យ។ នោះក៏ជាការបោកប្រាស់ដែរ។\n4. ទុករូបថតអេក្រង់ និងលេខប្រតិបត្តិការ ហើយរាយការណ៍ទៅធនាគារ និងប៉ូលិស (hotline.police.gov.kh)។",
+    "សូមធ្វើតាមនេះភ្លាមៗ៖\n1. តេទៅធនាគាររបស់អ្នកឥឡូវនេះ តាមលេខក្នុង app ឬនៅខាងក្រោយកាត ហើយសុំឱ្យគេបញ្ឈប់ការផ្ទេរ ឬបង្កកគណនី។\n2. បើអ្នកបានប្រាប់លេខកូដ ឬលេខសម្ងាត់ សូមប្តូរលេខសម្ងាត់ភ្លាម។ ក្នុង Telegram ចូល Settings → Devices ហើយបិទឧបករណ៍ផ្សេងទាំងអស់ រួចបើក Two-Step Verification។\n3. កុំបង់លុយឱ្យអ្នកណាដែលសន្យាថាយកលុយមកវិញឱ្យ។ នោះក៏ជាការបោកប្រាស់ដែរ។\n4. ទុករូបថតអេក្រង់ និងលេខប្រតិបត្តិការ ហើយរាយការណ៍ទៅធនាគារ និងប៉ូលិស (hotline.police.gov.kh)។",
     "Do this now:\n1. Call your bank right away on the number in its app or on the back of your card, and ask them to stop the transfer or freeze your account.\n2. If you shared a code or password, change your password now. In Telegram, go to Settings → Devices, end all other sessions, and turn on Two-Step Verification.\n3. Don't pay anyone who promises to get your money back. That's a scam too.\n4. Keep screenshots and the transaction ID, and report it to your bank and the police (hotline.police.gov.kh).",
 );
 pub const OPENED_ASK: Text = text(
@@ -145,33 +150,33 @@ pub const OPENED_ASK: Text = text(
     "🆘 Which device did you open it on?",
 );
 const ABOUT_CODES: Text = text(
-    "ធនាគារ Wing Telegram និងប៉ូលិស មិនដែលសុំលេខកូដ OTP លេខ PIN ឬលេខសម្ងាត់របស់អ្នកទេ មិនថាតាមសារ តាមទូរស័ព្ទ ឬតាមតំណឡើយ។ បើនរណាម្នាក់សុំ នោះជាការបោកប្រាស់។ លេខកូដ OTP សម្រាប់តែអ្នកវាយចូលក្នុងកម្មវិធីដោយខ្លួនឯងប៉ុណ្ណោះ។",
+    "ធនាគារ Wing Telegram និងប៉ូលិស មិនដែលសុំលេខកូដ OTP លេខ PIN ឬលេខសម្ងាត់របស់អ្នកទេ មិនថាតាមសារ តាមទូរស័ព្ទ ឬតាម link ឡើយ។ បើមានអ្នកណាសុំ នោះជាការបោកប្រាស់។ លេខកូដ OTP គឺសម្រាប់តែអ្នកវាយចូលក្នុង app ដោយខ្លួនឯងប៉ុណ្ណោះ។",
     "Banks, Wing, Telegram and the police never ask for your OTP code, PIN or password, whether by message, phone call or link. If someone asks, it's a scam. An OTP is only for you to type into the app yourself.",
 );
 // hotline.police.gov.kh: the police's "Hotline Scam Reporting 24/7" form (2026-11-20).
 const HOW_TO_REPORT: Text = text(
-    "ដើម្បីរាយការណ៍៖\n• បើអ្នកបានបាត់លុយ ឬប្រាប់លេខកូដ សូមតេទៅធនាគាររបស់អ្នកមុនគេ តាមលេខក្នុងកម្មវិធី។\n• ក្នុង Telegram សូមបើកគណនី ឬឆានែលនោះ ចុច ⋮ ហើយជ្រើស Report។\n• ចុច 🚩 នៅក្រោមចម្លើយរបស់ CheckSen ដើម្បីឱ្យវាព្រមានអ្នកដទៃអំពីលេខ គណនី ឬគេហទំព័រនោះ។\n• រាយការណ៍ទៅប៉ូលិសតាមអនឡាញ៖ hotline.police.gov.kh",
+    "ដើម្បីរាយការណ៍ការបោកប្រាស់៖\n• បើអ្នកបានបាត់លុយ ឬប្រាប់លេខកូដ សូមតេទៅធនាគាររបស់អ្នកមុនគេ តាមលេខក្នុង app។\n• ក្នុង Telegram សូមបើកគណនី ឬឆានែលនោះ ចុច ⋮ ហើយជ្រើស Report។\n• ចុច 🚩 នៅក្រោមចម្លើយរបស់ CheckSen ដើម្បីឱ្យ CheckSen ព្រមានអ្នកដទៃអំពីលេខ គណនី ឬគេហទំព័រនោះ។\n• រាយការណ៍ទៅប៉ូលិសតាមអនឡាញ៖ hotline.police.gov.kh",
     "To report a scam:\n• If you lost money or shared a code, call your bank first, on the number in its app.\n• In Telegram, open that account or channel, tap ⋮ and choose Report.\n• Tap 🚩 under a CheckSen reply so it warns others about that number, account or site.\n• Report it to the police online: hotline.police.gov.kh",
 );
 /// The rest of the privacy answer, after what CheckSen keeps and which AI sees messages.
 const PRIVACY_REST: Text = text(
-    "តំណភ្ជាប់ត្រូវបានពិនិត្យជាមួយបញ្ជីគេហទំព័រគ្រោះថ្នាក់របស់ Google និង URLhaus។ ឯកសារត្រូវបានពិនិត្យក្នុងអង្គចងចាំ ហើយលុបចោលភ្លាម។ មានតែលេខសម្គាល់ឯកសារ (hash) ប៉ុណ្ណោះ ដែលត្រូវផ្ញើទៅ VirusTotal និង MalwareBazaar មិនមែនឯកសារខ្លួនឯងទេ។ បើអ្នករាយការណ៍ការបោកប្រាស់ CheckSen រក្សាទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ ជាមួយលេខ Telegram របស់អ្នកដែលបានបំប្លែងជាកូដ (hash)។ ចុច /forget ដើម្បីលុបការរាយការណ៍ សារដែលអ្នកបានចែករំលែក និងភាសាដែលខ្ញុំចងចាំ។",
-    "Links are checked against Google's and URLhaus's lists of dangerous sites. Files are checked in memory and deleted; only a file's fingerprint (hash) is sent to VirusTotal and MalwareBazaar, never the file itself. If you report a scam, CheckSen stores only that phone number, username, website or QR account, with your Telegram ID hashed. Tap /forget to delete your reports, anything you shared, and your saved language.",
+    "Link ត្រូវបានឆែកជាមួយបញ្ជីគេហទំព័រគ្រោះថ្នាក់របស់ Google និង URLhaus។ បើ link របស់អ្នកនាំទៅរក app ឬកម្មវិធី CheckSen អាចទាញយកវាចូលក្នុង memory ដើម្បីឆែក រួចលុបវាចោលវិញ។ ឯកសារត្រូវបានឆែកនៅក្នុងអង្គចងចាំ រួចលុបចោលវិញ គឺផ្ញើតែកូដសម្គាល់ឯកសារ (hash) ប៉ុណ្ណោះទៅ VirusTotal និង MalwareBazaar មិនដែលផ្ញើឯកសារនោះទៅទេ។ បើអ្នករាយការណ៍ការបោកប្រាស់ CheckSen រក្សាទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ ជាមួយលេខ Telegram របស់អ្នកដែលបានបំប្លែងជាកូដ (hash)។ បើអ្នកបើក /guard សារក្នុងឆាតឯកជនរបស់អ្នកត្រូវឆែកតែនៅលើម៉ាស៊ីនមេរបស់ CheckSen ប៉ុណ្ណោះ មិនផ្ញើទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកដែរ។ ចុច /forget ដើម្បីលុបការរាយការណ៍របស់អ្នក អ្វីដែលអ្នកបានចែករំលែក និងភាសាដែលបានរក្សាទុក។",
+    "Links are checked against Google's and URLhaus's lists of dangerous sites. If a link you send leads to an app or program, CheckSen may download it into memory to check it, then drops it. Files are checked in memory and deleted; only a file's fingerprint (hash) is sent to VirusTotal and MalwareBazaar, never the file itself. If you report a scam, CheckSen stores only that phone number, username, website or QR account, with your Telegram ID hashed. If you turn on /guard, messages in your private chats are checked only on CheckSen's server: they never go to AI or outside services, and aren't saved. Tap /forget to delete your reports, anything you shared, and your saved language.",
 );
 const KEEPS: Text = text(
     "CheckSen មិនរក្សាទុកសារ រូបភាព ឬសារសំឡេងរបស់អ្នកទេ លុះត្រាតែអ្នកជ្រើសរើសចែករំលែកវា ក្រោយពេលចុច 👎។ ខ្ញុំចងចាំតែភាសាដែលអ្នកប្រើ រយៈពេល ៣០ ថ្ងៃ ជាមួយលេខ Telegram របស់អ្នកដែលបានបំប្លែងជាកូដ (hash)។",
     "CheckSen doesn't keep your messages, images or voice messages, unless you choose to share one after tapping 👎. It remembers only the language you use, for 30 days, under a hashed Telegram ID.",
 );
 const AI_SHARED: Text = text(
-    "ដើម្បីពិនិត្យ អត្ថបទ រូបភាព សារសំឡេង និងឯកសារសំឡេងខ្លីៗ អាចត្រូវបានផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ ដែលអាចយកទៅកែលម្អសេវារបស់គេ ហើយមនុស្សអាចមើលឃើញ។ សូមបិទលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
-    "To check them, text, images, voice messages and short audio files may be sent to an outside company's AI service, which may use them to improve its service and let people see them. Please hide account numbers and personal details before sending.",
+    "ដើម្បីឆែក អត្ថបទ រូបភាព (រួមទាំងរូបដែលមានកូដ QR) សារសំឡេង ឯកសារសំឡេងខ្លីៗ និងអត្ថបទលើទំព័រក្នុង link ដែលអ្នកផ្ញើ អាចត្រូវផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ។ គេអាចយកវាទៅកែលម្អសេវារបស់គេ ហើយមនុស្សក៏អាចមើលឃើញដែរ។ សូមបិទលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
+    "To check them, text, images (including ones with a QR code), voice messages, short audio files and the text of a page behind a link you send may be sent to an outside company's AI service, which may use them to improve its service and let people see them. Please hide account numbers and personal details before sending.",
 );
 const AI_PRIVATE: Text = text(
-    "ដើម្បីពិនិត្យ អត្ថបទ រូបភាព សារសំឡេង និងឯកសារសំឡេងខ្លីៗ អាចត្រូវបានផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ ដែលមិនយកវាទៅបង្វឹក AI របស់គេទេ។ ទោះយ៉ាងណា សូមបិទលេខគណនីសិន មុនផ្ញើ។",
-    "To check them, text, images, voice messages and short audio files may be sent to an outside company's AI service, which doesn't use them to train its AI. Please still hide account numbers before sending.",
+    "ដើម្បីឆែក អត្ថបទ រូបភាព (រួមទាំងរូបដែលមានកូដ QR) សារសំឡេង ឯកសារសំឡេងខ្លីៗ និងអត្ថបទលើទំព័រក្នុង link ដែលអ្នកផ្ញើ អាចត្រូវផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ។ គេមិនយកវាទៅបង្វឹក AI របស់គេទេ។ ទោះយ៉ាងណា សូមបិទលេខគណនីសិន មុនផ្ញើ។",
+    "To check them, text, images (including ones with a QR code), voice messages, short audio files and the text of a page behind a link you send may be sent to an outside company's AI service, which doesn't use them to train its AI. Please still hide account numbers before sending.",
 );
 const AI_OFF: Text = text(
-    "សារត្រូវបានពិនិត្យតែដោយច្បាប់ផ្ទាល់របស់ CheckSen នៅលើម៉ាស៊ីនមេរបស់ខ្លួនប៉ុណ្ណោះ គ្មានសេវា AI ណាមើលឃើញវាទេ។",
+    "CheckSen ឆែកសារដោយប្រើតែច្បាប់ផ្ទាល់របស់ខ្លួន នៅលើម៉ាស៊ីនមេផ្ទាល់ប៉ុណ្ណោះ។ គ្មានសេវា AI ណាមើលឃើញសារទេ។",
     "Messages are checked only by CheckSen's own rules on its server; no AI service sees them.",
 );
 
@@ -248,11 +253,18 @@ pub fn start(payload: Option<&str>, ai: Ai, lang: Lang) -> &'static str {
         Some("codes") => ABOUT_CODES.get(lang),
         Some("privacy") => PRIVACY.get(ai, lang),
         Some("help") => help(ai, lang),
+        Some(payload) if opens_guard(payload) => GUARD_HOW.get(lang),
         _ => WELCOME.get(lang),
     }
 }
+
+/// Telegram opens the bot with `bizChat` and an id from the chats someone connected it to.
+pub fn opens_guard(payload: &str) -> bool {
+    payload == "guard" || payload.starts_with("bizChat")
+}
+
 const OTHER_QUESTION: Text = text(
-    "ខ្ញុំអាចជួយពិនិត្យតែសារ តំណ កូដ QR រូបថតអេក្រង់ និងឯកសារ ដែលអ្នកសង្ស័យប៉ុណ្ណោះ។ សូម forward ឬចម្លងសារនោះមកខ្ញុំ ខ្ញុំនឹងប្រាប់ថាវាមានសញ្ញាបោកប្រាស់ឬអត់។",
+    "ខ្ញុំអាចជួយឆែកបានតែសារ link កូដ QR រូបថតអេក្រង់ និងឯកសារដែលអ្នកសង្ស័យប៉ុណ្ណោះ។ សូម forward ឬចម្លងសារនោះផ្ញើមកខ្ញុំ ខ្ញុំនឹងប្រាប់ថាមានសញ្ញាបោកប្រាស់ឬអត់។",
     "I can only check messages, links, QR codes, screenshots and files you're unsure about. Forward or paste the message to me and I'll tell you whether it has scam signs.",
 );
 
@@ -281,19 +293,19 @@ pub const FORGET: Text = text(
 pub const INTENDED_BUTTON: Text = text("✅ ត្រូវ", "✅ Yes");
 pub const NOT_INTENDED_BUTTON: Text = text("❌ មិនត្រូវ", "❌ No");
 pub const INTENDED: Text = text(
-    "ល្អណាស់។ សូមពិនិត្យឈ្មោះអ្នកទទួលក្នុងកម្មវិធីធនាគារម្តងទៀត មុនចុចបង់ប្រាក់។",
+    "ល្អណាស់។ សូមឆែកឈ្មោះអ្នកទទួលក្នុង app ធនាគារម្តងទៀត មុនបង់ប្រាក់។",
     "Good. Check the recipient's name in your bank app once more before you pay.",
 );
 pub const REPORTED: Text = text(
-    "អរគុណសម្រាប់ការរាយការណ៍។ កុំបង់ប្រាក់តាម QR នេះ ហើយសូមសួរអ្នកលក់ឱ្យប្រាកដពីគណនីរបស់គេ។",
+    "អរគុណសម្រាប់ការរាយការណ៍។ កុំបង់ប្រាក់តាម QR នេះ ហើយសូមសួរអ្នកលក់បញ្ជាក់ពីគណនីរបស់គេ។",
     "Thanks for reporting. Don't pay with this QR, and ask the seller to confirm their account.",
 );
 pub const REPORT_LIMIT: Text = text(
-    "ថ្ងៃនេះអ្នករាយការណ៍ច្រើនដងហើយ។ សូមរាយការណ៍ម្តងទៀតនៅថ្ងៃស្អែក ហើយកុំបង់ប្រាក់ ឬឆ្លើយតប ទាល់តែអ្នកប្រាកដ។",
+    "ថ្ងៃនេះអ្នករាយការណ៍ច្រើនដងហើយ។ សូមរាយការណ៍ម្តងទៀតនៅថ្ងៃស្អែក ហើយកុំទាន់បង់ប្រាក់ ឬឆ្លើយតប ទាល់តែអ្នកប្រាកដចិត្តសិន។",
     "You've reported a lot today. Please report again tomorrow, and don't pay or reply until you're sure.",
 );
 pub const REPORT_FAILED: Text = text(
-    "ពេលនេះមិនអាចរាយការណ៍បានទេ។ សូមកុំបង់ប្រាក់ ឬឆ្លើយតប ទាល់តែអ្នកប្រាកដ។",
+    "ពេលនេះមិនអាចរាយការណ៍បានទេ។ សូមកុំទាន់បង់ប្រាក់ ឬឆ្លើយតប ទាល់តែអ្នកប្រាកដចិត្តសិន។",
     "Reporting isn't working right now. Please don't pay or reply until you're sure.",
 );
 pub const FORGET_FAILED: Text = text(
@@ -301,7 +313,7 @@ pub const FORGET_FAILED: Text = text(
     "Couldn't delete your reports right now. Please try again later.",
 );
 pub const REPLY_FAILED: Text = text(
-    "ខ្ញុំមិនអាចបង្ហាញលទ្ធផលបានទេ។ សូមប្រយ័ត្ន ហើយកុំបើក ឬបង់ប្រាក់អ្វីទាំងអស់ ទាល់តែអ្នកប្រាកដ។",
+    "ខ្ញុំមិនអាចបង្ហាញលទ្ធផលបានទេ។ សូមប្រយ័ត្ន ហើយកុំទាន់បើក ឬបង់ប្រាក់អ្វីទាំងអស់ ទាល់តែអ្នកប្រាកដចិត្តសិន។",
     "I couldn't show the result. Be careful, and don't open or pay for anything until you're sure.",
 );
 pub const SCAM_REPORTED: Text = text(
@@ -317,7 +329,7 @@ pub const FEEDBACK_THANKS: Text = text(
 );
 pub const FEEDBACK_EXPIRED: Text = text("ប៊ូតុងនេះផុតកំណត់ហើយ។", "This button has expired.");
 pub const FEEDBACK_LIMIT: Text = text(
-    "អ្នកបានវាយតម្លៃច្រើនពេកសម្រាប់ថ្ងៃនេះ។ សូមសាកម្តងទៀតនៅថ្ងៃស្អែក។",
+    "ថ្ងៃនេះអ្នកបានវាយតម្លៃចម្លើយច្រើនដងហើយ។ សូមសាកម្តងទៀតនៅថ្ងៃស្អែក។",
     "You've rated a lot of replies today. Please try again tomorrow.",
 );
 pub const FEEDBACK_FAILED: Text = text(
@@ -325,7 +337,7 @@ pub const FEEDBACK_FAILED: Text = text(
     "Couldn't save your rating. Please try again later.",
 );
 pub const SHARE_ASK: Text = text(
-    "សូមអភ័យទោសដែលខ្ញុំខុស។ តើអ្នកចង់ចែករំលែកសារនេះជាមួយក្រុមការងារ CheckSen ដើម្បីឱ្យយើងកែលម្អទេ?\n\nបើអ្នកចុច «ចែករំលែក» សារនេះនឹងត្រូវរក្សាទុកយ៉ាងយូរ ៣០ ថ្ងៃ ហើយមានតែក្រុមការងារប៉ុណ្ណោះដែលមើលឃើញ។ អត្ថបទរបស់វាអាចត្រូវបានដាក់បញ្ចូលក្នុងសារតេស្តសាធារណៈរបស់ CheckSen ដោយលុបព័ត៌មានផ្ទាល់ខ្លួនចេញ។ ផ្ញើ /forget ដើម្បីលុបវានៅពេលណាក៏បាន។",
+    "សូមទោសផងដែលខ្ញុំឆែកខុស។ តើអ្នកចង់ចែករំលែកសារនេះជាមួយក្រុមការងារ CheckSen ដើម្បីឱ្យពួកយើងកែតម្រូវទេ?\n\nបើអ្នកចុច «ចែករំលែក» សារនេះនឹងត្រូវរក្សាទុកយ៉ាងយូរ ៣០ ថ្ងៃ ហើយមានតែក្រុមការងារប៉ុណ្ណោះដែលមើលឃើញ។ ខ្លឹមសារក្នុងសារនេះអាចនឹងត្រូវយកទៅដាក់ក្នុងសារតេស្តសាធារណៈរបស់ CheckSen ដោយលុបព័ត៌មានផ្ទាល់ខ្លួនចេញ។ ផ្ញើ /forget ដើម្បីលុបវានៅពេលណាក៏បាន។",
     "Sorry I got this wrong. Would you like to share this message with the CheckSen team so we can fix it?\n\nIf you tap Share, it's kept for up to 30 days and only the team can see it. Its text may be added to CheckSen's public test messages with personal details removed. Send /forget to delete it at any time.",
 );
 pub const SHARE_BUTTON: Text = text("📨 ចែករំលែក", "📨 Share");
@@ -335,7 +347,7 @@ pub const SHARED: Text = text(
     "Thanks! The team will look at it.",
 );
 pub const NOT_SHARED: Text = text(
-    "យល់ព្រម មិនបានរក្សាទុកអ្វីទេ។ អរគុណសម្រាប់មតិរបស់អ្នក!",
+    "មិនអីទេ មិនបានរក្សាទុកអ្វីទេ។ អរគុណដែលបានប្រាប់ខ្ញុំ!",
     "OK, nothing was kept. Thanks for telling me!",
 );
 pub const SHARE_FAILED: Text = text(
@@ -353,24 +365,24 @@ pub const EXPORT_CAPTION: Text = text(
 pub const POST_BUTTON: Text = text("📢 ផ្សាយក្នុង Channel", "📢 Post to the channel");
 pub const POSTED: Text = text("បានផ្សាយហើយ។", "Posted.");
 pub const POST_FAILED: Text = text(
-    "មិនអាចផ្សាយបានទេ។ សូមប្រាកដថា bot ជា admin របស់ Channel។",
+    "បង្ហោះមិនបានទេ។ សូមប្រាកដថា bot ជា admin របស់ Channel។",
     "Couldn't post. Make sure the bot is an admin of the channel.",
 );
 pub const WEEKLY_DRAFT: Text = text(
-    "ចំនួនប្រចាំសប្តាហ៍រួចរាល់ហើយ។ ពិនិត្យមើល រួចចុចផ្សាយ៖",
+    "តួលេខសប្តាហ៍មុនរួចរាល់ហើយ។ ឆែកមើល រួចចុចបង្ហោះ៖",
     "Last week's numbers are ready. Check them, then post:",
 );
-pub const STATS_FAILED: Text = text("មិនអាចទាញយកចំនួនបានទេ។", "Couldn't load the numbers.");
+pub const STATS_FAILED: Text = text("ទាញយកតួលេខមិនបានទេ។", "Couldn't load the numbers.");
 pub const PROTECT_ON: Text = text(
-    "🛡 CheckSen កំពុងការពារក្រុមនេះ។ ខ្ញុំនឹងពិនិត្យសារ តំណ សារបញ្ជូនបន្ត កូដ QR និងឯកសារ ដោយស្ងាត់ៗ ហើយនិយាយតែពេលឃើញសញ្ញាបោកប្រាស់ច្បាស់ៗប៉ុណ្ណោះ។ សារក្នុងក្រុមនេះមិនត្រូវបានផ្ញើទៅ AI ឬរក្សាទុកឡើយ។ ផ្ញើ /protect delete ដើម្បីឱ្យខ្ញុំលុបសារបោកប្រាស់ច្បាស់ៗ ឬ /unprotect ដើម្បីបិទ។",
+    "🛡 CheckSen កំពុងការពារក្រុមនេះហើយ។ ខ្ញុំនឹងឆែកមើលសារ link សារដែលផ្ញើបន្ត QR និងឯកសារ ដោយស្ងាត់ៗ ហើយប្រាប់តែពេលឃើញអ្វីដែលដូចជាការបោកប្រាស់ច្បាស់ៗប៉ុណ្ណោះ។ សារនៅទីនេះមិនដែលត្រូវបានផ្ញើទៅ AI ឬរក្សាទុកទេ។ ផ្ញើ /protect delete ដើម្បីឱ្យខ្ញុំលុបសារបោកប្រាស់ច្បាស់ៗ ឬ /unprotect ដើម្បីបិទ។",
     "🛡 CheckSen is now protecting this group. I'll quietly check messages, links, forwarded posts, QR codes and files, and only speak up when something clearly looks like a scam. Messages here are never sent to AI or saved. Send /protect delete to have me delete clear scams, or /unprotect to turn this off.",
 );
 pub const PROTECT_ON_DELETE: Text = text(
-    "🛡 CheckSen កំពុងការពារក្រុមនេះ។ ខ្ញុំនឹងពិនិត្យសារ តំណ សារបញ្ជូនបន្ត កូដ QR និងឯកសារ ដោយស្ងាត់ៗ។ សារដែលមានហានិភ័យខ្ពស់ ខ្ញុំនឹងលុបចោល ហើយប្រាប់ក្រុមពីមូលហេតុ។ សារដែលគួរឱ្យសង្ស័យ ខ្ញុំគ្រាន់តែព្រមានប៉ុណ្ណោះ។ សារក្នុងក្រុមនេះមិនត្រូវបានផ្ញើទៅ AI ឬរក្សាទុកឡើយ។ ផ្ញើ /protect warn ដើម្បីឈប់លុប ឬ /unprotect ដើម្បីបិទ។",
+    "🛡 CheckSen កំពុងការពារក្រុមនេះហើយ។ ខ្ញុំនឹងឆែកមើលសារ link សារដែលផ្ញើបន្ត QR និងឯកសារ ដោយស្ងាត់ៗ។ សារដែលមានហានិភ័យខ្ពស់ ខ្ញុំនឹងលុបចេញ ហើយប្រាប់ក្រុមពីមូលហេតុ។ សារដែលគួរឱ្យសង្ស័យ ខ្ញុំគ្រាន់តែព្រមានប៉ុណ្ណោះ។ សារនៅទីនេះមិនដែលត្រូវបានផ្ញើទៅ AI ឬរក្សាទុកទេ។ ផ្ញើ /protect warn ដើម្បីឈប់លុប ឬ /unprotect ដើម្បីបិទ។",
     "🛡 CheckSen is now protecting this group. I'll quietly check messages, links, forwarded posts, QR codes and files. I'll delete High risk messages and tell the group why, and only warn about Suspicious ones. Messages here are never sent to AI or saved. Send /protect warn to stop deleting, or /unprotect to turn this off.",
 );
 pub const PROTECT_NEEDS_DELETE: Text = text(
-    "🛡 ការការពារបានបើកហើយ។ ដើម្បីឱ្យខ្ញុំលុបសារបោកប្រាស់បាន សូមដាក់ខ្ញុំជា admin ដែលមានសិទ្ធិ «Delete messages»។ មុនពេលនោះ ខ្ញុំគ្រាន់តែព្រមានប៉ុណ្ណោះ។",
+    "🛡 ការការពារបានបើកហើយ។ ដើម្បីឱ្យខ្ញុំលុបសារបោកប្រាស់បាន សូមដាក់ខ្ញុំជា admin ដែលមានសិទ្ធិ «Delete messages»។ ទម្រាំដល់ពេលនោះ ខ្ញុំគ្រាន់តែព្រមានប៉ុណ្ណោះ។",
     "🛡 Protection is on. To let me delete scams, make me an admin with the \"Delete messages\" right. Until then, I'll only warn.",
 );
 /// Heads a group warning whose message was deleted.
@@ -383,7 +395,7 @@ pub const PROTECT_NEEDS_ADMIN: Text = text(
     "🛡 Protection is on. One more step: make me an admin of this group so I can see its messages. I don't need any special rights.",
 );
 pub const PROTECT_OFF: Text = text(
-    "CheckSen ឈប់ពិនិត្យក្រុមនេះហើយ។ អ្នកនៅតែអាចសួរខ្ញុំបាន ដោយឆ្លើយតបសារមួយ ហើយផ្ញើ /check។",
+    "CheckSen ឈប់ឆែកក្រុមនេះហើយ។ អ្នកនៅតែអាចសួរខ្ញុំបាន ដោយឆ្លើយតបនឹងសារណាមួយ រួចផ្ញើ /check។",
     "CheckSen stopped checking this group. You can still ask me by replying to a message with /check.",
 );
 pub const PROTECT_ADMINS_ONLY: Text = text(
@@ -391,25 +403,67 @@ pub const PROTECT_ADMINS_ONLY: Text = text(
     "Only the group's admins can turn protection on or off.",
 );
 pub const PROTECT_GROUPS_ONLY: Text = text(
-    "សូមបញ្ចូលខ្ញុំទៅក្នុងក្រុម ហើយផ្ញើ /protect នៅទីនោះ ដើម្បីឱ្យខ្ញុំពិនិត្យសារក្នុងក្រុម។",
+    "សូមបញ្ចូលខ្ញុំទៅក្នុងក្រុម ហើយផ្ញើ /protect នៅទីនោះ នោះខ្ញុំនឹងឆែកមើលសារក្នុងក្រុម។",
     "Add me to a group and send /protect there, and I'll check its messages.",
 );
 pub const PROTECT_FAILED: Text = text(
-    "មិនអាចផ្លាស់ប្តូរបានទេពេលនេះ។ សូមសាកម្តងទៀត។",
+    "ពេលនេះមិនអាចផ្លាស់ប្តូរបានទេ។ សូមសាកម្តងទៀត។",
     "Couldn't change that right now. Please try again.",
 );
+pub const GUARD_HOW: Text = text(
+    "🛡 ឱ្យ CheckSen ជួយមើលឆាតឯកជនរបស់អ្នក\n\n1. ក្នុង Telegram ចូល Settings → Chat Automation (លើ iPhone៖ Settings → Edit → Chat Automation)។\n2. វាយ @CheckSen_bot រួចចុច Add។\n3. ជ្រើសរើសឆាតដែលឱ្យខ្ញុំឆែក។ ខ្ញុំមិនត្រូវការសិទ្ធិអ្វីទេ អ្នកអាចបិទសិទ្ធិទាំងអស់បាន។\n\nពេលមានគេផ្ញើសារ link QR ឬឯកសារដែលមានសញ្ញាបោកប្រាស់ច្បាស់ៗមកអ្នក ខ្ញុំនឹងប្រាប់អ្នកនៅទីនេះ។ អ្នកផ្ញើមើលមិនឃើញអ្វីទេ ហើយខ្ញុំមិនដែលឆ្លើយជំនួសអ្នកទេ។\n\nសារទាំងនេះត្រូវឆែកតែលើម៉ាស៊ីនមេផ្ទាល់របស់ CheckSen ប៉ុណ្ណោះ។ ខ្ញុំមិនផ្ញើវាទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកវាដែរ។ បើចង់ឈប់ សូមដកខ្ញុំចេញនៅកន្លែងដដែល។",
+    "🛡 Let CheckSen watch your private chats\n\n1. In Telegram, open Settings → Chat Automation (on iPhone: Settings → Edit → Chat Automation).\n2. Type @CheckSen_bot and tap Add.\n3. Choose which chats I may check. I don't need any permissions, so you can turn them all off.\n\nWhen someone sends you a message, link, QR code or file with clear scam signs, I'll tell you here. The other person sees nothing, and I never reply for you.\n\nThese messages are checked only on CheckSen's own server. They never go to AI or any outside service, and I don't save them. To stop, remove me in the same place.",
+);
+pub const GUARD_IN_GROUP: Text = text(
+    "សូមផ្ញើ /guard មកខ្ញុំក្នុងឆាតផ្ទាល់ (@CheckSen_bot) ខ្ញុំនឹងប្រាប់របៀបបើក។",
+    "Send me /guard in our own chat (@CheckSen_bot) and I'll show you how to turn it on.",
+);
+pub const GUARD_ON: Text = text(
+    "🛡 បើករួចហើយ! ខ្ញុំកំពុងជួយមើលឆាតដែលអ្នកបានជ្រើសរើស។ បើឃើញសញ្ញាបោកប្រាស់ ខ្ញុំនឹងប្រាប់អ្នកនៅទីនេះ ហើយអ្នកផ្ញើមិនដឹងទេ។ ខ្ញុំមិនផ្ញើសារទាំងនោះទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកដែរ។",
+    "🛡 It's on. I'm watching the chats you chose. If I see scam signs, I'll tell you here, and the sender won't know. Those messages never go to AI or outside services, and I don't save them.",
+);
+pub const GUARD_OFF: Text = text(
+    "ខ្ញុំឈប់មើលឆាតឯកជនរបស់អ្នកហើយ។ ចុច /guard បើចង់បើកម្តងទៀត។",
+    "I've stopped watching your private chats. Tap /guard to turn it on again.",
+);
+
+/// Tells someone about a scam in one of their private chats, or about an app that may be one.
+/// `verdict` is a rendered reply.
+pub fn guard_warning(name: &str, verdict: &str, only_app: bool, lang: Lang) -> String {
+    let name = inert(&without_number(name));
+    let name = match is_blank(&name) {
+        true => lang.pick("អ្នកម្នាក់", "someone"),
+        false => &escape(name.trim()),
+    };
+    let title = match lang {
+        Lang::Km => format!("ប្រយ័ត្នជាមួយ {name}"),
+        Lang::En => format!("Careful with {name}"),
+    };
+    let why = match only_app {
+        true => lang.pick(
+            "គេទើបផ្ញើ app Android មកអ្នក។ គណនីដែលត្រូវគេលួច ច្រើនតែផ្ញើឯកសារបែបនេះ។ សូមតេសួរគេសិន មុនពេលដំឡើង។",
+            "They just sent you an Android app. Stolen accounts often send files like this. Call them before you install it.",
+        ),
+        false => lang.pick(
+            "គេទើបផ្ញើសារដែលមានសញ្ញាបោកប្រាស់មកអ្នក។ បើជាមិត្តភក្តិ ឬសាច់ញាតិ សូមតេសួរគេសិន ព្រោះគណនីគេអាចត្រូវគេលួច។",
+            "They just sent you a message with scam signs. If it's a friend or relative, call them first: their account may be stolen.",
+        ),
+    };
+    format!("🛡 <b>{title}</b>\n{why}\n\n{verdict}")
+}
+
 pub const REVIEW_DELETE_BUTTON: Text = text("🗑 លុប", "🗑 Delete");
 pub const REVIEW_SAVED: Text = text("បានរក្សាទុក។", "Saved.");
 pub const REVIEW_SCAM_BUTTON: Text = text("✅ ជាការបោកប្រាស់", "✅ Scam");
-pub const REVIEW_CLEAR_BUTTON: Text = text("❎ មិនមែនទេ", "❎ Not a scam");
+pub const REVIEW_CLEAR_BUTTON: Text = text("❎ មិនមែនបោកប្រាស់ទេ", "❎ Not a scam");
 pub const REVIEW_SKIP_BUTTON: Text = text("⏭ រំលង", "⏭ Skip");
-pub const REVIEW_EMPTY: Text = text("គ្មានការរាយការណ៍ដែលត្រូវពិនិត្យទៀតទេ។", "Nothing left to review.");
+pub const REVIEW_EMPTY: Text = text("គ្មានអ្វីត្រូវពិនិត្យទៀតទេ។", "Nothing left to review.");
 pub const REVIEW_DUE: Text = text(
     "មានការរាយការណ៍ថ្មីដែលត្រូវពិនិត្យ។ ចុច /review",
     "A reported contact is ready to review. Tap /review",
 );
 pub const REVIEW_FAILED: Text = text(
-    "មិនអាចរក្សាទុកការសម្រេចបានទេ។ សូមសាកម្តងទៀត។",
+    "រក្សាទុកអ្វីដែលអ្នកសម្រេចមិនបានទេ។ សូមសាកម្តងទៀត។",
     "Couldn't save that decision. Please try again.",
 );
 pub const REPORT_EXPIRED: Text = text(
@@ -421,24 +475,43 @@ pub const RATE_LIMITED: Text = text(
     "You've sent a lot in a short time. Please wait a little and try again.",
 );
 const BANK_APP_ADVICE: Text = text(
-    "⚠️ មុនបង់ប្រាក់ សូមពិនិត្យឈ្មោះអ្នកទទួល និងចំនួនលុយ ក្នុងកម្មវិធីធនាគាររបស់អ្នក។",
+    "⚠️ មុនបង់លុយ សូមឆែកឈ្មោះអ្នកទទួល និងចំនួនលុយក្នុង app ធនាគាររបស់អ្នកជានិច្ច។",
     "⚠️ Before paying, always check the recipient's name and the amount in your bank app.",
 );
 /// High risk replies say "don't send money", so their reminder is for people who already did.
 const ACTED_ADVICE: Text = text(
-    "🆘 បើអ្នកបានបង់ប្រាក់ ឬប្រាប់លេខកូដរួចហើយ សូមតេទៅធនាគាររបស់អ្នកភ្លាមៗ តាមលេខដែលមានក្នុងកម្មវិធីធនាគារ។",
+    "🆘 បើអ្នកបានបង់លុយ ឬប្រាប់លេខកូដរួចហើយ សូមតេទៅធនាគាររបស់អ្នកភ្លាមៗ តាមលេខក្នុង app ធនាគារ។",
     "🆘 Already paid or shared a code? Call your bank right away, on the number in its app.",
 );
+const NO_PASSWORD_ADVICE: Text = text(
+    "កុំបញ្ចូលលេខសម្ងាត់ ឬលេខកូដ OTP លើគេហទំព័រនេះ។",
+    "Don't enter a password or OTP code on this site.",
+);
+/// For a page the AI suspects.
+const PAGE_ADVICE: Text = text(
+    "កុំផ្ញើអត្តសញ្ញាណប័ណ្ណ លេខកូដ ឬលុយ តាមទំព័រនេះ។",
+    "Don't send ID papers, codes or money through this page.",
+);
 const LINK_ADVICE: Text = text(
-    "មិនត្រូវបញ្ចូលលេខសម្ងាត់ ឬលេខកូដ OTP តាមតំណភ្ជាប់ (Link) ណាមួយឡើយ។ បើចង់ពិនិត្យមើលគណនី សូមបើកចូលកម្មវិធីធនាគាររបស់អ្នកដោយផ្ទាល់។",
+    "កុំបញ្ចូលលេខសម្ងាត់ ឬលេខកូដ OTP តាម link ណាឱ្យសោះ។ បើចង់ឆែកគណនី សូមបើក app ធនាគាររបស់អ្នកដោយផ្ទាល់។",
     "Never enter a password or OTP code through a link. To check your account, open your bank app yourself.",
 );
-const OPENED_FILE: Text = text(
-    "🆘 បើអ្នកបានបើកវារួចហើយ៖\n1. ក្នុង Telegram ចូល Settings → Devices ហើយបិទឧបករណ៍ដែលអ្នកមិនស្គាល់។\n2. ប្តូរលេខសម្ងាត់ Two-Step Verification។\n3. ស្កេនកុំព្យូទ័រ ឬទូរស័ព្ទរកមេរោគ ហើយចាកចេញពីកម្មវិធីធនាគារ។\n4. បើគណនីរបស់អ្នកត្រូវគេយកទៅបោកអ្នកដទៃ សូមតេទៅប៉ូលិសជាតិ លេខ 117។",
+/// Added to "no scam signs" for a link whose page wasn't read to its end.
+pub const PAGE_UNREAD: Text = text(
+    "ខ្ញុំអានទំព័រនេះមិនបានទាំងស្រុងទេ ដូច្នេះខ្ញុំមិនដឹងច្បាស់ថាវាមានអ្វីខ្លះ។ កុំបញ្ចូលលេខកូដ ឬព័ត៌មានធនាគារនៅទីនោះ។",
+    "I couldn't fully read this page, so I can't tell what's on it. Don't enter codes or bank details there.",
+);
+/// Added under a payment QR on a poster that asks for donations and shows no other sign.
+pub const DONATION: Text = text(
+    "🙏 បើអ្នកចង់បរិច្ចាគ សូមឆែកឈ្មោះលើ QR សិន ថាពិតជារបស់កន្លែងនោះមែនឬអត់។ បើមិនច្បាស់ សូមសួរទៅកន្លែងនោះផ្ទាល់។",
+    "🙏 If you want to donate, first check that the name on the QR really belongs to that place. If you're not sure, ask them directly.",
+);
+pub const OPENED_FILE: Text = text(
+    "🆘 បើអ្នកបានបើកវារួចហើយ៖\n1. ក្នុង Telegram ចូល Settings → Devices ហើយបិទឧបករណ៍ដែលអ្នកមិនស្គាល់។\n2. ប្តូរលេខសម្ងាត់ Two-Step Verification។\n3. ស្កេនកុំព្យូទ័រ ឬទូរស័ព្ទរកមេរោគ ហើយចាកចេញពី app ធនាគារ។\n4. បើគណនីរបស់អ្នកត្រូវគេយកទៅបោកអ្នកដទៃ សូមតេទៅប៉ូលិសជាតិ លេខ 117។",
     "🆘 If you already opened it:\n1. In Telegram, go to Settings → Devices and end any session you don't recognise.\n2. Change your Two-Step Verification password.\n3. Scan your computer or phone for viruses, and log out of your bank app.\n4. If your account was used to scam others, call the National Police on 117.",
 );
 const WINDOWS_ONLY: Text = text(
-    "វាបង្កគ្រោះថ្នាក់បានតែលើកុំព្យូទ័រ Windows។ នៅលើទូរស័ព្ទ ឬ Mac គ្រាន់តែលុបវាចោល។",
+    "វាបង្កគ្រោះថ្នាក់បានតែលើកុំព្យូទ័រ Windows ទេ។ បើប្រើទូរស័ព្ទ ឬ Mac គ្រាន់តែលុបវាចោលទៅ។",
     "It can only harm a Windows computer. On a phone or Mac, just delete it.",
 );
 const WINDOWS_STEPS: Text = text(
@@ -450,7 +523,7 @@ const ANDROID_ONLY: Text = text(
     "It can only harm an Android phone. On an iPhone or computer, just delete it.",
 );
 const ANDROID_STEPS: Text = text(
-    "📱 នៅលើ Android៖\n1. បិទ Wi-Fi និង Mobile data។\n2. លុបកម្មវិធីក្នុង Settings → Apps (បើលុបមិនចេញ បិទ «device admin» របស់វាសិន)។\n3. ប្រើឧបករណ៍ផ្សេង ប្តូរលេខសម្ងាត់ ហើយលុបឧបករណ៍ដែលមិនស្គាល់ ក្នុង Telegram → Settings → Devices។\n4. តេទៅធនាគារ តាមលេខនៅខាងក្រោយកាត។\n5. ធ្វើបច្ចុប្បន្នភាព Telegram ពី Google Play។",
+    "📱 នៅលើ Android៖\n1. បិទ Wi-Fi និង Mobile data។\n2. លុប app ក្នុង Settings → Apps (បើលុបមិនចេញ បិទ «device admin» របស់វាសិន)។\n3. ប្រើឧបករណ៍ផ្សេង ប្តូរលេខសម្ងាត់ ហើយលុបឧបករណ៍ដែលមិនស្គាល់ ក្នុង Telegram → Settings → Devices។\n4. តេទៅធនាគារ តាមលេខនៅលើកាត។\n5. អាប់ដេត Telegram ពី Google Play។",
     "📱 On Android:\n1. Turn off Wi-Fi and mobile data.\n2. Uninstall the app in Settings → Apps (if it won't, turn off its \"device admin\" first).\n3. From another device, change your passwords and remove unknown devices in Telegram → Settings → Devices.\n4. Call your bank on the number on your card.\n5. Update Telegram from Google Play.",
 );
 const PROFILE_ONLY: Text = text(
@@ -458,7 +531,7 @@ const PROFILE_ONLY: Text = text(
     "It can only affect an iPhone. On Android or a computer, just delete it.",
 );
 const PROFILE_STEPS: Text = text(
-    "🍎 នៅលើ iPhone៖\n1. ចូល Settings → General → VPN & Device Management ហើយលុប Profile ដែលអ្នកមិនស្គាល់។\n2. លុបកម្មវិធីដែលវាបានដំឡើង ហើយកុំបញ្ចូលលុយទៀត។\n3. ប្រើឧបករណ៍ផ្សេង ប្តូរលេខសម្ងាត់ ហើយលុបឧបករណ៍ដែលមិនស្គាល់ ក្នុង Telegram → Settings → Devices។",
+    "🍎 នៅលើ iPhone៖\n1. ចូល Settings → General → VPN & Device Management ហើយលុប Profile ដែលអ្នកមិនស្គាល់។\n2. លុប app ដែលវាបានដំឡើង ហើយកុំដាក់លុយចូលទៀត។\n3. ប្រើឧបករណ៍ផ្សេង ប្តូរលេខសម្ងាត់ ហើយលុបឧបករណ៍ដែលមិនស្គាល់ ក្នុង Telegram → Settings → Devices។",
     "🍎 On iPhone:\n1. Go to Settings → General → VPN & Device Management and remove any profile you don't recognise.\n2. Delete any app it added, and don't put more money into it.\n3. From another device, change your passwords and remove unknown devices in Telegram → Settings → Devices.",
 );
 const IPHONE_STEPS: Text = text(
@@ -466,12 +539,16 @@ const IPHONE_STEPS: Text = text(
     "🍎 On iPhone:\n.apk and .exe files can't install on an iPhone. Just delete it.\n• Typed a password into a page? Change it now.\n• Installed a profile? Remove it in Settings → General → VPN & Device Management.",
 );
 const MAC_STEPS: Text = text(
-    "💻 នៅលើ Mac៖\nឯកសារ .exe និង .apk មិនអាចដំណើរការលើ Mac បានទេ។ គ្រាន់តែលុបវាចោល។\n• បើបានបើកកម្មវិធី Mac ឬវាយលេខសម្ងាត់ Mac សូមលុបកម្មវិធីនោះ ហើយប្រើទូរស័ព្ទប្តូរលេខសម្ងាត់។",
+    "💻 នៅលើ Mac៖\nឯកសារ .exe និង .apk មិនអាចដំណើរការលើ Mac បានទេ។ គ្រាន់តែលុបវាចោល។\n• បើបានបើក app Mac ឬវាយលេខសម្ងាត់ Mac សូមលុប app នោះ ហើយប្រើទូរស័ព្ទប្តូរលេខសម្ងាត់។",
     "💻 On Mac:\n.exe and .apk files can't run on a Mac. Just delete it.\n• Opened a Mac app or typed your Mac password? Delete the app and change your passwords from your phone.",
 );
 const SEND_FILE: Text = text(
     "មិនប្រាកដថាវាជាអ្វី? ផ្ញើឯកសារមកខ្ញុំ។",
     "Not sure what it was? Send me the file.",
+);
+const APP_MISSING: Text = text(
+    "ខ្ញុំមិនអាចឆែក app នោះផ្ទាល់បានទេ។ បើអ្នកមានឯកសារនោះរួចហើយ សូមផ្ញើមកខ្ញុំដោយកុំបើកវា។",
+    "I couldn't check the app itself. If you already have the file, send it to me without opening it.",
 );
 const OPENED_PAGE: Text = text(
     "🆘 បើអ្នកបានបើកវារួចហើយ៖\nសំខាន់គឺអ្វីដែលអ្នកបានវាយចូល។\n• បើបានវាយលេខសម្ងាត់ សូមប្តូរវាភ្លាម។\n• បើបានវាយលេខកូដធនាគារ ឬលេខកាត សូមតេទៅធនាគារ។",
@@ -490,7 +567,7 @@ const NO_QR_FOUND: Text = text(
     "I couldn't find a QR code in this image. Take a clear photo of the whole QR and send it again.",
 );
 const SCREENSHOT_UNREAD: Text = text(
-    "ពេលនេះមិនអាចអានអក្សរក្នុងរូបនេះបានទេ។ សូមសាកម្តងទៀតបន្តិចទៀត ឬចម្លងសារនោះ ហើយផ្ញើមកជាអក្សរ។",
+    "ពេលនេះខ្ញុំអានអក្សរក្នុងរូបនេះមិនបានទេ។ សូមចាំបន្តិចទៀតសាកម្តងទៀត ឬចម្លងសារនោះផ្ញើមកជាអក្សរ។",
     "I can't read the text in this image right now. Try again a bit later, or copy the message and send it as text.",
 );
 
@@ -507,6 +584,9 @@ pub enum Scam {
     Family,
     Telegram,
     Sextortion,
+    Links,
+    Loans,
+    Investment,
 }
 
 struct Card {
@@ -517,24 +597,39 @@ struct Card {
 }
 
 const SCAMS_INTRO: Text = text(
-    "📚 ល្បិចបោកប្រាស់ដែលគេប្រើញឹកញាប់នៅកម្ពុជា។ ចុចលើមួយ ដើម្បីមើលរបៀបដែលគេបោក សញ្ញាសម្គាល់ និងអ្វីដែលត្រូវធ្វើ។",
+    "📚 ល្បិចបោកប្រាស់ដែលគេប្រើញឹកញាប់នៅកម្ពុជា។ ចុចលើចំណុចណាមួយ ដើម្បីមើលរបៀបគេបោក សញ្ញាសម្គាល់ និងអ្វីដែលត្រូវធ្វើ។",
     "📚 Scams common in Cambodia. Tap one to see how it goes, how to spot it and what to do.",
 );
 // The National Police's Kapea Scams app, launched in August 2026.
 const SCAMS_REPORT: Text = text(
-    "🚩 ដើម្បីរាយការណ៍៖ តេទៅធនាគាររបស់អ្នក តាមលេខផ្លូវការក្នុងកម្មវិធី ឬនៅលើកាត ហើយរាយការណ៍ទៅនគរបាលជាតិ តាមកម្មវិធី Kapea Scams។",
+    "🚩 ដើម្បីរាយការណ៍ការបោកប្រាស់៖ តេទៅធនាគាររបស់អ្នកតាមលេខផ្លូវការក្នុង app ឬនៅលើកាត ហើយរាយការណ៍ទៅនគរបាលជាតិតាម app Kapea Scams។",
     "🚩 To report a scam: call your bank on the official number in its app or on your card, and report it to the National Police in the Kapea Scams app.",
 );
+const SCAMS_QUIZ: Text = text(
+    "🎮 ចង់សាកល្បងមើលទេ? ផ្ញើ /quiz",
+    "🎮 Want to test yourself? Send /quiz",
+);
 const SCAMS_POINTER: Text = text(
-    "📚 ស្វែងយល់ពីល្បិចបោកប្រាស់ទូទៅ៖ /scams",
+    "📚 ល្បិចបោកប្រាស់ដែលជួបញឹកញាប់ និងរបៀបសម្គាល់៖ /scams",
     "📚 Common scams and how to spot them: /scams",
 );
+const HOW_IT_WORKS: Text = text("📖 របៀបដែលគេបោក៖", "📖 How this scam works:");
+// A suspicious message may be honest.
+const HOW_IT_USUALLY_GOES: Text = text(
+    "📖 បើជាការបោកប្រាស់ គេច្រើនធ្វើបែបនេះ៖",
+    "📖 If it's a scam, this is how it usually goes:",
+);
 pub const SCAMS_BACK_BUTTON: Text = text("◀️ ល្បិចទាំងអស់", "◀️ All scams");
+pub const WARN_BUTTON: Text = text("📣 ប្រាប់គ្រួសារឱ្យប្រយ័ត្ន", "📣 Warn my family");
+const WARNING_CHECK: Text = text(
+    "🔎 សង្ស័យសារណា ផ្ញើទៅឆែកសិន៖ t.me/CheckSen_bot",
+    "🔎 Not sure about a message? Check it first: t.me/CheckSen_bot",
+);
 
 const CODES_CARD: Card = Card {
-    title: text("🔑 លេខកូដ OTP", "🔑 Codes and OTPs"),
+    title: text("🔑 លេខកូដ និង OTP", "🔑 Codes and OTPs"),
     how: text(
-        "មាននរណាម្នាក់ធ្វើជាធនាគារ Wing Telegram ឬមិត្តភក្តិ ប្រាប់ថាគេផ្ញើលេខកូដមកអ្នកខុស ឬថាអ្នកត្រូវបញ្ជាក់គណនី រួចសុំឱ្យអ្នកប្រាប់លេខកូដនោះ។",
+        "មានគេបន្លំធ្វើជាធនាគារ Wing Telegram ឬមិត្តភក្តិ ប្រាប់ថាច្រឡំផ្ញើលេខកូដមកអ្នក ឬថាអ្នកត្រូវបញ្ជាក់គណនី រួចសុំឱ្យអ្នកប្រាប់លេខកូដនោះទៅគេវិញ។",
         "Someone posing as a bank, Wing, Telegram or a friend says a code was sent to you by mistake, or that you must confirm your account, and asks you to read the code back.",
     ),
     spot: text(
@@ -542,52 +637,52 @@ const CODES_CARD: Card = Card {
         "Anyone asking for an OTP, PIN, password or Telegram login code. Real banks and Telegram never ask.",
     ),
     act: text(
-        "កុំប្រាប់លេខកូដទៅនរណាឡើយ។ បើប្រាប់រួចហើយ សូមតេទៅធនាគារតាមលេខក្នុងកម្មវិធី ហើយក្នុង Telegram ចូល Settings → Devices បិទឧបករណ៍ដែលអ្នកមិនស្គាល់។",
+        "កុំប្រាប់លេខកូដទៅនរណាឡើយ។ បើប្រាប់រួចហើយ សូមតេទៅធនាគារតាមលេខក្នុង app ហើយក្នុង Telegram ចូល Settings → Devices បិទឧបករណ៍ដែលអ្នកមិនស្គាល់។",
         "Never share a code with anyone. If you already did, call your bank on the number in its app, and in Telegram end unknown sessions in Settings → Devices.",
     ),
 };
 const MOVE_MONEY_CARD: Card = Card {
-    title: text("🏦 «ផ្ទេរលុយទៅគណនីថ្មី»", "🏦 \"Move your money\" calls"),
+    title: text("🏦 តេមកឱ្យ «ផ្ទេរលុយ»", "🏦 \"Move your money\" calls"),
     how: text(
-        "អ្នកតេមកប្រាប់ថាគេមកពីធនាគាររបស់អ្នក ធនាគារជាតិ ឬប៉ូលិស ថាគណនីរបស់អ្នកកំពុងរងការវាយប្រហារ ឬជាប់ពាក់ព័ន្ធនឹងបទល្មើស ដូច្នេះអ្នកត្រូវផ្ទេរលុយទៅគណនីផ្សេងដែលគេឱ្យ ដើម្បីការពារវា។",
+        "មានគេតេមកប្រាប់ថា មកពីធនាគាររបស់អ្នក ធនាគារជាតិ ឬប៉ូលិស។ គេថាគណនីរបស់អ្នកកំពុងត្រូវគេវាយប្រហារ ឬជាប់ពាក់ព័ន្ធនឹងបទល្មើស ដូច្នេះអ្នកត្រូវផ្ទេរលុយទៅគណនីផ្សេងដែលគេឱ្យ ដើម្បីការពារលុយ។",
         "A caller says they're from your bank, the National Bank or the police. Your account is under attack or tied to a crime, so you must move your money to another account they give you, to protect it.",
     ),
     spot: text(
-        "គ្មានធនាគារ ឬមន្ត្រីពិតណាម្នាក់ ឱ្យអ្នកផ្ទេរលុយទៅគណនីផ្សេងទេ។ ពួកគេច្រើនតែឱ្យអ្នកកាន់ទូរស័ព្ទជាប់ ហើយហាមមិនឱ្យប្រាប់នរណាម្នាក់។",
+        "គ្មានធនាគារ ឬមន្ត្រីពិតប្រាកដណា ឱ្យអ្នកផ្ទេរលុយទៅគណនីផ្សេងទេ។ ពួកគេច្រើនតែឱ្យអ្នកនៅនិយាយទូរស័ព្ទជាប់ ហើយហាមមិនឱ្យប្រាប់នរណាម្នាក់ឡើយ។",
         "No real bank or official ever asks you to move money to another account. They often keep you on the phone and tell you not to tell anyone.",
     ),
     act: text(
-        "បិទទូរស័ព្ទ។ តេទៅធនាគាររបស់អ្នកដោយខ្លួនឯង តាមលេខក្នុងកម្មវិធី ឬនៅលើកាត។ កុំផ្ទេរលុយដើម្បី «ការពារ» វាឡើយ។",
+        "បិទទូរស័ព្ទ។ តេទៅធនាគាររបស់អ្នកដោយខ្លួនឯង តាមលេខក្នុង app ឬនៅលើកាត។ កុំផ្ទេរលុយដើម្បី «ការពារ» ឡើយ។",
         "Hang up. Call your bank yourself, on the number in its app or on your card. Never transfer money to \"protect\" it.",
     ),
 };
 const OFFICIALS_CARD: Card = Card {
     title: text("👮 ប៉ូលិស និងមន្ត្រីក្លែងក្លាយ", "👮 Fake police and officials"),
     how: text(
-        "មាននរណាម្នាក់តេ ឬ video call មក ស្លៀកពាក់ជាប៉ូលិស តុលាការ ពន្ធដារ ឬគយ។ គេថាឈ្មោះអ្នកជាប់ក្នុងករណីលាងលុយ ឬគ្រឿងញៀន ឬថាកញ្ចប់ឥវ៉ាន់ក្នុងឈ្មោះអ្នកត្រូវបានរឹបអូស ហើយទាមទារឱ្យបង់ប្រាក់ពិន័យ ឬ «ប្រាក់កក់» ដើម្បីដោះស្រាយ។",
+        "មាននរណាម្នាក់តេ ឬ video call មក ដោយស្លៀកពាក់ជាប៉ូលិស មន្ត្រីតុលាការ ពន្ធដារ ឬគយ។ គេថាឈ្មោះអ្នកជាប់ពាក់ព័ន្ធករណីលាងលុយ ឬគ្រឿងញៀន ឬថាកញ្ចប់ឥវ៉ាន់ដាក់ឈ្មោះអ្នកត្រូវគេរឹបអូស ហើយទារឱ្យបង់លុយពិន័យ ឬ «ប្រាក់កក់» ដើម្បីរួចខ្លួន។",
         "Someone calls or video-calls dressed as police, a court, tax or customs officer. They say your name came up in a money laundering or drug case, or a parcel in your name was seized, and demand a fine or a \"deposit\" to clear you.",
     ),
     spot: text(
-        "ការគំរាមចាប់ខ្លួន ការហាមមិនឱ្យប្រាប់អ្នកដទៃ ការឱ្យបង់ពិន័យតាមការផ្ទេរ ឬ QR និង «មន្ត្រី» ដែលទាក់ទងតាម Telegram WhatsApp ឬ video call។",
+        "គំរាមចាប់ខ្លួន ហាមមិនឱ្យប្រាប់អ្នកណា ឱ្យបង់ពិន័យដោយផ្ទេរលុយ ឬ QR និង «មន្ត្រី» ដែលទាក់ទងមកតាម Telegram WhatsApp ឬ video call។",
         "Threats of arrest, demands for secrecy, fines paid by transfer or QR, and \"officers\" who reach you on Telegram, WhatsApp or video calls.",
     ),
     act: text(
-        "ប៉ូលិសពិតមិនប្រមូលប្រាក់ពិន័យតាមទូរស័ព្ទ ឬ QR ទេ។ បិទទូរស័ព្ទ ហើយកុំបង់។ បើមិនប្រាកដ សូមទៅប៉ុស្តិ៍ប៉ូលិសក្បែរផ្ទះដោយផ្ទាល់។",
+        "ប៉ូលិសពិតមិនទារប្រាក់ពិន័យតាមទូរស័ព្ទ ឬ QR ទេ។ ចុចបិទទូរស័ព្ទ ហើយកុំបង់លុយ។ បើមិនប្រាកដ សូមទៅប៉ុស្តិ៍ប៉ូលិសក្បែរផ្ទះដោយផ្ទាល់។",
         "Real police don't collect fines by phone or QR. Hang up and don't pay. If you're unsure, go to your local police post in person.",
     ),
 };
 const PRIZE_CARD: Card = Card {
-    title: text("🎁 រង្វាន់ដែលត្រូវបង់ថ្លៃ", "🎁 Prizes that need a fee"),
+    title: text("🎁 រង្វាន់ដែលត្រូវបង់លុយ", "🎁 Prizes that need a fee"),
     how: text(
-        "សារប្រាប់ថាអ្នកឈ្នះទូរស័ព្ទ ឡាន ឬលុយ ពីការចាប់រង្វាន់ ច្រើនតែប្រើឈ្មោះធនាគារ ឬក្រុមហ៊ុនទូរស័ព្ទ។ ដើម្បីទទួល អ្នកត្រូវបង់ថ្លៃសេវា ពន្ធ ឬថ្លៃដឹកជញ្ជូនសិន ឬចូលគណនីតាមតំណមួយ។",
+        "មានសារប្រាប់ថាអ្នកឈ្នះទូរស័ព្ទ ឡាន ឬលុយពីការចាប់រង្វាន់ ដោយច្រើនតែយកឈ្មោះធនាគារ ឬក្រុមហ៊ុនទូរស័ព្ទមកប្រើ។ ដើម្បីទទួលបាន អ្នកត្រូវបង់ថ្លៃសេវា ពន្ធ ឬថ្លៃដឹកជញ្ជូនសិន ឬចូលគណនីតាម link មួយ។",
         "A message says you won a phone, a car or cash in a lucky draw, often in a bank's or a phone company's name. To get it, you must first pay a fee, tax or delivery cost, or log in through a link.",
     ),
     spot: text(
-        "អ្នកមិនដែលចូលរួមសោះ ត្រូវបង់លុយមុនទទួលរង្វាន់ ហើយតំណនោះមិនមែនជាគេហទំព័ររបស់ក្រុមហ៊ុនផ្ទាល់ទេ។",
+        "អ្នកមិនដែលចូលរួមសោះ ត្រូវបង់លុយមុនទទួលរង្វាន់ ហើយ link នោះមិនមែនជាគេហទំព័ររបស់ក្រុមហ៊ុនផ្ទាល់ទេ។",
         "You never entered, you must pay before you get the prize, and the link isn't the company's own site.",
     ),
     act: text(
-        "រង្វាន់ពិត មិនដែលឱ្យបង់ថ្លៃ ឬប្រាប់លេខកូដទេ។ កុំបង់ ហើយកុំចុចតំណ។ សូមពិនិត្យនៅលើទំព័រ ឬកម្មវិធីផ្លូវការរបស់ក្រុមហ៊ុននោះ។",
+        "រង្វាន់ពិត មិនដែលឱ្យបង់លុយ ឬប្រាប់លេខកូដទេ។ កុំបង់លុយ ហើយកុំចុច link។ សូមឆែកមើលលើទំព័រ ឬ app ផ្លូវការរបស់ក្រុមហ៊ុននោះ។",
         "Real prizes never need a fee or a code. Don't pay or click. Check on the company's official page or app.",
     ),
 };
@@ -597,15 +692,15 @@ const JOBS_CARD: Card = Card {
         "💼 Easy jobs and jobs abroad",
     ),
     how: text(
-        "គេផ្តល់លុយងាយៗ សម្រាប់ចុច like វីដេអូ ដាក់ពិន្ទុសណ្ឋាគារ ឬ «ជួយបង្កើនការកម្ម៉ង់»។ ការងារដំបូងៗបានលុយបន្តិច បន្ទាប់មកអ្នកត្រូវដាក់លុយបន្ថែម ដើម្បីបើកការងារធំជាងនេះ ហើយដកលុយមិនចេញ។ ខ្លះទៀតផ្តល់ការងារប្រាក់ខែខ្ពស់នៅបរទេស ធ្វើដំណើរឥតគិតថ្លៃ ហើយមនុស្សត្រូវជាប់ក្នុងទីតាំងបោកប្រាស់ (compound) ដោយត្រូវបង្ខំឱ្យធ្វើការ។",
-        "You're offered easy money for liking videos, rating hotels or \"boosting orders\". The first tasks pay a little, then you must deposit more to unlock bigger ones, and you can't withdraw. Others offer well-paid jobs abroad with free travel, and people end up trapped in scam compounds, forced to work.",
+        "គេថាឱ្យលុយងាយៗ ដោយចុច like វីដេអូ ដាក់ពិន្ទុសណ្ឋាគារ ឬ «ជួយបង្កើនការកម្ម៉ង់»។ ការងារដំបូងៗបានលុយបន្តិច បន្ទាប់មកអ្នកត្រូវដាក់លុយបន្ថែម ដើម្បីបើកការងារធំជាងមុន ហើយដកលុយមិនចេញទេ។ ខ្លះទៀតផ្តល់ការងារប្រាក់ខែខ្ពស់នៅបរទេស ឥតគិតថ្លៃធ្វើដំណើរ តែចុងក្រោយអ្នកដែលទៅធ្វើការត្រូវជាប់ក្នុងទីតាំងបោកប្រាស់ (compound) ហើយត្រូវគេបង្ខំឱ្យធ្វើការ។ ថ្មីៗនេះ ជនឆបោកក្លែងធ្វើជាក្រុមហ៊ុនល្បីៗ ឱ្យសម្ភាសន៍តាម bot ក្នុង Telegram រួចសុំអត្តសញ្ញាណប័ណ្ណ និងឱ្យស្កេន QR បង់លុយ «ផ្ទៀងផ្ទាត់គណនី»។",
+        "You're offered easy money for liking videos, rating hotels or \"boosting orders\". The first tasks pay a little, then you must deposit more to unlock bigger ones, and you can't withdraw. Others offer well-paid jobs abroad with free travel, and people end up trapped in scam compounds, forced to work. Lately, scammers pose as well-known companies, hold the interview through a Telegram bot, then ask for your ID and a QR payment to \"verify your account\".",
     ),
     spot: text(
-        "ត្រូវបង់លុយដើម្បីធ្វើការ កម្រៃជើងសាដែលត្រូវដាក់ប្រាក់សិន អ្នកជ្រើសរើសដែលទាក់ទងតែតាម Telegram និងការងារបរទេសដែលគ្មានកិច្ចសន្យាត្រឹមត្រូវ តែចង់បានលិខិតឆ្លងដែនរបស់អ្នក។",
+        "ត្រូវបង់លុយដើម្បីធ្វើការ កម្រៃជើងសាដែលត្រូវដាក់លុយសិន អ្នករើសបុគ្គលិកដែលទាក់ទងតែតាម Telegram និងការងារបរទេសដែលគ្មានកិច្ចសន្យាត្រឹមត្រូវ តែចង់បានលិខិតឆ្លងដែនរបស់អ្នក។",
         "Paying to work, commissions that need a deposit first, recruiters who only use Telegram, and jobs abroad with no proper contract that want your passport.",
     ),
     act: text(
-        "កុំបង់លុយដើម្បីបានការងារឡើយ។ ពិនិត្យក្រុមហ៊ុនដោយខ្លួនឯង ប្រាប់គ្រួសារថាអ្នកទៅណា ហើយកុំប្រគល់លិខិតឆ្លងដែនឱ្យនរណា។",
+        "កុំបង់លុយដើម្បីបានការងារឱ្យសោះ។ ឆែកមើលក្រុមហ៊ុនដោយខ្លួនឯង ប្រាប់គ្រួសារថាអ្នកទៅណា ហើយកុំប្រគល់លិខិតឆ្លងដែនឱ្យអ្នកណា។",
         "Never pay to get a job. Check the company yourself, tell your family where you're going, and never hand over your passport.",
     ),
 };
@@ -615,31 +710,31 @@ const SHOPPING_CARD: Card = Card {
         "🛍 Live sales, fake shops and \"wrong transfers\"",
     ),
     how: text(
-        "ហាងលើ Facebook Live ឬ Page ដែលលក់ថោក ឱ្យបង់ប្រាក់កក់ រួចបាត់ខ្លួន ឬផ្ញើទំនិញផ្សេង។ ឬមាននរណាម្នាក់ប្រាប់ថាគេផ្ទេរលុយចូលគណនីអ្នកខុស ហើយសុំឱ្យផ្ទេរត្រឡប់ទៅវិញ ពេលខ្លះទៅគណនីផ្សេង ឬផ្ញើវិក្កយបត្រក្លែងក្លាយមក។",
+        "ហាងលើ Facebook Live ឬ Page ដែលលក់ថោកៗ យកលុយកក់ហើយបាត់ខ្លួន ឬផ្ញើទំនិញផ្សេងមកឱ្យ។ ឬមានគេប្រាប់ថា ផ្ទេរលុយចូលគណនីអ្នកខុស ហើយសុំឱ្យផ្ទេរឱ្យគេវិញ ពេលខ្លះឱ្យផ្ទេរទៅគណនីផ្សេង ឬផ្ញើវិក្កយបត្រក្លែងក្លាយមក។",
         "A shop on Facebook Live or a page with cheap prices takes a deposit, then disappears or sends something else. Or someone says they paid into your account by mistake and asks you to send it back, sometimes to a different account, or with a fake receipt.",
     ),
     spot: text(
-        "តម្លៃថោកពេក Page ទើបបង្កើតថ្មី ឱ្យបង់មុនតែប៉ុណ្ណោះ និងបង្ខំឱ្យបង់ឱ្យលឿនពេល Live។ ចំពោះ «ផ្ទេរខុស» លុយនោះមិនមានក្នុងកម្មវិធីធនាគាររបស់អ្នកពិតប្រាកដទេ ឬគេចង់ឱ្យផ្ទេរទៅគណនីផ្សេង។",
+        "តម្លៃថោកជ្រុល Page ទើបបង្កើតថ្មី ទាល់តែបង់មុន ហើយបង្ខំឱ្យបង់ពេលកំពុង Live។ ចំពោះ «ផ្ទេរខុស» តាមពិតលុយនោះមិនមានក្នុង app ធនាគាររបស់អ្នកទេ ឬគេចង់ឱ្យផ្ទេរទៅគណនីផ្សេង។",
         "Prices far too low, new pages, pay-first only, and pressure to pay during the live. For a \"wrong transfer\", the money isn't really in your bank app, or they want it sent to another account.",
     ),
     act: text(
-        "បើអាច សូមបង់ពេលទទួលទំនិញ ហើយពិនិត្យឈ្មោះក្នុងកម្មវិធីធនាគារ មុនបង់។ បើគេថាផ្ទេរខុស សូមពិនិត្យក្នុងកម្មវិធីធនាគាររបស់អ្នកផ្ទាល់ ហើយឱ្យធនាគារជាអ្នកដោះស្រាយការផ្ទេរត្រឡប់។",
+        "បើអាច សូមបង់លុយពេលទទួលទំនិញ ហើយឆែកឈ្មោះក្នុង app ធនាគារមុននឹងបង់។ បើមានគេថាផ្ទេរលុយខុស សូមឆែកក្នុង app ធនាគាររបស់អ្នកផ្ទាល់ ហើយទុកឱ្យធនាគារជាអ្នកដោះស្រាយផ្ទេរលុយសងវិញ។",
         "Pay on delivery when you can, and check the name in your bank app before you pay. If someone says they paid you by mistake, check your own bank app, and let your bank handle any refund.",
     ),
 };
 const APPS_CARD: Card = Card {
-    title: text("📲 កម្មវិធី និងឯកសារពីតំណ", "📲 Apps and files from a link"),
+    title: text("📲 App និងឯកសារពី link", "📲 Apps and files from a link"),
     how: text(
-        "គេផ្ញើឯកសារ .apk ឬឯកសារផ្សេង ឬតំណឱ្យ «ធ្វើបច្ចុប្បន្នភាព» កម្មវិធីធនាគារ ពន្ធ អគ្គិសនី ឬដឹកជញ្ជូន។ ពេលដំឡើងរួច វាអានលេខកូដ SMS ហើយបញ្ជាទូរស័ព្ទរបស់អ្នក ដើម្បីដកលុយពីគណនី។",
+        "គេផ្ញើឯកសារ .apk ឯកសារផ្សេង ឬ link ឱ្យ «update» app ធនាគារ ពន្ធ អគ្គិសនី ឬដឹកជញ្ជូន។ ពេលដំឡើងរួច វាអានលេខកូដ SMS ហើយបញ្ជាទូរស័ព្ទអ្នក ដើម្បីដកលុយអស់ពីគណនី។",
         "You're sent an .apk or another file, or a link to \"update\" a bank, tax, electricity or delivery app. Once installed, it reads your SMS codes and controls your phone to empty your account.",
     ),
     spot: text(
-        "កម្មវិធីដែលផ្ញើតាមការជជែក ឬពីគេហទំព័រក្រៅពី Google Play ឬ App Store និងកម្មវិធីដែលសុំសិទ្ធិ Accessibility ឬ SMS។",
+        "App ដែលផ្ញើតាមឆាត ឬពីគេហទំព័រក្រៅពី Google Play ឬ App Store និង app ដែលសុំសិទ្ធិ Accessibility ឬ SMS។",
         "Apps sent in a chat or from sites other than Google Play or the App Store, and apps that ask for Accessibility or SMS access.",
     ),
     act: text(
-        "ដំឡើងកម្មវិធីតែពី Google Play ឬ App Store ប៉ុណ្ណោះ។ ផ្ញើឯកសារមកខ្ញុំពិនិត្យ មុនបើក។ បើបានដំឡើងរួចហើយ សូមបិទអ៊ីនធឺណិត ហើយតេទៅធនាគារ។",
-        "Only install apps from Google Play or the App Store. Send me the file before you open it. If you installed one, turn off the internet and call your bank.",
+        "ដំឡើង app តែពី Google Play ឬ App Store ប៉ុណ្ណោះ។ ផ្ញើឯកសារឱ្យ CheckSen ឆែកសិន មុនបើក។ បើបានដំឡើងរួចហើយ សូមបិទអ៊ីនធឺណិត ហើយតេទៅធនាគារ។",
+        "Only install apps from Google Play or the App Store. Send the file to CheckSen before you open it. If you installed one, turn off the internet and call your bank.",
     ),
 };
 const FAMILY_CARD: Card = Card {
@@ -648,11 +743,11 @@ const FAMILY_CARD: Card = Card {
         "👪 Family or friends asking to borrow",
     ),
     how: text(
-        "សារពី «លេខថ្មី» ប្រាប់ថាជាកូន សាច់ញាតិ ឬមិត្តភក្តិរបស់អ្នក។ ឬគណនី Telegram ឬ Facebook របស់មិត្តដែលត្រូវគេលួច សុំខ្ចីលុយបន្ទាន់ ច្រើនតែផ្ញើ KHQR ក្នុងឈ្មោះអ្នកផ្សេង។",
+        "សារពី «លេខថ្មី» ប្រាប់ថាជាកូន សាច់ញាតិ ឬមិត្តភក្តិរបស់អ្នក។ ឬគណនី Telegram ឬ Facebook របស់មិត្តភក្តិដែលត្រូវគេលួច សុំខ្ចីលុយបន្ទាន់ ហើយច្រើនតែផ្ញើ KHQR ឈ្មោះអ្នកផ្សេង។",
         "A message from a \"new number\" says it's your child, relative or friend. Or a friend's hacked Telegram or Facebook asks to borrow money urgently, often with a KHQR in someone else's name.",
     ),
     spot: text(
-        "លេខថ្មី មូលហេតុបន្ទាន់ មិនព្រមនិយាយតាមទូរស័ព្ទ ហើយ QR បង់ទៅឈ្មោះដែលមិនមែនជារបស់គេ។",
+        "លេខថ្មី មូលហេតុបន្ទាន់ គ្មានពេលនិយាយទូរស័ព្ទ ហើយ QR បង់ទៅឈ្មោះដែលមិនមែនជាឈ្មោះគេ។",
         "A new number, an urgent reason, no time to talk on the phone, and a QR that pays a name that isn't theirs.",
     ),
     act: text(
@@ -663,7 +758,7 @@ const FAMILY_CARD: Card = Card {
 const TELEGRAM_CARD: Card = Card {
     title: text("✈️ ការលួចគណនី Telegram", "✈️ Telegram account theft"),
     how: text(
-        "គណនីមិត្តភក្តិដែលត្រូវគេលួច បានផ្ញើតំណមកឱ្យជួយបោះឆ្នោតឱ្យក្មួយ ឬបើកយកកាដូ។ ទំព័រនោះសុំលេខទូរស័ព្ទ និងលេខកូដ ឱ្យស្កេន QR ឬឱ្យចុចយល់ព្រមចូលគណនី។ បើធ្វើតាម គេនឹងចូលគណនីរបស់អ្នកបាន ហើយដើរសុំលុយពីមិត្តភក្តិរបស់អ្នក។",
+        "គណនីមិត្តភក្តិដែលត្រូវគេលួច ផ្ញើ link មកឱ្យជួយបោះឆ្នោតឱ្យក្មួយ ឬបើកយកកាដូ។ ទំព័រនោះសុំលេខទូរស័ព្ទ និងលេខកូដ ឱ្យស្កេន QR ឬឱ្យចុចយល់ព្រមចូលគណនី។ បើធ្វើតាម គេនឹងចូលគណនីរបស់អ្នកបាន ហើយដើរសុំលុយពីមិត្តភក្តិរបស់អ្នក។",
         "A friend whose account was stolen sends a link to vote for their niece or claim a gift. The page asks for your phone number and a code, a QR scan, or a tap to approve a login. That lets them into your account, and they ask your friends for money.",
     ),
     spot: text(
@@ -689,13 +784,58 @@ const SEXTORTION_CARD: Card = Card {
         "A new online friend who rushes to video calls or private photos, then demands money.",
     ),
     act: text(
-        "កុំបង់ ព្រោះបង់ហើយគេនឹងទាមទារបន្ថែមទៀត។ ឈប់ឆ្លើយតប ទុករូបថតអេក្រង់ បិទ (block) គណនីនោះ ហើយរាយការណ៍ក្នុងកម្មវិធីនោះ និងទៅប៉ូលិស។ នេះមិនមែនជាកំហុសរបស់អ្នកទេ។",
+        "កុំបង់លុយ ព្រោះបង់ហើយគេនឹងទាមទារថែមទៀត។ ឈប់ឆ្លើយតប ទុករូបថតអេក្រង់ បិទ (block) គណនីនោះ ហើយរាយការណ៍ក្នុង app នោះ និងទៅប៉ូលិស។ នេះមិនមែនជាកំហុសរបស់អ្នកទេ។",
         "Don't pay: paying only brings more demands. Stop replying, keep screenshots, block them, and report the account in that app and to the police. It's not your fault.",
+    ),
+};
+const LINKS_CARD: Card = Card {
+    title: text("🔗 Link និងគេហទំព័រក្លែងក្លាយ", "🔗 Fake links and websites"),
+    how: text(
+        "គេផ្ញើ link ដែលមើលទៅដូចគេហទំព័រធនាគារ ក្រុមហ៊ុន ឬស្ថាប័នរដ្ឋ។ បើអ្នកវាយលេខសម្ងាត់ ឬលេខកាតចូលក្នុងនោះ គេនឹងយកទៅដកលុយ ឬយកគណនីរបស់អ្នក។",
+        "You're sent a link that looks like a bank, company or government site. If you type a password or card number there, the scammer uses it to take your money or your account.",
+    ),
+    spot: text(
+        "អាសយដ្ឋានខុសអក្សរបន្តិច ឬមានពាក្យបន្ថែម ហើយសារជំរុញឱ្យអ្នកចុចភ្លាមៗ។",
+        "The address has a letter changed or an extra word, and the message pushes you to tap right away.",
+    ),
+    act: text(
+        "កុំចុច link ក្នុងសារ។ បើក app ឬវាយអាសយដ្ឋានផ្លូវការដោយខ្លួនឯង។ បើបានវាយលេខសម្ងាត់រួចហើយ ប្តូរភ្លាម ហើយតេទៅធនាគារ។",
+        "Don't tap links in messages. Open the app, or type the official address yourself. If you already typed a password, change it now and call your bank.",
+    ),
+};
+const LOANS_CARD: Card = Card {
+    title: text("💸 កម្ចីអនឡាញ", "💸 Online loans"),
+    how: text(
+        "គេផ្តល់កម្ចីលឿន មិនបាច់មានអ្នកធានា រួចឱ្យបង់ថ្លៃសេវា ឬប្រាក់កក់មុន។ បង់ហើយ គេសុំថែមទៀត ឬបាត់ខ្លួន។ ខ្លះយករូបអត្តសញ្ញាណប័ណ្ណ ឬរូបផ្ទាល់ខ្លួនទៅគំរាម។",
+        "You're offered a fast loan with no guarantor, then told to pay a fee or deposit first. Once you pay, they ask for more or disappear. Some use your ID card or private photos to threaten you.",
+    ),
+    spot: text(
+        "សុំលុយមុនពេលឱ្យខ្ចី ឬសុំរូបផ្ទាល់ខ្លួន ហើយនិយាយគ្នាតែតាម Telegram ឬ Facebook។",
+        "They want money before the loan, or private photos, and only talk on Telegram or Facebook.",
+    ),
+    act: text(
+        "កុំបង់លុយមុន ហើយកុំផ្ញើអត្តសញ្ញាណប័ណ្ណ ឬរូបផ្ទាល់ខ្លួន។ ចង់ខ្ចីលុយ សូមទៅសាខាធនាគារ ឬគ្រឹះស្ថានមីក្រូហិរញ្ញវត្ថុដោយផ្ទាល់។",
+        "Don't pay first, and don't send your ID card or private photos. To borrow, go to a bank or microfinance branch yourself.",
+    ),
+};
+const INVESTMENT_CARD: Card = Card {
+    title: text("📈 វិនិយោគចំណេញខ្ពស់", "📈 High-return investments"),
+    how: text(
+        "គេសន្យាថាចំណេញច្រើនក្នុងពេលខ្លី តាម crypto ឬការជួញដូរ។ ដំបូងគេឱ្យដកលុយបានបន្តិច ដើម្បីឱ្យអ្នកជឿ។ ពេលដាក់លុយច្រើន ដកមិនបានវិញទេ។",
+        "You're promised big, quick profits from crypto or trading. At first you can take out a little, so you trust them. Once you put in more, you can't get it back.",
+    ),
+    spot: text(
+        "ធានាថាចំណេញ ជំរុញឱ្យដាក់លុយថែម ហើយសុំឱ្យបង់ពន្ធ ឬថ្លៃសេវា មុនឱ្យដកលុយ។",
+        "Guaranteed profit, pressure to add more, and a tax or fee before you can withdraw.",
+    ),
+    act: text(
+        "កុំផ្ទេរលុយថែម ទោះគេថាត្រូវបង់ដើម្បីដកលុយក៏ដោយ។ ទុករូបថតអេក្រង់ ហើយប្រាប់ធនាគារ និងប៉ូលិស។",
+        "Don't send more, even if they say it unlocks your money. Keep screenshots, and tell your bank and the police.",
     ),
 };
 
 impl Scam {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 13] = [
         Self::Codes,
         Self::MoveMoney,
         Self::Officials,
@@ -706,6 +846,9 @@ impl Scam {
         Self::Family,
         Self::Telegram,
         Self::Sextortion,
+        Self::Links,
+        Self::Loans,
+        Self::Investment,
     ];
 
     fn card(self) -> &'static Card {
@@ -720,6 +863,9 @@ impl Scam {
             Self::Family => &FAMILY_CARD,
             Self::Telegram => &TELEGRAM_CARD,
             Self::Sextortion => &SEXTORTION_CARD,
+            Self::Links => &LINKS_CARD,
+            Self::Loans => &LOANS_CARD,
+            Self::Investment => &INVESTMENT_CARD,
         }
     }
 
@@ -727,8 +873,97 @@ impl Scam {
         self.card().title.get(lang)
     }
 
+    /// The card that tells the same story as the check's warning.
+    fn matching(check: &Check, all: &[Check]) -> Option<Self> {
+        let category = scam_category(check)?;
+        let headline = top_signal(check, decide(check));
+        if headline == Some(Signal::FaceScan) {
+            return None;
+        }
+        let rule = headline
+            .filter(|signal| rule_category(*signal).is_some())
+            .or_else(|| leading_rule(check).map(|(signal, _)| signal));
+        // The headline is about a fee then, and the official's story isn't.
+        if rule == Some(Signal::AuthorityThreat) && check.signals.contains(&Signal::UpfrontFee) {
+            return None;
+        }
+        let card = match (rule, headline) {
+            (Some(rule), Some(Signal::Model { category, .. })) => {
+                Self::told_by_rule(rule).filter(|card| Self::told_by_model(category) == Some(*card))
+            }
+            (Some(rule), _) => Self::told_by_rule(rule),
+            (None, _) => Self::told_by_model(category),
+        };
+        // Its story is about a link, so one must be there.
+        card.filter(|card| *card != Self::Links || all.iter().any(is_flagged_link))
+    }
+
+    fn told_by_rule(rule: Signal) -> Option<Self> {
+        match rule {
+            // Their category's card tells a different story.
+            Signal::PayToVerify
+            | Signal::RemoteAccess
+            | Signal::AccountRental
+            | Signal::FakeDocument
+            | Signal::WrongTransfer
+            | Signal::PasteCommand
+            | Signal::Extortion => None,
+            Signal::ReturnTransfer => Some(Self::Shopping),
+            _ => rule_category(rule).and_then(Self::of),
+        }
+    }
+
+    fn told_by_model(category: ScamCategory) -> Option<Self> {
+        match category {
+            ScamCategory::Mule | ScamCategory::Extortion => None,
+            _ => Self::of(category),
+        }
+    }
+
+    /// The card to warn others with after one of the checks in `all`, when the guide has one that fits.
+    pub fn for_check(check: &Check, all: &[Check]) -> Option<Self> {
+        Self::matching(check, all).or_else(|| match check.subject {
+            Subject::File(_) => Some(Self::Apps),
+            Subject::Link(_) if check.signals.iter().any(spreads_malware) => Some(Self::Apps),
+            Subject::Link(_) => Some(Self::Links),
+            _ => None,
+        })
+    }
+
+    /// The guide's card for a kind of scam, when it has one.
+    pub fn of(category: ScamCategory) -> Option<Self> {
+        Some(match category {
+            ScamCategory::Otp => Self::Codes,
+            ScamCategory::Account => Self::Links,
+            ScamCategory::Mule => Self::MoveMoney,
+            ScamCategory::Authority => Self::Officials,
+            ScamCategory::Prize => Self::Prize,
+            ScamCategory::Job | ScamCategory::Recruitment => Self::Jobs,
+            ScamCategory::Shop => Self::Shopping,
+            ScamCategory::Malware => Self::Apps,
+            ScamCategory::Family => Self::Family,
+            ScamCategory::Telegram => Self::Telegram,
+            ScamCategory::Extortion => Self::Sextortion,
+            ScamCategory::Loan => Self::Loans,
+            ScamCategory::Investment => Self::Investment,
+            ScamCategory::Charity
+            | ScamCategory::Gambling
+            | ScamCategory::OtherScam
+            | ScamCategory::None => return None,
+        })
+    }
+
     /// The card as plain text, ending with where to report.
     pub fn steps(self, lang: Lang) -> String {
+        self.page(&SCAMS_REPORT, lang)
+    }
+
+    /// The card as plain text to send to someone else, ending with where to check a message.
+    pub fn warning(self, lang: Lang) -> String {
+        self.page(&WARNING_CHECK, lang)
+    }
+
+    fn page(self, last: &Text, lang: Lang) -> String {
         let card = self.card();
         let (how, spot, act) = match lang {
             Lang::Km => ("🎭 របៀបដែលគេបោក", "🔎 សញ្ញាសម្គាល់", "👉 អ្វីដែលត្រូវធ្វើ"),
@@ -740,20 +975,88 @@ impl Scam {
             card.how.get(lang),
             card.spot.get(lang),
             card.act.get(lang),
-            SCAMS_REPORT.get(lang)
+            last.get(lang)
         )
     }
 }
 
+fn is_flagged_link(check: &Check) -> bool {
+    matches!(check.subject, Subject::Link(_))
+        && check.signals.iter().any(|signal| signal.weight() > 0.0)
+}
+
+/// A link that downloads a program or is listed for malware.
+fn spreads_malware(signal: &Signal) -> bool {
+    matches!(
+        signal,
+        Signal::DownloadsProgram(_)
+            | Signal::KnownMalwareLink
+            | Signal::KnownBadSite(Threat::Malware | Threat::UnwantedSoftware)
+    )
+}
+
+pub const OWN_PAGE: Text = text(
+    "📣 នេះជាសាររបស់ CheckSen ផ្ទាល់ សម្រាប់ចែកឱ្យគ្រួសារ និងមិត្តភក្តិ។ បើមានសារ link ឬឯកសារណាដែលអ្នកសង្ស័យ ផ្ញើមកខ្ញុំឆែកបាន។",
+    "📣 This is CheckSen's own message, made to share with family and friends. If you're not sure about a message, link or file, send it to me to check.",
+);
+
+pub const OWN_ANSWER: Text = text(
+    "នេះជាចម្លើយរបស់ខ្ញុំ។ ចង់ឱ្យខ្ញុំឆែកសារណាមួយ សូមឆ្លើយតបទៅសារនោះ ហើយវាយ @CheckSen_bot។",
+    "That's my own answer. To have a message checked, reply to that message with @CheckSen_bot.",
+);
+
+/// For words typed under the bot's answer that have no signs. They may be a stranger's.
+pub const NEW_WORDS_UNKNOWN: Text = text(
+    "បើមើលតែពាក្យទាំងនេះ ខ្ញុំមិនអាចប្រាប់អ្វីបានទេ។ បើមានគេផ្ញើមកអ្នក សូមផ្ញើសារទាំងមូលរបស់គេបន្តមកខ្ញុំ។",
+    "I can't tell anything from these words alone. If someone sent them to you, forward me their whole message.",
+);
+pub const AI_IS_DOWN: Text = text(
+    "ពេលនេះ AI មិនអាចឆែកបានទេ។ សូមសាកម្តងទៀតពេលក្រោយ។",
+    "The AI can't check right now. Please try again later.",
+);
+
+pub fn new_words_unknown(ai_is_down: bool, lang: Lang) -> String {
+    let words = NEW_WORDS_UNKNOWN.get(lang);
+    match ai_is_down {
+        true => format!("{words}\n\n{}", AI_IS_DOWN.get(lang)),
+        false => words.to_owned(),
+    }
+}
+
+/// What the bot writes that people pass on; a new shared text belongs here too.
+fn own_pages() -> impl Iterator<Item = String> {
+    [Lang::Km, Lang::En].into_iter().flat_map(|lang| {
+        Scam::ALL
+            .into_iter()
+            .flat_map(move |scam| [scam.warning(lang), scam.steps(lang)])
+            .chain(quiz::pages(lang))
+    })
+}
+
+/// Built once, since every group message is looked up.
+static OWN_PAGES: LazyLock<HashSet<String>> = LazyLock::new(|| own_pages().collect());
+
+/// Only an unchanged page counts, so nobody can hide a scam by adding to one.
+pub fn is_own_page(text: &str) -> bool {
+    OWN_PAGES.contains(text.trim())
+}
+
 /// The /scams list, as plain text; its buttons open each card.
 pub fn scams_guide(lang: Lang) -> String {
-    format!("{}\n\n{}", SCAMS_INTRO.get(lang), SCAMS_REPORT.get(lang))
+    format!(
+        "{}\n\n{}\n\n{}",
+        SCAMS_INTRO.get(lang),
+        SCAMS_QUIZ.get(lang),
+        SCAMS_REPORT.get(lang)
+    )
 }
 
 pub fn forgotten(removed: u64, lang: Lang) -> String {
     match lang {
         Lang::Km => {
-            format!("បានលុបការរាយការណ៍របស់អ្នកចំនួន {removed} សារដែលអ្នកបានចែករំលែក និងភាសាដែលខ្ញុំចងចាំ រួចហើយ។")
+            format!(
+                "ខ្ញុំបានលុបការរាយការណ៍របស់អ្នកចំនួន {removed} រួមទាំងសារដែលអ្នកបានចែករំលែក និងភាសាដែលខ្ញុំចងចាំ រួចហើយ។"
+            )
         }
         Lang::En => format!(
             "Deleted {removed} of your reports, any message you shared, and your saved language."
@@ -816,16 +1119,14 @@ fn unread(subject: &Subject) -> Option<Unread> {
 }
 
 pub fn decide(check: &Check) -> Level {
-    let score: f32 = check.signals.iter().map(|signal| signal.weight()).sum();
-    let uncited_model: f32 = check
-        .signals
-        .iter()
-        .filter(|signal| matches!(signal, Signal::Model { cited: false, .. }))
-        .map(|signal| signal.weight())
-        .sum();
-    if check.signals.iter().any(|signal| signal.is_hard()) || score - uncited_model > 0.8 {
+    let total = |guesses: bool| -> f32 {
+        let guess = |signal: &Signal| matches!(signal, Signal::Model { cited: false, .. });
+        let counted = check.signals.iter().filter(|&s| guesses || !guess(s));
+        counted.map(|signal| signal.weight()).sum()
+    };
+    if check.signals.iter().any(|signal| signal.is_hard()) || total(false) > 0.8 {
         Level::HighRisk
-    } else if score >= 0.4 {
+    } else if total(true) >= 0.4 {
         Level::Suspicious
     } else if matches!(check.subject, Subject::Unreadable) || unread(&check.subject).is_some() {
         Level::CantTell
@@ -871,7 +1172,7 @@ impl Step {
             Self::FindQr => lang.pick("រក QR ក្នុងរូប", "Look for a QR code"),
             Self::ReadText => lang.pick("អានអក្សរក្នុងរូប", "Read the text in the image"),
             Self::Listen => lang.pick("ស្តាប់សារសំឡេង", "Listen to the voice message"),
-            Self::CheckLinks => lang.pick("ពិនិត្យតំណក្នុងឯកសារ", "Check the links inside"),
+            Self::CheckLinks => lang.pick("ឆែក link ក្នុងឯកសារ", "Check the links inside"),
         }
     }
 }
@@ -900,6 +1201,12 @@ pub struct About<'a> {
     pub number_of: Option<&'static Official>,
     /// What a voice message said, so a mishearing can be spotted.
     pub heard: Option<&'a str>,
+    /// A payment QR on a poster that only asks for donations.
+    pub donation: bool,
+    /// Someone asked for this check, so its details may explain the scam.
+    pub asked: bool,
+    /// The app a page offers couldn't be had.
+    pub app_missing: bool,
 }
 
 /// The kind of scam a flagged check looks like, for the weekly numbers. Rules win over the
@@ -908,37 +1215,65 @@ pub fn scam_category(check: &Check) -> Option<ScamCategory> {
     if !matches!(decide(check), Level::HighRisk | Level::Suspicious) {
         return None;
     }
-    let rule = check
-        .signals
-        .iter()
-        .filter_map(|signal| Some((signal.weight(), rule_category(*signal)?)))
-        .max_by(|a, b| a.0.total_cmp(&b.0));
     let model = check.signals.iter().find_map(|signal| match signal {
         Signal::Model { category, .. } => Some(*category),
         _ => None,
     });
-    rule.map(|(_, category)| category)
+    leading_rule(check)
+        .map(|(_, category)| category)
         .or(model)
         .filter(|category| *category != ScamCategory::None)
 }
 
+/// The heaviest signal that says what kind of scam it is.
+fn leading_rule(check: &Check) -> Option<(Signal, ScamCategory)> {
+    check
+        .signals
+        .iter()
+        .filter(|signal| !is_only_the_tax(check, **signal))
+        .filter_map(|signal| Some((*signal, rule_category(*signal)?)))
+        .max_by(|a, b| a.0.weight().total_cmp(&b.0.weight()))
+}
+
+/// "Pay the tax first" also sounds like an official, but the bait says which scam it is.
+fn is_only_the_tax(check: &Check, signal: Signal) -> bool {
+    let is_bait = |signal: &Signal| {
+        matches!(
+            signal,
+            Signal::PrizeBait
+                | Signal::LoanBait
+                | Signal::JobBait
+                | Signal::PayToVerifyForWork
+                | Signal::FakeHiring
+                | Signal::HiringFee
+                | Signal::InvestmentBait
+        )
+    };
+    signal == Signal::AuthorityThreat && check.signals.iter().any(is_bait)
+}
+
 fn rule_category(signal: Signal) -> Option<ScamCategory> {
     Some(match signal {
-        Signal::OtpRequest => ScamCategory::Otp,
+        Signal::OtpRequest | Signal::EverydayCode => ScamCategory::Otp,
         Signal::LoanBait => ScamCategory::Loan,
-        Signal::JobBait => ScamCategory::Job,
+        Signal::JobBait | Signal::PayToVerifyForWork | Signal::FakeHiring | Signal::HiringFee => {
+            ScamCategory::Job
+        }
         Signal::PrizeBait => ScamCategory::Prize,
         Signal::AccountThreat => ScamCategory::Account,
         Signal::AuthorityThreat => ScamCategory::Authority,
         Signal::InvestmentBait => ScamCategory::Investment,
-        Signal::AccountRental | Signal::MoveMoneyOut => ScamCategory::Mule,
+        Signal::AccountRental | Signal::MoveMoneyOut | Signal::ReturnTransfer => ScamCategory::Mule,
         Signal::FamilyImpersonation => ScamCategory::Family,
         Signal::TelegramTakeover | Signal::TelegramLogin | Signal::VoteLure => {
             ScamCategory::Telegram
         }
         Signal::IdPhotoRequest => ScamCategory::Loan,
-        Signal::RemoteAccess => ScamCategory::Account,
-        Signal::MalwareFile | Signal::PasteCommand => ScamCategory::Malware,
+        Signal::RemoteAccess | Signal::PayToVerify => ScamCategory::Account,
+        Signal::MalwareFile
+        | Signal::PasteCommand
+        | Signal::InstallFromLink
+        | Signal::PastTheWarning => ScamCategory::Malware,
         Signal::DonationRequest => ScamCategory::Charity,
         Signal::GamblingBait => ScamCategory::Gambling,
         Signal::Extortion => ScamCategory::Extortion,
@@ -984,7 +1319,7 @@ pub fn weekly_post(
         .collect();
     let mut post = match lang {
         Lang::Km => format!(
-            "📊 CheckSen {title} ({from} ដល់ {to})\n• បានពិនិត្យ {} ដង\n• 🔴 ហានិភ័យខ្ពស់ {} · 🟠 គួរឱ្យសង្ស័យ {}",
+            "📊 CheckSen {title} ({from} ដល់ {to})\n• បានឆែក {} ដង\n• 🔴 ហានិភ័យខ្ពស់ {} · 🟠 គួរឱ្យសង្ស័យ {}",
             n(totals.checks),
             n(totals.high_risk),
             n(totals.suspicious)
@@ -1003,7 +1338,7 @@ pub fn weekly_post(
         });
     }
     post.push_str(&match lang {
-        Lang::Km => format!("\n\n👉 មុនចុចតំណ ឬបង់ប្រាក់ ផ្ញើវាមក @{bot} ឆែកសិន។"),
+        Lang::Km => format!("\n\n👉 មុនចុច link ឬបង់ប្រាក់ ផ្ញើវាមក @{bot} ឆែកសិន។"),
         Lang::En => format!("\n\n👉 Before you click or pay, send it to @{bot} to check first."),
     });
     post
@@ -1034,6 +1369,9 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
     });
     let contact = contact_line(about, level, lang);
     let heard = about.heard;
+    let asked = about.asked;
+    let app_missing = about.app_missing;
+    let donation = about.donation && level == Level::NoKnownSignals;
     let about = about_line(about, lang);
 
     let mut lines = vec![format!(
@@ -1055,7 +1393,7 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
     {
         lines.push(format!(
             "🔗 {} {}",
-            escape(lang.pick("តំណក្នុងឯកសារ៖", "Link inside the file:")),
+            escape(lang.pick("Link ក្នុងឯកសារ៖", "Link inside the file:")),
             escape(&defang(&link.host))
         ));
     }
@@ -1081,8 +1419,17 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
     if let Some(action) = &action {
         lines.push(format!("👉 {}", escape(action)));
     }
+    if app_missing && level != Level::HighRisk {
+        lines.push(escape(APP_MISSING.get(lang)));
+    }
     if let Some(contact) = &contact {
         lines.push(escape(contact));
+    }
+    if let Some(note) = page_note(checks, level, lang) {
+        lines.push(escape(note));
+    }
+    if donation {
+        lines.push(escape(DONATION.get(lang)));
     }
     // Inline only where paying is still the decision; under "don't send money" it would read
     // as if paying were still an option.
@@ -1133,6 +1480,20 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
             details.push(reminder.to_owned());
         }
     }
+    if asked
+        && !only_files
+        && let Some(scam) = Scam::matching(lead, checks)
+    {
+        let prefix = match level {
+            Level::HighRisk => HOW_IT_WORKS,
+            _ => HOW_IT_USUALLY_GOES,
+        };
+        details.push(format!(
+            "{} {}",
+            prefix.get(lang),
+            scam.card().how.get(lang)
+        ));
+    }
     // Only in a fold that is there anyway, so the reply's first lines stay as they are.
     if !details.is_empty() && !only_files && matches!(level, Level::HighRisk | Level::Suspicious) {
         details.push(SCAMS_POINTER.get(lang).to_owned());
@@ -1164,11 +1525,32 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
     if !fold.is_empty() {
         lines.push(String::new());
         lines.push(format!(
-            "<blockquote expandable>{}</blockquote>",
-            escape(&fold.join("\n\n"))
+            "{}{}{}",
+            FOLD.0,
+            escape(&fold.join("\n\n")),
+            FOLD.1
         ));
     }
     lines.join("\n")
+}
+
+/// `render` under its preface, without the explanation if that wouldn't fit one message.
+pub fn reply(preface: Option<&str>, checks: &[Check], about: About, lang: Lang) -> String {
+    let whole = |about| {
+        let verdict = render(checks, about, lang);
+        match preface {
+            Some(preface) => format!("{}\n\n{verdict}", escape(preface)),
+            None => verdict,
+        }
+    };
+    let reply = whole(about);
+    if about.asked && shown_utf16(&reply) > MAX_MESSAGE_UTF16 {
+        return whole(About {
+            asked: false,
+            ..about
+        });
+    }
+    reply
 }
 
 /// A verdict for inline mode: the level, one line on why, one action and the reminder.
@@ -1184,7 +1566,7 @@ pub fn short(checks: &[Check], lang: Lang) -> Option<Short> {
     let lead = lead(checks)?;
     let level = decide(lead);
     let line = match (top_signal(lead, level), &lead.subject) {
-        (Some(signal), _) => reason(signal, lang),
+        (Some(signal), _) => reason_for(lead, signal, lang),
         (None, Subject::Khqr(_)) => QR_IN_CHAT.get(lang).to_owned(),
         (None, _) => summary(lead, level, None, lang).unwrap_or_default(),
     };
@@ -1216,7 +1598,7 @@ pub fn review_item(indicator: &Indicator, reporters: i64, lang: Lang) -> String 
     let value = escape(&inert(&indicator.value));
     match lang {
         Lang::Km => format!(
-            "មានអ្នកប្រើ {} នាក់ បានរាយការណ៍ថា{km}នេះជាការបោកប្រាស់៖\n<code>{value}</code>\n\nតើវាជាការបោកប្រាស់មែនទេ?",
+            "មានមនុស្ស {} នាក់ បានរាយការណ៍ថា{km}នេះជាការបោកប្រាស់៖\n<code>{value}</code>\n\nនេះជាការបោកប្រាស់មែនទេ?",
             khmer_digits(reporters)
         ),
         Lang::En => format!(
@@ -1251,14 +1633,14 @@ pub fn shared_item(text: Option<&str>, level: &str, signals: &[String], lang: La
         _ => format!("{} · {}", escape(level), escape(&signals.join(", "))),
     };
     let header = match lang {
-        Lang::Km => format!("សារដែលអ្នកប្រើបានចែករំលែក។ CheckSen បានឆ្លើយ៖ <code>{said}</code>"),
+        Lang::Km => format!("សារដែលមានគេចែករំលែក។ CheckSen បានឆ្លើយ៖ <code>{said}</code>"),
         Lang::En => format!("A message someone shared. CheckSen said: <code>{said}</code>"),
     };
     match text {
         Some(text) => format!(
             "{header}\n\n<blockquote expandable>{}</blockquote>\n\n{}",
             escape(&shorten_utf16(&inert(text), MAX_SHARED_UTF16)),
-            lang.pick("តើវាជាការបោកប្រាស់មែនទេ?", "Is it a scam?")
+            lang.pick("នេះជាការបោកប្រាស់មែនទេ?", "Is it a scam?")
         ),
         None => header,
     }
@@ -1274,6 +1656,55 @@ pub fn reviewed(indicator: &Indicator, scam: bool, lang: Lang) -> String {
         (false, Lang::En) => "❎ Marked as not a scam:",
     };
     format!("{decision} <code>{value}</code>")
+}
+
+const FOLD: (&str, &str) = ("<blockquote expandable>", "</blockquote>");
+/// Telegram's limit for one message, after its tags and entities are read.
+const MAX_MESSAGE_UTF16: usize = 4_096;
+
+/// Drops the longest details of a rendered reply, never its verdict or reminder, until it fits
+/// one message. None when even that is too long.
+pub fn fit(html: &str) -> Option<String> {
+    let mut fitted = html.to_owned();
+    if let Some((verdict, fold)) = html.split_once(FOLD.0) {
+        let mut details: Vec<&str> = fold.trim_end_matches(FOLD.1).split("\n\n").collect();
+        while !fits(&fitted)
+            && let Some(longest) = (0..details.len())
+                .filter(|&at| !is_reminder(details[at]))
+                .max_by_key(|&at| details[at].len())
+        {
+            details.remove(longest);
+            fitted = format!("{verdict}{}{}{}", FOLD.0, details.join("\n\n"), FOLD.1);
+        }
+    }
+    fits(&fitted).then_some(fitted)
+}
+
+pub fn fits(html: &str) -> bool {
+    shown_utf16(html) <= MAX_MESSAGE_UTF16
+}
+
+fn is_reminder(html: &str) -> bool {
+    [ACTED_ADVICE, BANK_APP_ADVICE].iter().any(|advice| {
+        [advice.km, advice.en]
+            .map(escape)
+            .contains(&html.to_owned())
+    })
+}
+
+/// Text is escaped, so every `<` starts a tag.
+fn shown_utf16(html: &str) -> usize {
+    let mut tag = false;
+    let text: String = html
+        .chars()
+        .filter(|c| {
+            let shown = !tag && *c != '<';
+            tag = !shown && *c != '>';
+            shown
+        })
+        .collect();
+    let text = text.replace("&lt;", "<").replace("&gt;", ">");
+    text.replace("&amp;", "&").encode_utf16().count()
 }
 
 pub fn escape(text: &str) -> String {
@@ -1306,7 +1737,7 @@ fn top_signal(check: &Check, level: Level) -> Option<Signal> {
     let strongest = shown
         .iter()
         .copied()
-        .filter(|signal| signal.weight() > 0.0)
+        .filter(|signal| signal.weight() > 0.0 && !is_only_the_tax(check, *signal))
         .reduce(|best, signal| {
             if signal.weight() > best.weight() {
                 signal
@@ -1345,14 +1776,14 @@ fn inside_reason(signal: Signal, name: &str, lang: Lang) -> String {
     let name = file_name(name);
     match (signal, lang) {
         (Signal::KnownMalware(Detector::VirusTotal(engines)), Lang::Km) => format!(
-            "មានកម្មវិធីកម្ចាត់មេរោគ {} កម្មវិធី ស្គាល់កម្មវិធីមួយនៅក្នុងឯកសារនេះថាជាមេរោគ៖ {name}",
+            "កម្មវិធីកម្ចាត់មេរោគចំនួន {} បានសម្គាល់ កម្មវិធីមួយក្នុងឯកសារនេះថាជាមេរោគ៖ {name}",
             khmer_digits(engines.into())
         ),
         (Signal::KnownMalware(Detector::VirusTotal(engines)), Lang::En) => {
             format!("{engines} antivirus programs flag a program inside this file: {name}")
         }
         (_, Lang::Km) => {
-            format!("MalwareBazaar ដែលជាបញ្ជីមេរោគសាធារណៈ ស្គាល់កម្មវិធីមួយនៅក្នុងឯកសារនេះថាជាមេរោគ៖ {name}")
+            format!("MalwareBazaar ដែលជាបញ្ជីមេរោគសាធារណៈ បានកត់ត្រាកម្មវិធីមួយក្នុងឯកសារនេះថាជាមេរោគ៖ {name}")
         }
         (_, Lang::En) => {
             format!(
@@ -1371,7 +1802,7 @@ fn summary(check: &Check, level: Level, top: Option<Signal>, lang: Lang) -> Opti
         };
         return Some(match inside {
             Some(name) => inside_reason(signal, name, lang),
-            None => reason(signal, lang),
+            None => reason_for(check, signal, lang),
         });
     }
     Some(match &check.subject {
@@ -1392,6 +1823,11 @@ fn summary(check: &Check, level: Level, top: Option<Signal>, lang: Lang) -> Opti
         Subject::Text | Subject::Unreadable => Level::CantTell.label(lang).to_owned(),
         Subject::Contact => CONTACT_UNREPORTED.get(lang).to_owned(),
     })
+}
+
+fn page_note(checks: &[Check], level: Level, lang: Lang) -> Option<&'static str> {
+    let unread = |check: &Check| matches!(&check.subject, Subject::Link(link) if link.unread);
+    (level == Level::NoKnownSignals && checks.iter().any(unread)).then(|| PAGE_UNREAD.get(lang))
 }
 
 fn link_summary(link: &LinkInfo, lang: Lang) -> String {
@@ -1442,7 +1878,7 @@ fn action(check: &Check, level: Level, kind: Option<MessageKind>, lang: Lang) ->
             "Don't open or install this file. Delete it.",
         ),
         (Subject::File(_), Level::Suspicious) => lang.pick(
-            "កុំបើកឯកសារនេះ ទាល់តែអ្នកស្គាល់អ្នកផ្ញើ ហើយបានសួរគេផ្ទាល់។",
+            "កុំបើកឯកសារនេះ បើអ្នកមិនស្គាល់អ្នកផ្ញើ ឬមិនទាន់បានសួរគេផ្ទាល់។",
             "Don't open it unless you know the sender and have asked them directly.",
         ),
         (Subject::Unreadable, Level::HighRisk)
@@ -1457,7 +1893,7 @@ fn action(check: &Check, level: Level, kind: Option<MessageKind>, lang: Lang) ->
             lang.pick("កុំបង់ប្រាក់តាម QR នេះ។", "Don't pay with this QR.")
         }
         (Subject::Link(_), Level::HighRisk) => lang.pick(
-            "កុំបើកតំណនេះ ហើយកុំបញ្ចូលព័ត៌មានអ្វីទាំងអស់។",
+            "កុំបើក link នេះ ហើយកុំបញ្ចូលព័ត៌មានអ្វីទាំងអស់។",
             "Don't open this link or enter anything on it.",
         ),
         (_, Level::HighRisk) => lang.pick(
@@ -1465,20 +1901,30 @@ fn action(check: &Check, level: Level, kind: Option<MessageKind>, lang: Lang) ->
             "Don't reply, don't share any code, and don't send money.",
         ),
         (Subject::Khqr(_) | Subject::Unreadable, Level::Suspicious) => lang.pick(
-            "សូមសួរអ្នកលក់ឱ្យប្រាកដពីគណនីរបស់គេ មុនពេលបង់ប្រាក់។",
+            "សូមសួរអ្នកលក់បញ្ជាក់ពីគណនីរបស់គេសិន មុនពេលបង់ប្រាក់។",
             "Ask the seller to confirm their account before you pay.",
         ),
-        (Subject::Link(_), Level::Suspicious) => lang.pick(
-            "កុំបញ្ចូលលេខសម្ងាត់ ឬលេខកូដ OTP លើគេហទំព័រនេះ។",
-            "Don't enter a password or OTP code on this site.",
-        ),
+        (Subject::Link(_), Level::Suspicious) => {
+            let suspected = |signal: &Signal| matches!(signal, Signal::Model { .. });
+            if !check.signals.iter().any(suspected) {
+                NO_PASSWORD_ADVICE.get(lang)
+            } else if check.signals.contains(&Signal::PasswordPage) {
+                return Some(format!(
+                    "{} {}",
+                    PAGE_ADVICE.get(lang),
+                    NO_PASSWORD_ADVICE.get(lang)
+                ));
+            } else {
+                PAGE_ADVICE.get(lang)
+            }
+        }
         (_, Level::Suspicious) => lang.pick(
-            "សូមផ្ទៀងផ្ទាត់តាមលេខ ឬកម្មវិធីផ្លូវការសិន មុនពេលធ្វើតាមសារនេះ។",
+            "សូមឆែកតាមលេខ ឬ app ផ្លូវការសិន មុនពេលធ្វើតាមសារនេះ។",
             "Check through an official number or app before you do what it asks.",
         ),
         (Subject::Khqr(_), Level::NoKnownSignals) => lang.pick(
-            "តើឈ្មោះនេះត្រូវនឹងហាង ឬអ្នកដែលអ្នកចង់បង់ឱ្យទេ? បើមិនត្រូវ កុំបង់។",
-            "Does this name match the shop or person you mean to pay? If not, don't pay.",
+            "ឈ្មោះលើ QR អាចក្លែងបាន។ ពេលស្កេន សូមមើលឈ្មោះម្ចាស់គណនីក្នុង app ធនាគារ។ បើ QR ដាក់ឈ្មោះអ្នកផ្ទាល់ តែគេឱ្យអ្នកបង់លុយ នោះជាការបោកប្រាស់ហើយ។",
+            "The name in a QR can be faked. When you scan it, check the account owner's name in your bank app. If the QR has your own name but someone tells you to pay, it's a scam.",
         ),
         (Subject::Link(link), Level::NoKnownSignals) => {
             return link
@@ -1491,7 +1937,7 @@ fn action(check: &Check, level: Level, kind: Option<MessageKind>, lang: Lang) ->
             return kind_tip(kind, lang).map(str::to_owned);
         }
         (Subject::Contact, Level::NoKnownSignals) => lang.pick(
-            "បើគេអះអាងថាមកពីធនាគារ ឬក្រុមហ៊ុន សូមតេទៅលេខដែលមានក្នុងកម្មវិធី ឬគេហទំព័រផ្លូវការរបស់គេវិញ។",
+            "បើគេប្រាប់ថាមកពីធនាគារ ឬក្រុមហ៊ុន សូមតេទៅលេខដែលមានក្នុង app ឬគេហទំព័រផ្លូវការរបស់គេវិញ។",
             "If they say they're from a bank or company, call the number in its official app or website instead.",
         ),
     };
@@ -1522,7 +1968,7 @@ fn kind_tip(kind: Option<MessageKind>, lang: Lang) -> Option<&'static str> {
             "Call the person directly to confirm before you send any money.",
         ),
         MessageKind::ForSale => (
-            "កុំបង់ប្រាក់កក់ ទាល់តែអ្នកប្រាកដថាអ្នកលក់ពិតប្រាកដ។",
+            "កុំទាន់បង់ប្រាក់កក់ បើអ្នកមិនទាន់ច្បាស់ថាគេជាអ្នកលក់ពិតប្រាកដទេ។",
             "Don't pay a deposit until you're sure the seller is real.",
         ),
         MessageKind::Promotion
@@ -1540,7 +1986,7 @@ fn contact_line(about: About, level: Level, lang: Lang) -> Option<String> {
     if let Some(owner) = about.number_of {
         let (km, en) = owner.reach;
         return Some(match lang {
-            Lang::Km => format!("📞 នេះជា{km} របស់ {} ដែលមាននៅលើគេហទំព័ររបស់ខ្លួន។", owner.name),
+            Lang::Km => format!("📞 នេះជា{km} របស់ {} ដែលមាននៅលើគេហទំព័ររបស់គេផ្ទាល់។", owner.name),
             Lang::En => format!(
                 "📞 This is {}'s {en}, as listed on its own website.",
                 owner.name
@@ -1553,7 +1999,7 @@ fn contact_line(about: About, level: Level, lang: Lang) -> Option<String> {
     let (km, en) = named.reach;
     let name = named.name;
     Some(match lang {
-        Lang::Km => format!("📞 ចង់ផ្ទៀងផ្ទាត់ សូមទាក់ទង {name}៖ {km} (ពីគេហទំព័រផ្លូវការរបស់ {name})។"),
+        Lang::Km => format!("📞 បើចង់ឆែក សូមទាក់ទង {name}៖ {km} (ពីគេហទំព័ររបស់ {name} ផ្ទាល់)។"),
         Lang::En => format!("📞 To check, contact {name}: {en} (from {name}'s own website)."),
     })
 }
@@ -1570,7 +2016,10 @@ fn about_line(about: About, lang: Lang) -> Option<String> {
         });
     } else if let Some(name) = about
         .forwarded_from
-        .map(inert)
+        .map(|name| match about.asked {
+            true => inert(name),
+            false => inert(&without_number(name)),
+        })
         .filter(|name| !name.trim().is_empty())
     {
         parts.push(format!("{} {name}", lang.pick("បញ្ជូនបន្តពី", "forwarded from")));
@@ -1645,7 +2094,7 @@ fn detail_section(
             .into_iter()
             .filter(|&signal| Some(signal) != skip)
             .filter(|signal| !on_card(signal))
-            .map(|signal| reason(signal, lang)),
+            .map(|signal| reason_for(check, signal, lang)),
     );
     match &check.subject {
         Subject::Khqr(payee) => lines.push(render_payee(payee, lang)),
@@ -1676,10 +2125,30 @@ fn detail_section(
     lines.join("\n")
 }
 
+/// What a page says counts on its link's check, so the reason must not blame the message.
+fn reason_for(check: &Check, signal: Signal, lang: Lang) -> String {
+    if !matches!(check.subject, Subject::Link(_)) {
+        return reason(signal, lang);
+    }
+    match signal {
+        Signal::Model { category, .. } => {
+            let category = category_name(category, lang);
+            match lang {
+                Lang::Km => format!("AI គិតថាទំព័រនេះមើលទៅដូចជា{category}។"),
+                Lang::En => format!("The AI thinks this page looks like {category}."),
+            }
+        }
+        _ if ASKS.contains(&signal) || signal == Signal::TelegramTakeover => reason(signal, lang)
+            .replace("សារនេះ", "ទំព័រនេះ")
+            .replace("This message", "This page"),
+        _ => reason(signal, lang),
+    }
+}
+
 fn reason(signal: Signal, lang: Lang) -> String {
     let (km, en) = match signal {
         Signal::NotKhqr => (
-            "QR នេះមិនមែន KHQR ឬតំណទេ។ ពេលនេះ CheckSen ពិនិត្យបានតែ KHQR និងតំណប៉ុណ្ណោះ។",
+            "QR នេះមិនមែនជា KHQR ឬ link ទេ។ ពេលនេះ CheckSen ឆែកបានតែ KHQR និង link ប៉ុណ្ណោះ។",
             "This QR isn't a KHQR or a link. For now CheckSen can only check KHQR codes and links.",
         ),
         Signal::TelegramLogin => (
@@ -1687,19 +2156,19 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "This QR is for logging in to Telegram, not for paying or verifying anything. If you scan it in Telegram, whoever made it can get into your account.",
         ),
         Signal::IdPhotoRequest => (
-            "សារនេះសុំរូបថតអត្តសញ្ញាណប័ណ្ណ ឬរូបអ្នកកាន់អត្តសញ្ញាណប័ណ្ណ ដើម្បីខ្ចីលុយ។ អ្នកឱ្យខ្ចីលុយក្លែងក្លាយ យករូបទាំងនេះទៅគំរាមកំហែងគេ។ សូមផ្តល់ឯកសារនៅសាខាផ្ទាល់ ឬក្នុងកម្មវិធីផ្លូវការរបស់អ្នកឱ្យខ្ចីប៉ុណ្ណោះ។",
+            "សារនេះសុំរូបថតអត្តសញ្ញាណប័ណ្ណ ឬរូបអ្នកកាន់អត្តសញ្ញាណប័ណ្ណ ដើម្បីខ្ចីលុយ។ អ្នកឱ្យខ្ចីលុយក្លែងក្លាយ យករូបទាំងនេះទៅគំរាមគេ។ សូមផ្តល់ឯកសារនៅសាខាផ្ទាល់ ឬក្នុង app ផ្លូវការរបស់អ្នកឱ្យខ្ចីប៉ុណ្ណោះ។",
             "This message asks for photos of your ID, or of you holding it, to get a loan. Fake lenders use these photos to threaten people. Only give documents at a branch or in the lender's official app.",
         ),
         Signal::VoteLure => (
-            "សារនេះប្រាប់ឱ្យអ្នកចុចតំណដើម្បីបោះឆ្នោត។ ទំព័របោះឆ្នោតក្លែងក្លាយ តែងសុំលេខទូរស័ព្ទ និងលេខកូដ Telegram ដើម្បីលួចគណនីរបស់អ្នក។ កុំបញ្ចូលលេខកូដឱ្យសោះ ហើយសូមទូរស័ព្ទទៅសួរអ្នកផ្ញើសិន។",
+            "សារនេះប្រាប់ឱ្យអ្នកចុច link ដើម្បីបោះឆ្នោត។ ទំព័របោះឆ្នោតក្លែងក្លាយ សុំលេខទូរស័ព្ទ និងលេខកូដ Telegram ដើម្បីលួចគណនីរបស់អ្នក។ កុំបញ្ចូលលេខកូដឱ្យសោះ ហើយសូមទូរស័ព្ទទៅសួរអ្នកផ្ញើសិន។",
             "This message asks you to vote through a link. Fake voting pages ask for your phone number and Telegram code to steal your account. Don't enter a code, and call the sender first.",
         ),
         Signal::PasteCommand => (
-            "គេប្រាប់ឱ្យអ្នកចម្លងពាក្យបញ្ជាទៅដាក់ក្នុងកុំព្យូទ័រ។ មេរោគមួយចំនួនប្រើវិធីនេះ ដើម្បីបញ្ឆោតឱ្យអ្នកដំឡើងវាដោយខ្លួនឯង។ គ្មានការផ្ទៀងផ្ទាត់ពិតប្រាកដណាធ្វើបែបនេះឡើយ។",
+            "គេប្រាប់ឱ្យអ្នកចម្លងពាក្យបញ្ជាទៅដាក់ក្នុងកុំព្យូទ័រ។ មេរោគមួយចំនួនប្រើវិធីនេះ ដើម្បីបញ្ឆោតឱ្យអ្នកដំឡើងវាដោយខ្លួនឯង។ គ្មានការផ្ទៀងផ្ទាត់ពិតប្រាកដណាធ្វើបែបនេះទេ។",
             "This tells you to paste a command into your computer. That's how some viruses get you to install them yourself. No real verification works this way.",
         ),
         Signal::RemoteAccess => (
-            "សារនេះប្រាប់ឱ្យអ្នកដំឡើងកម្មវិធីបញ្ជាពីចម្ងាយ ឬ share screen ហើយនិយាយពីរឿងធនាគារ ឬលុយកាក់។ គេអាចមើលឃើញលេខកូដ ហើយផ្ទេរលុយរបស់អ្នកបាន។ ធនាគារពិតប្រាកដ មិនដែលទាមទារបែបនេះឡើយ។",
+            "សារនេះប្រាប់ឱ្យអ្នកដំឡើង app បញ្ជាពីចម្ងាយ ឬ share screen ហើយនិយាយពីរឿងធនាគារ ឬលុយកាក់។ គេអាចមើលឃើញលេខកូដ ហើយផ្ទេរលុយរបស់អ្នកបាន។ ធនាគារពិតប្រាកដ មិនដែលសុំបែបនេះទេ។",
             "This message asks you to install a remote-control app or share your screen, and mentions your bank or money. They could see your codes and move your money. Real banks never ask for this.",
         ),
         Signal::ChecksumInvalid => (
@@ -1742,7 +2211,7 @@ fn reason(signal: Signal, lang: Lang) -> String {
         Signal::ImpersonatedAccount(brand) => {
             return match lang {
                 Lang::Km => format!(
-                    "គណនី Telegram នៅក្នុងសារនេះប្រើឈ្មោះ {brand}។ អ្នកណាក៏អាចបង្កើតគណនីដាក់ឈ្មោះធនាគារបាន។ សូមទុកចិត្តតែគណនីដែលមានតំណពីកម្មវិធី ឬគេហទំព័រផ្លូវការរបស់ {brand} ប៉ុណ្ណោះ។"
+                    "គណនី Telegram នៅក្នុងសារនេះប្រើឈ្មោះ {brand}។ អ្នកណាក៏អាចបង្កើតគណនីដាក់ឈ្មោះធនាគារបានដែរ ដូច្នេះសូមទុកចិត្តតែគណនីដែលមាន link ពី app ឬគេហទំព័រផ្លូវការរបស់ {brand} ប៉ុណ្ណោះ។"
                 ),
                 Lang::En => format!(
                     "The Telegram account in this message uses the name {brand}. Anyone can make an account with a bank's name, so only trust accounts linked from {brand}'s official app or website."
@@ -1754,30 +2223,30 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "This site's name uses unusual letters to look like a different site.",
         ),
         Signal::DisguisedLink => (
-            "តំណនេះធ្វើឡើងឱ្យមើលទៅដូចគេហទំព័រមួយ តែពេលចុចទៅ វាបែរជាបើកគេហទំព័រផ្សេងទៅវិញ។",
+            "Link នេះធ្វើឱ្យមើលទៅដូចគេហទំព័រមួយ តែពេលចុចទៅ វាបែរជាបើកគេហទំព័រផ្សេង។",
             "This link is made to look like one site, but it opens a different one.",
         ),
         Signal::BareAddress => (
-            "តំណនេះប្រើតែលេខសុទ្ធ គ្មានឈ្មោះគេហទំព័រទេ។ ធនាគារ និងក្រុមហ៊ុនពិតប្រាកដ មិនផ្ញើតំណបែបនេះឡើយ។",
+            "Link នេះប្រើតែលេខសុទ្ធ គ្មានឈ្មោះគេហទំព័រទេ។ ធនាគារ និងក្រុមហ៊ុនពិតប្រាកដ មិនផ្ញើ link បែបនេះទេ។",
             "This link uses a bare number address instead of a website name. Real banks and companies don't send links like this.",
         ),
         Signal::TemporarySite => (
-            "តំណនេះបើកទៅគេហទំព័របណ្តោះអាសន្ន ដែលដំណើរការលើកុំព្យូទ័រផ្ទាល់ខ្លួនរបស់នរណាម្នាក់។ ក្រុមហ៊ុនពិតប្រាកដ មិនផ្ញើតំណបែបនេះឡើយ។",
+            "Link នេះបើកទៅគេហទំព័របណ្តោះអាសន្ន ដែលដំណើរការលើកុំព្យូទ័រផ្ទាល់ខ្លួនរបស់នរណាម្នាក់។ ក្រុមហ៊ុនពិតប្រាកដ មិនផ្ញើ link បែបនេះទេ។",
             "This link opens a temporary site running on someone's own computer. Real companies don't send links like this.",
         ),
         Signal::TelegramProxy => (
-            "តំណនេះធ្វើឱ្យ Telegram ភ្ជាប់តាម server របស់អ្នកដទៃ។ គេអាចមើលឃើញអាសយដ្ឋាន IPរបស់អ្នក ដូច្នេះសូមប្រើតែ proxy ពីមនុស្សដែលអ្នកទុកចិត្តប៉ុណ្ណោះ។",
+            "Link នេះធ្វើឱ្យ Telegram ភ្ជាប់តាម server របស់អ្នកដទៃ។ គេអាចមើលឃើញអាសយដ្ឋាន IP របស់អ្នក ដូច្នេះសូមប្រើតែ proxy ពីមនុស្សដែលអ្នកទុកចិត្តប៉ុណ្ណោះ។",
             "This link makes Telegram connect through someone else's server. They can see your internet address, so only use a proxy from someone you trust.",
         ),
         Signal::NewDomain => (
             "គេហទំព័រនេះទើបបង្កើតថ្មី មិនទាន់បាន ៣០ ថ្ងៃផង។",
             "This site was created less than 30 days ago.",
         ),
-        Signal::OtpRequest => (
-            "សារនេះមានការទាមទារលេខកូដ OTP ឬលេខសម្ងាត់។ ធនាគារ និងក្រុមហ៊ុនផ្លូវការ ដាច់ខាតមិនដែលសុំលេខទាំងនេះឡើយ។ សូមកុំប្រាប់ព័ត៌មាននេះទៅនរណាម្នាក់ឱ្យសោះ!",
+        Signal::OtpRequest | Signal::EverydayCode => (
+            "សារនេះសុំលេខកូដ OTP ឬលេខសម្ងាត់។ ធនាគារ និងក្រុមហ៊ុនពិតប្រាកដ មិនដែលសុំលេខទាំងនេះទេ។ សូមកុំប្រាប់នរណាម្នាក់ឱ្យសោះ។",
             "This message asks for an OTP code or password. Real banks and companies never ask for these. Don't tell anyone.",
         ),
-        Signal::UpfrontFee => (
+        Signal::UpfrontFee | Signal::HiringFee => (
             "សារនេះឱ្យបង់លុយមុន ទើបទទួលបានកម្ចី ការងារ ឬរង្វាន់។",
             "This message asks you to pay first to get a loan, a job or a prize.",
         ),
@@ -1794,11 +2263,11 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "This message claims to be from the police, a court or a government office, and threatens you or asks for money. Real offices don't ask you to transfer money by message.",
         ),
         Signal::FamilyImpersonation => (
-            "សារនេះសុំលុយដោយធ្វើជាសាច់ញាតិ ឬមិត្តភក្តិ ព្រោះតែដូរលេខថ្មី មានការបន្ទាន់ ឬមានបញ្ហាធនាគារ។ គណនីរបស់គេអាចត្រូវគេលួចហើយ។ សូមទូរស័ព្ទទៅលេខដែលអ្នកធ្លាប់ស្គាល់ ដើម្បីសួរបញ្ជាក់សិន។",
+            "សារនេះធ្វើជាសាច់ញាតិ ឬមិត្តភក្តិមកសុំលុយ ដោយប្រាប់ថាដូរលេខថ្មី មានការបន្ទាន់ ឬមានបញ្ហាធនាគារ។ គណនីរបស់គេអាចត្រូវគេលួចហើយ។ សូមតេទៅលេខដែលអ្នកធ្លាប់ស្គាល់ ដើម្បីសួរបញ្ជាក់សិន។",
             "This message asks for money as a relative or friend, because of a new number, an emergency or a problem with their bank. Their account may be hacked. Call the number you already know to check first.",
         ),
         Signal::AccountThreat => (
-            "សារនេះគំរាមថានឹងបិទ ឬផ្អាកគណនីរបស់អ្នក ហើយឱ្យចុចតំណ ឬផ្ទៀងផ្ទាត់។",
+            "សារនេះគំរាមថានឹងបិទ ឬផ្អាកគណនីរបស់អ្នក ហើយឱ្យចុច link ឬផ្ទៀងផ្ទាត់។",
             "This message threatens to close or freeze your account and asks you to click a link or verify.",
         ),
         Signal::LoanBait => (
@@ -1806,7 +2275,7 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "This message promises an easy loan with no guarantor or collateral.",
         ),
         Signal::JobBait => (
-            "សារនេះសន្យាការងារស្រួលៗ តែបានលុយច្រើនពេក ដូចជាចុចឡាយ ឬវាយអក្សរ។",
+            "សារនេះសន្យាថាមានការងារស្រួលៗ តែបានលុយច្រើនពេក ដូចជាចុចឡាយ ឬវាយអក្សរ។",
             "This message promises easy work for too much money, like clicking likes or typing.",
         ),
         Signal::PrizeBait => (
@@ -1818,7 +2287,7 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "This message promises high profits or no losses. No investment can promise that.",
         ),
         Signal::TelegramTakeover => (
-            "សារនេះប្រាប់ឱ្យអ្នកផ្ទៀងផ្ទាត់ ឬការពារគណនី Telegram តាមរយៈតំណ ស្កេន QR ឬចុចយល់ព្រម។ Telegram មិនដែលផ្ញើសារបែបនេះទេ ហើយបើធ្វើតាម គេអាចនឹងលួចយកគណនីរបស់អ្នកបាន។",
+            "សារនេះប្រាប់ឱ្យអ្នកផ្ទៀងផ្ទាត់ ឬការពារគណនី Telegram តាម link ស្កេន QR ឬចុចយល់ព្រម។ Telegram មិនដែលផ្ញើសារបែបនេះទេ ហើយបើធ្វើតាម គេអាចនឹងលួចយកគណនីរបស់អ្នកបាន។",
             "This message asks you to verify or protect your Telegram account with a link, a QR code or a tap to approve. Telegram doesn't send messages like this, and doing it can give your account away.",
         ),
         Signal::DonationRequest => (
@@ -1830,23 +2299,27 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "This message threatens to post photos or tell other people unless you send money. Don't send money, and keep this message as evidence.",
         ),
         Signal::PaymentRedirect => (
-            "សារនេះឱ្យបង់ថ្លៃភ្លើង ថ្លៃសេវា ឬពន្ធ តាមភ្នាក់ងារ ឬគណនីផ្សេង មិនមែនតាមវិធីផ្លូវការទេ។ សូមបង់តាមកម្មវិធីផ្លូវការ ឬតេទៅស្ថាប័ននោះផ្ទាល់។",
+            "សារនេះឱ្យបង់ថ្លៃភ្លើង ថ្លៃសេវា ឬពន្ធ តាមភ្នាក់ងារ ឬគណនីផ្សេង មិនមែនតាមវិធីផ្លូវការទេ។ សូមបង់តាម app ផ្លូវការ ឬតេទៅស្ថាប័ននោះផ្ទាល់។",
             "This message asks you to pay a power bill, fee or tax through an agent or another account, not the official way. Pay through the official app or call the organisation directly.",
         ),
         Signal::FaceScan => (
-            "សារនេះសុំឱ្យអ្នកស្កេនមុខតាមតំណ ឬកម្មវិធី។ ជនបោកប្រាស់យករូបមុខរបស់អ្នក ដើម្បីចូលគណនីធនាគារ។ ធ្វើតែក្នុងកម្មវិធីធនាគារផ្លូវការប៉ុណ្ណោះ។",
+            "សារនេះសុំឱ្យអ្នកស្កេនមុខតាម link ឬ app។ ជនបោកប្រាស់យករូបស្កេនមុខរបស់អ្នក ដើម្បីចូលគណនីធនាគារ។ ធ្វើតែក្នុង app ធនាគារផ្លូវការរបស់អ្នកប៉ុណ្ណោះ។",
             "This message asks you to scan your face through a link or app. Scammers use face scans to get into bank accounts. Only do this inside your bank's official app.",
         ),
         Signal::RecruitmentBait => (
-            "សារនេះផ្សាយការងារវាយអក្សរ ឆាត ឬ call center ប្រាក់ខែខ្ពស់ ដែលតែងជាការបោកទៅធ្វើការក្នុងទីតាំងបោកប្រាស់។ គេអាចដកលិខិតឆ្លងដែនរបស់អ្នក ហើយបង្ខំឱ្យធ្វើការ។",
+            "សារនេះផ្សាយការងារវាយអក្សរ ឆាត ឬ call center ប្រាក់ខែខ្ពស់ ដែលច្រើនតែបោកមនុស្សឱ្យទៅធ្វើការក្នុងទីតាំងបោកប្រាស់។ គេអាចដកលិខិតឆ្លងដែនរបស់អ្នក ហើយបង្ខំឱ្យធ្វើការ។",
             "This message advertises high-paid typing, chat or call-centre work, a common way of luring people into scam compounds. They may take your passport and force you to work.",
         ),
         Signal::MalwareFile => (
-            "ឯកសារនេះជាកម្មវិធី (ដូចជា .apk ឬ .exe) មិនមែនឯកសារធម្មតាទេ។ កុំបើក ឬដំឡើង ព្រោះវាអាចចូលគ្រប់គ្រងទូរស័ព្ទរបស់អ្នក។",
+            "ឯកសារនេះជាកម្មវិធី (ដូចជា .apk ឬ .exe) មិនមែនឯកសារធម្មតាទេ។ កុំបើក ឬដំឡើងវា ព្រោះវាអាចចូលគ្រប់គ្រងទូរស័ព្ទរបស់អ្នក។",
             "This file is a program (like .apk or .exe), not a normal document. Don't open or install it, because it can take control of your phone.",
         ),
+        Signal::InstallFromLink | Signal::PastTheWarning => (
+            "សារនេះឱ្យអ្នកដំឡើង app តាម link ឬប្រាប់កុំឱ្យខ្វល់ពីការព្រមានរបស់ទូរស័ព្ទ។ ស្ថាប័នរដ្ឋ និងធនាគារដាក់ app របស់គេនៅលើ Google Play ឬ App Store។ App ដែលដំឡើងតាម link អាចចូលគ្រប់គ្រងទូរស័ព្ទ និងគណនីធនាគាររបស់អ្នក។",
+            "This message asks you to install an app from a link, or to ignore your phone's warning. Government offices and banks put their apps on Google Play or the App Store. An app from a link can take over your phone and your bank account.",
+        ),
         Signal::PayBeforeMeeting => (
-            "សារនេះសុំឱ្យផ្ញើលុយមុនពេលខល ឬជួបគ្នា។ អ្នកបោកប្រាស់តាមការស្នេហា ឬសេវាផ្លូវភេទ តែងបាត់ខ្លួនក្រោយទទួលបានលុយ។",
+            "សារនេះសុំឱ្យផ្ញើលុយមុនពេលខល ឬជួបគ្នា។ អ្នកបោកប្រាស់រឿងស្នេហា ឬសេវាផ្លូវភេទ តែងបាត់ខ្លួនក្រោយពេលទទួលបានលុយ។",
             "This message asks for money before a call or a meeting. Romance and escort scammers disappear once they're paid.",
         ),
         Signal::GamblingBait => (
@@ -1858,34 +2331,46 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "This message offers goods too cheap or at a huge discount, and asks you to pay first or move to Telegram. Fake shops disappear once they're paid. Buy from shops you know, or pay on delivery.",
         ),
         Signal::WrongTransfer => (
-            "សារនេះប្រាប់ថាអ្នកផ្ទេរលុយខុស ឬគណនីហាងត្រូវបានបិទ ហើយឱ្យបង់ម្តងទៀតដើម្បីដោះស្រាយ។ ហាងពិតមិនឱ្យអ្នកបង់ពីរដងទេ។ សូមតេទៅហាងតាមលេខដែលអ្នកស្គាល់ ឬសួរធនាគាររបស់អ្នក។",
+            "សារនេះប្រាប់ថាអ្នកផ្ទេរលុយខុសគណនី ឬគណនីហាងត្រូវបិទ ហើយឱ្យអ្នកបង់ម្តងទៀតដើម្បីដោះស្រាយ។ ហាងពិតមិនឱ្យអ្នកបង់ពីរដងទេ។ សូមតេទៅហាងតាមលេខដែលអ្នកស្គាល់ ឬសួរធនាគាររបស់អ្នក។",
             "This message says your payment went to the wrong account or the shop's account is blocked, and asks you to pay again to fix it. Real shops don't make you pay twice. Call the shop on a number you know, or ask your bank.",
         ),
+        Signal::ReturnTransfer => (
+            "សារនេះប្រាប់ថាគេផ្ទេរលុយច្រឡំមកអ្នក ហើយសុំឱ្យអ្នកផ្ទេរត្រឡប់ទៅវិញ។ លុយនោះអាចជាលុយដែលគេលួចពីអ្នកដទៃ។ កុំផ្ទេរទៅវិញដោយខ្លួនឯង។ សូមតេទៅធនាគារ ហើយឱ្យខាងធនាគារជាអ្នកផ្ទេរទៅវិញ។",
+            "This message says money was sent to you by mistake and asks you to send it back. It may be money stolen from someone else. Don't send it back yourself. Call your bank and let them return it.",
+        ),
+        Signal::PayToVerify | Signal::PayToVerifyForWork => (
+            "សារនេះឱ្យអ្នកបង់លុយ ដើម្បីផ្ទៀងផ្ទាត់គណនី ឬទទួលប្រាក់ខែ។ ធនាគារ និងក្រុមហ៊ុនពិតប្រាកដ មិនឱ្យបង់លុយដើម្បីផ្ទៀងផ្ទាត់ទេ។ ឈ្មោះលើ QR អាចជាឈ្មោះអ្នក តែលុយចូលគណនីអ្នកផ្សេង។",
+            "This asks you to pay to verify an account or get your salary. Real banks and employers don't charge you to verify. The QR may show your own name, but the money goes to someone else.",
+        ),
+        Signal::FakeHiring => (
+            "សារនេះនិយាយពីការងារ តែឱ្យអ្នកសម្ភាសន៍ជាមួយ bot ឬបំពេញឯកសារលើគេហទំព័រឥតគិតថ្លៃ។ គេអាចយកអត្តសញ្ញាណប័ណ្ណ និងលុយរបស់អ្នក។ សូមទូរស័ព្ទសួរក្រុមហ៊ុនតាមលេខដែលអ្នករកឃើញដោយខ្លួនឯង។",
+            "This is about a job, but it sends you to a bot for the interview or to a free website for your documents. Your ID and money could be taken. Call the company on a number you find yourself.",
+        ),
         Signal::FakeDocument => (
-            "សារនេះទទួលធ្វើបណ្ណបើកបរ លិខិតឆ្លងដែន ឬឯកសាររដ្ឋផ្សេងទៀត ដោយមិនបាច់ប្រឡង ឬមិនបាច់ទៅស្ថាប័នផ្ទាល់។ ឯកសារបែបនេះជាឯកសារក្លែងក្លាយ ឬគេយកលុយហើយបាត់ខ្លួន។ សូមធ្វើតែនៅស្ថាប័នរដ្ឋ ឬតាមកម្មវិធីផ្លូវការប៉ុណ្ណោះ។",
+            "សារនេះទទួលធ្វើបណ្ណបើកបរ លិខិតឆ្លងដែន ឬឯកសាររដ្ឋផ្សេងទៀត ដោយមិនបាច់ប្រឡង ឬមិនបាច់ទៅស្ថាប័នផ្ទាល់។ ឯកសារបែបនេះជាឯកសារក្លែងក្លាយ ឬគេយកលុយហើយបាត់ខ្លួន។ សូមធ្វើតែនៅស្ថាប័នរដ្ឋ ឬតាម app ផ្លូវការប៉ុណ្ណោះ។",
             "This message offers a driving licence, passport or other official document without the usual test or office visit. Documents like this are fake, or the money just disappears. Only apply at the government office or through its official app.",
         ),
         Signal::RecoveryScam => (
-            "សារនេះសន្យាថានឹងជួយយកលុយដែលអ្នកត្រូវគេបោកមកវិញ បើអ្នកបង់ថ្លៃជាមុន។ នេះជាការបោកប្រាស់ជាន់ទីពីរ។ សូមរាយការណ៍ទៅប៉ូលិស ឬធនាគាររបស់អ្នកដោយផ្ទាល់ ដែលមិនគិតថ្លៃឡើយ។",
+            "សារនេះសន្យាថានឹងជួយយកលុយដែលអ្នកត្រូវគេបោកមកវិញ បើអ្នកបង់ថ្លៃសេវាជាមុន។ នេះជាការបោកប្រាស់ជាន់ទីពីរ។ សូមរាយការណ៍ទៅប៉ូលិស ឬធនាគាររបស់អ្នកដោយផ្ទាល់ គេមិនគិតថ្លៃទេ។",
             "This message promises to get back money you lost to a scam if you pay a fee first. That's a second scam. Report it to the police or your bank directly; they don't charge for that.",
         ),
         Signal::DisguisedFile { shown, real } => {
             let (shown, real) = (file_kind_name(shown, lang), file_kind_name(real, lang));
             return match lang {
-                Lang::Km => format!("ឯកសារនេះធ្វើពុតជា{shown} តែតាមពិតជា{real}។"),
+                Lang::Km => format!("ឯកសារនេះបន្លំធ្វើជា{shown} តែតាមពិតជា{real}។"),
                 Lang::En => format!("This file pretends to be {shown}, but it's really {real}."),
             };
         }
         Signal::KnownBadSite(Threat::Phishing) => (
-            "Google ស្គាល់គេហទំព័រនេះថាជាគេហទំព័របោកប្រាស់ ដែលលួចលេខសម្ងាត់ ឬព័ត៌មានរបស់អ្នក។",
+            "Google កត់សម្គាល់ថាគេហទំព័រនេះជាគេហទំព័របោកប្រាស់ ដែលលួចលេខសម្ងាត់ ឬព័ត៌មានផ្ទាល់ខ្លួនរបស់អ្នក។",
             "Google lists this as a phishing site that steals passwords or personal details.",
         ),
         Signal::KnownBadSite(Threat::Malware) => (
-            "Google ស្គាល់គេហទំព័រនេះថាចែកចាយមេរោគ។ កុំទាញយកអ្វីពីវា។",
+            "Google កត់សម្គាល់ថាគេហទំព័រនេះចែកចាយមេរោគ។ កុំទាញយកអ្វីពីគេហទំព័រនេះ។",
             "Google lists this site for spreading malware. Don't download anything from it.",
         ),
         Signal::KnownBadSite(Threat::UnwantedSoftware) => (
-            "Google ស្គាល់គេហទំព័រនេះថាដំឡើងកម្មវិធីដែលមិនចង់បាន ឬបង្កគ្រោះថ្នាក់។ កុំទាញយកអ្វីពីវា។",
+            "Google កត់សម្គាល់ថាគេហទំព័រនេះឱ្យដំឡើង app ដែលមិនចង់បាន ឬបង្កគ្រោះថ្នាក់។ កុំទាញយកអ្វីពីគេហទំព័រនេះ។",
             "Google lists this site for pushing unwanted or harmful apps. Don't download anything from it.",
         ),
         Signal::DangerousFile(kind) => {
@@ -1898,7 +2383,7 @@ fn reason(signal: Signal, lang: Lang) -> String {
         Signal::FakeBankApp(brand) => {
             return match lang {
                 Lang::Km => format!(
-                    "កម្មវិធីនេះប្រើឈ្មោះ {brand}។ ធនាគារ កាបូបអេឡិចត្រូនិក និងក្រុមហ៊ុនទូរស័ព្ទ មិនដែលផ្ញើកម្មវិធីតាម Telegram ទេ។ សូមដំឡើងតែពី Play Store ឬ App Store ប៉ុណ្ណោះ។"
+                    "App នេះប្រើឈ្មោះ {brand}។ ធនាគារ កាបូបលុយអេឡិចត្រូនិក និងក្រុមហ៊ុនទូរស័ព្ទ មិនដែលផ្ញើ app តាម Telegram ទេ។ សូមដំឡើង app តែពី Play Store ឬ App Store ប៉ុណ្ណោះ។"
                 ),
                 Lang::En => format!(
                     "This app uses the name {brand}. Banks, wallets and phone companies never send apps over Telegram. Only install apps from the Play Store or App Store."
@@ -1908,15 +2393,23 @@ fn reason(signal: Signal, lang: Lang) -> String {
         Signal::ImpersonatedSender(brand) => {
             return match lang {
                 Lang::Km => format!(
-                    "សារនេះបញ្ជូនបន្តពីគណនីផ្ទាល់ខ្លួន ដែលដាក់ឈ្មោះដូច {brand}។ {brand} មិនដែលផ្ញើសារមកអ្នកពីគណនីផ្ទាល់ខ្លួនទេ។"
+                    "សារនេះត្រូវបានបញ្ជូនបន្តពីគណនីផ្ទាល់ខ្លួន ដែលដាក់ឈ្មោះដូច {brand}។ {brand} មិនដែលផ្ញើសារទៅអ្នកណាពីគណនីផ្ទាល់ខ្លួនទេ។"
                 ),
                 Lang::En => format!(
                     "This was forwarded from a personal account named like {brand}. {brand} never messages people from personal accounts."
                 ),
             };
         }
+        Signal::ImpersonatedWriter(brand) => {
+            return match lang {
+                Lang::Km => format!("គណនីនេះដាក់ឈ្មោះដូច {brand} តែ {brand} មិនដែលផ្ញើសារមកអ្នកពីគណនីផ្ទាល់ខ្លួនទេ។"),
+                Lang::En => format!(
+                    "This account is named like {brand}, but {brand} never messages people from personal accounts."
+                ),
+            };
+        }
         Signal::HiddenFileName => (
-            "ឈ្មោះឯកសារនេះមានអក្សរលាក់ ដែលបង្វែរឈ្មោះ ដើម្បីលាក់ប្រភេទពិតរបស់វា។",
+            "ឈ្មោះឯកសារនេះមានតួអក្សរលាក់ ដែលបង្វិលអក្សរ ដើម្បីលាក់ប្រភេទពិតរបស់វា។",
             "This file's name has a hidden character that flips the text to hide its real type.",
         ),
         Signal::ProgramInArchive => (
@@ -1926,50 +2419,50 @@ fn reason(signal: Signal, lang: Lang) -> String {
         Signal::DisguisedInArchive { shown, real } => {
             let (shown, real) = (file_kind_name(shown, lang), file_kind_name(real, lang));
             return match lang {
-                Lang::Km => format!("ខាងក្នុងមានឯកសារមួយ ដែលធ្វើពុតជា{shown} តែតាមពិតជា{real}។"),
+                Lang::Km => format!("ខាងក្នុងមានឯកសារមួយ ដែលបន្លំធ្វើជា{shown} តែតាមពិតជា{real}។"),
                 Lang::En => {
                     format!("A file inside pretends to be {shown}, but it's really {real}.")
                 }
             };
         }
         Signal::EscapingArchive => (
-            "ឯកសារបង្ហាប់នេះព្យាយាមដាក់ឯកសារមួយទៅក្រៅថតដែលអ្នកពន្លា។ មេរោគប្រើល្បិចនេះ ដើម្បីដំណើរការដោយខ្លួនឯង ពេលបើកកុំព្យូទ័រ។",
+            "ឯកសារបង្ហាប់នេះព្យាយាមដាក់ឯកសារមួយទៅក្រៅ folder ដែលអ្នកពន្លា។ មេរោគប្រើល្បិចនេះ ដើម្បីដំណើរការដោយខ្លួនឯងពេលបើកកុំព្យូទ័រ។",
             "This archive tries to put a file outside the folder you unpack it to. Viruses use this trick to run by themselves when the computer starts.",
         ),
         Signal::AppPower(Power::ReadsNotifications) => (
-            "កម្មវិធីនេះអាចអាន notification របស់អ្នក រួមទាំងលេខកូដពីធនាគារ ឬ Telegram ផងដែរ។",
+            "App នេះអាចអាន notification របស់អ្នក រួមទាំងលេខកូដពីធនាគារ ឬ Telegram។",
             "This app can read your notifications, including codes from your bank or Telegram.",
         ),
         Signal::AppPower(Power::ReadsCards) => (
-            "កម្មវិធីនេះអាចប្រើ NFC ដើម្បីអានកាតធនាគារ ពេលយកមកដាក់ជិតទូរស័ព្ទ។",
+            "App នេះអាចប្រើ NFC ដើម្បីអានកាតធនាគារ ពេលយកកាតមកដាក់ជិតទូរស័ព្ទ។",
             "This app can use NFC to read a bank card held near the phone.",
         ),
         Signal::AppPower(Power::ReadsSms) => (
-            "កម្មវិធីនេះអាចអានសារ SMS របស់អ្នក រួមទាំងលេខកូដ OTP ពីធនាគារ។",
+            "App នេះអាចអានសារ SMS របស់អ្នក រួមទាំងលេខកូដ OTP ពីធនាគារ។",
             "This app can read your text messages, including OTP codes from your bank.",
         ),
         Signal::AppPower(Power::ControlsScreen) => (
-            "កម្មវិធីនេះសុំសិទ្ធិ Accessibility ដែលអាចមើលអេក្រង់ និងចុចជំនួសអ្នកបាន។",
+            "App នេះសុំសិទ្ធិ Accessibility ដែលអាចឱ្យវាមើលអេក្រង់ និងចុចជំនួសអ្នកបាន។",
             "This app asks for Accessibility access, which lets it see your screen and tap for you.",
         ),
         Signal::AppPower(Power::DrawsOverApps) => (
-            "កម្មវិធីនេះអាចបង្ហាញផ្ទាំងពីលើកម្មវិធីផ្សេង ដូចជាផ្ទាំងចូលធនាគារក្លែងក្លាយ។",
+            "App នេះអាចបង្ហាញផ្ទាំងពីលើ app ផ្សេងទៀត ដូចជាផ្ទាំងចូលគណនីធនាគារក្លែងក្លាយ។",
             "This app can draw over other apps, for example a fake bank login screen.",
         ),
         Signal::AppPower(Power::DeviceAdmin) => (
-            "កម្មវិធីនេះសុំសិទ្ធិគ្រប់គ្រងឧបករណ៍ ដែលធ្វើឱ្យពិបាកលុបវាចោល។",
+            "App នេះសុំសិទ្ធិគ្រប់គ្រងឧបករណ៍ ដែលធ្វើឱ្យពិបាកលុបវាចោល។",
             "This app asks to be a device admin, which makes it hard to remove.",
         ),
         Signal::AppPower(Power::InstallsApps) => (
-            "កម្មវិធីនេះអាចដំឡើងកម្មវិធីផ្សេងទៀតដោយខ្លួនឯង។",
+            "App នេះអាចដំឡើង app ផ្សេងទៀតដោយខ្លួនឯង។",
             "This app can install other apps by itself.",
         ),
         Signal::StealsCodes => (
-            "កម្មវិធីនេះអាចអានសារ SMS និងគ្រប់គ្រងអេក្រង់របស់អ្នក ដូចកម្មវិធីដែលលួចលុយពីគណនីធនាគារ។",
+            "App នេះអាចអានសារ SMS និងគ្រប់គ្រងអេក្រង់របស់អ្នក ដូច app លួចលុយពីគណនីធនាគារដែរ។",
             "This app can read your text messages and take over your screen, the way apps that steal from bank accounts work.",
         ),
         Signal::TamperedApp => (
-            "កម្មវិធីនេះត្រូវគេខ្ចប់ខុសពីធម្មតា ដែលធ្វើឱ្យកម្មវិធីស្កេនពិនិត្យវាមិនបាន។ កម្មវិធីធម្មតាមិនដែលធ្វើបែបនេះឡើយ។",
+            "App នេះត្រូវគេខ្ចប់ខុសពីធម្មតា ធ្វើឱ្យប្រព័ន្ធស្កេនអានវាមិនបាន។ App ធម្មតាមិនធ្វើបែបនេះទេ។",
             "This app is packed in an unusual way that stops scanners from reading it. Normal apps don't do this.",
         ),
         Signal::LoadsOnOpen => (
@@ -1981,7 +2474,7 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "This web page has a file hidden inside it that it saves to your device.",
         ),
         Signal::MacroDocument => (
-            "ឯកសារនេះមាន macro ដែលអាចដំណើរការកូដ ពេលអ្នកចុច Enable Content។",
+            "ឯកសារនេះមាន macro ដែលអាចដំណើរការកូដ បើអ្នកចុច Enable Content។",
             "This document has macros, which can run code if you click Enable Content.",
         ),
         Signal::PdfLaunch => (
@@ -1989,44 +2482,44 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "This PDF tries to start a program when you open it.",
         ),
         Signal::PdfScript => (
-            "PDF នេះមានកូដ JavaScript។ ទម្រង់បំពេញខ្លះប្រើវា តែវាក៏អាចត្រូវគេប្រើក្នុងគោលបំណងអាក្រក់ដែរ។",
+            "PDF នេះមានកូដ JavaScript។ ទម្រង់បំពេញខ្លះប្រើវា តែគេក៏អាចយកវាទៅប្រើផ្លូវអាក្រក់បានដែរ។",
             "This PDF contains JavaScript. Some forms use it, but it can also be misused.",
         ),
         Signal::SendsToAttacker => (
-            "ទំព័រនេះផ្ញើអ្វីដែលអ្នកវាយបញ្ចូល ដូចជាលេខសម្ងាត់ ទៅឱ្យអ្នកផ្សេងដោយសម្ងាត់។",
+            "គេហទំព័រនេះលួចផ្ញើអ្វីដែលអ្នកវាយបញ្ចូល ដូចជាលេខសម្ងាត់ ទៅឱ្យអ្នកផ្សេង។",
             "This page secretly sends what you type, like your password, to someone else.",
         ),
         Signal::DownloadsProgram(kind) => {
             let kind = file_kind_name(kind, lang);
             return match lang {
-                Lang::Km => format!("តំណនេះទាញយក{kind} ជំនួសឱ្យការបើកគេហទំព័រ។"),
+                Lang::Km => format!("Link នេះទាញយក{kind} មិនមែនបើកគេហទំព័រទេ។"),
                 Lang::En => format!("This link downloads {kind} instead of opening a page."),
             };
         }
         Signal::LockedDocument => (
-            "ឯកសារនេះជាប់សោ ទើបខ្ញុំមើលខាងក្នុងមិនបាន។ ធនាគារក៏មានផ្ញើរបាយការណ៍ជាប់សោដែរ ប៉ុន្តែជនខិលខូចក៏ចាក់សោឯកសារ ដើម្បីលាក់អ្វីដែលនៅខាងក្នុងដែរ។",
+            "ឯកសារនេះជាប់សោ ទើបខ្ញុំមើលខាងក្នុងមិនបាន។ ធនាគារក៏មានផ្ញើរបាយការណ៍ជាប់សោដែរ តែអ្នកបោកប្រាស់ក៏ចាក់សោឯកសារ ដើម្បីលាក់អ្វីនៅខាងក្នុងដូចគ្នា។",
             "This document is locked, so I couldn't look inside. Banks do send locked statements, but scammers also lock files to hide what's in them.",
         ),
         Signal::LockedArchive => (
-            "ឯកសារបង្ហាប់នេះជាប់លេខសម្ងាត់ ដូច្នេះទាំងខ្ញុំ ទាំងកម្មវិធីកម្ចាត់មេរោគ មើលខាងក្នុងមិនបានទេ។ ជនខិលខូចច្រើនតែធ្វើបែបនេះ។",
+            "ឯកសារបង្ហាប់នេះជាប់លេខសម្ងាត់ ទើបទាំងខ្ញុំ ទាំង កម្មវិធីកម្ចាត់មេរោគ មើលខាងក្នុងមិនបាន។ អ្នកបោកប្រាស់ច្រើនតែធ្វើបែបនេះ។",
             "This archive is locked with a password, so neither I nor antivirus can look inside. Scammers often do this.",
         ),
         Signal::KnownMalware(Detector::MalwareBazaar) => (
-            "MalwareBazaar ដែលជាបញ្ជីមេរោគសាធារណៈ ស្គាល់ឯកសារនេះថាជាមេរោគ។",
+            "MalwareBazaar ដែលជាបញ្ជីមេរោគសាធារណៈ បានកត់ត្រាឯកសារនេះថាជាមេរោគ។",
             "MalwareBazaar, a public list of malware, knows this file as malware.",
         ),
         Signal::KnownMalwareLink => (
-            "URLhaus ដែលជាបញ្ជីតំណចែកចាយមេរោគ មានតំណនេះក្នុងបញ្ជី។ កុំទាញយកអ្វីពីវា។",
+            "URLhaus ដែលជាបញ្ជី link ចែកចាយមេរោគ មាន link នេះក្នុងបញ្ជីដែរ។ កុំទាញយកអ្វីពី link នេះឱ្យសោះ។",
             "URLhaus, a public list of links that spread malware, lists this link. Don't download anything from it.",
         ),
         Signal::KnownMalware(Detector::ClamAv) => (
-            "កម្មវិធីកម្ចាត់មេរោគ ClamAV រកឃើញមេរោគក្នុងឯកសារនេះ។",
+            "កម្មវិធីកម្ចាត់មេរោគ ClamAV បានរកឃើញមេរោគក្នុងឯកសារនេះ។",
             "ClamAV antivirus found a virus in this file.",
         ),
         Signal::KnownMalware(Detector::VirusTotal(engines)) => {
             return match lang {
                 Lang::Km => format!(
-                    "មានកម្មវិធីកម្ចាត់មេរោគ {} កម្មវិធី ស្គាល់ឯកសារនេះថាជាមេរោគ។",
+                    "កម្មវិធីកម្ចាត់មេរោគចំនួន {} បានរកឃើញថាឯកសារនេះជាមេរោគ។",
                     khmer_digits(engines.into())
                 ),
                 Lang::En => {
@@ -2037,7 +2530,7 @@ fn reason(signal: Signal, lang: Lang) -> String {
         Signal::FlaggedByFewEngines(engines) => {
             return match lang {
                 Lang::Km => format!(
-                    "មានកម្មវិធីកម្ចាត់មេរោគ {} កម្មវិធី សង្ស័យលើឯកសារនេះ។",
+                    "កម្មវិធីកម្ចាត់មេរោគចំនួន {} សង្ស័យលើឯកសារនេះ។",
                     khmer_digits(engines.into())
                 ),
                 Lang::En => {
@@ -2053,14 +2546,14 @@ fn reason(signal: Signal, lang: Lang) -> String {
             };
         }
         Signal::Urgency => (
-            "សារនេះមានចេតនាបង្ខំឱ្យអ្នកប្រញាប់ធ្វើសកម្មភាពភ្លាមៗ។",
+            "សារនេះចង់បង្ខំឱ្យអ្នកប្រញាប់ធ្វើតាមភ្លាមៗ។",
             "This message pushes you to act right away.",
         ),
         Signal::Reported(reporters) => {
             return match lang {
                 Lang::Km => {
                     format!(
-                        "មានអ្នកប្រើ {} នាក់ រាយការណ៍ថាគណនីនេះមិនមែនជាអ្នកទទួលដែលពួកគេចង់បង់ឱ្យទេ។",
+                        "មានមនុស្ស {} នាក់បានរាយការណ៍ថា គណនីនេះមិនមែនជាអ្នកដែលពួកគេចង់ផ្ទេរលុយឱ្យទេ។",
                         khmer_digits(reporters.into())
                     )
                 }
@@ -2073,7 +2566,7 @@ fn reason(signal: Signal, lang: Lang) -> String {
             let (km, en) = indicator_name(kind);
             return match lang {
                 Lang::Km => format!(
-                    "មានអ្នកប្រើ {} នាក់ បានរាយការណ៍ថា{km}ក្នុងសារនេះជាការបោកប្រាស់។",
+                    "មានមនុស្ស {} នាក់បានរាយការណ៍ថា{km}ក្នុងសារនេះជាការបោកប្រាស់។",
                     khmer_digits(reporters.into())
                 ),
                 Lang::En => {
@@ -2085,17 +2578,14 @@ fn reason(signal: Signal, lang: Lang) -> String {
             let (km, en) = indicator_name(kind);
             return match lang {
                 Lang::Km => {
-                    format!("ក្រុមការងារ CheckSen បានពិនិត្យ និងបញ្ជាក់ថា{km}នេះត្រូវបានប្រើដើម្បីបោកប្រាស់។")
+                    format!("ក្រុមការងារ CheckSen បានឆែក និងបញ្ជាក់ថា{km}នេះត្រូវបានគេយកទៅបោកប្រាស់។")
                 }
                 Lang::En => format!("CheckSen's reviewers confirmed this {en} is used in scams."),
             };
         }
         Signal::Model { category, .. } => {
             return match lang {
-                Lang::Km => format!(
-                    "AI រកឃើញថា សារនេះមានសញ្ញាប្រហាក់ប្រហែលនឹង{}។",
-                    category_name(category, lang)
-                ),
+                Lang::Km => format!("AI យល់ថាសារនេះស្រដៀងទៅនឹង{}។", category_name(category, lang)),
                 Lang::En => format!(
                     "The AI thinks this message looks like {}.",
                     category_name(category, lang)
@@ -2103,7 +2593,7 @@ fn reason(signal: Signal, lang: Lang) -> String {
             };
         }
         Signal::ModelUnavailable => (
-            "ពេលនេះ AI មិនអាចពិនិត្យបាន ដូច្នេះលទ្ធផលនេះមកពីការពិនិត្យស្វ័យប្រវត្តិតែប៉ុណ្ណោះ។",
+            "ពេលនេះ AI មិនអាចឆែកបានទេ ដូច្នេះលទ្ធផលនេះបានមកពីការឆែកស្វ័យប្រវត្តិតែប៉ុណ្ណោះ។",
             "The AI can't check right now, so this result comes from the automatic checks only.",
         ),
     };
@@ -2204,7 +2694,7 @@ fn age(days: i64, lang: Lang) -> String {
 
 fn render_link(link: &LinkInfo, lang: Lang) -> String {
     let label = match link.in_file {
-        true => lang.pick("• តំណក្នុងឯកសារ៖", "• Link inside the file:"),
+        true => lang.pick("• Link ក្នុងឯកសារ៖", "• Link inside the file:"),
         false => lang.pick("• គេហទំព័រ៖", "• Site:"),
     };
     let mut lines = vec![format!("{label} {}", defang(&link.host))];
@@ -2286,6 +2776,7 @@ fn opened_steps(info: &FileInfo, lang: Lang) -> String {
 /// What a verdict said, kept briefly so a follow-up question can be answered. Only the bot's own words.
 #[derive(Debug)]
 pub struct Context {
+    warns: bool,
     km: Recall,
     en: Recall,
 }
@@ -2297,6 +2788,11 @@ struct Recall {
 }
 
 impl Context {
+    /// Whether it was a warning rather than a result without signs.
+    pub fn warns(&self) -> bool {
+        self.warns
+    }
+
     /// The result again, for "is it real?" or "what should I do?".
     pub fn recap(&self, lang: Lang) -> &str {
         &self.recall(lang).recap
@@ -2315,17 +2811,27 @@ impl Context {
     }
 }
 
-pub fn context(checks: &[Check], kind: Option<MessageKind>) -> Option<Context> {
+/// `asked` is false for a warning about something the person didn't send.
+pub fn context(checks: &[Check], kind: Option<MessageKind>, asked: bool) -> Option<Context> {
     let lead = lead(checks)?;
     let level = decide(lead);
     let recall = |lang: Lang| {
         let mut recap = format!(
             "{}\n{}",
-            lang.pick("↩️ ចំពោះអ្វីដែលអ្នកទើបផ្ញើមក៖", "↩️ About what you just sent:"),
+            match asked {
+                true => lang.pick("↩️ ចំពោះអ្វីដែលអ្នកទើបផ្ញើមក៖", "↩️ About what you just sent:"),
+                false => lang.pick(
+                    "↩️ ចំពោះសារដែលខ្ញុំបានព្រមានអ្នក៖",
+                    "↩️ About the message I warned you about:",
+                ),
+            },
             level.label_for(&lead.subject, lang)
         );
         if let Some(action) = action(lead, level, kind, lang) {
             recap.push_str(&format!("\n👉 {action}"));
+        }
+        if let Some(note) = page_note(checks, level, lang) {
+            recap.push_str(&format!("\n{note}"));
         }
         let opened = match (&lead.subject, level) {
             (_, Level::NoKnownSignals | Level::CantTell) => None,
@@ -2336,6 +2842,7 @@ pub fn context(checks: &[Check], kind: Option<MessageKind>) -> Option<Context> {
         Recall { recap, opened }
     };
     Some(Context {
+        warns: !asked || matches!(level, Level::HighRisk | Level::Suspicious),
         km: recall(Lang::Km),
         en: recall(Lang::En),
     })
@@ -2432,12 +2939,12 @@ fn file_notes(file: &FileInfo, summary: Option<&str>, lang: Lang) -> Vec<String>
     }
     match file.unread {
         Some(Unread::TooBig(limit)) => lines.push(match lang {
-            Lang::Km => format!("⚠️ មិនអាចពិនិត្យខាងក្នុងបានទេ ព្រោះឯកសារធំជាង {limit} MB"),
+            Lang::Km => format!("⚠️ មើលខាងក្នុងមិនបានទេ ព្រោះឯកសារធំជាង {limit} MB"),
             Lang::En => format!("⚠️ Couldn't look inside: the file is over {limit} MB"),
         }),
         Some(Unread::DownloadFailed) => lines.push(
             lang.pick(
-                "⚠️ មិនអាចពិនិត្យខាងក្នុងបានទេ ព្រោះទាញយកមិនបាន",
+                "⚠️ មើលខាងក្នុងមិនបានទេ ព្រោះទាញយកមិនបាន",
                 "⚠️ Couldn't look inside: the download failed",
             )
             .to_owned(),
@@ -2464,9 +2971,11 @@ fn file_notes(file: &FileInfo, summary: Option<&str>, lang: Lang) -> Vec<String>
                 );
             }
         }
+        // The label says it, or something worse.
+        Some(Unread::Picture) => {}
         Some(Unread::Part) => lines.push(
             lang.pick(
-                "⚠️ ពិនិត្យខាងក្នុងឯកសារនេះមិនបានទាំងអស់ទេ",
+                "⚠️ ឆែកខាងក្នុងឯកសារនេះមិនបានទាំងអស់ទេ",
                 "⚠️ Couldn't check everything inside this file",
             )
             .to_owned(),
@@ -2521,7 +3030,7 @@ fn file_card(file: &FileInfo, summary: Option<&str>, about: Option<&str>, lang: 
     if file.pictures == Pictures::Searched {
         lines.push(
             lang.pick(
-                "🖼 ខ្ញុំបានពិនិត្យរូបភាពក្នុង PDF នេះ ដើម្បីរកមើល QR ហើយ តែខ្ញុំអានអក្សរនៅក្នុងនោះមិនបានទេ",
+                "🖼 ខ្ញុំឆែករូបភាពក្នុង PDF នេះដើម្បីរក QR ហើយ តែខ្ញុំអានអក្សរនៅក្នុងនោះមិនបានទេ",
                 "🖼 I checked the pictures in this PDF for QR codes, but I can't read the words in them",
             )
             .to_owned(),
@@ -2626,20 +3135,20 @@ fn site_note(site: &Site, lang: Lang) -> Option<String> {
     let name = site.name;
     Some(match (site.kind, lang) {
         (Kind::Hosting, Lang::Km) => format!(
-            "អ្នកណាក៏អាចបង្កើតគេហទំព័រលើ {name} បាន ដោយឥតគិតថ្លៃ។ កុំទុកចិត្ត ដោយសារតែឈ្មោះក្នុងតំណ។"
+            "អ្នកណាក៏អាចបង្កើតគេហទំព័រលើ {name} បានដោយឥតគិតថ្លៃដែរ។ កុំទុកចិត្តគ្រាន់តែដោយសារឈ្មោះក្នុង link។"
         ),
         (Kind::Hosting, Lang::En) => format!(
             "Anyone can make a site on {name} for free. Don't trust it just because of the name in the link."
         ),
         (Kind::Shortener, _) => lang
             .pick(
-                "នេះជាតំណខ្លី ដែលលាក់គេហទំព័រពិត ហើយ CheckSen មិនអាចដឹងថាវានាំទៅណាទេ។ សូមប្រយ័ត្ន។",
+                "នេះជា link ខ្លី ដែលលាក់គេហទំព័រពិត ហើយ CheckSen មិនអាចដឹងថាវានាំទៅណាទេ។ សូមប្រយ័ត្ន។",
                 "This is a short link that hides the real site, and CheckSen couldn't see where it goes. Be careful.",
             )
             .to_owned(),
         (kind, _) if kind.anyone_can_post() => lang
             .pick(
-                "អ្នកណាក៏អាចបង្កើតទំព័រនៅលើនេះបានដែរ។ សូមពិនិត្យមើលឱ្យច្បាស់ថាអ្នកណាជាអ្នកបង្ហោះ មុនពេលទុកចិត្ត។",
+                "អ្នកណាក៏អាចបង្ហោះនៅលើនេះបានដែរ។ សូមឆែកមើលឱ្យច្បាស់ថាអ្នកណាជាអ្នកបង្ហោះ មុននឹងទុកចិត្ត។",
                 "Anyone can post here. Check who posted it before you trust it.",
             )
             .to_owned(),
@@ -2718,8 +3227,16 @@ fn visible(value: &str) -> String {
     value
         .chars()
         .filter(|&c| {
-            !c.is_control() && !matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+            !c.is_control() && !matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2028}'..='\u{2029}' | '\u{2066}'..='\u{2069}')
         })
+        .collect()
+}
+
+/// Hides a phone number in a name, so a warning doesn't pass it on.
+fn without_number(name: &str) -> String {
+    let hides = name.chars().filter(|c| c.is_numeric()).count() >= 6;
+    name.chars()
+        .map(|c| if hides && c.is_numeric() { '•' } else { c })
         .collect()
 }
 
@@ -2729,9 +3246,26 @@ fn inert(value: &str) -> String {
     let mut previous: Option<char> = None;
     let mut chars = value.chars().peekable();
     while let Some(c) = chars.next() {
+        let after_word = previous.is_some_and(|before| before.is_alphanumeric() || before == '_');
         match c {
             '.' if chars.peek().is_some_and(|next| next.is_alphanumeric()) => out.push_str("[.]"),
-            '@' if previous.is_none_or(char::is_whitespace) => out.push('＠'),
+            ':' if chars.peek() == Some(&'/') => out.push_str("[:]"),
+            '@' if !after_word => out.push('＠'),
+            // A tag needs more than digits, so "Cafe #2" isn't one.
+            '#' if chars
+                .clone()
+                .take_while(|next| next.is_alphanumeric() || *next == '_')
+                .any(|next| !next.is_numeric()) =>
+            {
+                out.push_str("[#]");
+            }
+            // A command someone could tap.
+            '/' if !after_word
+                && previous.is_none_or(|before| !matches!(before, '/' | '<'))
+                && chars.peek().is_some_and(char::is_ascii_alphanumeric) =>
+            {
+                out.push('／');
+            }
             _ => out.push(c),
         }
         previous = Some(c);
@@ -2766,6 +3300,7 @@ mod tests {
                 site: None,
                 title: Some("ABA Bank Login".to_owned()),
                 in_file: false,
+                unread: false,
             }),
             signals,
         }
@@ -2837,6 +3372,67 @@ mod tests {
             )),
             Level::HighRisk
         );
+    }
+
+    #[test]
+    fn a_links_reasons_are_about_its_page() {
+        let model = Signal::Model {
+            category: ScamCategory::Job,
+            cited: false,
+        };
+        let km = render_km(&[link_check(vec![model])]);
+        assert!(km.contains("AI គិតថាទំព័រនេះមើលទៅដូចជាការងារក្លែងក្លាយ។"), "{km}");
+        for signal in ASKS {
+            for (lang, message, page) in [
+                (Lang::Km, "សារនេះ", "ទំព័រនេះ"),
+                (Lang::En, "this message", "this page"),
+            ] {
+                let text = render(&[link_check(vec![model, signal])], About::default(), lang)
+                    .to_lowercase();
+                assert!(!text.contains(message), "{text}");
+                assert!(text.contains(page), "{text}");
+                let own = render(
+                    &[Check {
+                        subject: Subject::Text,
+                        signals: vec![signal],
+                    }],
+                    About::default(),
+                    lang,
+                );
+                assert!(!own.to_lowercase().contains(page), "{own}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_page_the_ai_suspects_gets_advice_about_what_it_wants() {
+        let model = Signal::Model {
+            category: ScamCategory::Job,
+            cited: false,
+        };
+        for (lang, page, password) in [
+            (
+                Lang::Km,
+                "👉 កុំផ្ញើអត្តសញ្ញាណប័ណ្ណ លេខកូដ ឬលុយ តាមទំព័រនេះ។",
+                "កុំបញ្ចូលលេខសម្ងាត់ ឬលេខកូដ OTP លើគេហទំព័រនេះ។",
+            ),
+            (
+                Lang::En,
+                "👉 Don't send ID papers, codes or money through this page.",
+                "Don't enter a password or OTP code on this site.",
+            ),
+        ] {
+            let reply = |signals| render(&[link_check(signals)], About::default(), lang);
+            let suspected = reply(vec![model]);
+            assert!(
+                suspected.contains(page) && !suspected.contains(password),
+                "{suspected}"
+            );
+            let both = reply(vec![Signal::PasswordPage, model]);
+            assert!(both.contains(&format!("{page} {password}")), "{both}");
+            let rules_only = reply(vec![Signal::NewDomain]);
+            assert!(rules_only.contains(password) && !rules_only.contains(page));
+        }
     }
 
     #[test]
@@ -2968,6 +3564,36 @@ mod tests {
     }
 
     #[test]
+    fn a_long_reply_loses_details_but_not_its_verdict_or_reminder() {
+        let links: Vec<Check> = (0..40)
+            .map(|n| {
+                let mut check = link_check(vec![Signal::Lookalike("ABA"), Signal::NewDomain]);
+                if let Subject::Link(link) = &mut check.subject {
+                    link.host = format!("aba-verify-{n}.top");
+                }
+                check
+            })
+            .collect();
+        for lang in [Lang::Km, Lang::En] {
+            let short = render(&links[..1], About::default(), lang);
+            assert_eq!(fit(&short).as_deref(), Some(short.as_str()));
+            let long = render(&links, About::default(), lang);
+            assert!(shown_utf16(&long) > MAX_MESSAGE_UTF16);
+            let fitted = fit(&long).unwrap();
+            assert!(shown_utf16(&fitted) <= MAX_MESSAGE_UTF16);
+            let verdict = long.split_once("<blockquote").unwrap().0;
+            assert!(fitted.starts_with(verdict) && fitted.ends_with("</blockquote>"));
+            assert!(fitted.contains(&escape(ACTED_ADVICE.get(lang))), "{fitted}");
+            for text in [help(Ai::Shared, lang), PRIVACY.get(Ai::Shared, lang)] {
+                assert!(text.encode_utf16().count() <= MAX_MESSAGE_UTF16);
+            }
+        }
+        assert_eq!(fit(&"a".repeat(MAX_MESSAGE_UTF16 + 1)), None);
+        let escaped = "&lt;".repeat(MAX_MESSAGE_UTF16);
+        assert_eq!(fit(&escaped).as_deref(), Some(escaped.as_str()));
+    }
+
+    #[test]
     fn fixed_answers_never_say_safe() {
         for lang in [Lang::Km, Lang::En] {
             for (name, ai) in Intent::NAMES
@@ -2985,6 +3611,16 @@ mod tests {
                 REPLY_FAILED.get(lang),
                 TOO_SHORT.get(lang),
                 UNCHECKABLE.get(lang),
+                OWN_ANSWER.get(lang),
+                NEW_WORDS_UNKNOWN.get(lang),
+                AI_IS_DOWN.get(lang),
+                GUARD_HOW.get(lang),
+                GUARD_IN_GROUP.get(lang),
+                GUARD_ON.get(lang),
+                GUARD_OFF.get(lang),
+                &guard_warning("Sok", "", false, lang),
+                &guard_warning("Sok", "", true, lang),
+                help(Ai::Shared, lang),
             ] {
                 assert!(!fixed.contains("សុវត្ថិភាព") && !fixed.to_lowercase().contains("safe"));
             }
@@ -2999,10 +3635,93 @@ mod tests {
     }
 
     #[test]
+    fn a_guard_warnings_name_can_not_act_as_a_tag_or_a_link() {
+        let shown = |name: &str| {
+            let text = guard_warning(name, "", false, Lang::En);
+            let name = text.strip_prefix("🛡 <b>Careful with ").unwrap();
+            name.split_once("</b>\n").unwrap().0.to_owned()
+        };
+        assert_eq!(
+            shown("<b>t.me/x</b>\u{202E}"),
+            "&lt;b&gt;t[.]me/x&lt;/b&gt;"
+        );
+        assert_eq!(shown("Dara \u{061C}(@evil_help)"), "Dara (＠evil_help)");
+        assert_eq!(shown("tg://resolve?domain=x"), "tg[:]//resolve?domain=x");
+        assert_eq!(shown("Dara /forget"), "Dara ／forget");
+        assert_eq!(shown("Dara:/forget"), "Dara[:]／forget");
+        assert_eq!(shown("Dara #ababank #ជំនួយ #"), "Dara [#]ababank [#]ជំនួយ #");
+        assert_eq!(shown("Cafe #2 #២"), "Cafe #2 #២");
+        assert_eq!(shown("Cafe #2nd #2_go"), "Cafe [#]2nd [#]2_go");
+        assert_eq!(shown("Da\u{2028}ra\u{2029}"), "Dara");
+        assert_eq!(shown("Dara 012 345 678"), "Dara ••• ••• •••");
+        assert_eq!(shown("០១២.៣៤៥ ①"), "•••.••• •");
+        assert_eq!(shown("Dara 16888"), "Dara 16888");
+        assert_eq!(shown("សុខ A/B"), "សុខ A/B");
+        for blank in [
+            "",
+            " ",
+            "\u{202E}",
+            "\u{3164}",
+            "\u{200B} \u{2800}",
+            "\u{34F}",
+            "\u{AD}\u{2062}",
+            "\u{E0041}",
+            "\u{17B4}",
+            "\u{115F} \u{FFA0}",
+        ] {
+            assert_eq!(shown(blank), "someone", "{blank:?}");
+            assert!(guard_warning(blank, "", false, Lang::Km).contains("<b>ប្រយ័ត្នជាមួយ អ្នកម្នាក់</b>"));
+        }
+    }
+
+    #[test]
+    fn a_quiet_warning_shows_no_number_from_a_forwarded_name() {
+        let checks = [check_with(vec![Signal::OtpRequest], false)];
+        for (asked, shown) in [(true, "Dara 012345678"), (false, "Dara •••••••••")]
+        {
+            let about = About {
+                forwarded_from: Some("Dara 012345678"),
+                asked,
+                ..About::default()
+            };
+            let text = render(&checks, about, Lang::En);
+            assert!(text.contains(shown), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_warning_about_only_an_app_says_so() {
+        for (lang, says) in [
+            (
+                Lang::Km,
+                "\nគេទើបផ្ញើ app Android មកអ្នក។ គណនីដែលត្រូវគេលួច ច្រើនតែផ្ញើឯកសារបែបនេះ។ សូមតេសួរគេសិន មុនពេលដំឡើង។\n\nverdict",
+            ),
+            (
+                Lang::En,
+                "\nThey just sent you an Android app. Stolen accounts often send files like this. Call them before you install it.\n\nverdict",
+            ),
+        ] {
+            assert!(guard_warning("Sok", "verdict", true, lang).ends_with(says));
+            assert!(!guard_warning("Sok", "verdict", false, lang).contains("Android"));
+        }
+    }
+
+    #[test]
+    fn a_guard_warning_keeps_its_verdict_as_it_is() {
+        let verdict = render_km(&[check_with(vec![Signal::ChecksumInvalid], false)]);
+        for lang in [Lang::Km, Lang::En] {
+            assert!(
+                guard_warning("Sok", &verdict, false, lang).ends_with(&format!("\n\n{verdict}"))
+            );
+        }
+    }
+
+    #[test]
     fn scam_cards_say_how_to_spot_it_and_where_to_report() {
         for lang in [Lang::Km, Lang::En] {
             let guide = scams_guide(lang);
             assert!(guide.ends_with(SCAMS_REPORT.get(lang)));
+            assert!(guide.contains("/quiz"), "{guide}");
             for scam in Scam::ALL {
                 let card = scam.steps(lang);
                 assert_eq!(Lang::of(&card), Some(lang), "{card}");
@@ -3015,6 +3734,288 @@ mod tests {
             let all: String = Scam::ALL.iter().map(|scam| scam.steps(lang)).collect();
             assert!(!all.chars().any(|c| c.is_ascii_digit()), "{all}");
             assert!(SCAMS_REPORT.get(lang).contains("Kapea Scams"));
+        }
+    }
+
+    #[test]
+    fn a_qr_with_no_signs_warns_that_its_name_can_be_faked() {
+        let found = khqr::check(INDIVIDUAL_KHR_500);
+        assert!(found.signals.is_empty());
+        for (lang, advice) in [
+            (
+                Lang::Km,
+                "ឈ្មោះលើ QR អាចក្លែងបាន។ ពេលស្កេន សូមមើលឈ្មោះម្ចាស់គណនីក្នុង app ធនាគារ។ បើ QR ដាក់ឈ្មោះអ្នកផ្ទាល់ តែគេឱ្យអ្នកបង់លុយ នោះជាការបោកប្រាស់ហើយ។",
+            ),
+            (
+                Lang::En,
+                "The name in a QR can be faked. When you scan it, check the account owner's name in your bank app. If the QR has your own name but someone tells you to pay, it's a scam.",
+            ),
+        ] {
+            let reply = render(std::slice::from_ref(&found), About::default(), lang);
+            assert!(reply.contains(&escape(advice)), "{reply}");
+        }
+    }
+
+    #[test]
+    fn the_job_guide_covers_fake_applications() {
+        for (lang, parts) in [
+            (Lang::Km, ["bot ក្នុង Telegram", "«ផ្ទៀងផ្ទាត់គណនី»"]),
+            (
+                Lang::En,
+                ["through a Telegram bot", "\"verify your account\""],
+            ),
+        ] {
+            for text in [Scam::Jobs.steps(lang), Scam::Jobs.warning(lang)] {
+                for part in parts {
+                    assert!(text.contains(part), "{part}: {text}");
+                }
+                assert!(text.encode_utf16().count() <= MAX_MESSAGE_UTF16, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_fee_after_hiring_is_told_as_a_fake_job() {
+        use crate::analyzers::text::check;
+        for (text, category) in [
+            (
+                "You got the job! Pay a $15 uniform fee before you start",
+                ScamCategory::Job,
+            ),
+            (
+                "You got the job! Pay the $15 registration fee first to start work",
+                ScamCategory::Job,
+            ),
+            (
+                "អ្នកបានជាប់ការងារហើយ សូមបង់ថ្លៃកាតបុគ្គលិក ៥ដុល្លារ មុនចូលធ្វើការ",
+                ScamCategory::Job,
+            ),
+        ] {
+            let check = check(text);
+            assert_eq!(decide(&check), Level::Suspicious, "{text}");
+            assert_eq!(scam_category(&check), Some(category), "{text}");
+            assert_eq!(check.signals, [Signal::HiringFee], "{text}");
+            for lang in [Lang::Km, Lang::En] {
+                let card = Scam::of(category).unwrap();
+                let how = how_line(card, Level::Suspicious, lang);
+                let reply = render(std::slice::from_ref(&check), asked(), lang);
+                assert!(reply.contains(&how), "{reply}");
+                let fee = reason(Signal::UpfrontFee, lang);
+                assert_eq!(reply.matches(&fee).count(), 1, "{reply}");
+            }
+        }
+    }
+
+    #[test]
+    fn paying_to_verify_is_named_a_job_scam_only_when_it_is_about_work() {
+        use crate::analyzers::text::check;
+        for (text, category) in [
+            (
+                "Pay 10,000 riel to verify your account for your salary.",
+                ScamCategory::Job,
+            ),
+            (
+                "Scan this QR to verify your account.",
+                ScamCategory::Account,
+            ),
+        ] {
+            assert_eq!(scam_category(&check(text)), Some(category), "{text}");
+        }
+    }
+
+    #[test]
+    fn every_category_maps_to_its_card_or_to_none() {
+        use ScamCategory as C;
+        for (category, scam) in [
+            (C::Loan, Some(Scam::Loans)),
+            (C::Job, Some(Scam::Jobs)),
+            (C::Otp, Some(Scam::Codes)),
+            (C::Prize, Some(Scam::Prize)),
+            (C::Account, Some(Scam::Links)),
+            (C::Authority, Some(Scam::Officials)),
+            (C::Investment, Some(Scam::Investment)),
+            (C::Mule, Some(Scam::MoveMoney)),
+            (C::Family, Some(Scam::Family)),
+            (C::Telegram, Some(Scam::Telegram)),
+            (C::Malware, Some(Scam::Apps)),
+            (C::Charity, None),
+            (C::Shop, Some(Scam::Shopping)),
+            (C::Gambling, None),
+            (C::Extortion, Some(Scam::Sextortion)),
+            (C::Recruitment, Some(Scam::Jobs)),
+            (C::OtherScam, None),
+            (C::None, None),
+        ] {
+            assert_eq!(Scam::of(category), scam, "{category:?}");
+        }
+    }
+
+    #[test]
+    fn checks_without_a_category_still_find_a_card() {
+        use crate::analyzers::file::Scans;
+        let apk = Check {
+            subject: Subject::File(Box::new(FileInfo {
+                name: "photo.jpg".to_owned(),
+                real: Some(FileKind::AndroidApp),
+                scans: Scans::default(),
+                unread: None,
+                package: None,
+                powers: Vec::new(),
+                links: Vec::new(),
+                inside: Vec::new(),
+                qrs: Vec::new(),
+                pictures: Pictures::default(),
+            })),
+            signals: vec![Signal::DisguisedFile {
+                shown: FileKind::Image,
+                real: FileKind::AndroidApp,
+            }],
+        };
+        assert_eq!(card_for(&apk), Some(Scam::Apps));
+
+        let lookalike = link_check(vec![Signal::Lookalike("ABA"), Signal::NewDomain]);
+        assert_eq!(decide(&lookalike), Level::HighRisk);
+        assert_eq!(card_for(&lookalike), Some(Scam::Links));
+        let phishing = link_check(vec![Signal::KnownBadSite(Threat::Phishing)]);
+        assert_eq!(card_for(&phishing), Some(Scam::Links));
+        for signal in [
+            Signal::KnownMalwareLink,
+            Signal::KnownBadSite(Threat::Malware),
+            Signal::KnownBadSite(Threat::UnwantedSoftware),
+            Signal::DownloadsProgram(FileKind::AndroidApp),
+        ] {
+            assert_eq!(
+                card_for(&link_check(vec![signal])),
+                Some(Scam::Apps),
+                "{signal:?}"
+            );
+        }
+
+        let otp = crate::analyzers::text::check("Send me the OTP code now");
+        assert_eq!(card_for(&otp), Some(Scam::Codes));
+        let loan = Check {
+            subject: Subject::Text,
+            signals: vec![Signal::LoanBait, Signal::UpfrontFee],
+        };
+        assert_eq!(card_for(&loan), Some(Scam::Loans));
+
+        let edited = INDIVIDUAL_KHR_500.replace("5303116", "5303840");
+        let edited = khqr::check(&edited);
+        assert!(edited.signals.contains(&Signal::ChecksumInvalid));
+        assert_eq!(card_for(&edited), None);
+    }
+
+    #[test]
+    fn no_card_speaks_as_the_bot() {
+        assert_eq!(Scam::ALL.len(), 13);
+        for scam in Scam::ALL {
+            let km = scam.warning(Lang::Km);
+            assert!(!km.contains("ខ្ញុំ"), "{km}");
+            let en = scam.warning(Lang::En).replace("t.me/", "");
+            let speaks = en
+                .split(|c: char| !c.is_ascii_alphabetic())
+                .any(|word| matches!(word, "I" | "me" | "Me" | "my" | "My"));
+            assert!(!speaks, "{en}");
+        }
+    }
+
+    #[test]
+    fn own_pages_are_recognised_only_when_unchanged() {
+        for lang in [Lang::Km, Lang::En] {
+            for scam in Scam::ALL {
+                for page in [scam.warning(lang), scam.steps(lang)] {
+                    assert!(is_own_page(&page), "{page}");
+                    assert!(is_own_page(&format!("\n {page} \n")), "{page}");
+                    for changed in [
+                        format!("{page} now"),
+                        format!("now {page}"),
+                        format!("{page}\nhttps://aba-verify.top/login"),
+                    ] {
+                        assert!(!is_own_page(&changed), "{changed}");
+                    }
+                }
+            }
+            let answer = OWN_PAGE.get(lang);
+            assert!(!answer.contains("សុវត្ថិភាព") && !answer.to_lowercase().contains("safe"));
+        }
+        assert!(!is_own_page(""));
+    }
+
+    #[test]
+    fn every_quiz_page_is_the_bots_own_only_when_unchanged() {
+        let mut pages = Vec::new();
+        for lang in [Lang::Km, Lang::En] {
+            for (i, question) in quiz::QUESTIONS.iter().enumerate() {
+                let q = i + 1;
+                for n in 1..=5 {
+                    let page = quiz::question_page(n, question, lang);
+                    pages.push((format!("{lang:?} Q{q} question ({n}/5)"), page));
+                }
+                for right in [true, false] {
+                    let page = quiz::answer_page(question, right, lang);
+                    pages.push((format!("{lang:?} Q{q} answer, right={right}"), page));
+                }
+            }
+            for score in 0..=5 {
+                let page = quiz::score_page(score, lang);
+                pages.push((format!("{lang:?} score page {score}"), page));
+            }
+        }
+        let unrecognised: Vec<String> = pages
+            .iter()
+            .filter(|(_, page)| !is_own_page(page))
+            .map(|(name, page)| {
+                format!("{name}: {:?}", decide(&crate::analyzers::text::check(page)))
+            })
+            .collect();
+        assert!(
+            unrecognised.is_empty(),
+            "{} of {} not recognised:\n{}",
+            unrecognised.len(),
+            pages.len(),
+            unrecognised.join("\n")
+        );
+        for (_, page) in &pages {
+            for changed in [
+                format!("{page} now"),
+                format!("now {page}"),
+                format!("{page}\nhttps://aba-verify.top/login"),
+            ] {
+                assert!(!is_own_page(&changed), "{changed}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_shared_quiz_score_is_the_bots_own_text() {
+        for lang in [Lang::Km, Lang::En] {
+            for score in 0..=5 {
+                let shared = quiz::shared_score(score, lang);
+                assert!(is_own_page(&shared), "{shared}");
+                assert!(!is_own_page(&format!("{shared} https://aba-verify.top")));
+            }
+        }
+    }
+
+    #[test]
+    fn warnings_carry_the_card_and_where_to_check() {
+        for lang in [Lang::Km, Lang::En] {
+            let check = match lang {
+                Lang::Km => "🔎 សង្ស័យសារណា ផ្ញើទៅឆែកសិន៖ t.me/CheckSen_bot",
+                Lang::En => "🔎 Not sure about a message? Check it first: t.me/CheckSen_bot",
+            };
+            for scam in Scam::ALL {
+                let warning = scam.warning(lang);
+                let card = scam.card();
+                for part in [&card.title, &card.how, &card.spot, &card.act] {
+                    assert!(warning.contains(part.get(lang)), "{warning}");
+                }
+                assert!(warning.starts_with(scam.button(lang)), "{warning}");
+                assert!(warning.ends_with(check), "{warning}");
+                assert!(!warning.contains(SCAMS_REPORT.get(lang)), "{warning}");
+                assert!(!warning.contains("សុវត្ថិភាព") && !warning.to_lowercase().contains("safe"));
+                assert!(warning.encode_utf16().count() <= 4_096, "{warning}");
+            }
         }
     }
 
@@ -3067,6 +4068,467 @@ mod tests {
         assert!(!otp.contains("blockquote"), "{otp}");
     }
 
+    fn how_line(scam: Scam, level: Level, lang: Lang) -> String {
+        let prefix = match (level, lang) {
+            (Level::HighRisk, Lang::Km) => "📖 របៀបដែលគេបោក៖",
+            (Level::HighRisk, Lang::En) => "📖 How this scam works:",
+            (_, Lang::Km) => "📖 បើជាការបោកប្រាស់ គេច្រើនធ្វើបែបនេះ៖",
+            (_, Lang::En) => "📖 If it's a scam, this is how it usually goes:",
+        };
+        escape(&format!("{prefix} {}", scam.card().how.get(lang)))
+    }
+
+    fn card_for(check: &Check) -> Option<Scam> {
+        Scam::for_check(check, std::slice::from_ref(check))
+    }
+
+    fn asked() -> About<'static> {
+        About {
+            asked: true,
+            ..About::default()
+        }
+    }
+
+    fn text_check(signals: Vec<Signal>) -> Check {
+        Check {
+            subject: Subject::Text,
+            signals,
+        }
+    }
+
+    #[test]
+    fn a_flagged_reply_explains_the_scam_just_above_the_guide() {
+        let high = text_check(vec![Signal::OtpRequest]);
+        let suspicious = text_check(vec![Signal::LoanBait]);
+        for lang in [Lang::Km, Lang::En] {
+            for (check, level, scam) in [
+                (&high, Level::HighRisk, Scam::Codes),
+                (&suspicious, Level::Suspicious, Scam::Loans),
+            ] {
+                assert_eq!(decide(check), level);
+                let reply = render(std::slice::from_ref(check), asked(), lang);
+                let how = how_line(scam, level, lang);
+                let pointer = SCAMS_POINTER.get(lang);
+                assert!(
+                    reply.ends_with(&format!("{how}\n\n{pointer}</blockquote>")),
+                    "{reply}"
+                );
+                assert_eq!(reply.matches("📖").count(), 1, "{reply}");
+                assert!(!reply.contains("សុវត្ថិភាព") && !reply.to_lowercase().contains("safe"));
+            }
+        }
+    }
+
+    #[test]
+    fn the_story_told_matches_the_warning() {
+        let rows = [
+            (Signal::PayToVerify, ScamCategory::Account, None),
+            (Signal::RemoteAccess, ScamCategory::Account, None),
+            (Signal::AccountRental, ScamCategory::Mule, None),
+            (Signal::FakeDocument, ScamCategory::Authority, None),
+            (Signal::WrongTransfer, ScamCategory::Shop, None),
+            (
+                Signal::InstallFromLink,
+                ScamCategory::Malware,
+                Some(Scam::Apps),
+            ),
+            (
+                Signal::PastTheWarning,
+                ScamCategory::Malware,
+                Some(Scam::Apps),
+            ),
+            (
+                Signal::ReturnTransfer,
+                ScamCategory::Mule,
+                Some(Scam::Shopping),
+            ),
+        ];
+        let model = Signal::Model {
+            category: ScamCategory::Otp,
+            cited: true,
+        };
+        for (signal, category, card) in rows {
+            // The model's category is no second story under a rule's reason.
+            for signals in [vec![signal, Signal::Urgency], vec![signal, model]] {
+                let check = text_check(signals);
+                assert_eq!(scam_category(&check), Some(category), "{signal:?}");
+                assert_eq!(card_for(&check), card, "{signal:?}");
+                for lang in [Lang::Km, Lang::En] {
+                    let reply = render(std::slice::from_ref(&check), asked(), lang);
+                    match card {
+                        Some(card) => {
+                            let how = how_line(card, decide(&check), lang);
+                            assert!(reply.contains(&how), "{reply}");
+                        }
+                        None => assert!(!reply.contains("📖"), "{reply}"),
+                    }
+                }
+            }
+        }
+        let otp = text_check(vec![Signal::PayToVerify, Signal::OtpRequest]);
+        assert_eq!(card_for(&otp), Some(Scam::Codes));
+        let reply = render(&[otp], asked(), Lang::En);
+        let how = how_line(Scam::Codes, Level::HighRisk, Lang::En);
+        assert!(reply.contains(&how), "{reply}");
+        assert_eq!(card_for(&text_check(vec![model])), Some(Scam::Codes));
+    }
+
+    #[test]
+    fn an_uncited_guess_never_makes_a_check_high_risk() {
+        let guess = Signal::Model {
+            category: ScamCategory::Account,
+            cited: false,
+        };
+        for signals in [
+            [Signal::BrandClaim("ABA"), Signal::PasswordPage],
+            [Signal::PasswordPage, Signal::BrandClaim("ABA")],
+            [Signal::LoanBait, Signal::JobBait],
+        ] {
+            for at in 0..=signals.len() {
+                let mut signals = signals.to_vec();
+                signals.insert(at, guess);
+                let check = text_check(signals.clone());
+                assert_eq!(decide(&check), Level::Suspicious, "{signals:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_story_follows_the_headline() {
+        let model = |category| Signal::Model {
+            category,
+            cited: true,
+        };
+        use Signal as S;
+        let rows = [
+            // Ties go to the headline, not the last rule.
+            (vec![S::LoanBait, S::FakeDocument], Some(Scam::Loans)),
+            (
+                vec![S::MoveMoneyOut, S::TelegramTakeover],
+                Some(Scam::MoveMoney),
+            ),
+            (vec![S::PasteCommand], None),
+            (vec![S::Extortion], None),
+            (vec![S::FaceScan, S::LoanBait], None),
+            (vec![model(ScamCategory::Mule), S::Urgency], None),
+            (vec![model(ScamCategory::Extortion), S::Urgency], None),
+            (vec![S::AccountThreat], None),
+            (vec![model(ScamCategory::Account), S::Urgency], None),
+            (vec![S::AuthorityThreat, S::PrizeBait], Some(Scam::Prize)),
+            (vec![S::AuthorityThreat, S::ShopBait], Some(Scam::Officials)),
+            (
+                vec![
+                    S::AuthorityThreat,
+                    S::PrizeBait,
+                    model(ScamCategory::Authority),
+                ],
+                None,
+            ),
+            (vec![S::UpfrontFee, S::LoanBait], Some(Scam::Loans)),
+            (
+                vec![S::UpfrontFee, model(ScamCategory::Investment)],
+                Some(Scam::Investment),
+            ),
+            (vec![S::PayBeforeMeeting, S::JobBait], Some(Scam::Jobs)),
+            // The model's headline and the rule under it must tell the same story.
+            (vec![S::LoanBait, model(ScamCategory::Prize)], None),
+            (vec![S::LoanBait, model(ScamCategory::OtherScam)], None),
+            (vec![S::DonationRequest, model(ScamCategory::Prize)], None),
+            (
+                vec![S::JobBait, model(ScamCategory::Recruitment)],
+                Some(Scam::Jobs),
+            ),
+            (vec![S::PaymentRedirect, S::ShopBait], Some(Scam::Shopping)),
+            // The headline is about the fee, not about an official.
+            (vec![S::AuthorityThreat, S::UpfrontFee], None),
+            (vec![S::UpfrontFee, S::AuthorityThreat, S::Urgency], None),
+            (vec![S::AuthorityThreat], Some(Scam::Officials)),
+            (
+                vec![S::AuthorityThreat, S::UpfrontFee, S::PrizeBait],
+                Some(Scam::Prize),
+            ),
+        ];
+        for (signals, card) in rows {
+            let check = text_check(signals.clone());
+            assert_eq!(card_for(&check), card, "{signals:?}");
+            for lang in [Lang::Km, Lang::En] {
+                let reply = render(std::slice::from_ref(&check), asked(), lang);
+                match card {
+                    Some(card) => {
+                        let how = how_line(card, decide(&check), lang);
+                        assert!(reply.contains(&how), "{signals:?}: {reply}");
+                    }
+                    None => assert!(!reply.contains("📖"), "{signals:?}: {reply}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_scam_that_asks_for_a_tax_is_not_told_as_a_police_call() {
+        use ScamCategory as C;
+        let police = [Lang::Km, Lang::En].map(|lang| reason(Signal::AuthorityThreat, lang));
+        for (message, category, card) in [
+            (
+                "Congratulations! You won a car in our lucky draw. Pay the tax first to receive your prize.",
+                C::Prize,
+                Scam::Prize,
+            ),
+            (
+                "You won $5,000! To claim your prize, pay the 5% tax to this account.",
+                C::Prize,
+                Scam::Prize,
+            ),
+            (
+                "អបអរសាទរ! អ្នកបានឈ្នះរង្វាន់រថយន្ត។ សូមបង់ពន្ធជាមុន ដើម្បីទទួលរង្វាន់។",
+                C::Prize,
+                Scam::Prize,
+            ),
+            (
+                "អ្នកបានឈ្នះរង្វាន់ $5000 សូមផ្ទេរថ្លៃពន្ធដារមកគណនីនេះជាមុន",
+                C::Prize,
+                Scam::Prize,
+            ),
+            (
+                "Guaranteed profit 20% a day. To withdraw, pay the tax first.",
+                C::Investment,
+                Scam::Investment,
+            ),
+            (
+                "Fast loan, no guarantor. Pay the processing fee and tax first, then we transfer the money.",
+                C::Loan,
+                Scam::Loans,
+            ),
+            (
+                "កម្ចីរហ័ស មិនត្រូវការអ្នកធានា។ បង់ថ្លៃសេវា និងពន្ធដារជាមុន យើងផ្ទេរលុយភ្លាម",
+                C::Loan,
+                Scam::Loans,
+            ),
+            (
+                "Work from home, earn $50 a day. Pay the $10 tax to start.",
+                C::Job,
+                Scam::Jobs,
+            ),
+        ] {
+            let checks = [crate::analyzers::text::check(message)];
+            assert_eq!(scam_category(&checks[0]), Some(category), "{message}");
+            assert_eq!(
+                Scam::for_check(&checks[0], &checks),
+                Some(card),
+                "{message}"
+            );
+            for lang in [Lang::Km, Lang::En] {
+                let reply = render(&checks, asked(), lang);
+                let how = how_line(card, decide(&checks[0]), lang);
+                assert!(reply.contains(&how), "{message}: {reply}");
+                let shown = reply.split(FOLD.0).next().unwrap();
+                assert!(
+                    !police.iter().any(|police| shown.contains(police)),
+                    "{shown}"
+                );
+            }
+        }
+        let police = text_check(vec![Signal::AuthorityThreat, Signal::Urgency]);
+        assert_eq!(scam_category(&police), Some(C::Authority));
+    }
+
+    #[test]
+    fn every_bait_tells_which_scam_the_tax_belongs_to() {
+        use ScamCategory as C;
+        for (bait, category) in [
+            (Signal::PrizeBait, C::Prize),
+            (Signal::LoanBait, C::Loan),
+            (Signal::JobBait, C::Job),
+            (Signal::PayToVerifyForWork, C::Job),
+            (Signal::FakeHiring, C::Job),
+            (Signal::HiringFee, C::Job),
+            (Signal::InvestmentBait, C::Investment),
+        ] {
+            for signals in [
+                vec![bait, Signal::AuthorityThreat],
+                vec![Signal::AuthorityThreat, bait],
+            ] {
+                let check = text_check(signals);
+                assert!(is_only_the_tax(&check, Signal::AuthorityThreat), "{bait:?}");
+                assert!(!is_only_the_tax(&check, bait), "{bait:?}");
+                assert_eq!(scam_category(&check), Some(category), "{bait:?}");
+                assert_eq!(top_signal(&check, decide(&check)), Some(bait));
+                assert_eq!(card_for(&check), Scam::of(category), "{bait:?}");
+            }
+        }
+        let police = text_check(vec![Signal::AuthorityThreat, Signal::UpfrontFee]);
+        assert!(!is_only_the_tax(&police, Signal::AuthorityThreat));
+    }
+
+    #[test]
+    fn a_fake_link_is_only_told_with_a_flagged_link() {
+        for message in [
+            "Your ABA account is locked. Reply to this message to verify it.",
+            "គណនីរបស់អ្នកត្រូវបានបិទ សូមឆ្លើយតបសារនេះដើម្បីផ្ទៀងផ្ទាត់",
+        ] {
+            let text = || crate::analyzers::text::check(message);
+            assert!(text().signals.contains(&Signal::AccountThreat));
+            for (checks, card) in [
+                (vec![text()], None),
+                (vec![text(), link_check(vec![])], None),
+                (
+                    vec![text(), link_check(vec![Signal::Punycode])],
+                    Some(Scam::Links),
+                ),
+            ] {
+                assert_eq!(scam_category(&checks[0]), Some(ScamCategory::Account));
+                assert_eq!(Scam::for_check(&checks[0], &checks), card);
+                let reply = render(&checks, asked(), Lang::En);
+                assert_eq!(reply.contains("📖"), card.is_some(), "{reply}");
+            }
+        }
+        let page = [link_check(vec![Signal::AccountThreat])];
+        assert_eq!(Scam::for_check(&page[0], &page), Some(Scam::Links));
+        assert!(render(&page, asked(), Lang::En).contains("📖"));
+    }
+
+    #[test]
+    fn the_explanation_leaves_what_shows_before_the_fold_alone() {
+        let fake_link = link_check(vec![Signal::Lookalike("ABA"), Signal::NewDomain]);
+        let mut loan_link = link_check(vec![Signal::Lookalike("ABA")]);
+        loan_link.signals.push(Signal::LoanBait);
+        for check in [
+            text_check(vec![Signal::OtpRequest]),
+            text_check(vec![Signal::LoanBait]),
+            fake_link,
+            loan_link,
+        ] {
+            for lang in [Lang::Km, Lang::En] {
+                let before = render(std::slice::from_ref(&check), About::default(), lang);
+                let after = render(std::slice::from_ref(&check), asked(), lang);
+                if Scam::matching(&check, &[]).is_none() {
+                    assert_eq!(after, before);
+                    continue;
+                }
+                assert!(after.contains("📖"), "{after}");
+                match before.split_once(FOLD.0) {
+                    Some((shown, _)) => {
+                        assert_eq!(after.split_once(FOLD.0).unwrap().0, shown)
+                    }
+                    None => assert!(after.starts_with(&format!("{before}\n\n{}", FOLD.0))),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_is_explained_without_a_kind_of_scam() {
+        use crate::analyzers::file::{Content, Scans, inspect};
+        let file = || inspect("setup.exe", None, Content::Bytes(b"MZ"), Scans::default());
+        for checks in [
+            vec![link_check(vec![Signal::NewDomain])],
+            vec![link_check(vec![
+                Signal::Lookalike("ABA"),
+                Signal::NewDomain,
+            ])],
+            vec![file()],
+            vec![text_check(vec![])],
+            vec![check_with(vec![Signal::NotKhqr], false)],
+        ] {
+            for lang in [Lang::Km, Lang::En] {
+                let reply = render(&checks, asked(), lang);
+                assert!(!reply.contains("📖"), "{reply}");
+            }
+        }
+        // Files have their own steps, even when the kind of scam is known.
+        let mut malware = file();
+        malware.signals.push(Signal::MalwareFile);
+        assert!(scam_category(&malware).is_some());
+        assert!(!render(&[malware], asked(), Lang::En).contains("📖"));
+    }
+
+    #[test]
+    fn only_the_leading_check_is_explained() {
+        let loan = text_check(vec![Signal::LoanBait]);
+        let otp = text_check(vec![Signal::OtpRequest]);
+        assert_eq!(decide(&loan), Level::Suspicious);
+        let reply = render(&[loan, otp], asked(), Lang::En);
+        assert!(
+            reply.contains(&how_line(Scam::Codes, Level::HighRisk, Lang::En)),
+            "{reply}"
+        );
+        assert_eq!(reply.matches("📖").count(), 1, "{reply}");
+    }
+
+    #[test]
+    fn a_guest_reply_drops_the_explanation_before_the_reminder() {
+        let job = text_check(vec![Signal::JobBait, Signal::PayToVerifyForWork]);
+        let level = decide(&job);
+        for lang in [Lang::Km, Lang::En] {
+            let reply = render(std::slice::from_ref(&job), asked(), lang);
+            let how = how_line(Scam::Jobs, level, lang);
+            assert!(reply.contains(&how), "{reply}");
+            let (shown, fold) = reply.split_once(FOLD.0).unwrap();
+            let padding = "a".repeat(MAX_MESSAGE_UTF16 - shown_utf16(&reply) + 1);
+            let long = format!("{padding}{shown}{}{fold}", FOLD.0);
+            let fitted = fit(&long).unwrap();
+            assert!(!fitted.contains(&how), "{fitted}");
+            assert!(fitted.starts_with(&format!("{padding}{shown}")));
+            let reminded = [ACTED_ADVICE, BANK_APP_ADVICE]
+                .iter()
+                .any(|advice| fitted.contains(&escape(advice.get(lang))));
+            assert!(reminded, "{fitted}");
+        }
+    }
+
+    #[test]
+    fn the_explanation_never_pushes_a_chat_reply_over_the_limit() {
+        let link = |n: usize, length: usize| {
+            let mut check = link_check(vec![
+                Signal::Lookalike("ABA"),
+                Signal::NewDomain,
+                Signal::DisguisedLink,
+            ]);
+            if let Subject::Link(link) = &mut check.subject {
+                link.host = format!("{n}{}.top", "a".repeat(length));
+                link.redirected_to = Some(format!("{n}{}.xyz", "b".repeat(length)));
+            }
+            check
+        };
+        let checks = |length| {
+            let job = text_check(vec![
+                Signal::JobBait,
+                Signal::PayToVerifyForWork,
+                Signal::FakeHiring,
+            ]);
+            [job, link(1, length), link(2, length), link(3, length)]
+        };
+        let heard = "ក".repeat(HEARD_CHARS + 1);
+        for lang in [Lang::Km, Lang::En] {
+            let about = |asked| About {
+                heard: Some(&heard),
+                asked,
+                ..About::default()
+            };
+            let preface = answer(Intent::AlreadyScammed, lang, Ai::Off);
+            let how = how_line(Scam::Jobs, Level::HighRisk, lang);
+
+            let long = reply(preface, &checks(20), about(true), lang);
+            assert!(long.contains(&how), "{long}");
+            assert!(shown_utf16(&long) <= MAX_MESSAGE_UTF16);
+
+            // Very long addresses leave no room for it.
+            let without = reply(preface, &checks(240), about(false), lang);
+            let explained = render(&checks(240), about(true), lang);
+            assert!(shown_utf16(&without) <= MAX_MESSAGE_UTF16);
+            assert!(shown_utf16(&explained) > MAX_MESSAGE_UTF16 - 500);
+            assert_eq!(reply(preface, &checks(240), about(true), lang), without);
+        }
+    }
+
+    #[test]
+    fn inline_results_explain_nothing() {
+        for lang in [Lang::Km, Lang::En] {
+            let short = short(&[text_check(vec![Signal::OtpRequest])], lang).unwrap();
+            assert!(!short.text.contains("📖"), "{}", short.text);
+        }
+    }
+
     #[test]
     fn deep_links_open_the_matching_answer() {
         for lang in [Lang::Km, Lang::En] {
@@ -3083,6 +4545,11 @@ mod tests {
                 start(Some("privacy"), Ai::Off, lang),
                 answer(Intent::AsksPrivacy, lang, Ai::Off).unwrap()
             );
+            assert_eq!(start(Some("guard"), Ai::Off, lang), GUARD_HOW.get(lang));
+            assert_eq!(
+                start(Some("bizChat123"), Ai::Off, lang),
+                GUARD_HOW.get(lang)
+            );
             assert_eq!(start(Some("nonsense"), Ai::Off, lang), WELCOME.get(lang));
             assert_eq!(start(None, Ai::Off, lang), WELCOME.get(lang));
         }
@@ -3091,6 +4558,13 @@ mod tests {
     #[test]
     fn help_and_privacy_say_which_ai_sees_messages() {
         let privacy = |ai| answer(Intent::AsksPrivacy, Lang::En, ai).unwrap();
+        for lang in [Lang::Km, Lang::En] {
+            for notice in [&AI_SHARED, &AI_PRIVATE] {
+                assert!(notice.get(lang).contains("QR"));
+                let page = lang.pick("អត្ថបទលើទំព័រក្នុង link", "the text of a page behind a link");
+                assert!(notice.get(lang).contains(page));
+            }
+        }
         assert!(help(Ai::Shared, Lang::En).contains("may use them to improve its service"));
         assert!(privacy(Ai::Shared).contains("may use them to improve its service"));
         assert!(help(Ai::Private, Lang::En).contains("doesn't use them to train its AI"));
@@ -3118,12 +4592,12 @@ mod tests {
         };
         let reply = render_km(&[urgent(), urgent()]);
         assert_eq!(reply.matches("មិនឃើញពាក្យ").count(), 1);
-        assert!(!reply.contains("ប្រញាប់ធ្វើសកម្មភាព"));
+        assert!(!reply.contains("ប្រញាប់ធ្វើតាម"));
         let urgent_fee = Check {
             subject: Subject::Text,
             signals: vec![Signal::UpfrontFee, Signal::Urgency],
         };
-        assert!(render_km(&[urgent_fee]).contains("ប្រញាប់ធ្វើសកម្មភាព"));
+        assert!(render_km(&[urgent_fee]).contains("ប្រញាប់ធ្វើតាម"));
     }
 
     #[test]
@@ -3158,7 +4632,7 @@ mod tests {
             signals: vec![Signal::ReportedScam(IndicatorKind::Phone, 4)],
         };
         assert_eq!(decide(&check), Level::Suspicious);
-        assert!(render_km(&[check]).contains("មានអ្នកប្រើ ៤ នាក់ បានរាយការណ៍ថាលេខទូរស័ព្ទ"));
+        assert!(render_km(&[check]).contains("មានមនុស្ស ៤ នាក់បានរាយការណ៍ថាលេខទូរស័ព្ទ"));
     }
 
     #[test]
@@ -3183,7 +4657,7 @@ mod tests {
         }
         let reported = card(vec![Signal::ReportedScam(IndicatorKind::Phone, 5)]);
         assert_eq!(decide(&reported), Level::Suspicious);
-        assert!(render_km(&[reported]).contains("មានអ្នកប្រើ ៥ នាក់"));
+        assert!(render_km(&[reported]).contains("មានមនុស្ស ៥ នាក់"));
         let wing = About {
             number_of: contacts::owner_of("85523999989"),
             ..About::default()
@@ -3259,7 +4733,7 @@ mod tests {
             "CheckSen_bot",
             Lang::Km,
         );
-        assert!(km.contains("បានពិនិត្យ ១២០ ដង"), "{km}");
+        assert!(km.contains("បានឆែក ១២០ ដង"), "{km}");
         assert!(!km.contains("safe") && !km.contains("សុវត្ថិភាព"));
         let stats = weekly_post(&STATS_TITLE, "a", "b", &totals, "CheckSen_bot", Lang::En);
         assert!(
@@ -3294,7 +4768,7 @@ mod tests {
         for text in ["a.".repeat(2_000), "😀".repeat(4_000)] {
             let item = shared_item(Some(&text), "high_risk", &signals, Lang::Km);
             assert!(item.encode_utf16().count() <= 4_096, "{}", item.len());
-            assert!(item.ends_with("តើវាជាការបោកប្រាស់មែនទេ?"));
+            assert!(item.ends_with("នេះជាការបោកប្រាស់មែនទេ?"));
         }
     }
 
@@ -3341,7 +4815,7 @@ mod tests {
         let mut lines = reply.lines();
         assert_eq!(lines.next(), Some("<b>⚪ មិនទាន់រកឃើញសញ្ញាបោកប្រាស់ទេ</b>"));
         assert!(lines.next().unwrap().contains("500 KHR"));
-        assert!(lines.next().unwrap().starts_with("👉 តើឈ្មោះនេះត្រូវនឹងហាង"));
+        assert!(lines.next().unwrap().starts_with("👉 ឈ្មោះលើ QR អាចក្លែងបាន។"));
         assert!(reply.contains("<blockquote expandable>ℹ️ ព័ត៌មានលម្អិត"));
         assert!(reply.ends_with("</blockquote>"));
         let edited = render_km(&[check_with(vec![Signal::ChecksumInvalid], false)]);
@@ -3363,6 +4837,7 @@ mod tests {
                 site: crate::analyzers::sites::identify("go.gov.kh"),
                 title: None,
                 in_file: false,
+                unread: false,
             }),
             signals: vec![],
         };
@@ -3562,7 +5037,7 @@ mod tests {
             Content::Bytes(&rar),
             Scans::default(),
         )];
-        let context = context(&checks, None).unwrap();
+        let context = context(&checks, None, true).unwrap();
         assert!(
             context
                 .recap(Lang::En)
@@ -3577,7 +5052,7 @@ mod tests {
             Content::Bytes(b"%PDF-1.7"),
             Scans::default(),
         )];
-        let context = super::context(&pdf, None).unwrap();
+        let context = super::context(&pdf, None, true).unwrap();
         assert!(context.opened(Lang::En).is_none());
         assert!(!context.recap(Lang::En).to_lowercase().contains("safe"));
     }
@@ -3784,6 +5259,7 @@ mod tests {
                 site: None,
                 title: Some("<a href=x>ABA</a> & co".to_owned()),
                 in_file: false,
+                unread: false,
             }),
             signals: vec![],
         };
@@ -3858,12 +5334,13 @@ mod tests {
                     site: crate::analyzers::sites::identify(host),
                     title: None,
                     in_file: false,
+                    unread: false,
                 }),
                 signals: vec![],
             }])
         };
         let github = reply("github.com");
-        assert!(github.contains("GitHub (") && github.contains("អ្នកណាក៏អាចបង្កើតទំព័រនៅលើនេះបានដែរ"));
+        assert!(github.contains("GitHub (") && github.contains("អ្នកណាក៏អាចបង្ហោះនៅលើនេះបានដែរ"));
         assert!(reply("www.ababank.com").contains("ABA (ធនាគារ)"));
         assert!(reply("aba-gift.github.io").contains("បង្កើតលើ៖ GitHub Pages"));
         assert!(reply("example.com").contains("មិនមែនជាគេហទំព័រល្បី"));
@@ -3877,6 +5354,7 @@ mod tests {
                     site: crate::analyzers::sites::identify("github.com"),
                     title: None,
                     in_file: false,
+                    unread: false,
                 }),
                 signals: vec![],
             }],
@@ -3905,6 +5383,7 @@ mod tests {
                 site: None,
                 title: None,
                 in_file: true,
+                unread: false,
             }),
             signals: vec![Signal::Lookalike("ABA")],
         };
@@ -3934,10 +5413,30 @@ mod tests {
             site: None,
             title: None,
             in_file: true,
+            unread: false,
         };
         assert!(
             render_link(&link, Lang::En).starts_with("• Link inside the file: aba-verify[.]top")
         );
+    }
+
+    #[test]
+    fn a_recap_also_says_when_a_page_was_not_read() {
+        for (signals, unread, says) in [
+            (vec![], true, true),
+            (vec![], false, false),
+            (vec![Signal::Lookalike("ABA")], true, false),
+        ] {
+            let mut check = link_check(signals);
+            if let Subject::Link(link) = &mut check.subject {
+                link.unread = unread;
+            }
+            let context = context(&[check], None, true).unwrap();
+            for lang in [Lang::Km, Lang::En] {
+                let recap = context.recap(lang);
+                assert_eq!(recap.contains(PAGE_UNREAD.get(lang)), says, "{recap}");
+            }
+        }
     }
 
     #[test]

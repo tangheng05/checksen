@@ -2,13 +2,15 @@
 //! a PDF's actions and a web page's form. Everything is read in memory, with caps against bombs.
 
 use std::collections::HashSet;
-use std::io::Read;
+use std::io::{Cursor, Read};
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 use regex::bytes::Regex as BytesRegex;
 use url::Url;
 use zip::CompressionMethod;
+use zip::read::ZipFile;
 
 use super::Signal;
 use super::file::{self, FileKind};
@@ -17,7 +19,15 @@ use super::{link, sites};
 
 const MAX_ENTRY_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_NESTED_APP_BYTES: u64 = 150 * 1024 * 1024;
+/// For one such entry and what is made of it.
+const ENTRY_ROOM: u64 = 5 * MAX_ENTRY_BYTES;
 const MAX_HTML_BYTES: usize = 20 * 1024 * 1024;
+/// The copies of a page of odd bytes while it is looked through.
+const PAGE_COPIES: usize = 10;
+/// Unpacked for nothing, from pages that turn out broken.
+const MAX_WASTED_BYTES: usize = 5 * MAX_HTML_BYTES;
+/// For everything inside one archive, or a PDF's pictures.
+pub(super) const ARCHIVE_BUDGET: Duration = Duration::from_secs(5);
 const MAX_STREAM_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_INFLATED_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_STRINGS: usize = 50_000;
@@ -102,20 +112,27 @@ pub fn look(kind: FileKind, bytes: &[u8]) -> Inside {
     match kind {
         FileKind::AndroidApp => app(bytes),
         FileKind::Archive => archive(bytes),
-        FileKind::Document => Inside {
-            signals: [
-                (has_macros(bytes), Signal::MacroDocument),
-                (loads_on_open(bytes), Signal::LoadsOnOpen),
-                (holds_program(bytes), Signal::ProgramInArchive),
-            ]
-            .into_iter()
-            .filter_map(|(found, signal)| found.then_some(signal))
-            .collect(),
-            locked: is_locked_office(bytes),
-            ..Inside::default()
-        },
+        FileKind::Document => {
+            let _room = pictures::room(ENTRY_ROOM, &mut Instant::now());
+            Inside {
+                signals: [
+                    (has_macros(bytes), Signal::MacroDocument),
+                    (loads_on_open(bytes), Signal::LoadsOnOpen),
+                    (holds_program(bytes), Signal::ProgramInArchive),
+                ]
+                .into_iter()
+                .filter_map(|(found, signal)| found.then_some(signal))
+                .collect(),
+                locked: is_locked_office(bytes),
+                ..Inside::default()
+            }
+        }
         FileKind::Pdf => pdf(bytes),
-        FileKind::WebPage => web_page(bytes),
+        FileKind::WebPage => {
+            let read = bytes.len().min(MAX_HTML_BYTES);
+            let _room = pictures::room((PAGE_COPIES * read) as u64, &mut Instant::now());
+            web_page(bytes)
+        }
         _ => Inside::default(),
     }
 }
@@ -124,8 +141,9 @@ pub fn look(kind: FileKind, bytes: &[u8]) -> Inside {
 fn app(bytes: &[u8]) -> Inside {
     if file::open_zip(bytes).is_some_and(|zip| zip.index_for_name("AndroidManifest.xml").is_none())
     {
-        return nested_app(bytes).unwrap_or_default();
+        return nested_app(bytes, &mut Instant::now()).unwrap_or_default();
     }
+    let _room = pictures::room(ENTRY_ROOM, &mut Instant::now());
     single_app(bytes)
 }
 
@@ -187,22 +205,38 @@ fn dodges_scanners(bytes: &[u8]) -> bool {
 
 /// Zipped web pages are only flagged by what they do, since site and blog exports are full of them.
 fn archive(bytes: &[u8]) -> Inside {
-    let mut inside = nested_app(bytes).unwrap_or_default();
-    let pages: Vec<String> = file::open_zip(bytes)
-        .map(|archive| {
-            archive
-                .file_names()
-                .filter_map(Result::ok)
-                .filter(|name| file::kind_from_name(name) == Some(FileKind::WebPage))
-                .map(|name| name.into_owned())
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut room = MAX_HTML_BYTES;
-    for page in pages {
-        let Some(html) = zip_entry(bytes, &page, room as u64) else {
-            inside.cut = true;
+    let mut started = Instant::now();
+    let mut inside = nested_app(bytes, &mut started).unwrap_or_default();
+    // Opened once, since finding each page by name in a new copy takes minutes in a zip of thousands.
+    let Some(mut archive) = file::open_zip(bytes) else {
+        return inside;
+    };
+    let (mut room, mut wasted) = (MAX_HTML_BYTES, 0);
+    for index in 0..archive.len() {
+        let is_page = archive.name_for_index(index).is_some_and(|name| {
+            name.is_ok_and(|name| file::kind_from_name(&name) == Some(FileKind::WebPage))
+        });
+        if !is_page {
             continue;
+        }
+        if wasted >= MAX_WASTED_BYTES || started.elapsed() > ARCHIVE_BUDGET {
+            inside.cut = true;
+            break;
+        }
+        let size = archive.by_index_raw(index).map_or(0, |page| page.size());
+        let read = PAGE_COPIES as u64 * size.min(room as u64);
+        let _room = pictures::room(read, &mut started);
+        let html = match archive.by_index(index) {
+            Ok(page) => unpack(page, room as u64),
+            Err(_) => Err(0),
+        };
+        let html = match html {
+            Ok(html) => html,
+            Err(tried) => {
+                inside.cut = true;
+                wasted += tried;
+                continue;
+            }
         };
         room -= html.len();
         for signal in web_page(&html).signals {
@@ -215,7 +249,7 @@ fn archive(bytes: &[u8]) -> Inside {
 }
 
 /// Apps are often sent zipped, so the first one inside a zip is opened too.
-fn nested_app(bytes: &[u8]) -> Option<Inside> {
+fn nested_app(bytes: &[u8], started: &mut Instant) -> Option<Inside> {
     let archive = file::open_zip(bytes)?;
     let name = archive
         .file_names()
@@ -223,6 +257,7 @@ fn nested_app(bytes: &[u8]) -> Option<Inside> {
         .filter(|name| !name.starts_with("config.") && !name.starts_with("split_"))
         .find(|name| file::kind_from_name(name) == Some(FileKind::AndroidApp))?
         .into_owned();
+    let _room = pictures::room(pictures::unpacked(bytes, MAX_NESTED_APP_BYTES), started);
     Some(match zip_entry(bytes, &name, MAX_NESTED_APP_BYTES) {
         Some(inner) => single_app(&inner),
         None => Inside {
@@ -236,13 +271,19 @@ fn nested_app(bytes: &[u8]) -> Option<Inside> {
 /// the app is still flagged as an app.
 pub(super) fn zip_entry(bytes: &[u8], name: &str, cap: u64) -> Option<Vec<u8>> {
     let mut archive = file::open_zip(bytes)?;
-    let entry = archive.by_name(name).ok()?;
+    unpack(archive.by_name(name).ok()?, cap).ok()
+}
+
+/// The error is how much was unpacked before it.
+fn unpack(entry: ZipFile<Cursor<&[u8]>>, cap: u64) -> Result<Vec<u8>, usize> {
     if entry.size() > cap {
-        return None;
+        return Err(0);
     }
-    let mut out = Vec::new();
-    entry.take(cap).read_to_end(&mut out).ok()?;
-    Some(out)
+    let mut out = Vec::with_capacity(entry.size() as usize);
+    match entry.take(cap).read_to_end(&mut out) {
+        Ok(_) => Ok(out),
+        Err(_) => Err(out.len()),
+    }
 }
 
 // Android's compiled XML: a string pool, then element chunks that point into it.
@@ -345,25 +386,23 @@ fn utf8_string(pool: &[u8], at: usize) -> Option<String> {
 
 fn package_name(xml: &[u8], strings: &[String]) -> Option<String> {
     let string = |index: u32| strings.get(index as usize).filter(|text| !text.is_empty());
-    chunks(xml)
+    let (ext, element) = chunks(xml)
         .into_iter()
         .filter(|(kind, _)| *kind == START_ELEMENT)
         .find_map(|(_, element)| {
             let ext = usize::from(u16_at(element, 2)?);
-            if string(u32_at(element, ext + 4)?)? != "manifest" {
-                return None;
-            }
-            let start = ext + usize::from(u16_at(element, ext + 8)?);
-            let size = usize::from(u16_at(element, ext + 10)?);
-            let count = usize::from(u16_at(element, ext + 12)?);
-            (0..count).find_map(|index| {
-                let attribute = start + index * size;
-                if string(u32_at(element, attribute + 4)?)? != "package" {
-                    return None;
-                }
-                string(u32_at(element, attribute + 8)?).cloned()
-            })
-        })
+            (string(u32_at(element, ext + 4)?)? == "manifest").then_some((ext, element))
+        })?;
+    let start = ext + usize::from(u16_at(element, ext + 8)?);
+    let size = usize::from(u16_at(element, ext + 10)?);
+    let count = usize::from(u16_at(element, ext + 12)?);
+    (0..count).find_map(|index| {
+        let attribute = start + index * size;
+        if string(u32_at(element, attribute + 4)?)? != "package" {
+            return None;
+        }
+        string(u32_at(element, attribute + 8)?).cloned()
+    })
 }
 
 fn has_macros(bytes: &[u8]) -> bool {
@@ -514,6 +553,9 @@ fn pdf(bytes: &[u8]) -> Inside {
         true => Default::default(),
         false => pictures::qr_codes(bytes),
     };
+    let unpacked = bytes.len() as u64 + pictures::unpacked(bytes, MAX_INFLATED_BYTES);
+    // Twice, for a stream and its copy, and the text while it grows.
+    let _room = pictures::room(2 * unpacked, &mut Instant::now());
     let (text, cut) = pdf_text(bytes);
 
     let contains = |needle: &[u8]| text.windows(needle.len()).any(|window| window == needle);
@@ -651,7 +693,7 @@ fn pick_links(links: impl Iterator<Item = Url>) -> Vec<Url> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::io::{Cursor, Write};
+    use std::io::Write;
 
     use super::*;
 
@@ -722,6 +764,74 @@ pub(crate) mod tests {
             writer.write_all(bytes).unwrap();
         }
         writer.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn a_zip_of_thousands_of_pages_is_read_quickly() {
+        let names: Vec<String> = (0..5_000).map(|page| format!("{page}.html")).collect();
+        let mut pages: Vec<(&str, &[u8])> =
+            names.iter().map(|name| (name.as_str(), &b""[..])).collect();
+        pages.push(("login.html", b"<input type=password>"));
+        let zip = zipped(&pages);
+        let started = std::time::Instant::now();
+        let inside = archive(&zip);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert_eq!(inside.signals, [Signal::PasswordPage]);
+        assert!(!inside.cut);
+    }
+
+    /// A zip whose directory lists its only file under many names, each with a wrong checksum,
+    /// followed by the `last` entry.
+    fn broken_pages(count: usize, page: &[u8], last: (&str, &[u8])) -> Vec<u8> {
+        let mut zip = zipped(&[("00000.html", page), last]);
+        let end = zip.len() - 22;
+        let directory = u32::from_le_bytes(zip[end + 16..end + 20].try_into().unwrap()) as usize;
+        let tail = zip.split_off(end);
+        let records = zip.split_off(directory);
+        let (page, last) = records.split_at(46 + "00000.html".len());
+        for number in 0..count {
+            let mut record = page.to_vec();
+            record[16..20].fill(7);
+            record[46..51].copy_from_slice(format!("{number:05}").as_bytes());
+            zip.extend(record);
+        }
+        zip.extend(last);
+        let size = (zip.len() - directory) as u32;
+        let entries = (count as u16 + 1).to_le_bytes();
+        zip.extend(&tail[..8]);
+        zip.extend([entries, entries].concat());
+        zip.extend(size.to_le_bytes());
+        zip.extend(&tail[16..]);
+        zip
+    }
+
+    #[test]
+    fn broken_pages_are_not_unpacked_without_end() {
+        let login = ("login.html", &b"<input type=password>"[..]);
+        let page = vec![b'a'; MAX_HTML_BYTES - 1];
+        let few = archive(&broken_pages(3, &page, login));
+        assert_eq!(few.signals, [Signal::PasswordPage]);
+        assert!(few.cut);
+        let started = std::time::Instant::now();
+        assert!(archive(&broken_pages(20_000, &page, login)).cut);
+        assert!(started.elapsed() < std::time::Duration::from_secs(60));
+    }
+
+    #[test]
+    fn a_manifest_repeated_thousands_of_times_is_read_quickly() {
+        let mut xml = manifest("org.example.app", &[]);
+        let start = xml.len() - 56;
+        assert_eq!(u16_at(&xml, start), Some(START_ELEMENT));
+        let mut element = xml.split_off(start);
+        // Many attributes of no size, none of them the package.
+        element[26..28].fill(0);
+        element[28..30].fill(0xff);
+        element[40..44].fill(0);
+        xml.extend(element.repeat(60_000));
+        let app = zipped(&[("AndroidManifest.xml", &xml)]);
+        let started = std::time::Instant::now();
+        assert_eq!(look(FileKind::AndroidApp, &app).package, None);
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
     }
 
     #[test]
@@ -970,15 +1080,24 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn files_stuffed_with_links_are_read_quickly() {
+    fn a_file_stuffed_with_links_is_read_only_until_there_are_enough() {
+        let links = |domain: &str, count: usize| {
+            let link = |index| format!("https://site{index}.{domain}/");
+            (0..count).map(link).collect::<Vec<_>>()
+        };
         let mut pdf = b"%PDF-1.7\n".to_vec();
-        for index in 0..200_000 {
-            pdf.extend(format!("<< /URI (https://site{index}.example/) >>\n").as_bytes());
+        for link in links("example", 200_000) {
+            pdf.extend(format!("<< /URI ({link}) >>\n").as_bytes());
         }
-        let started = std::time::Instant::now();
-        let inside = look(FileKind::Pdf, &pdf);
-        assert_eq!(inside.links.len(), 3);
-        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert_eq!(look(FileKind::Pdf, &pdf).links.len(), MAX_LINKS);
+
+        for (domain, enough) in [("example", MAX_LINKS), ("web.app", MAX_LINK_HOSTS)] {
+            let mut read = 0;
+            let links = links(domain, 1_000);
+            let urls = links.iter().filter_map(|link| link::parse_http_url(link));
+            assert_eq!(pick_links(urls.inspect(|_| read += 1)).len(), MAX_LINKS);
+            assert_eq!(read, enough, "{domain}");
+        }
     }
 
     #[test]

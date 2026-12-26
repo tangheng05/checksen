@@ -3,6 +3,8 @@ use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup}
 
 use checksen::verdict::{self, Lang, Scam};
 
+use crate::{errors, press};
+
 const PREFIX: &str = "g:";
 const LIST: &str = "g:list";
 
@@ -33,7 +35,7 @@ pub fn is_guide(query: CallbackQuery) -> bool {
 
 /// Shows a card, or the list again, in place of the message tapped.
 pub async fn handle_callback(bot: Bot, query: CallbackQuery) -> ResponseResult<()> {
-    bot.answer_callback_query(query.id.clone()).await?;
+    press::answer(bot.answer_callback_query(query.id.clone())).await;
     let Some(message) = query.regular_message() else {
         return Ok(());
     };
@@ -44,8 +46,8 @@ pub async fn handle_callback(bot: Bot, query: CallbackQuery) -> ResponseResult<(
     let edit = bot
         .edit_message_text(message.chat.id, message.id, text)
         .reply_markup(keyboard);
-    if let Err(error) = edit.await {
-        tracing::debug!(%error, "scam guide not shown");
+    if let Err(error) = errors::noted(edit.await) {
+        tracing::debug!(error = errors::telegram(&error), "scam guide not shown");
     }
     Ok(())
 }
