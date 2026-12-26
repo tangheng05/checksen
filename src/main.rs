@@ -123,11 +123,7 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(stats::keep_flushing(stats.clone(), store));
     }
     let alert_channel = stats::channel_from_env()?;
-    let team = alerts::group_from_env()?;
-    anyhow::ensure!(
-        !is_public(team, &alert_channel),
-        "TEAM_GROUP and ALERT_CHANNEL must be different, since alerts aren't for the public"
-    );
+    let team = team_group(alerts::group_from_env(), &alert_channel)?;
     let alerts = Arc::new(Alerts::new(team, Utc::now()));
     let admins = admin::Admins::from_env()?;
     anyhow::ensure!(
@@ -152,10 +148,7 @@ async fn main() -> anyhow::Result<()> {
         None => (Bot::new(token), 20),
     };
     let me = who_am_i(&bot).await?;
-    anyhow::ensure!(
-        team.is_none() || alerts.may_start(&bot).await,
-        "TEAM_GROUP must be a private group, since alerts aren't for the public"
-    );
+    let tells = team.is_some() && alerts.may_start(&bot, Utc::now()).await;
     let inline = me.supports_inline_queries;
     if !inline {
         tracing::warn!("inline mode is off; no \"Warn my family\" button (see /setinline)");
@@ -209,7 +202,7 @@ async fn main() -> anyhow::Result<()> {
     });
     tokio::spawn(downloads::keep_clear(services.clone()));
     tokio::spawn(stats::send_weekly_drafts(bot.clone(), services.clone()));
-    if team.is_some() {
+    if tells {
         tokio::spawn(tell_team(bot.clone(), services.clone()));
     }
 
@@ -241,8 +234,20 @@ async fn tell_team(bot: Bot, services: Arc<bot::Services>) {
     tokio::join!(watch, ask_database);
 }
 
-fn is_public(team: Option<ChatId>, channel: &Option<Recipient>) -> bool {
-    team.is_some_and(|team| *channel == Some(Recipient::Id(team)))
+/// `TEAM_GROUP`, without which the bot also works, so a wrong one doesn't stop it.
+fn team_group(
+    set: anyhow::Result<Option<ChatId>>,
+    channel: &Option<Recipient>,
+) -> anyhow::Result<Option<ChatId>> {
+    let team = set.unwrap_or_else(|error| {
+        tracing::warn!("{error}; no alerts are sent");
+        None
+    });
+    anyhow::ensure!(
+        team.is_none_or(|team| *channel != Some(Recipient::Id(team))),
+        "TEAM_GROUP and ALERT_CHANNEL must be different, since alerts aren't for the public"
+    );
+    Ok(team)
 }
 
 /// Answers updates until `stopped`, and then finishes the checks already running, but not for
@@ -829,7 +834,6 @@ mod tests {
         assert!(!told[0].contains("started"), "{}", told[0]);
         assert!(told[1].starts_with("🟢 Telegram gives updates again\nFrom "));
         assert!(told[1].contains("60 times"), "{}", told[1]);
-        assert_eq!(calls.of("getChat").len(), 1);
     }
 
     #[tokio::test(start_paused = true)]
@@ -884,7 +888,7 @@ mod tests {
         .await;
         let (counts, mut now) = (Counts::new(), Utc::now());
         let alerts = Alerts::new(Some(ChatId(TEAM)), now);
-        assert!(alerts.may_start(&bot).await);
+        assert!(alerts.may_start(&bot, Utc::now()).await);
         look(&alerts, &bot, &counts, &mut now, 90, &[(Problem::Panic, 1)]).await;
         let sent = calls.of("sendMessage");
         assert!(sent.iter().all(|body| body["chat_id"] == -1001), "{sent:?}");
@@ -896,15 +900,6 @@ mod tests {
 
     #[tokio::test]
     async fn alerts_never_go_where_others_can_read_them() {
-        assert!(is_public(
-            Some(ChatId(-1)),
-            &Some(Recipient::Id(ChatId(-1)))
-        ));
-        assert!(!is_public(
-            Some(ChatId(-1)),
-            &Some(Recipient::Id(ChatId(-2)))
-        ));
-        assert!(!is_public(None, &None));
         for public in [
             json!({"id": TEAM, "type": "channel", "title": "News"}),
             json!({"id": TEAM, "type": "supergroup", "title": "Fans", "username": "fans"}),
@@ -913,7 +908,6 @@ mod tests {
             let (bot, calls) = team(public, taken).await;
             let mut now = Utc::now();
             let alerts = Alerts::new(Some(ChatId(TEAM)), now);
-            assert!(!alerts.may_start(&bot).await);
             look(
                 &alerts,
                 &bot,
@@ -924,13 +918,100 @@ mod tests {
             )
             .await;
             assert!(calls.of("sendMessage").is_empty());
+            assert!(!alerts.may_start(&bot, now).await);
+            assert!(
+                !alerts.is_team(ChatId(TEAM)),
+                "checked like any other group"
+            );
         }
         let (bot, _) = team(private_group(), taken).await;
-        assert!(
-            Alerts::new(Some(ChatId(TEAM)), Utc::now())
-                .may_start(&bot)
-                .await
+        let alerts = Alerts::new(Some(ChatId(TEAM)), Utc::now());
+        assert!(alerts.may_start(&bot, Utc::now()).await && alerts.is_team(ChatId(TEAM)));
+    }
+
+    #[test]
+    fn only_the_public_channel_as_the_team_group_stops_the_bot() {
+        let channel = Some(Recipient::Id(ChatId(-1)));
+        let group = |set, channel| team_group(set, channel);
+        assert!(group(Ok(Some(ChatId(-1))), &channel).is_err());
+        assert_eq!(
+            group(Ok(Some(ChatId(-2))), &channel).unwrap(),
+            Some(ChatId(-2))
         );
+        assert_eq!(group(Ok(None), &None).unwrap(), None);
+        assert_eq!(
+            group(Err(anyhow::anyhow!("wrong")), &channel).unwrap(),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn a_group_that_becomes_public_gets_no_more_alerts() {
+        let public = Arc::new(AtomicBool::new(false));
+        let is_public = public.clone();
+        let (bot, calls) = telegram(move |method, _| {
+            let mut group = private_group();
+            group["type"] = "supergroup".into();
+            if is_public.load(Ordering::SeqCst) {
+                group["username"] = "fans".into();
+            }
+            match method {
+                "getChat" => ok(group),
+                _ => taken(),
+            }
+        })
+        .await;
+        let (counts, mut now) = (Counts::new(), Utc::now());
+        let alerts = Alerts::new(Some(ChatId(TEAM)), now);
+        look(&alerts, &bot, &counts, &mut now, 60, &[(Problem::Panic, 1)]).await;
+        assert_eq!(calls.of("sendMessage").len(), 1);
+        assert_eq!(calls.of("getChat").len(), 1);
+        public.store(true, Ordering::SeqCst);
+        look(
+            &alerts,
+            &bot,
+            &counts,
+            &mut now,
+            180,
+            &[(Problem::Panic, 1)],
+        )
+        .await;
+        assert_eq!(calls.of("sendMessage").len(), 1);
+        assert_eq!(calls.of("getChat").len(), 4, "once an hour");
+        public.store(false, Ordering::SeqCst);
+        look(&alerts, &bot, &counts, &mut now, 60, &[(Problem::Panic, 1)]).await;
+        assert!(calls.of("sendMessage").len() > 1);
+    }
+
+    #[tokio::test]
+    async fn the_log_says_once_why_an_alert_could_not_be_sent() {
+        let words = Arc::new(std::sync::Mutex::new("Bad Request: chat not found"));
+        let said = words.clone();
+        let (bot, _) = telegram(move |_, _| {
+            json!({"ok": false, "error_code": 400, "description": *said.lock().unwrap()})
+        })
+        .await;
+        let (counts, mut now) = (Counts::new(), Utc::now());
+        let alerts = Alerts::new(Some(ChatId(TEAM)), now);
+        let log = crate::guest::tests::Log::default();
+        let logging = log.start();
+        look(&alerts, &bot, &counts, &mut now, 20, &[]).await;
+        *words.lock().unwrap() = "Forbidden: bot was kicked from the zebra chat";
+        look(&alerts, &bot, &counts, &mut now, 20, &[]).await;
+        drop(logging);
+        let log = log.text();
+        let lines: Vec<&str> = log
+            .lines()
+            .filter(|line| line.contains("an alert"))
+            .collect();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[0].contains("TEAM_GROUP is a wrong id"),
+            "{}",
+            lines[0]
+        );
+        assert!(lines[1].contains("isn't in the group"), "{}", lines[1]);
+        assert!(!lines.concat().contains("zebra") && !lines.concat().contains("NOT-A-REAL"));
     }
 
     /// What the bot sends after someone (7) or a reviewer (1) writes `text` in a chat.

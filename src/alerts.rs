@@ -463,6 +463,8 @@ struct Watch {
     sent: VecDeque<DateTime<Utc>>,
     /// Messages in a row that may or may not have arrived, and when to try again.
     unsure: usize,
+    /// Why the last one couldn't be sent, which the log says only once.
+    why_unsent: Option<&'static str>,
     wait_until: DateTime<Utc>,
     held: Option<DateTime<Utc>>,
 }
@@ -477,6 +479,7 @@ impl Watch {
             readings: Readings::default(),
             sent: VecDeque::new(),
             unsure: 0,
+            why_unsent: None,
             wait_until: now,
             held: None,
         }
@@ -676,11 +679,18 @@ async fn is_private_group(bot: &Bot, group: ChatId) -> Result<bool, RequestError
     Ok((chat.is_group() || chat.is_supergroup()) && chat.username().is_none())
 }
 
-#[derive(PartialEq, Eq)]
-enum Sent {
-    Yes,
-    Maybe,
-    No,
+struct Unsent {
+    why: &'static str,
+    may_have_arrived: bool,
+}
+
+impl Unsent {
+    fn because(why: &'static str) -> Self {
+        Self {
+            why,
+            may_have_arrived: false,
+        }
+    }
 }
 
 pub struct Alerts {
@@ -688,7 +698,8 @@ pub struct Alerts {
     group: AtomicI64,
     /// The group has another id than the setting.
     moved: AtomicBool,
-    is_private: AtomicBool,
+    /// When Telegram last said whether the group is private, and what.
+    privacy: Mutex<Option<(DateTime<Utc>, bool)>>,
     watch: Mutex<Watch>,
 }
 
@@ -697,7 +708,7 @@ impl Alerts {
         Self {
             group: AtomicI64::new(group.map_or(0, |group| group.0)),
             moved: AtomicBool::new(false),
-            is_private: AtomicBool::new(false),
+            privacy: Mutex::default(),
             watch: Mutex::new(Watch::new(now)),
         }
     }
@@ -715,25 +726,47 @@ impl Alerts {
             .is_ok()
         {
             self.moved.store(true, order);
+            *self.privacy() = None;
             self.watch().say_moved = true;
         }
     }
 
-    /// False when alerts would go where others can read them; a doubt is settled before the first.
-    pub async fn may_start(&self, bot: &Bot) -> bool {
-        let group = ChatId(self.group.load(Ordering::Relaxed));
-        let answer = tokio::time::timeout(SEND_LIMIT, is_private_group(bot, group)).await;
-        match answer {
-            Ok(Ok(is_private)) => {
-                self.is_private.store(is_private, Ordering::Relaxed);
-                is_private
-            }
-            Ok(Err(RequestError::MigrateToChatId(to))) => {
-                self.migrate(group, to);
-                true
-            }
-            _ => true,
+    /// False when others can read the group, which is then like any other. A doubt is settled
+    /// before the first alert.
+    pub async fn may_start(&self, bot: &Bot, now: DateTime<Utc>) -> bool {
+        let is_public = matches!(self.is_private(bot, now).await, Ok(false));
+        if is_public {
+            tracing::warn!("{NOT_PRIVATE}, so no alerts are sent");
+            self.group.store(0, Ordering::Relaxed);
         }
+        !is_public
+    }
+
+    /// Asks Telegram once an hour, since a group can become public later.
+    async fn is_private(&self, bot: &Bot, now: DateTime<Utc>) -> Result<bool, &'static str> {
+        let known = *self.privacy();
+        if let Some((asked, is_private)) = known
+            && now - asked < HOUR
+        {
+            return Ok(is_private);
+        }
+        let group = ChatId(self.group.load(Ordering::Relaxed));
+        match tokio::time::timeout(SEND_LIMIT, is_private_group(bot, group)).await {
+            Ok(Ok(is_private)) => {
+                *self.privacy() = Some((now, is_private));
+                Ok(is_private)
+            }
+            Ok(Err(error)) => Err(self.learn(group, &error)),
+            Err(_) => Err(NO_ANSWER),
+        }
+    }
+
+    /// Takes a new id from an error, and says in fixed words what is wrong.
+    fn learn(&self, group: ChatId, error: &RequestError) -> &'static str {
+        if let RequestError::MigrateToChatId(to) = error {
+            self.migrate(group, *to);
+        }
+        why_not(error)
     }
 
     /// Looks once a minute, and first after a minute, so a bot that keeps crashing isn't told of.
@@ -758,40 +791,56 @@ impl Alerts {
         let Some((text, news)) = news else {
             return;
         };
-        if !self.is_private.load(Ordering::Relaxed) {
-            self.may_start(bot).await;
-        }
-        let sent = match self.is_private.load(Ordering::Relaxed) {
-            true => self.send(bot, text).await,
-            false => Sent::No,
+        let sent = match self.is_private(bot, now).await {
+            Ok(true) => self.send(bot, text).await,
+            Ok(false) => Err(Unsent::because(NOT_PRIVATE)),
+            Err(why) => Err(Unsent::because(why)),
         };
-        // Not counted as a reply that can't be sent, which would make an alert of its own.
-        if sent != Sent::Yes {
-            tracing::warn!("could not send an alert; trying again in a minute");
-        }
         let mut watch = self.watch();
-        if sent != Sent::No {
+        let may_have_arrived = match sent {
+            Ok(()) => {
+                watch.why_unsent = None;
+                watch.pause(false, now);
+                watch.told(&news, now);
+                true
+            }
+            // Not counted as a reply that can't be sent, which would make an alert of its own.
+            Err(Unsent {
+                why,
+                may_have_arrived,
+            }) => {
+                if watch.why_unsent.replace(why) != Some(why) {
+                    tracing::warn!("could not send an alert, and will try again: {why}");
+                }
+                watch.pause(may_have_arrived, now);
+                may_have_arrived
+            }
+        };
+        if may_have_arrived {
             watch.sent(&news, now);
         }
-        if sent == Sent::Yes {
-            watch.told(&news, now);
-        }
-        watch.pause(sent == Sent::Maybe, now);
     }
 
-    async fn send(&self, bot: &Bot, text: String) -> Sent {
+    async fn send(&self, bot: &Bot, text: String) -> Result<(), Unsent> {
         let group = ChatId(self.group.load(Ordering::Relaxed));
         let sending = bot.send_message(group, text).into_future();
-        match tokio::time::timeout(SEND_LIMIT, sending).await {
-            Ok(Ok(_)) => Sent::Yes,
-            Ok(Err(RequestError::MigrateToChatId(to))) => {
-                self.migrate(group, to);
-                Sent::No
+        let error = match tokio::time::timeout(SEND_LIMIT, sending).await {
+            Ok(Ok(_)) => return Ok(()),
+            Ok(Err(error)) => error,
+            Err(_) => {
+                return Err(Unsent {
+                    why: NO_ANSWER,
+                    may_have_arrived: true,
+                });
             }
-            Ok(Err(RequestError::Network(error))) if !error.is_connect() => Sent::Maybe,
-            Ok(Err(RequestError::InvalidJson { .. })) | Err(_) => Sent::Maybe,
-            Ok(Err(_)) => Sent::No,
-        }
+        };
+        Err(Unsent {
+            why: self.learn(group, &error),
+            may_have_arrived: match &error {
+                RequestError::Network(error) => !error.is_connect(),
+                error => matches!(error, RequestError::InvalidJson { .. }),
+            },
+        })
     }
 
     /// For a reviewer's `/alerts` in a group: how things are, or the id to put in the setting.
@@ -809,6 +858,10 @@ impl Alerts {
             true => format!("{status}\n\nThis group has a new id: {set}"),
             false => status,
         }
+    }
+
+    fn privacy(&self) -> MutexGuard<'_, Option<(DateTime<Utc>, bool)>> {
+        self.privacy.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn watch(&self) -> MutexGuard<'_, Watch> {
@@ -829,6 +882,7 @@ fn parse_group(group: &str) -> anyhow::Result<ChatId> {
 }
 
 const NO_ANSWER: &str = "Telegram doesn't answer";
+const NOT_PRIVATE: &str = "TEAM_GROUP is not a private group";
 
 /// In fixed words, since Telegram's can hold the address, which has the token.
 fn why_not(error: &RequestError) -> &'static str {
@@ -886,10 +940,7 @@ pub async fn say_down(bot: &Bot, group: ChatId, local_server: bool) -> anyhow::R
     let told = tokio::time::timeout(SEND_LIMIT, told).await;
     match told {
         Ok(Ok(is_private)) => {
-            ensure!(
-                is_private,
-                "TEAM_GROUP must be a private group; nothing was sent"
-            );
+            ensure!(is_private, "{NOT_PRIVATE}; nothing was sent");
             tracing::info!("told the team that the bot is down");
             Ok(())
         }
