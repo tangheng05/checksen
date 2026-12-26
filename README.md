@@ -24,7 +24,7 @@ A free Telegram bot that checks messages, links, KHQR codes, screenshots, voice 
 - **Looks inside apps and files:** what an Android app can do, programs hidden in archives and documents, and apps behind links, with antivirus lookups. Files up to 150 MB with a local Bot API server.
 - **Guards groups:** `/protect` quietly watches a group and warns about clear scams, or deletes them.
 - **Guards private chats:** `/guard` tells only you when someone sends you a scam, using nothing outside CheckSen's server.
-- **Works in any chat:** reply to a message with `@CheckSen_bot` to check it on the spot, or type `@CheckSen_bot` and a link.
+- **Works in any chat:** type `@CheckSen_bot` and a message or link to get a short verdict you can send there.
 - **Teaches:** `/scams` explains thirteen common scams, `/quiz` lets you practise and challenge a friend, and "📣 Warn my family" shares a ready-made warning.
 - **Community reports:** what 3 people report is flagged for everyone, then reviewed.
 - **Helps after a scam:** tell it "I already paid" and it says what to do first and how to report.
@@ -88,11 +88,11 @@ The other person never agreed to be checked, so these checks use nothing outside
 
 ### In any chat
 
-Reply to a message with `@CheckSen_bot` and the bot answers once, right there, even if it isn't in that chat. The message is checked like one sent to the bot, so it may go to the AI, and everyone in the chat sees the answer. It doesn't work in secret chats or chats that block copying.
-
 Type `@CheckSen_bot` and a message or link to get a short verdict you can send there. It uses the rules, reports and lists of dangerous sites, and never opens links.
 
 With inline mode on, a High risk reply in your own chat can have a "📣 Warn my family" button, which sends a ready-made warning about that kind of scam, with nothing from your message.
+
+The bot can also answer when someone replies to a message with `@CheckSen_bot` in a chat it isn't in. That is built but **not available on @CheckSen_bot yet**, because Telegram's Guest Mode needs a username from Fragment. Once it's on, such a message is checked like one sent to the bot, so it may go to the AI, and everyone in the chat sees the answer. It won't work in secret chats or chats that block copying.
 
 ## How it works
 
@@ -159,7 +159,7 @@ Some features need a switch in [@BotFather](https://t.me/BotFather). Restart the
 | Switch | Needed for |
 |---|---|
 | Secretary Mode | `/guard` in private chats |
-| Guest Mode | Tagging the bot in chats it isn't in |
+| Guest Mode | Tagging the bot in chats it isn't in. BotFather only allows it for a bot with a Fragment username |
 | Inline mode (`/setinline`) | Typing `@CheckSen_bot` in any chat, "📣 Warn my family" and quiz challenges |
 
 In groups, make the bot an admin so it sees every message, with the "Delete messages" right for `/protect delete`.

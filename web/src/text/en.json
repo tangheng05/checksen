@@ -32,10 +32,6 @@
       "Yes. Add @CheckSen_bot to the group. It stays quiet until someone mentions @CheckSen_bot, replies to one of its messages, or replies to a message with /check. A group admin can also send /protect: it then quietly checks messages, links, QR codes and files, and only speaks up when something clearly looks like a scam. With /protect delete, it also deletes clear scams and says why. Make the bot an admin first, with the “Delete messages” right if it should delete. These quiet checks never use AI, and group messages aren't saved. When someone asks with a mention or /check, that message can go to AI, like in a private chat."
     ],
     [
-      "Can I use CheckSen in a chat it isn't in?",
-      "Yes. Reply to the message with @CheckSen_bot. It answers once, right there, and everyone in the chat sees the answer. The message is checked like one you send to the bot, so it can go to AI, and it isn't saved. This doesn't work in secret chats or chats that block copying."
-    ],
-    [
       "Can CheckSen watch my private chats for scams?",
       "Yes. Send /guard to @CheckSen_bot for the steps: you add it under Settings → Chat Automation in Telegram and choose which chats it may check. When someone sends you a message, link, QR code or file with clear scam signs, it tells only you, in your own chat with it. The other person sees nothing, and it never replies for you. These messages are checked only on CheckSen's own server. They never go to AI or any outside service, and aren't saved. Only if someone tags @CheckSen_bot in that chat can the tagged message go to AI."
     ]
