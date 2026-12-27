@@ -2607,7 +2607,16 @@ async fn parted_text_checks(
     progress: &Progress<'_>,
     turn: Option<Turn>,
 ) -> (Vec<Check>, Reading, Vec<Indicator>) {
-    let text_check = text::check_with_parts(message, parts);
+    let mut text_check = text::check_with_parts(message, parts);
+    // The name at the end of a bare link is no second sign, so the model can't cite it.
+    let program_in_link = !urls.is_empty()
+        && text_check.signals.contains(&Signal::MalwareFile)
+        && text::is_only_links(message)
+        && link::app_brand(message).is_none();
+    if program_in_link {
+        let signals = &mut text_check.signals;
+        signals.retain(|signal| *signal != Signal::MalwareFile);
+    }
     // A bare link is covered by the link check; the model only sees real text.
     let turn = turn.filter(|_| progress.worth_judging(message, &text_check));
     let classify = prose_chars(message) >= MIN_TEXT_CHARS || !text_check.signals.is_empty();
@@ -2629,6 +2638,14 @@ async fn parted_text_checks(
         .into_iter()
         .map(|link| (link.check, link.text))
         .unzip();
+    let downloads = |signal: &Signal| matches!(signal, Signal::DownloadsProgram(_));
+    if program_in_link
+        && !link_checks
+            .iter()
+            .any(|link| link.signals.iter().any(downloads))
+    {
+        text_check.signals.push(Signal::MalwareFile);
+    }
     let mut reportable = Vec::new();
     let contacts = parts
         .iter()
@@ -4452,6 +4469,39 @@ pub mod tests {
         // The rules alone are sure.
         let (reply, _) = group_finds(true, true, OTP, false).await;
         assert!(removes(&reply, true) && !removes(&reply, false));
+    }
+
+    #[tokio::test]
+    async fn ai_cannot_make_a_bare_app_link_high_risk() {
+        let mut services = services();
+        judging_as(ScamCategory::Malware, &mut services);
+        let bot = Bot::new("0:test");
+        let wedding = "https://example.com/invitation.apk Come to our wedding";
+        for (text, linked, high) in [
+            ("https://f-droid.org/F-Droid.apk", true, false),
+            ("https://ababank-verify.top/aba.apk", true, true),
+            ("https://example.com/ABA-update.apk", true, true),
+            (wedding, true, true),
+            // Read from a picture, so the link itself isn't checked.
+            ("https://f-droid.org/F-Droid.apk", false, true),
+        ] {
+            let link = text.split(' ').next().unwrap().to_owned();
+            let urls = Vec::from_iter(linked.then(|| url_from_entity_text(&link).unwrap()));
+            let msg = message("group", text, None);
+            let progress = Progress::silent(&bot, &msg, Lang::En);
+            let turn = Some(Turn {
+                budget: CLASSIFIER_BUDGET,
+                page: false,
+            });
+            let (checks, ..) = text_checks(text, urls, false, &services, &progress, turn).await;
+            let levels: Vec<_> = checks.iter().map(verdict::decide).collect();
+            assert_eq!(
+                levels.contains(&Level::HighRisk),
+                high,
+                "{text}: {checks:?}"
+            );
+            assert!(high || levels.contains(&Level::Suspicious), "{text}");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

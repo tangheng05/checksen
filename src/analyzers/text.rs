@@ -14,7 +14,7 @@ mod codes;
 mod installs;
 mod jobs;
 
-pub const RULES_VERSION: u32 = 31;
+pub const RULES_VERSION: u32 = 32;
 
 // Bare otp/pin only as whole Latin words, so "pink" or "shipping" don't count.
 const SECRET_CODE_KM: &str = r"(?:លេខកូដ(?:otp|pin|ផ្ទៀងផ្ទាត់|សម្ងាត់|\d+ខ្ទង់|ដែល(?:ទើបតែ)?(?:ទទួល|ផ្ញើ))|លេខសម្ងាត់|(?:^|[^a-z0-9])(?:otp|pin)(?:$|[^a-z0-9]))";
@@ -1609,6 +1609,15 @@ static HIDDEN: LazyLock<Regex> =
     LazyLock::new(|| compile(r"[\p{Default_Ignorable_Code_Point}\p{Cf}]"));
 static SPACES: LazyLock<Regex> = LazyLock::new(|| compile(r"[\s\x{2800}]+"));
 
+pub fn is_only_links(message: &str) -> bool {
+    static LINK: LazyLock<Regex> = LazyLock::new(|| {
+        compile(r"(?:https?://|(?-u:\b)www\.|(?-u:\b)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/)\S+")
+    });
+    let message = Normalized::new(message);
+    let rest = message.leaving_out(&LINK).spaced;
+    rest != message.spaced && !rest.chars().any(char::is_alphanumeric)
+}
+
 /// Whether nothing in the text can be seen.
 pub(crate) fn is_blank(text: &str) -> bool {
     SPACES
@@ -1699,6 +1708,29 @@ mod tests {
 
     fn signals(text: &str) -> Vec<Signal> {
         check(text).signals
+    }
+
+    #[test]
+    fn a_message_of_nothing_but_links_is_known() {
+        for bare in [
+            "https://f-droid.org/F-Droid.apk",
+            " https://example.com/setup.exe?v=2\n",
+            "example.com/files/app.apk",
+            "👉 https://example.com/a.apk https://example.com/b.apk",
+        ] {
+            assert!(is_only_links(bare), "{bare}");
+        }
+        for text in [
+            "",
+            "👉",
+            "invoice.apk",
+            "Come to our wedding https://example.com/invitation.apk",
+            "សូមអញ្ជើញចូលរួមពិធីមង្គលការ https://example.com/invitation.apk",
+            "https://example.com/a.apk ABA",
+            "https://example.com/invoice wedding.apk",
+        ] {
+            assert!(!is_only_links(text), "{text}");
+        }
     }
 
     #[test]
