@@ -14,7 +14,7 @@ mod codes;
 mod installs;
 mod jobs;
 
-pub const RULES_VERSION: u32 = 32;
+pub const RULES_VERSION: u32 = 33;
 
 // Bare otp/pin only as whole Latin words, so "pink" or "shipping" don't count.
 const SECRET_CODE_KM: &str = r"(?:លេខកូដ(?:otp|pin|ផ្ទៀងផ្ទាត់|សម្ងាត់|\d+ខ្ទង់|ដែល(?:ទើបតែ)?(?:ទទួល|ផ្ញើ))|លេខសម្ងាត់|(?:^|[^a-z0-9])(?:otp|pin)(?:$|[^a-z0-9]))";
@@ -211,6 +211,9 @@ static MONEY: LazyLock<String> = LazyLock::new(|| {
         r"{SUM}|\b\d[\d,]{{2,}}\b|\b(?:money|cash|funds|payment|rent|salary|wages?|savings|tuition|fees?|pay|paid|transfer(?:red)?|wired)\b|លុយ|ប្រាក់|ផ្ទេរ|វេរ|បាញ់"
     )
 });
+const QUICK_LOAN: &str = r"ខ្ចី(?:លុយ|ប្រាក់)(?:បាន)?(?:ឆាប់|រហ័ស|លឿន|ងាយ|ភ្លាម)|ខ្ចី(?:លុយ|ប្រាក់)(?:តាម)?(?:អនឡាញ|online)|(?:ខ្ចី(?:លុយ|ប្រាក់)).{0,40}(?:មិន(?:ចាំ)?បាច់(?:ដាក់|មាន)|អត់|គ្មាន|មិនត្រូវការ)(?:ទ្រព្យ|អ្នក)?ធានា";
+static DONT_TAP: LazyLock<Regex> =
+    LazyLock::new(|| compile(r"កុំ(?:ទាន់)?(?:ចុច|ចូល|បើក)(?:លើ|តាម)?\s?(?:link|តំណ|លីង)"));
 const PAYS_DELIVERY_FOR_PRIZE: &str = r"បង់(?:តែ)?ថ្លៃដឹក.{0,30}(?:ដើម្បី|ទើប(?:អាច)?)ទទួល(?:បាន)?រង្វាន់";
 const WORK_AT_HOME: &str =
     r"(?:ធ្វើការ|ការងារ)(?:ធ្វើ)?(?:នៅ|ពី)ផ្ទះ|ធ្វើពីផ្ទះ|\bwork(?:ing)? (?:from|at) home\b";
@@ -242,6 +245,14 @@ static OWN_MONEY_TO_START: LazyLock<String> = LazyLock::new(|| {
         ),
         sum = SUM
     )
+});
+// Likes and stars paid by the day; the income keeps out shops that ask for a like.
+const LIKES_FOR_MONEY: &str = r"ចុច\s?(?:ឡាយ|like)|(?:ដាក់|ឱ្យ)(?:ផ្កាយ|ពិន្ទុ)";
+static DAILY_INCOME: LazyLock<String> = LazyLock::new(|| {
+    format!(r"(?:ចំណូល|រកបាន|ចំណេញ|កម្រៃ|បានលុយ|បានប្រាក់)\s?{SUM}\s?(?:(?:ក្នុង)?មួយ|រាល់|ប្រចាំ)ថ្ងៃ")
+});
+static DEPOSIT_FIRST: LazyLock<String> = LazyLock::new(|| {
+    format!(r"(?:កក់|បង់|ដាក់|បញ្ចូល)(?:លុយ|ប្រាក់)?(?:កក់)?\s?(?:តែ|ត្រឹម)?\s?{SUM}\s?(?:ជាមុន|មុន|សិន)")
 });
 const ON_CHAT: &str = r"(?-u:\b)(?:telegram|whatsapp)(?-u:\b)|តេឡេក្រាម|t\.me/";
 const NO_SKILL: &str =
@@ -647,6 +658,19 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Some(NEWS_OR_WARNING),
         ),
         Rule::new(
+            Signal::LoanBait,
+            &[QUICK_LOAN],
+            Some(NEWS_OR_WARNING),
+        ),
+        Rule::new(
+            Signal::UpfrontFee,
+            &[
+                QUICK_LOAN,
+                r"បង់(?:តែ)?(?:(?:ថ្លៃ)?សេវា|ថ្លៃ(?:រដ្ឋបាល|ដំណើរការ|ឯកសារ)|(?:លុយ|ប្រាក់)(?:កក់|ធានា))",
+            ],
+            Some(NEWS_OR_WARNING),
+        ),
+        Rule::new(
             Signal::JobBait,
             &[concat!(
                 r"ចុចឡាយ|ចុចតែ|ការងារងាយស្រួល|វាយអក្សរ.{0,60}(?:ប្រាក់ខែ|រកបាន|\$|ដុល្លារ)|ភារកិច្ច.{0,20}(?:រកលុយ|កម្រៃ)",
@@ -721,6 +745,23 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             ],
             Some(NEWS_OR_WARNING),
         ),
+        Rule::new(
+            Signal::PrizeBait,
+            &[
+                concat!(
+                    r"(?:អ្នក|បង)(?:ស្រី|ប្រុស)?(?:បាន)?(?:ត្រូវ(?:បាន)?|ឈ្នះ|ទទួលបាន)(?:កាដូ|រង្វាន់|អំណោយ)",
+                    r"|(?:អ្នក|បង)(?:បាន)?ឈ្នះ.{0,30}ចុច.{0,20}ដើម្បី(?:ទទួល|យក)|អ្នក(?:ជាអ្នក)?មានសំណាង",
+                    r"|ចែក(?:លុយ|ប្រាក់).{0,20}(?:គ្រប់គ្នា|ឥតគិតថ្លៃ)",
+                    r"|\byou(?:'ve| have)? (?:got|received|been given) (?:an? |your )?(?:new year|christmas|holiday|lucky|free|cash) gift\b",
+                ),
+                r"(?:ចុច|ចូល|បើក)(?:លើ|តាម)?\s?(?:link|តំណ|លីង)|https?://|t\.me/|bit\.ly|\b(?:click|tap|open)\b.{0,15}\blink\b",
+            ],
+            // Real winners are often listed behind a link.
+            Some(&format!(
+                r"(?:មើល|ឆែក).{{0,15}}(?:ឈ្មោះ|បញ្ជី|លទ្ធផល)|{NEWS_OR_WARNING}"
+            )),
+        )
+        .ignoring(&DONT_TAP),
         Rule::new(
             Signal::PrizeBait,
             &[r"(?:អ្នក|បង)(?:បាន)?ឈ្នះ", PAYS_DELIVERY_FOR_PRIZE],
@@ -839,6 +880,24 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Signal::HiringFee,
             &[PAID_TASK, TASK_INCOME, &OWN_MONEY_TO_START],
             Some(&format!("{NEWS_OR_WARNING}|{SCAMMERS_OFFER}")),
+        ),
+        Rule::new(
+            Signal::JobBait,
+            &[LIKES_FOR_MONEY, &DAILY_INCOME],
+            Some(&format!("{NEWS_OR_WARNING}|{SCAMMERS_OFFER}")),
+        ),
+        Rule::new(
+            Signal::HiringFee,
+            &[LIKES_FOR_MONEY, &DAILY_INCOME, &DEPOSIT_FIRST],
+            Some(&format!("{NEWS_OR_WARNING}|{SCAMMERS_OFFER}")),
+        ),
+        Rule::new(
+            Signal::HiringFee,
+            &[
+                r"រក(?:បុគ្គលិក|អ្នកធ្វើការ|មនុស្សធ្វើការ)|ជ្រើសរើសបុគ្គលិក|ត្រូវការបុគ្គលិក",
+                &format!(r"(?:កក់|បង់|ដាក់)(?:លុយ|ប្រាក់)?(?:កក់)?\s?{SUM}\s?មុន(?:ពេល)?ចូលធ្វើការ"),
+            ],
+            Some(&format!("{NO_FEE}|{NEWS_OR_WARNING}|{SCAMMERS_OFFER}")),
         ),
         // A fake seller says the payment went astray and the shop's account is blocked.
         Rule::new(
@@ -3297,6 +3356,124 @@ mod tests {
                 crate::verdict::Level::HighRisk
             );
         }
+    }
+
+    #[test]
+    fn a_gift_waiting_behind_a_link_is_prize_bait() {
+        let missed: Vec<_> = [
+            "បងត្រូវកាដូឆ្នាំថ្មីហើយ ចុច link នេះមក!",
+            "អបអរសាទរ! អ្នកឈ្នះរង្វាន់ឆ្នាំថ្មី ចុច link នេះដើម្បីទទួលកាដូ",
+            "អ្នកត្រូវរង្វាន់ឆ្នាំថ្មី $500 ចុចលើតំណខាងក្រោម",
+            "បងស្រីឈ្នះកាដូហើយ 🎁 https://gift-2027.example/kh",
+            "អ្នកទទួលបានកាដូឆ្នាំថ្មី ចូល link នេះដើម្បីយក",
+            "បងត្រូវបានកាដូណូអែល ចុចលីងនេះ",
+            "អ្នកជាអ្នកមានសំណាង! ទទួលកាដូឆ្នាំថ្មី ចុចទីនេះ https://happy2027.example",
+            "ចែកលុយឆ្នាំថ្មី $50 គ្រប់គ្នា ចុច link នេះទទួលភ្លាម",
+            "អ្នកឈ្នះ iPhone 17 ចុច link នេះដើម្បីទទួល",
+            "បងត្រូវរង្វាន់ហើយ ចុច link នេះ កុំចុច link ផ្សេង",
+            "You got a New Year gift! Tap this link to open it",
+            "You've received a free gift 🎁 https://gift-2027.example",
+        ]
+        .into_iter()
+        .filter(|text| !signals(text).contains(&Signal::PrizeBait))
+        .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
+    }
+
+    #[test]
+    fn ordinary_talk_of_gifts_stays_silent() {
+        let flagged: Vec<_> = [
+            "អរគុណសម្រាប់កាដូឆ្នាំថ្មី បងចូលចិត្តណាស់!",
+            "បងត្រូវការកាដូឱ្យមិត្តមែនទេ? មើលក្នុង page ហាងយើង",
+            "បងឈ្នះកាដូរបស់ហាង! មកយកផ្ទាល់នៅហាងបានរាល់ថ្ងៃ",
+            "អ្នកឈ្នះរង្វាន់ប្រចាំសប្តាហ៍ ចុច link នេះដើម្បីមើលឈ្មោះ",
+            "ប្រកាសលទ្ធផល! អ្នកត្រូវរង្វាន់មាន ១០នាក់ មើលបញ្ជីឈ្មោះតាម link ខាងក្រោម",
+            "ខ្ញុំបានកាដូពីម៉ាក់ ស្អាតណាស់",
+            "កុំចុច link ដែលប្រាប់ថាបងត្រូវរង្វាន់ វាបោកទេ!",
+            "ជិតឆ្នាំថ្មីហើយ! បើមាន link ប្រាប់ថាត្រូវរង្វាន់ ឬបានកាដូ កុំទាន់ចុច។",
+            "អ្នកឈ្នះ iPhone គឺបងដារ៉ា ចុច link មើលវីដេអូ",
+            "ទិញកាដូឆ្នាំថ្មី ចុច link នេះ មានច្រើនម៉ូដ",
+            "Did you get the gift I sent you? Photos are here: https://photos.example/a",
+            "New Year gift ideas for your family: https://shop.example/gifts",
+        ]
+        .into_iter()
+        .filter(|text| !signals(text).is_empty())
+        .collect();
+        assert!(flagged.is_empty(), "{flagged:#?}");
+    }
+
+    #[test]
+    fn a_quick_loan_with_a_fee_first_is_high_risk() {
+        for text in [
+            "ខ្ចីលុយឆាប់រហ័ស មិនបាច់ដាក់ធានា បង់ថ្លៃសេវា $20 ជាមុន",
+            "សេវាខ្ចីលុយងាយ បានលុយភ្លាម គ្រាន់តែបង់ថ្លៃសេវា 80000៛ សិន",
+            "ខ្ចីលុយអនឡាញ បានភ្លាមៗ គ្រាន់តែបង់សេវា $15 មុន",
+            "ខ្ចីប្រាក់រហ័សតាម Telegram មិនចាំបាច់មានទ្រព្យធានា បង់ប្រាក់ធានា $30 មុន",
+        ] {
+            let level = crate::verdict::decide(&check(text));
+            let found = signals(text);
+            assert_eq!(level, crate::verdict::Level::HighRisk, "{text}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn borrowing_between_people_stays_silent() {
+        let flagged: Vec<_> = [
+            "ខ្ចីលុយបង $20 បានទេ? ចុងខែខ្ញុំសង",
+            "ខ្ញុំខ្ចីលុយបងបង់ថ្លៃសេវាទឹកភ្លើងសិន ស្អែកសងវិញ",
+            "បងខ្ចីលុយម៉ាក់ បង់ថ្លៃសេវាសម្អាតជាមុនហើយ",
+            "មេខ្ញុំឱ្យខ្ចីលុយមុនបើកប្រាក់ខែ",
+        ]
+        .into_iter()
+        .filter(|text| {
+            let found = signals(text);
+            found.contains(&Signal::LoanBait) || found.contains(&Signal::UpfrontFee)
+        })
+        .collect();
+        assert!(flagged.is_empty(), "{flagged:#?}");
+    }
+
+    #[test]
+    fn work_that_takes_your_deposit_first_is_flagged() {
+        for (text, signal) in [
+            (
+                "រកអ្នកធ្វើការតាមផ្ទះ ចុច like វីដេអូ ចំណេញ $50 ក្នុងមួយថ្ងៃ បង់ប្រាក់កក់ $20 ជាមុន",
+                Signal::HiringFee,
+            ),
+            (
+                "គ្រាន់តែដាក់ផ្កាយឱ្យហាង រកបាន 30$ រាល់ថ្ងៃ កក់លុយ 10$ សិន",
+                Signal::HiringFee,
+            ),
+            (
+                "ការងារ online ចុច like បានលុយ $50 ក្នុងមួយថ្ងៃ ឆាត Telegram",
+                Signal::JobBait,
+            ),
+            (
+                "រកបុគ្គលិកធ្វើការតាមផ្ទះ ចំណូល $50 ក្នុងមួយថ្ងៃ កក់ប្រាក់ $20 មុនចូលធ្វើការ",
+                Signal::HiringFee,
+            ),
+        ] {
+            let found = signals(text);
+            assert!(found.contains(&signal), "{text}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn shops_and_employers_naming_a_deposit_stay_silent() {
+        let flagged: Vec<_> = [
+            "ជួលឡាន $50 ក្នុងមួយថ្ងៃ កក់ប្រាក់ $100 ជាមុន កុំភ្លេចចុច like page យើងណា",
+            "ចុច like និង share page យើង ទទួលបានបញ្ចុះតម្លៃ 20%! កុម្ម៉ង់ កក់លុយ $5 ជាមុន",
+            "រកបុគ្គលិករត់តុ ប្រាក់ខែ $250 មកសម្ភាសន៍មុនចូលធ្វើការ",
+            "ទទួលសាងសង់ផ្ទះ កក់ប្រាក់ $500 មុនពេលជាងចាប់ផ្តើមធ្វើការ",
+            "ថ្ងៃនេះហាងចំណេញ $50 ហើយភ្ញៀវកក់ប្រាក់ $20 ជាមុន",
+        ]
+        .into_iter()
+        .filter(|text| {
+            let found = signals(text);
+            found.contains(&Signal::JobBait) || found.contains(&Signal::HiringFee)
+        })
+        .collect();
+        assert!(flagged.is_empty(), "{flagged:#?}");
     }
 
     #[test]
