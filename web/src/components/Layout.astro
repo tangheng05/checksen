@@ -6,7 +6,7 @@ import { SITE, BOT, COMMUNITY, TIKTOK, REPO, TEXT, href } from '../site.js';
 const { lang, page = '', title, description, ld = [] } = Astro.props;
 const t = TEXT[lang], url = SITE + href(lang, page);
 const other = href(t.other.lang, page);
-const link = (to) => (to.startsWith('#') ? (page ? href(lang) : '') + to : href(lang, to));
+const link = (to) => (to === 'home' ? (page ? href(lang) : '#home') : to.startsWith('#') ? (page ? href(lang) : '') + to : href(lang, to));
 const graph = { '@context': 'https://schema.org', '@graph': ld };
 ---
 <!doctype html>
@@ -28,7 +28,7 @@ const graph = { '@context': 'https://schema.org', '@graph': ld };
   <meta property="og:locale:alternate" content={t.otherLocale} />
   <meta property="og:title" content={page ? title : t.ogTitle} />
   <meta property="og:description" content={description} />
-  <meta property="og:image" content={`${SITE}/assets/og-${lang}.png?v=8`} />
+  <meta property="og:image" content={`${SITE}/assets/og-${lang}.png?v=9`} />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta property="og:image:alt" content={t.ogTitle} />
@@ -52,8 +52,8 @@ const graph = { '@context': 'https://schema.org', '@graph': ld };
   <a class="skip" href="#main">{t.skip}</a>
   <header class="bar">
     <div class="wrap">
-      <a class="brand" href={href(lang)}><img src="/assets/icon-192.png" alt="" width="36" height="36" />CheckSen</a>
-      <nav aria-label="CheckSen">{t.nav.map(([to, name]) => <a href={link(to)} aria-current={to === page.split('/')[0] ? 'page' : undefined}>{name}</a>)}</nav>
+      <a class="brand" href={link('home')}><img src="/assets/icon-192.png" alt="" width="36" height="36" />CheckSen</a>
+      <nav aria-label="CheckSen">{t.nav.map(([to, name]) => <a href={link(to)} aria-current={to === (page.split('/')[0] || 'home') ? 'page' : undefined}>{name}</a>)}</nav>
       <a class="lang" href={other} hreflang={t.other.lang} lang={t.other.lang}>{t.other.label}</a>
       <a class="btn small" href={BOT}>{t.openShort}</a>
       <details class="menu">
@@ -68,7 +68,7 @@ const graph = { '@context': 'https://schema.org', '@graph': ld };
       <div class="about"><b>CheckSen</b><p>{t.end.note}</p></div>
       <nav aria-label="CheckSen">{t.nav.map(([to, name]) => <a href={link(to)}>{name}</a>)}</nav>
       <nav aria-label="Links"><a href={BOT}>Telegram bot</a><a href={COMMUNITY}>CheckSen Community</a><a href={TIKTOK}>TikTok</a><a href={REPO}>GitHub</a><a href={`${REPO}/issues`}>{t.end.issue}</a></nav>
-      <p class="legal">© 2026 CheckSen. {t.end.licence}. {t.end.by} <a href="https://github.com/tangheng05">Tang Heng</a></p>
+      <p class="legal">© 2026 CheckSen. {t.end.licence}. {t.end.by} <a href="https://github.com/udomia">Udomia</a></p>
     </div>
   </footer>
 </body>

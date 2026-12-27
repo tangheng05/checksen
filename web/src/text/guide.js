@@ -188,9 +188,10 @@ const GUIDES = [
 const JOB = t('ជ្រើសរើសបុគ្គលិកវាយអក្សរ និងឆាត ប្រាក់ខែ $1000 នៅប៉ោយប៉ែត។ មិនត្រូវការបទពិសោធន៍។ 097 XXX XXXX', 'Hiring typing and chat staff, salary $1000, in Poipet. No experience needed. 097 XXX XXXX');
 const stepOf = (id, n) => GUIDES.find((g) => g.id === id).steps[n][1];
 const DEMO = [
-  [t('ធនាគារ', 'Bank'), 'XYZ Bank Support', OTP, t('ធនាគារមិនដែលសុំលេខកូដ OTP ទេ។ កុំប្រាប់លេខកូដនេះទៅអ្នកណា។', "Banks never ask for your OTP code. Don't share it with anyone.")],
-  [t('រង្វាន់', 'Prize'), 'Lucky Draw', t('អបអរសាទរ! អ្នកឈ្នះ iPhone មួយគ្រឿង។ បង់ថ្លៃដឹក $15 ថ្ងៃនេះ ដើម្បីទទួលរង្វាន់។', "You've won an iPhone! Pay the $15 delivery fee today to get your prize."), t('រង្វាន់ពិតមិនឱ្យបង់លុយមុនទេ។ កុំផ្ទេរលុយ។', "Real prizes don't ask you to pay first. Don't send money.")],
-  [t('ការងារ', 'Job'), 'Online Jobs', t('ការងារធ្វើនៅផ្ទះ ចុច like វីដេអូ បានលុយ $50 ក្នុងមួយថ្ងៃ។ បង់លុយកក់ $20 សិន ដើម្បីចាប់ផ្តើម។', 'Work from home: tap Like on videos and earn $50 a day. Pay a $20 deposit to start.'), t('ការងារពិតមិនឱ្យបង់លុយមុនទេ។ កុំផ្ទេរលុយ។', "Real jobs don't ask you to pay first. Don't send money.")],
+  { name: t('សារ', 'Message'), from: 'XYZ Bank Support', text: OTP, why: t('ធនាគារមិនដែលសុំលេខកូដ OTP ទេ។ កុំប្រាប់លេខកូដនេះទៅអ្នកណា។', "Banks never ask for your OTP code. Don't share it with anyone.") },
+  { name: t('Link', 'Link'), from: 'Dara', text: t('មើលនេះ ធនាគារឱ្យលុយ!', 'Look, the bank is giving out money!'), link: BAD_LINK, why: t('ឈ្មោះគេហទំព័រនេះស្រដៀង XYZ តែមិនមែនគេហទំព័រផ្លូវការទេ។ កុំបើក link នេះ។', "This site's name looks like XYZ, but it isn't the official site. Don't open it.") },
+  { name: t('File app', 'App file'), from: 'Dara', file: ['XYZ Bank.apk', '6.2 MB'], why: t('App នេះប្រើឈ្មោះ XYZ។ កុំបើក ឬដំឡើង file នេះ ហើយលុបវាចោល។', "This app uses the name XYZ. Don't open or install it. Delete it.") },
+  { name: t('KHQR', 'KHQR'), from: 'Online Shop', text: t('ស្កេន KHQR នេះ ដើម្បីបង់លុយ', 'Scan this KHQR to pay'), qr: true, why: t('QR នេះអាចត្រូវគេកែ ឬខូច។ កុំបង់ប្រាក់តាម QR នេះ។', "This QR may have been edited or damaged. Don't pay with it.") },
 ];
 
 const EXAMPLES = [
@@ -200,6 +201,8 @@ const EXAMPLES = [
   { name: t('File និង app', 'Files and apps'), guide: 'file', screen: stepOf('file', 2) },
   { name: t('Screenshot', 'Screenshots'), guide: 'message', screen: bot({ out: '', shot: JOB }, { in: [SUSPICIOUS, t('សារនេះសន្យាថាមានការងារស្រួលៗ តែបានលុយច្រើនពេក ដូចជាចុចឡាយ ឬវាយអក្សរ។', 'This message promises easy work for too much money, like clicking likes or typing.'), t('👉 សូមឆែកតាមលេខ ឬ app ផ្លូវការសិន មុនពេលធ្វើតាមសារនេះ។', '👉 Check through an official number or app before you do what it asks.')], level: 'sus' }) },
   { name: t('សារសំឡេង', 'Voice messages'), guide: 'message', screen: bot({ out: '', voice: '0:12' }, OTP_REPLY) },
+  { name: t('លេខទូរស័ព្ទ', 'Phone numbers'), guide: 'report', screen: bot({ out: '👤 Lucky Loan · 0XX XXX 678' }, { in: [SUSPICIOUS, t('មានមនុស្ស ៤ នាក់បានរាយការណ៍ថាលេខទូរស័ព្ទក្នុងសារនេះជាការបោកប្រាស់។', '4 people reported the phone number in this message as a scam.'), t('👉 សូមឆែកតាមលេខ ឬ app ផ្លូវការសិន មុនពេលធ្វើតាមសារនេះ។', '👉 Check through an official number or app before you do what it asks.')], level: 'sus' }) },
+  { name: t('ចាញ់បោកហើយ', 'Already paid?'), guide: 'help', screen: stepOf('help', 1) },
 ];
 
 const COMMANDS = [

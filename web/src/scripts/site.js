@@ -85,3 +85,40 @@ for (const play of document.querySelectorAll('[data-quiz]')) {
     show();
   });
 }
+
+// The browser's own smooth scroll covers long distances in rough jumps.
+let gliding = 0;
+const stopGliding = () => cancelAnimationFrame(gliding);
+for (const type of ['wheel', 'touchstart', 'keydown']) addEventListener(type, stopGliding, { passive: true });
+document.addEventListener('click', (e) => {
+  const link = e.target.closest('a[href*="#"]');
+  if (!link || e.metaKey || e.ctrlKey || e.shiftKey || link.pathname !== location.pathname || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const target = document.getElementById(link.hash.slice(1));
+  if (!target) return;
+  e.preventDefault();
+  stopGliding();
+  link.closest('details.menu')?.removeAttribute('open');
+  const from = scrollY, to = Math.min(from + target.getBoundingClientRect().top - 68, document.documentElement.scrollHeight - innerHeight);
+  const time = Math.min(1100, 450 + Math.abs(to - from) / 6);
+  let last = performance.now(), spent = 0;
+  const step = (now) => {
+    spent += Math.min(20, Math.max(0, now - last)); // a slow frame pauses the glide instead of skipping ahead
+    last = now;
+    const k = Math.min(1, spent / time);
+    scrollTo({ top: from + (to - from) * (k < 0.5 ? 4 * k ** 3 : 1 - (2 - 2 * k) ** 3 / 2), behavior: 'instant' });
+    if (k < 1) gliding = requestAnimationFrame(step);
+    else location.hash = link.hash;
+  };
+  gliding = requestAnimationFrame(step);
+});
+
+if (document.querySelector('.hero')) {
+  const links = [...document.querySelectorAll('.bar nav a')];
+  const watch = new IntersectionObserver((entries) => {
+    for (const { isIntersecting, target } of entries) {
+      if (!isIntersecting) continue;
+      for (const a of links) a.hash === `#${target.id}` ? a.setAttribute('aria-current', 'true') : a.removeAttribute('aria-current');
+    }
+  }, { rootMargin: '-50% 0px -50% 0px' });
+  document.querySelectorAll('main > section').forEach((s) => watch.observe(s));
+}

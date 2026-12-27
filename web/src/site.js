@@ -5,6 +5,8 @@ export const SITE = 'https://checksen.horizxon.tech';
 export const BOT = 'https://t.me/CheckSen_bot';
 export const COMMUNITY = 'https://t.me/CheckSenAlerts';
 export const TIKTOK = 'https://www.tiktok.com/@checksen';
+// When the pages last changed, for search engines.
+export const UPDATED = '2026-12-27';
 export const REPO = 'https://github.com/tangheng05/checksen';
 export const TEXT = { en, km };
 

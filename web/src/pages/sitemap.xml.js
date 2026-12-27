@@ -1,4 +1,4 @@
-import { SITE, href } from '../site.js';
+import { SITE, UPDATED, href } from '../site.js';
 import { guides } from '../text/guide.js';
 
 const pages = ['', 'guide', ...guides('en').map((g) => `guide/${g.id}`), 'privacy'];
@@ -7,6 +7,6 @@ const alternates = (page) => [['km', 'km'], ['en', 'en'], ['x-default', 'en']]
 
 export const GET = () => new Response(`<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
-${pages.flatMap((page) => ['en', 'km'].map((lang) => `<url><loc>${SITE}${href(lang, page)}</loc>${alternates(page)}</url>`)).join('\n')}
+${pages.flatMap((page) => ['en', 'km'].map((lang) => `<url><loc>${SITE}${href(lang, page)}</loc><lastmod>${UPDATED}</lastmod>${alternates(page)}</url>`)).join('\n')}
 </urlset>
 `);
