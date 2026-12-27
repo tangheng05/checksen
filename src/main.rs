@@ -417,6 +417,7 @@ struct Menu {
     lang: &'static str,
     guard: &'static str,
     forget: &'static str,
+    privacy: &'static str,
     protect: &'static str,
     unprotect: &'static str,
     review: &'static str,
@@ -431,6 +432,7 @@ const KHMER_MENU: Menu = Menu {
     lang: "ប្តូរភាសា (ខ្មែរ ឬ English)",
     guard: "ជួយមើលការបោកប្រាស់ក្នុង chat ឯកជន",
     forget: "លុបការរាយការណ៍ និងសារដែលខ្ញុំបានចែករំលែក",
+    privacy: "អ្វីដែល CheckSen រក្សាទុក និងអ្នកណាអាចមើលឃើញ",
     protect: "ពិនិត្យសារក្នុង group នេះដោយស្ងាត់ៗ",
     unprotect: "ឈប់ពិនិត្យ group នេះ",
     review: "ពិនិត្យការរាយការណ៍ និងសារដែលបានចែករំលែក",
@@ -445,6 +447,7 @@ const ENGLISH_MENU: Menu = Menu {
     lang: "Change language (Khmer or English)",
     guard: "Watch my private chats for scams",
     forget: "Delete my reports and shared messages",
+    privacy: "What CheckSen keeps and who can see it",
     protect: "Quietly check this group's messages",
     unprotect: "Stop checking this group",
     review: "Review reports and shared messages",
@@ -452,7 +455,7 @@ const ENGLISH_MENU: Menu = Menu {
     stats: "Numbers for the last 7 days",
 };
 
-/// Everyone sees /help, /scams, /quiz, /lang, /guard and /forget; group admins see /protect; reviewers also see
+/// Everyone sees /help, /scams, /quiz, /lang, /guard, /forget and /privacy; group admins see /protect; reviewers also see
 /// their commands, in their own chat.
 async fn register_commands(bot: &Bot, admins: &admin::Admins) {
     let mut requests = Vec::new();
@@ -464,6 +467,7 @@ async fn register_commands(bot: &Bot, admins: &admin::Admins) {
             BotCommand::new("lang", menu.lang),
             BotCommand::new("guard", menu.guard),
             BotCommand::new("forget", menu.forget),
+            BotCommand::new("privacy", menu.privacy),
         ];
         let group_admins = vec![
             BotCommand::new("help", menu.help),

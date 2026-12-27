@@ -74,7 +74,7 @@ const MAX_FRAGMENT_CHARS: usize = 40;
 const MAX_REMARK_CHARS: usize = 120;
 /// The longest command Telegram knows.
 const MAX_COMMAND_CHARS: usize = 32;
-const COMMANDS: [&str; 13] = [
+const COMMANDS: [&str; 14] = [
     "start",
     "lang",
     "guard",
@@ -83,6 +83,7 @@ const COMMANDS: [&str; 13] = [
     "scams",
     "quiz",
     "forget",
+    "privacy",
     "protect",
     "unprotect",
     "review",
@@ -470,6 +471,7 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         }
         Some("start") => Some(verdict::start(command_args(&msg), services.ai, lang)),
         Some("help") => Some(verdict::help(services.ai, lang)),
+        Some("privacy") => Some(verdict::start(Some("privacy"), services.ai, lang)),
         _ => own.map(|text| text.get(lang)),
     };
     if let Some(text) = fixed {
@@ -5000,6 +5002,24 @@ pub mod tests {
                     .iter()
                     .any(|&lang| answer == verdict::OWN_ANSWER.get(lang)),
                 "{answer}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn privacy_is_a_command() {
+        use crate::guest::tests::{ok, telegram};
+        for chat in ["private", "group"] {
+            let msg = message(chat, "/privacy", None);
+            let sent = serde_json::to_value(&msg).unwrap();
+            let (bot, calls) = telegram(move |_, _| ok(sent.clone())).await;
+            handle(bot, msg, me(), Arc::new(services())).await.unwrap();
+            let shown = calls.of("sendMessage").remove(0)["text"].clone();
+            let ai = verdict::Ai::Off;
+            assert_eq!(
+                shown,
+                verdict::start(Some("privacy"), ai, Lang::Km),
+                "{chat}"
             );
         }
     }

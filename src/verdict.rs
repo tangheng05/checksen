@@ -76,9 +76,20 @@ const fn text(km: &'static str, en: &'static str) -> Text {
 
 /// What CheckSen does; `help` adds what it keeps and which AI sees messages.
 const HELP_BODY: Text = text(
-    "ផ្ញើសារ link កូដ KHQR, screenshot ឬ file ដែលអ្នកមិនច្បាស់ មកឱ្យខ្ញុំ។ ខ្ញុំនឹងប្រាប់ថា QR នោះបង់ប្រាក់ទៅអ្នកណា link នាំទៅគេហទំព័រណា file នោះជាអ្វីពិតប្រាកដ និងថាសារនោះមានសញ្ញាបោកប្រាស់ឬអត់។\n\nបើអ្នកដឹងថាវាជាការបោកប្រាស់ សូមចុច 🚩 នៅក្រោមចម្លើយរបស់ខ្ញុំ។ ពេលមានអ្នករាយការណ៍គ្រប់ ៣ នាក់ CheckSen នឹងព្រមានអ្នកដទៃ ហើយក្រុមការងាររបស់យើងនឹងពិនិត្យមើលវា។ បើខ្ញុំប្រាប់ខុស សូមចុច 👎។\n\nក្នុង group admin អាចផ្ញើ /protect នោះខ្ញុំនឹងជួយព្រមាន group ដោយស្ងាត់ៗ ពេលឃើញសារបោកប្រាស់។\n\nផ្ញើ /guard ដើម្បីឱ្យខ្ញុំជួយមើល chat ឯកជនរបស់អ្នក ហើយប្រាប់តែអ្នក ពេលឃើញសញ្ញាបោកប្រាស់។\n\nផ្ញើ /scams ដើម្បីស្គាល់ល្បិចបោកប្រាស់ដែលឧស្សាហ៍ជួបជាងគេ និងរបៀបសម្គាល់វា។",
-    "Send me a message, link, KHQR code, screenshot or file you're unsure about. I'll tell you who a QR really pays, where a link goes, what a file really is, and whether a message has scam signs.\n\nIf you know it's a scam, tap 🚩 under my reply. Once 3 people report it, CheckSen warns others, and our team reviews it. If I got something wrong, tap 👎.\n\nIn a group, an admin can send /protect and I'll quietly warn the group about scams.\n\nSend /guard and I'll watch your private chats and tell only you when something has scam signs.\n\nSend /scams to learn the most common scams and how to spot them.",
+    "🔎 របៀបប្រើ\nផ្ញើ ឬ forward អ្វីដែលអ្នកមិនច្បាស់មកខ្ញុំ៖ សារ link កូដ KHQR, screenshot{voice} ឬ file។\nខ្ញុំនឹងប្រាប់កម្រិតហានិភ័យ និងមូលហេតុ។\n\n👇 ប៊ូតុងក្រោមចម្លើយរបស់ខ្ញុំ\n🚩 រាយការណ៍ បើដឹងថាជាការបោកប្រាស់\n👍 👎 ប្រាប់ថាខ្ញុំត្រូវ ឬខុស\n📣 ប្រាប់គ្រួសារឱ្យប្រយ័ត្ន\n\n👥 ក្នុង group\n/check ឆែកសារមួយ (reply លើសារនោះ)\n/protect ជួយមើលសារបោកប្រាស់ និង file មានមេរោគ (សម្រាប់ admin)\n/unprotect បិទការការពារ (សម្រាប់ admin)\n\n👤 សម្រាប់អ្នក\n/guard ជួយមើល chat ឯកជនរបស់អ្នក\n/scams ល្បិចបោកប្រាស់ទូទៅ និងរបៀបសម្គាល់\n/quiz ល្បែង៖ បោក ឬអត់?\n/lang ប្តូរភាសា (ខ្មែរ ឬ English)\n/forget លុបការរាយការណ៍ និងសារដែលអ្នកបានចែករំលែក\n/privacy អ្វីដែលខ្ញុំរក្សាទុក និងអ្នកណាអាចមើលឃើញ\n\n💬 ក្នុង chat ណាក៏បាន វាយ @CheckSen_bot រួចដាក់សារ ឬ link ដែលចង់ឆែក។\n🆘 បានផ្ញើលុយ ឬបើក file គ្រោះថ្នាក់ហើយ? សរសេរប្រាប់ខ្ញុំ ខ្ញុំនឹងប្រាប់អ្វីដែលត្រូវធ្វើ។",
+    "🔎 How to use\nSend or forward me anything you're unsure about: a message, link, KHQR code, screenshot{voice} or file.\nI'll tell you the risk level and why.\n\n👇 Buttons under my reply\n🚩 Report it, if you know it's a scam\n👍 👎 Tell me if I was right or wrong\n📣 Warn your family\n\n👥 In a group\n/check Check one message (reply to it)\n/protect Watch for scams and virus files (admins)\n/unprotect Turn that off (admins)\n\n👤 For you\n/guard Watch your private chats\n/scams Common scams and how to spot them\n/quiz Scam or not? Test yourself\n/lang Khmer or English\n/forget Delete your reports and shared messages\n/privacy What I keep and who can see it\n\n💬 In any chat, type @CheckSen_bot and then the message or link to check.\n🆘 Already sent money or opened a bad file? Tell me, and I'll show you what to do.",
 );
+/// Only AI can listen, so without it voice messages aren't offered.
+const HELP_VOICE: Text = text(", សារសំឡេង", ", voice message");
+const HELP_AI_SEEN: Text = text(
+    "⚠️ ពេលឆែក សារអាចត្រូវផ្ញើទៅ AI របស់ក្រុមហ៊ុនខាងក្រៅ ហើយមនុស្សនៅទីនោះអាចមើលឃើញ។ សូមបាំងលេខគណនីសិន។",
+    "⚠️ To check it, a message may go to an outside company's AI, and people there may see it. Hide account numbers first.",
+);
+const HELP_AI_PRIVATE: Text = text(
+    "⚠️ ពេលឆែក សារអាចត្រូវផ្ញើទៅ AI របស់ក្រុមហ៊ុនខាងក្រៅ។ សូមបាំងលេខគណនីសិន។",
+    "⚠️ To check it, a message may go to an outside company's AI. Hide account numbers first.",
+);
+const HELP_AI_OFF: Text = text("🔒 ខ្ញុំមិនប្រើ AI ទេ។", "🔒 I don't use AI.");
 pub const WELCOME: Text = text(
     "សួស្តី! ខ្ញុំជា CheckSen 👋\nមុននឹងចុច link ឬបង់ប្រាក់ សូមផ្ញើវាមកឱ្យខ្ញុំឆែកសិន៖\n• សារដែលអ្នកមិនច្បាស់ (forward មកក៏បាន)\n• link\n• កូដ KHQR ឬ screenshot\n• file ដូចជា .apk\n\nក្នុងរយៈពេលប៉ុន្មានវិនាទី ខ្ញុំនឹងប្រាប់កម្រិតហានិភ័យ និងមូលហេតុ។ ចុច /help ដើម្បីដឹងបន្ថែម។\n\nI reply in English too: just write to me in English.",
     "Hi! I'm CheckSen 👋\nBefore you click a link or pay, send it to me first:\n• a message you're unsure about (forwarding works)\n• a link\n• a KHQR code or a screenshot\n• a file, like an .apk\n\nWithin seconds I'll tell you the risk level and why. Tap /help to learn more.",
@@ -232,11 +243,15 @@ impl PerAi {
 
 static HELP: LazyLock<PerAi> = LazyLock::new(|| {
     PerAi::new(|ai, lang| {
+        let (voice, seen) = match ai {
+            Ai::Shared | Ai::Backed => (HELP_VOICE.get(lang), &HELP_AI_SEEN),
+            Ai::Private => (HELP_VOICE.get(lang), &HELP_AI_PRIVATE),
+            Ai::Off => ("", &HELP_AI_OFF),
+        };
         format!(
-            "{}\n\n{} {}\n\n{}",
-            HELP_BODY.get(lang),
-            KEEPS.get(lang),
-            ai.notice().get(lang),
+            "{}\n\n{}\n{}",
+            HELP_BODY.get(lang).replace("{voice}", voice),
+            seen.get(lang),
             JOIN_HELP.get(lang)
         )
     })
@@ -4631,6 +4646,42 @@ mod tests {
     }
 
     #[test]
+    fn help_is_short_and_names_every_feature() {
+        for lang in [Lang::Km, Lang::En] {
+            for ai in Ai::ALL {
+                let help = help(ai, lang);
+                for feature in [
+                    "KHQR",
+                    "screenshot",
+                    "file",
+                    "🚩",
+                    "👍",
+                    "👎",
+                    "📣",
+                    "/check",
+                    "/protect",
+                    "/unprotect",
+                    "/guard",
+                    "/scams",
+                    "/quiz",
+                    "/lang",
+                    "/forget",
+                    "/privacy",
+                    "@CheckSen_bot",
+                    "🆘",
+                ] {
+                    assert!(help.contains(feature), "{feature}: {help}");
+                }
+                assert!(help.chars().count() < 1200, "{}", help.chars().count());
+                assert!(
+                    help.lines().all(|line| line.chars().count() < 190),
+                    "{help}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn help_and_privacy_say_which_ai_sees_messages() {
         let privacy = |ai| answer(Intent::AsksPrivacy, Lang::En, ai).unwrap();
         for lang in [Lang::Km, Lang::En] {
@@ -4640,29 +4691,25 @@ mod tests {
                 assert!(notice.get(lang).contains(page));
             }
         }
-        assert!(help(Ai::Shared, Lang::En).contains("may use them to improve its service"));
         assert!(privacy(Ai::Shared).contains("may use them to improve its service"));
-        assert!(help(Ai::Private, Lang::En).contains("doesn't use them to train its AI"));
+        assert!(privacy(Ai::Private).contains("doesn't use them to train its AI"));
         assert!(!privacy(Ai::Private).contains("improve its service"));
         for ai in Ai::ALL {
-            let second = help(ai, Lang::En).contains("second outside company");
+            let second = privacy(ai).contains("second outside company");
             assert_eq!(second, ai == Ai::Backed);
-            assert_eq!(privacy(ai).contains("second outside company"), second);
         }
         for lang in [Lang::Km, Lang::En] {
-            let off = [
-                help(Ai::Off, lang),
-                answer(Intent::AsksPrivacy, lang, Ai::Off).unwrap(),
-            ];
-            for text in off {
-                assert!(text.contains(AI_OFF.get(lang)), "{text}");
-                assert!(
-                    !text.contains(AI_SHARED.get(lang)) && !text.contains(AI_PRIVATE.get(lang))
-                );
-            }
-            assert!(help(Ai::Off, lang).starts_with(HELP_BODY.get(lang)));
+            let off = answer(Intent::AsksPrivacy, lang, Ai::Off).unwrap();
+            assert!(off.contains(AI_OFF.get(lang)), "{off}");
+            assert!(!off.contains(AI_SHARED.get(lang)) && !off.contains(AI_PRIVATE.get(lang)));
+            let seen = lang.pick("មនុស្សនៅទីនោះអាចមើលឃើញ", "people there may see it");
+            let voice = lang.pick("សារសំឡេង", "voice message");
             for ai in Ai::ALL {
-                assert!(help(ai, lang).ends_with(JOIN_HELP.get(lang)));
+                let help = help(ai, lang);
+                assert_eq!(help.contains(HELP_AI_OFF.get(lang)), ai == Ai::Off);
+                assert_eq!(help.contains(seen), matches!(ai, Ai::Shared | Ai::Backed));
+                assert_eq!(help.contains(voice), ai != Ai::Off, "only AI can listen");
+                assert!(help.ends_with(JOIN_HELP.get(lang)));
             }
         }
     }
