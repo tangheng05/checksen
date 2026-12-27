@@ -1437,12 +1437,6 @@ pub fn check(text: &str) -> Check {
         false => normalized.clone(),
     };
     let without_codes = codes::leave_out_everyday(&normalized);
-    static A_PROGRAM: LazyLock<Regex> = LazyLock::new(|| compile(PROGRAM_NAME));
-    // The link's own check tells of the program it leads to.
-    let without_programs = match is_only_links(&normalized) {
-        true => normalized.leaving_out(&A_PROGRAM),
-        false => normalized.clone(),
-    };
     let mut signals = Vec::new();
     let retold = retells_a_scam(&normalized);
     if !retold && asks_for_an_accounts_code(&without_codes) {
@@ -1453,7 +1447,6 @@ pub fn check(text: &str) -> Check {
     let read = |rule: &Rule| match rule.signal {
         Signal::OtpRequest => &without_codes,
         Signal::UpfrontFee | Signal::AuthorityThreat => &without_customs,
-        Signal::MalwareFile => &without_programs,
         _ => &normalized,
     };
     for rule in rules.filter(|rule| counts(rule) && rule.fires(read(rule))) {
@@ -1487,6 +1480,7 @@ pub fn check(text: &str) -> Check {
     if fake_hiring && !retold && !signals.contains(&Signal::FakeHiring) {
         signals.push(Signal::FakeHiring);
     }
+    static A_PROGRAM: LazyLock<Regex> = LazyLock::new(|| compile(PROGRAM_NAME));
     let install = installs::asked(&normalized).filter(|_| !retold);
     // "Install this APK" for a bank is told once.
     if let Some(install) = install {
@@ -1615,10 +1609,11 @@ static HIDDEN: LazyLock<Regex> =
     LazyLock::new(|| compile(r"[\p{Default_Ignorable_Code_Point}\p{Cf}]"));
 static SPACES: LazyLock<Regex> = LazyLock::new(|| compile(r"[\s\x{2800}]+"));
 
-fn is_only_links(message: &Normalized) -> bool {
+pub fn is_only_links(message: &str) -> bool {
     static LINK: LazyLock<Regex> = LazyLock::new(|| {
         compile(r"(?:https?://|(?-u:\b)www\.|(?-u:\b)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/)\S+")
     });
+    let message = Normalized::new(message);
     let rest = message.leaving_out(&LINK).spaced;
     rest != message.spaced && !rest.chars().any(char::is_alphanumeric)
 }
@@ -1716,25 +1711,25 @@ mod tests {
     }
 
     #[test]
-    fn a_program_in_a_bare_link_is_left_to_the_link_check() {
-        let told = |text: &str| signals(text).contains(&Signal::MalwareFile);
+    fn a_message_of_nothing_but_links_is_known() {
         for bare in [
             "https://f-droid.org/F-Droid.apk",
             " https://example.com/setup.exe?v=2\n",
             "example.com/files/app.apk",
             "👉 https://example.com/a.apk https://example.com/b.apk",
         ] {
-            assert!(!told(bare), "{bare}");
+            assert!(is_only_links(bare), "{bare}");
         }
         for text in [
+            "",
+            "👉",
             "invoice.apk",
-            "photo.jpg.exe",
             "Come to our wedding https://example.com/invitation.apk",
             "សូមអញ្ជើញចូលរួមពិធីមង្គលការ https://example.com/invitation.apk",
             "https://example.com/a.apk ABA",
             "https://example.com/invoice wedding.apk",
         ] {
-            assert!(told(text), "{text}");
+            assert!(!is_only_links(text), "{text}");
         }
     }
 
