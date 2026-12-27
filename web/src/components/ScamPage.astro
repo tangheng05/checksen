@@ -1,0 +1,27 @@
+---
+import Layout from './Layout.astro';
+import { SITE, BOT, UPDATED, TEXT, href } from '../site.js';
+import { SCAMS } from '../text/scams.js';
+const { lang, id } = Astro.props;
+const t = TEXT[lang], at = SCAMS.findIndex((s) => s.id === id), s = SCAMS[at], x = s[lang];
+const others = [1, 2, 3].map((n) => SCAMS[(at + n) % SCAMS.length]);
+const page = `scams/${id}`, url = SITE + href(lang, page);
+const ld = [
+  { '@type': 'BreadcrumbList', itemListElement: [[t.nav[0][1], ''], [t.scams.title, 'scams'], [x.name, page]].map(([name, to], i) => ({ '@type': 'ListItem', position: i + 1, name, item: SITE + href(lang, to) })) },
+  { '@type': 'Article', headline: x.seo[0], description: x.seo[1], inLanguage: lang, url, mainEntityOfPage: url, image: `${SITE}/assets/og-${lang}.png`, dateModified: UPDATED, author: { '@type': 'Organization', name: 'CheckSen', url: `${SITE}/` }, publisher: { '@id': `${SITE}/#org`, '@type': 'Organization', name: 'CheckSen', logo: `${SITE}/assets/icon-512.png` } },
+];
+---
+<Layout lang={lang} page={page} title={`${x.seo[0]} | CheckSen`} description={x.seo[1]} ld={ld}>
+<article>
+  <header class="head"><div class="wrap"><p class="back"><a href={href(lang)}>{t.nav[0][1]}</a><a href={href(lang, 'scams')}>{t.scams.all}</a></p><h1>{lang === 'en' ? x.seo[0] : x.name}</h1></div></header>
+  <section class="sec"><div class="wrap trick">
+    <div><h2>{t.scams.how}</h2><p>{x.how}</p></div>
+    <div><h2>{t.scams.spot}</h2><p>{x.spot}</p></div>
+    <div class="act"><h2>{t.scams.act}</h2><p>{x.act}</p></div>
+  </div></section>
+</article>
+<section class="sec tint"><div class="wrap ask-us"><h2>{t.scams.ask}</h2><p class="go"><a class="btn" href={BOT}>{t.open}</a><a class="btn line" href={href(lang, 'guide/help')}>{t.urgent[0]}</a></p></div></section>
+<section class="sec"><div class="wrap"><h2>{t.scams.more}</h2><ul class="scams">
+  {others.map((o) => <li><a href={href(lang, `scams/${o.id}`)}><i aria-hidden="true">{o.icon}</i><b>{o[lang].name}</b></a></li>)}
+</ul></div></section>
+</Layout>

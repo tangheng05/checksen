@@ -1,0 +1,14 @@
+---
+import Layout from './Layout.astro';
+import { BOT, REPO, TEXT, href } from '../site.js';
+const { lang } = Astro.props;
+const t = TEXT[lang];
+const ld = [{ '@type': 'FAQPage', inLanguage: lang, mainEntity: t.facts.list.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) }];
+---
+<Layout lang={lang} page="features" title={t.facts.seo[0]} description={t.facts.seo[1]} ld={ld}>
+<section class="head"><div class="wrap"><p class="back"><a href={href(lang)}>{t.nav[0][1]}</a></p><h1>{t.facts.title}</h1><p class="lead">{t.facts.lead}</p></div></section>
+<section class="sec"><div class="wrap">
+  <div class="facts">{t.facts.list.map(([q, a]) => <div><h2>{q}</h2><p>{a}</p></div>)}</div>
+  <p class="go"><a class="btn" href={BOT}>{t.open}</a><a class="btn line" href={REPO}>{t.facts.source}</a></p>
+</div></section>
+</Layout>

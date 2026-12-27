@@ -7,11 +7,11 @@
 [![CI](https://github.com/tangheng05/checksen/actions/workflows/ci.yml/badge.svg)](https://github.com/tangheng05/checksen/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-5CC4B8.svg)](LICENSE)
 
-A free Telegram bot that checks messages, links, KHQR codes, screenshots, voice messages and files for scam signs, and replies in Khmer or English with a risk level and the reasons behind it.
+CheckSen is a free Telegram scam checker for Cambodia. It checks messages, links, KHQR codes, screenshots, voice messages and files for scam signs, and replies in Khmer or English with a risk level and the reasons behind it.
 
 "ឆែកសិន" means "check first". Scams in Cambodia arrive on Telegram as fake bank support, edited KHQR codes, loan and job fees, and apps that steal SMS codes. CheckSen lets anyone forward the thing they're unsure about before they click, open or pay.
 
-**Try it:** [t.me/CheckSen_bot](https://t.me/CheckSen_bot), nothing to install. The [website](https://checksen.horizxon.tech) shows example replies.
+**Try it:** [t.me/CheckSen_bot](https://t.me/CheckSen_bot), nothing to install. The website has a [guide for every feature](https://checksen.horizxon.tech/guide), [thirteen common scams in Cambodia](https://checksen.horizxon.tech/scams) and [the price, limits and features](https://checksen.horizxon.tech/features).
 
 > **Status:** live and free, but early. The rules are tuned against real Cambodian scam messages and keep improving.
 
@@ -199,7 +199,7 @@ cargo run --bin eval -- --llm gemini # the same benchmark with the AI classifier
 
 CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` and the benchmark.
 
-The website in `web/` is built with Astro, with Khmer at `/` and English at `/en`. Run it with `cd web && npm install && npm run dev`; on Vercel, set the Root Directory to `web`. `npm run icons` redraws the icons.
+The website in `web/` is built with Astro, with English at `/` and Khmer at `/km`. The walkthroughs live in `web/src/text/guide.js`. Run it with `cd web && npm install && npm run dev`; on Vercel, set the Root Directory to `web`. `npm run icons` redraws the icons.
 
 ## Known limitations
 

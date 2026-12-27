@@ -1,0 +1,6 @@
+---
+import Guide from '../../../components/Guide.astro';
+import { guides } from '../../../text/guide.js';
+export const getStaticPaths = () => guides('km').map(({ id }) => ({ params: { id } }));
+---
+<Guide lang="km" id={Astro.params.id} />

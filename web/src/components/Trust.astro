@@ -1,0 +1,14 @@
+---
+import Icon from './Icon.astro';
+const { t } = Astro.props;
+const WAYS = ['rules', 'lists', 'ai', 'group'];
+---
+<section class="sec tint">
+  <div class="wrap">
+    <h2>{t.trust.title}</h2>
+    <div class="trust">
+      <dl>{t.trust.does.map(([k, v], i) => <div><Icon name={WAYS[i]} /><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+      <div class="cant"><h3>{t.trust.cantTitle}</h3><ul>{t.trust.cant.map((x) => <li>{x}</li>)}</ul></div>
+    </div>
+  </div>
+</section>

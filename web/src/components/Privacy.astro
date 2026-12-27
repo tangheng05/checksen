@@ -1,0 +1,39 @@
+---
+import Layout from './Layout.astro';
+import Icon from './Icon.astro';
+import { REPO, TEXT, href } from '../site.js';
+import { sen } from '../art/sen.js';
+import { demo } from '../text/guide.js';
+const { lang } = Astro.props;
+const t = TEXT[lang], stop = lang === 'km' ? '។' : '.';
+const icons = ['link', 'file', 'message', 'group'];
+---
+<Layout lang={lang} page="privacy" title={t.seo.privacy[0]} description={t.seo.privacy[1]}>
+<section class="vow">
+  <div class="wrap">
+    <div><p class="back"><a href={href(lang)}>{t.nav[0][1]}</a></p><h1>{t.nav.find(([to]) => to === 'privacy')[1]}</h1><p class="vow-line">{t.privacy.title.replace('រក្សាទុក', 'រក្សា\u2060ទុក')}</p><p class="lead">{t.privacy.lead}</p></div>
+    <div class="scene" aria-hidden="true">
+      <div class="gone"><p>{demo(lang)[0].text}</p><b><Icon name="data" />{t.privacy.gone}</b></div>
+      <svg class="sen-svg" viewBox="-28 -47 56 48" set:html={sen({ face: 'happy', right: 120, left: 30 })} />
+    </div>
+  </div>
+</section>
+<section class="sec">
+  <div class="wrap">
+    <h2>{t.privacy.keepsTitle}</h2>
+    <dl class="stays">{t.privacy.keeps.map(([time, what]) => <div><dt>{time}</dt><dd>{what}</dd></div>)}</dl>
+  </div>
+</section>
+<section class="sec tint">
+  <div class="wrap">
+    <h2>{t.privacy.whoTitle}</h2>
+    <div class="seen">{t.privacy.to.map(([what, who], i) => <div><Icon name={icons[i]} /><h3>{what}</h3><p>{who}</p></div>)}</div>
+  </div>
+</section>
+<section class="sec">
+  <div class="wrap fold">
+    <div><h2>{t.privacy.details}</h2><p class="lead">{t.privacy.pageLead}</p><p class="code">{t.privacy.code} <a href={REPO}>GitHub</a>{stop} {t.privacy.updated}</p></div>
+    <div class="qas">{t.details.map(([k, v]) => <details><summary>{k}</summary><ul>{v.map((line) => <li set:html={line} />)}</ul></details>)}</div>
+  </div>
+</section>
+</Layout>

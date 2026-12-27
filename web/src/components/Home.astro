@@ -1,0 +1,107 @@
+---
+import Layout from './Layout.astro';
+import Screen from './Screen.astro';
+import Icon from './Icon.astro';
+import { SITE, BOT, COMMUNITY, TIKTOK, REPO, TEXT, href } from '../site.js';
+import Quiz from './Quiz.astro';
+import Khqr from './Khqr.astro';
+import { sen } from '../art/sen.js';
+import { guides, examples, demo, start } from '../text/guide.js';
+const { lang } = Astro.props;
+const t = TEXT[lang];
+const all = guides(lang), by = Object.fromEntries(all.map((g) => [g.id, g]));
+const KINDS = ['message', 'link', 'qr', 'file', 'shot', 'voice', 'phone', 'paid'];
+const peek = { group: by.group.steps[3].screen, private: by.private.steps[3].screen, anywhere: by.anywhere.steps[2].screen };
+const ld = [
+  { '@type': 'WebSite', '@id': `${SITE}/#website`, url: `${SITE}/`, name: 'CheckSen', alternateName: ['ឆែកសិន', 'CheckSen ឆែកសិន'], inLanguage: ['km', 'en'] },
+  { '@type': 'Organization', '@id': `${SITE}/#org`, name: 'CheckSen', url: `${SITE}/`, logo: `${SITE}/assets/icon-512.png`, sameAs: [BOT, COMMUNITY, TIKTOK, REPO] },
+  { '@type': 'WebApplication', name: 'CheckSen', alternateName: 'ឆែកសិន', url: BOT, description: t.description, applicationCategory: 'SecurityApplication', operatingSystem: 'Telegram', inLanguage: ['km', 'en'], isAccessibleForFree: true, image: `${SITE}/assets/icon-512.png`, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, sameAs: [REPO] },
+  { '@type': 'FAQPage', inLanguage: lang, mainEntity: t.faq.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) },
+];
+---
+<Layout lang={lang} title={t.title} description={t.description} ld={ld}>
+<section class="hero" id="home">
+  <div class="wrap">
+    <div class="pitch">
+      <h1>{t.hero.title.map((line) => <span>{line} </span>)}</h1>
+      <p class="lead">{t.hero.sub}</p>
+      <p class="go"><a class="btn" href={BOT}>{t.open}</a><a class="btn line" href={href(lang, 'guide')}>{t.hero.how}</a></p>
+    </div>
+    <div class="demo" data-examples>
+      <div class="chips" role="tablist" aria-label={t.hero.got}>
+        {demo(lang).map(({ name }, i) => <button role="tab" id={`demo-${i}`} aria-controls={`trade-${i}`} aria-selected={i ? 'false' : 'true'} tabindex={i ? -1 : 0}>{name}</button>)}
+      </div>
+      {demo(lang).map((x, i) => (
+        <div class="trade" role="tabpanel" id={`trade-${i}`} aria-labelledby={`demo-${i}`} hidden={i > 0}>
+          <div class:list={['got', x.qr && 'pay']}>{x.qr && <Khqr name={x.from} amount="50,000 KHR" />}<div class="from"><i class="face person"></i><p><small>{t.hero.got}</small><b>{x.from}</b></p></div>
+            <div class="words">
+              {x.file && <span class="file"><i>APK</i><span><b>{x.file[0]}</b><small>{x.file[1]}</small></span></span>}
+              {x.text && <p>{x.text}</p>}
+              {x.link && <p class="url">{x.link}</p>}
+            </div>
+          </div>
+          <div class="verdict"><small>{t.hero.says}</small><b>{t.hero.high}</b><p>{x.why}</p></div>
+        </div>
+      ))}
+      <svg class="sen-svg" viewBox="-28 -47 56 48" aria-hidden="true" set:html={sen({ face: 'oh', right: 125, left: 30 })} />
+    </div>
+  </div>
+</section>
+
+<section class="full" id="start">
+  <h2>{t.start.title}</h2>
+  <ol class="way">
+    {start(lang).map((screen, i) => (
+      <li>
+        <p class="step-do"><span class="n">{i + 1}</span>{t.start.steps[i]}</p>
+        <div class="phone" aria-hidden="true"><div class={`screen on ${screen.view}`}><Screen screen={screen} /></div></div>
+      </li>
+    ))}
+  </ol>
+</section>
+
+<section class="full kinds" id="checks" data-examples>
+  <div class="ask-side">
+    <h2>{t.checks.title}</h2>
+    <p class="lead">{t.checks.sub}</p>
+    <div class="picks" role="tablist" aria-label={t.checks.title}>
+      {examples(lang).map((x, i) => <button role="tab" id={`kind-${i}`} aria-controls={`panel-${i}`} aria-selected={i ? 'false' : 'true'} tabindex={i ? -1 : 0}><Icon name={KINDS[i]} /><b>{x.name}</b></button>)}
+    </div>
+  </div>
+  {examples(lang).map((x, i) => (
+    <div class="shown" role="tabpanel" id={`panel-${i}`} aria-labelledby={`kind-${i}`} hidden={i > 0}>
+      <div class="phone short"><div class="screen chat on"><Screen screen={x.screen} /></div></div>
+      <a class="more" href={href(lang, `guide/${x.guide}`)}>{t.checks.more}</a>
+    </div>
+  ))}
+</section>
+
+<section class="full" id="groups">
+  <h2>{t.groups.title}</h2>
+  <div class="places">
+    {t.groups.items.map(([id, name, text, how]) => (
+      <a class={`place ${id}`} href={href(lang, `guide/${id}`)}>
+        <h3>{name}</h3><p>{text}</p><span class="how">{how}</span>
+        <div class="phone peek" aria-hidden="true"><div class="screen chat on"><Screen screen={peek[id]} /></div></div>
+      </a>
+    ))}
+  </div>
+</section>
+
+<Quiz lang={lang} t={t} />
+
+<section class="full know" id="faq">
+  <div class="promise" id="privacy"><Icon name="data" /><h2>{t.privacy.title}</h2><p class="lead">{t.privacy.lead}</p><p><a class="more" href={href(lang, 'privacy')}>{t.privacy.more}</a></p></div>
+  <div class="asks"><h2>{t.faqTitle}</h2><div class="qas">{t.faq.map(([q, a]) => <details><summary>{q}</summary><p>{a}</p></details>)}</div><p class="more-facts"><a href={href(lang, 'features')}>{t.facts.link}</a></p></div>
+</section>
+
+<section class="end">
+  <div class="wrap">
+    <div><h2>{t.end.title}</h2><p class="lead">{t.end.sub}</p><p class="go"><a class="btn" href={BOT}>{t.open}</a></p><p class="join">{t.joinTitle} <a href={COMMUNITY}>{t.join}</a></p></div>
+    <div class="scene">
+      <div class="scan"><img src="/assets/telegram-qr.svg" alt="QR: t.me/CheckSen_bot" width="230" height="230" loading="lazy" /><p>{t.end.scan}<b>t.me/CheckSen_bot</b></p></div>
+      <svg class="sen-svg" viewBox="-28 -47 56 48" aria-hidden="true" set:html={sen({ face: 'happy', right: 150, left: 30 })} />
+    </div>
+  </div>
+</section>
+</Layout>
