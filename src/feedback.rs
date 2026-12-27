@@ -3,9 +3,11 @@ use std::sync::Arc;
 use teloxide::prelude::*;
 use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, ReplyParameters};
 
-use checksen::verdict::{self, Lang, Text};
+use checksen::verdict::{self, Lang, Level, Text};
 
 use crate::bot::{self, Services};
+use crate::community;
+use crate::guard::Summary;
 use crate::press;
 use crate::store::Store;
 
@@ -74,15 +76,24 @@ async fn rate(
             return Ok(());
         }
     };
+    let join = if helpful {
+        invite(query, message, store, services, &summary, feedback, lang).await
+    } else {
+        None
+    };
+    let thanks = match join {
+        Some(_) => &verdict::JOIN_THANKS,
+        None => &verdict::FEEDBACK_THANKS,
+    };
     if let Some(data) = &query.data {
-        bot::remove_row(bot, message, data).await;
+        bot::replace_row(bot, message, data, join).await;
     }
     // Only the person who sent it can agree to share it, so only in their own chat.
     let original = message
         .reply_to_message()
         .filter(|original| !helpful && message.chat.is_private() && shareable(original).is_some());
     let Some(original) = original else {
-        press::answer(toast(&verdict::FEEDBACK_THANKS)).await;
+        press::answer(toast(thanks)).await;
         return Ok(());
     };
     press::answer(bot.answer_callback_query(query.id.clone())).await;
@@ -103,6 +114,31 @@ async fn rate(
         .reply_markup(keyboard);
     bot::send(question).await?;
     Ok(())
+}
+
+/// The button to join the community, once per person, and never under a red warning.
+async fn invite(
+    query: &CallbackQuery,
+    message: &Message,
+    store: &Store,
+    services: &Services,
+    summary: &Summary,
+    feedback: i64,
+    lang: Lang,
+) -> Option<InlineKeyboardButton> {
+    // A /guard warning answers no message, and nobody asked for it.
+    let asked = message.chat.is_private() && message.reply_to_message().is_some();
+    if !asked || summary.level == Level::HighRisk.name() {
+        return None;
+    }
+    let button = community::button(services.alert_channel.as_ref(), lang)?;
+    match store.first_thumbs_up(query.from.id.0, feedback).await {
+        Ok(first) => first.then_some(button),
+        Err(error) => {
+            tracing::warn!(%error, "could not look up earlier feedback");
+            None
+        }
+    }
 }
 
 async fn answer_share(
@@ -145,4 +181,114 @@ fn shareable(message: &Message) -> Option<(Option<&str>, Option<&str>)> {
     let text = message.text().or(message.caption());
     let photo = bot::largest_photo(message).map(|photo| photo.file.id.0.as_str());
     (text.is_some() || photo.is_some()).then_some((text, photo))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+    use teloxide::types::Recipient;
+
+    use super::*;
+    use crate::guest::tests::{ok, telegram};
+
+    /// Rates a reply, and returns the buttons left under it and the toast shown.
+    async fn rated(
+        user: u64,
+        helpful: bool,
+        level: &'static str,
+        chat: &str,
+        replying: bool,
+    ) -> Option<(Value, Value)> {
+        let url = std::env::var("TEST_DATABASE_URL").ok()?;
+        let store = Store::connect(&url, "test-secret-that-is-at-least-32-bytes")
+            .await
+            .unwrap();
+        let (bot, calls) = telegram(|method, _| match method {
+            "answerCallbackQuery" => ok(true.into()),
+            _ => ok(json!({
+                "message_id": 1, "date": 1, "text": "x",
+                "chat": {"id": 7, "type": "private", "first_name": "Sok"},
+            })),
+        })
+        .await;
+        let mut services = bot::tests::services();
+        services.alert_channel = Some(Recipient::ChannelUsername("@CheckSenAlerts".to_owned()));
+        let id = services.guard.feedback_button(&Summary {
+            level,
+            subject: "text",
+            category: "",
+            signals: vec![],
+        });
+        let data = store.feedback_callback(helpful, id);
+        services.store = Some(Arc::new(store));
+        let chat = json!({"id": 7, "type": chat, "first_name": "Sok", "title": "Family"});
+        let mut message = json!({
+            "message_id": 2, "date": 1, "chat": chat, "text": "No scam signs found",
+            "reply_markup": {"inline_keyboard": [
+                [{"text": "Report", "callback_data": "r:1"}],
+                [{"text": "Right", "callback_data": data}],
+            ]},
+        });
+        if replying {
+            message["reply_to_message"] =
+                json!({"message_id": 1, "date": 1, "chat": message["chat"], "text": "hello"});
+        }
+        let query = serde_json::from_value(json!({
+            "id": "q", "chat_instance": "i", "data": data, "message": message,
+            "from": {"id": user, "is_bot": false, "first_name": "Sok"},
+        }));
+        handle_callback(bot, query.unwrap(), Arc::new(services))
+            .await
+            .unwrap();
+        let left = calls.of("editMessageReplyMarkup").remove(0);
+        let toast = calls.of("answerCallbackQuery").remove(0);
+        Some((
+            left["reply_markup"]["inline_keyboard"].clone(),
+            toast["text"].clone(),
+        ))
+    }
+
+    fn someone() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_micros() as u64
+    }
+
+    #[tokio::test]
+    async fn the_first_thumbs_up_invites_and_later_ones_only_thank() {
+        let user = someone();
+        let Some((buttons, toast)) = rated(user, true, "no_known_signals", "private", true).await
+        else {
+            return;
+        };
+        assert_eq!(buttons[0][0]["callback_data"], "r:1", "{buttons}");
+        assert_eq!(buttons[1][0]["url"], "https://t.me/CheckSenAlerts");
+        assert_eq!(toast, verdict::JOIN_THANKS.get(Lang::En));
+        let (buttons, toast) = rated(user, true, "no_known_signals", "private", true)
+            .await
+            .unwrap();
+        assert_eq!(buttons.as_array().unwrap().len(), 1, "{buttons}");
+        assert_eq!(toast, verdict::FEEDBACK_THANKS.get(Lang::En));
+    }
+
+    #[tokio::test]
+    async fn no_invite_under_a_red_warning_in_a_group_or_after_a_thumbs_down() {
+        for (n, (helpful, level, chat, replying)) in [
+            (true, Level::HighRisk.name(), "private", true),
+            (true, "no_known_signals", "group", true),
+            // A /guard warning answers no message.
+            (true, "suspicious", "private", false),
+            (false, "no_known_signals", "private", false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let user = someone() + n as u64;
+            let Some((buttons, _)) = rated(user, helpful, level, chat, replying).await else {
+                return;
+            };
+            assert!(!buttons.to_string().contains("t.me"), "{n}: {buttons}");
+        }
+    }
 }

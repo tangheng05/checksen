@@ -8,7 +8,7 @@ use checksen::alerts::{self, Problem};
 use checksen::analyzers::indicators::{Indicator, IndicatorKind};
 use checksen::analyzers::llm::ScamCategory;
 use checksen::analyzers::text::RULES_VERSION;
-use checksen::verdict::{Lang, Totals};
+use checksen::verdict::{Lang, Level, Totals};
 use chrono::NaiveDate;
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
@@ -572,6 +572,23 @@ impl Store {
         .await?;
         Ok(Some(id))
     })
+        .await
+    }
+
+    /// Whether this 👍 is the first someone gave a reply that wasn't High risk.
+    pub async fn first_thumbs_up(&self, user_id: u64, feedback: i64) -> anyhow::Result<bool> {
+        self.timed(async {
+            let first = sqlx::query_scalar(
+                "SELECT min(id) IS NOT DISTINCT FROM $2 FROM feedback
+                 WHERE reporter_hash = $1 AND helpful AND level <> $3",
+            )
+            .bind(self.reporter_hash(user_id))
+            .bind(feedback)
+            .bind(Level::HighRisk.name())
+            .fetch_one(&self.pool)
+            .await?;
+            Ok(first)
+        })
         .await
     }
 
@@ -1609,6 +1626,31 @@ mod tests {
         .unwrap();
         assert!(store.purge_shared().await.unwrap() >= 1);
         assert!(shared_rows(&store, feedback).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn only_the_first_calm_thumbs_up_counts_as_first() {
+        let Some(store) = database().await else {
+            return;
+        };
+        let (user, other) = (unique_user(), unique_user() + 1);
+        let high = Summary {
+            level: Level::HighRisk.name(),
+            ..summary()
+        };
+        for (who, helpful, summary, first) in [
+            (user, false, summary(), false),
+            (user, true, high.clone(), false),
+            (user, true, summary(), true),
+            (user, true, high, false),
+            (user, true, summary(), false),
+            (other, true, summary(), true),
+        ] {
+            let rated = store.record_feedback(who, helpful, &summary).await;
+            let id = rated.unwrap().unwrap();
+            assert_eq!(store.first_thumbs_up(who, id).await.unwrap(), first, "{id}");
+        }
+        store.forget(user).await.unwrap();
     }
 
     #[tokio::test]

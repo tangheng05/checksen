@@ -1605,10 +1605,21 @@ where
 
 /// Removes the row of buttons the tapped one is in, and keeps the rest (🚩 and 👍/👎).
 pub async fn remove_row(bot: &Bot, message: &Message, tapped: &str) {
-    let rows = message
+    replace_row(bot, message, tapped, None).await;
+}
+
+/// Like `remove_row`, with `button` in a row at the end if there is one.
+pub async fn replace_row(
+    bot: &Bot,
+    message: &Message,
+    tapped: &str,
+    button: Option<InlineKeyboardButton>,
+) {
+    let mut rows = message
         .reply_markup()
         .map(|markup| rows_without(markup, tapped))
         .unwrap_or_default();
+    rows.extend(button.map(|button| vec![button]));
     let mut edit = bot.edit_message_reply_markup(message.chat.id, message.id);
     if !rows.is_empty() {
         edit = edit.reply_markup(InlineKeyboardMarkup::new(rows));
