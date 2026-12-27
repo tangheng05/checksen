@@ -1,38 +1,34 @@
 ---
-import '@fontsource/dangrek';
-import '@fontsource/lilita-one';
 import '@fontsource-variable/kantumruy-pro';
 import '../styles/site.css';
 import { SEASONS, DEFAULT_SEASON } from '../seasons.js';
-const { t } = Astro.props;
-const site = 'https://checksen.horizxon.tech', url = site + t.path, bot = 'https://t.me/CheckSen_bot';
-const plain = (s) => s.replace(/<[^>]+>/g, '');
-const ld = { '@context': 'https://schema.org', '@graph': [
-  { '@type': 'WebSite', '@id': `${site}/#website`, url: `${site}/`, name: 'CheckSen', alternateName: ['ឆែកសិន', 'CheckSen ឆែកសិន'], inLanguage: ['km', 'en'] },
-  { '@type': 'WebApplication', name: 'CheckSen', alternateName: 'ឆែកសិន', url: bot, description: t.description, applicationCategory: 'SecurityApplication', operatingSystem: 'Telegram', inLanguage: ['km', 'en'], isAccessibleForFree: true, image: `${site}/assets/icon-512.png`, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, sameAs: ['https://github.com/tangheng05/checksen'] },
-  { '@type': 'FAQPage', inLanguage: t.lang, mainEntity: t.faq.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: plain(a) } })) },
-] };
+import { SITE, BOT, COMMUNITY, TIKTOK, REPO, TEXT, href } from '../site.js';
+const { lang, page = '', title, description, ld = [] } = Astro.props;
+const t = TEXT[lang], url = SITE + href(lang, page);
+const other = href(t.other.lang, page);
+const link = (to) => (to.startsWith('#') ? (page ? href(lang) : '') + to : href(lang, to));
+const graph = { '@context': 'https://schema.org', '@graph': ld };
 ---
 <!doctype html>
-<html lang={t.lang} data-season={DEFAULT_SEASON}>
+<html lang={lang} data-season={DEFAULT_SEASON}>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>{t.title}</title>
-  <meta name="description" content={t.description} />
+  <title>{title}</title>
+  <meta name="description" content={description} />
   <meta name="theme-color" content="#0C8077" />
   <link rel="canonical" href={url} />
-  <link rel="alternate" hreflang="km" href={`${site}/km`} />
-  <link rel="alternate" hreflang="en" href={`${site}/`} />
-  <link rel="alternate" hreflang="x-default" href={`${site}/`} />
+  <link rel="alternate" hreflang="km" href={SITE + href('km', page)} />
+  <link rel="alternate" hreflang="en" href={SITE + href('en', page)} />
+  <link rel="alternate" hreflang="x-default" href={SITE + href('en', page)} />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="CheckSen" />
   <meta property="og:url" content={url} />
   <meta property="og:locale" content={t.locale} />
   <meta property="og:locale:alternate" content={t.otherLocale} />
-  <meta property="og:title" content={t.ogTitle} />
-  <meta property="og:description" content={t.description} />
-  <meta property="og:image" content={`${site}/assets/og-${t.lang}.png?v=3`} />
+  <meta property="og:title" content={page ? title : t.ogTitle} />
+  <meta property="og:description" content={description} />
+  <meta property="og:image" content={`${SITE}/assets/og-${lang}.png?v=3`} />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta property="og:image:alt" content={t.ogTitle} />
@@ -50,7 +46,31 @@ const ld = { '@context': 'https://schema.org', '@graph': [
     const season = asked && /^[a-z]+$/.test(asked) ? asked : SEASONS.find(inside)?.id;
     if (season) root.dataset.season = season;
   </script>
-  <script type="application/ld+json" set:html={JSON.stringify(ld).replaceAll('<', '\\u003c')} />
+  {ld.length > 0 && <script type="application/ld+json" set:html={JSON.stringify(graph).replaceAll('<', '\\u003c')} />}
 </head>
-<body><slot /></body>
+<body>
+  <a class="skip" href="#main">{t.skip}</a>
+  <header class="bar">
+    <div class="wrap">
+      <a class="brand" href={href(lang)}><img src="/assets/icon-192.png" alt="" width="36" height="36" />CheckSen</a>
+      <nav aria-label="CheckSen">{t.nav.map(([to, name]) => <a href={link(to)} aria-current={to === page.split('/')[0] ? 'page' : undefined}>{name}</a>)}</nav>
+      <a class="lang" href={other} hreflang={t.other.lang} lang={t.other.lang}>{t.other.label}</a>
+      <a class="btn small" href={BOT}>{t.openShort}</a>
+      <details class="menu">
+        <summary>{t.menu}</summary>
+        <div>{t.nav.map(([to, name]) => <a href={link(to)}>{name}</a>)}<a href={BOT}>{t.openShort}</a><a href={other} hreflang={t.other.lang} lang={t.other.lang}>{t.other.label}</a></div>
+      </details>
+    </div>
+  </header>
+  <main id="main"><slot /></main>
+  <footer>
+    <div class="wrap">
+      <div class="about"><b>CheckSen</b><p>{t.end.note}</p></div>
+      <nav aria-label="CheckSen">{t.nav.map(([to, name]) => <a href={link(to)}>{name}</a>)}</nav>
+      <nav aria-label="Links"><a href={BOT}>Telegram bot</a><a href={COMMUNITY}>CheckSen Community</a><a href={TIKTOK}>TikTok</a><a href={REPO}>GitHub</a><a href={`${REPO}/issues`}>{t.end.issue}</a></nav>
+      <p class="legal">© 2026 CheckSen. {t.end.licence}. {t.end.by} <a href="https://github.com/tangheng05">Tang Heng</a></p>
+    </div>
+  </footer>
+</body>
 </html>
+<script>import '../scripts/site.js';</script>

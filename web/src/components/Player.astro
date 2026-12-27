@@ -1,0 +1,24 @@
+---
+// A walkthrough that plays by itself: steps on one side, the phone on the other.
+import Screen from './Screen.astro';
+const { guide, t } = Astro.props;
+const seconds = (step) => Math.min(9, 3 + step.text.length / 45 + JSON.stringify(step.screen).length / 260).toFixed(1);
+---
+<div class="player" data-player>
+  <ol class="steps">
+    {guide.steps.map((step, i) => (
+      <li class:list={[!i && 'on']}>
+        <button data-step={i} aria-current={i ? undefined : 'step'}><span class="n">{i + 1}</span><span>{step.text}</span></button>
+      </li>
+    ))}
+  </ol>
+  <div class="device">
+    <div class="phone" role="group" aria-label={`${t.guide.phone}: ${guide.name}`}>
+      {guide.steps.map((step, i) => <div class:list={['screen', step.screen.view, !i && 'on']}><Screen screen={step.screen} /></div>)}
+    </div>
+    <div class="controls">
+      <button class="toggle" data-play={t.guide.play} data-pause={t.guide.pause} data-again={t.guide.again}><i></i><span>{t.guide.play}</span></button>
+      <span class="ticks" aria-hidden="true">{guide.steps.map((step, i) => <i class:list={[!i && 'on']} style={`--t:${seconds(step)}s`}></i>)}</span>
+    </div>
+  </div>
+</div>

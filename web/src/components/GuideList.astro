@@ -1,0 +1,24 @@
+---
+import Layout from './Layout.astro';
+import { TEXT, href } from '../site.js';
+import { guides, commands } from '../text/guide.js';
+const { lang } = Astro.props;
+const t = TEXT[lang], by = Object.fromEntries(guides(lang).map((g) => [g.id, g]));
+---
+<Layout lang={lang} page="guide" title={`${t.guide.title} | CheckSen`} description={t.guide.lead}>
+<section class="head"><div class="wrap"><h1>{t.guide.title}</h1><p class="lead">{t.guide.lead}</p></div></section>
+<a class="urgent" href={href(lang, 'guide/help')}><span class="wrap"><b>{t.urgent[0]}</b><span>{t.urgent[1]}</span></span></a>
+<section class="sec">
+  <div class="wrap tasks">
+    {t.guide.groups.map(([name, ids]) => (
+      <div><h2>{name}</h2><ul>{ids.map((id) => <li><a href={href(lang, `guide/${id}`)}><b>{by[id].name}</b><span>{by[id].lead}</span></a></li>)}</ul></div>
+    ))}
+  </div>
+</section>
+<section class="sec tint" id="commands">
+  <div class="wrap">
+    <h2>{t.guide.commands}</h2><p class="lead">{t.guide.commandsLead}</p>
+    <div class="commands">{commands(lang).map(([name, rows]) => <div><h3>{name}</h3><table>{rows.map(([c, what]) => <tr><th scope="row"><code>{c}</code></th><td>{what}</td></tr>)}</table></div>)}</div>
+  </div>
+</section>
+</Layout>

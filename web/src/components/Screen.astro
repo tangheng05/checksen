@@ -1,0 +1,48 @@
+---
+// One picture of the phone: a chat, a list, or a call.
+const { screen: s } = Astro.props;
+const bars = [8, 14, 20, 12, 24, 16, 9, 18, 26, 14, 10, 22, 17, 8, 13, 21, 11, 7];
+const side = (x) => (x.out !== undefined || x.mine ? 'out' : 'in');
+---
+{s.view === 'call' ? (
+  <div class="call"><span class="face person"></span><b>{s.title}</b><p>{s.sub}</p><span class="dial tap"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3 4 4c-1 9 7 17 16 16l1-3-5-3-2 2c-3-1-5-3-6-6l2-2z" /></svg></span></div>
+) : (
+  <>
+    <div class="top">{s.view === 'chat' && <span class={`face ${s.who}`}></span>}<b>{s.title}</b></div>
+    {s.view === 'list' ? (
+      <div class="rows">
+        {s.field && <p class="field">{s.field}</p>}
+        {s.rows.map(([kind, name, add], i) => (
+          <p class:list={['row', i === s.tap && 'tap']}>
+            {['sen', 'group', 'person'].includes(kind) && <span class={`face ${kind}`}></span>}
+            <span>{name}</span>
+            {add && <em>{add}</em>}
+            {['on', 'off'].includes(kind) && <i class={`switch ${kind}`}></i>}
+          </p>
+        ))}
+      </div>
+    ) : (
+      <div class="talk">
+        {s.items.map((x, i) => x.note ? <p class="note item" style={`--i:${i}`}>{x.note}</p> : (
+          <div class:list={['item', side(x), x.level, x.kept && 'kept']} style={`--i:${i}`}>
+            <div class="bub">
+              {x.by && <small class="who">CheckSen</small>}
+              {x.name && <small class="who other">{x.name}</small>}
+              {x.fwd && <small class="who">{x.fwd}</small>}
+              {x.qr && <img src="/assets/khqr-demo.svg" alt="KHQR" width="132" height="132" loading="lazy" />}
+              {x.shot && <span class="shot">{x.shot}</span>}
+              {x.file && <span class="file"><i>APK</i><span><b>{x.file[0]}</b><small>{x.file[1]}</small></span></span>}
+              {x.voice && <span class="voice"><i></i><span>{bars.map((h) => <b style={`height:${h}px`} />)}</span><small>{x.voice}</small></span>}
+              {x.in ? x.in.map((line, k) => (k ? <p>{line}</p> : <p><strong>{line}</strong></p>)) : (x.out || x.from) && <p>{x.out || x.from}</p>}
+              {x.link && <p class="url">{x.link}</p>}
+            </div>
+            {x.keys && <div class="keys">{x.keys.map((row, r) => <div>{row.map((k, c) => <span class:list={[x.tap === r && !c && 'tap']}>{k}</span>)}</div>)}</div>}
+            {x.menu && <div class="pop">{x.menu.map((m, k) => <span class:list={[k === x.tap && 'tap']}>{m}</span>)}</div>}
+          </div>
+        ))}
+      </div>
+    )}
+    {s.pop && <div class="result tap"><b>{s.pop[0]}</b><small>{s.pop[1]}</small></div>}
+    {s.view === 'chat' && <div class="type"><span class:list={[s.typing && 'typed']}>{s.typing}</span><i></i></div>}
+  </>
+)}

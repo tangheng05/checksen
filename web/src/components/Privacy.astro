@@ -1,0 +1,16 @@
+---
+import Layout from './Layout.astro';
+import { REPO, TEXT } from '../site.js';
+const { lang } = Astro.props;
+const t = TEXT[lang], stop = lang === 'km' ? '។' : '.';
+---
+<Layout lang={lang} page="privacy" title={`${t.privacy.pageTitle} | CheckSen`} description={t.privacy.lead}>
+<section class="head"><div class="wrap"><h1>{t.privacy.pageTitle}</h1><p class="lead">{t.privacy.pageLead}</p></div></section>
+<section class="sec">
+  <div class="wrap">
+    <table class="sees">{t.privacy.to.map(([what, who]) => <tr><th scope="row">{what}</th><td>{who}</td></tr>)}</table>
+    <dl class="fine">{t.details.map(([k, v]) => <div><dt>{k}</dt><dd set:html={v} /></div>)}</dl>
+    <p>{t.privacy.code} <a href={REPO}>GitHub</a>{stop}</p>
+  </div>
+</section>
+</Layout>

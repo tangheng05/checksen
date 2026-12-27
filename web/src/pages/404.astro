@@ -1,11 +1,8 @@
 ---
-import '@fontsource/dangrek';
-import '@fontsource/lilita-one';
 import '@fontsource-variable/kantumruy-pro';
 import '../styles/site.css';
-import { sen, GLASS } from '../art/sen.js';
-import km from '../text/km.json';
-import en from '../text/en.json';
+import { TEXT } from '../site.js';
+const { en, km } = TEXT;
 ---
 <!doctype html>
 <html lang="en">
@@ -20,10 +17,10 @@ import en from '../text/en.json';
 </head>
 <body>
   <main class="lost">
-    <svg viewBox="-34 -48 68 51" aria-hidden="true" set:html={sen({ face: 'oh', left: 32, right: 122, hold: GLASS })} />
+    <img src="/assets/icon-192.png" alt="" width="96" height="96" />
     <h1>{en.lost.title}</h1>
     <p lang="km">{km.lost.title}</p>
-    <p class="links"><a class="btn" href="/">{en.lost.home}</a><a class="btn" href="/km" lang="km">{km.lost.home}</a></p>
+    <p class="go"><a class="btn" href="/">{en.lost.home}</a><a class="btn" href="/km" lang="km">{km.lost.home}</a></p>
   </main>
 </body>
 </html>

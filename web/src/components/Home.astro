@@ -1,0 +1,99 @@
+---
+import Layout from './Layout.astro';
+import Player from './Player.astro';
+import Screen from './Screen.astro';
+import { SITE, BOT, COMMUNITY, REPO, TEXT, href } from '../site.js';
+import { guides, examples } from '../text/guide.js';
+const { lang } = Astro.props;
+const t = TEXT[lang], stop = lang === 'km' ? '។' : '.';
+const all = guides(lang), first = all.find((g) => g.id === 'message');
+const ld = [
+  { '@type': 'WebSite', '@id': `${SITE}/#website`, url: `${SITE}/`, name: 'CheckSen', alternateName: ['ឆែកសិន', 'CheckSen ឆែកសិន'], inLanguage: ['km', 'en'] },
+  { '@type': 'WebApplication', name: 'CheckSen', alternateName: 'ឆែកសិន', url: BOT, description: t.description, applicationCategory: 'SecurityApplication', operatingSystem: 'Telegram', inLanguage: ['km', 'en'], isAccessibleForFree: true, image: `${SITE}/assets/icon-512.png`, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, sameAs: [REPO] },
+  { '@type': 'FAQPage', inLanguage: lang, mainEntity: t.faq.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) },
+];
+---
+<Layout lang={lang} title={t.title} description={t.description} ld={ld}>
+<section class="hero">
+  <div class="wrap">
+    <div class="pitch">
+      <h1>{t.hero.title}</h1>
+      <p class="lead">{t.hero.sub}</p>
+      <p class="go"><a class="btn" href={BOT}>{t.open}</a><a class="btn line" href={href(lang, 'guide')}>{t.hero.how}</a></p>
+      <p class="free">{t.hero.free}</p>
+    </div>
+    <div class="case">
+      {Object.entries(t.hero.bait).map(([id, [a, b, c]]) => <p class={`bait bait-${id}`}>{a} <mark>{b}</mark> {c}</p>)}
+      <div class="ruling"><img src="/assets/icon-192.png" alt="" width="64" height="64" /><div><b>{t.hero.high}</b>{Object.entries(t.hero.bait).map(([id, words]) => <p class={`why bait-${id}`}>{words[3]}</p>)}</div></div>
+    </div>
+  </div>
+</section>
+
+<a class="urgent" href={href(lang, 'guide/help')}><span class="wrap"><b>{t.urgent[0]}</b><span>{t.urgent[1]}</span></span></a>
+
+<section class="sec" id="start">
+  <div class="wrap">
+    <h2>{t.start.title}</h2>
+    <p class="lead">{t.start.sub}</p>
+    <Player guide={first} t={t} />
+  </div>
+</section>
+
+<section class="sec tint" id="checks">
+  <div class="wrap">
+    <h2>{t.checks.title}</h2>
+    <p class="lead">{t.checks.sub}</p>
+    <div class="kinds" data-examples>
+      <div class="picks" role="tablist" aria-label={t.checks.title}>
+        {examples(lang).map((x, i) => <button role="tab" id={`kind-${i}`} aria-controls={`panel-${i}`} aria-selected={i ? 'false' : 'true'} tabindex={i ? -1 : 0}><b>{x.name}</b><span>{x.note}</span></button>)}
+      </div>
+      {examples(lang).map((x, i) => (
+        <div class="shown" role="tabpanel" id={`panel-${i}`} aria-labelledby={`kind-${i}`} hidden={i > 0}>
+          <div class="phone short"><div class="screen chat on"><Screen screen={x.screen} /></div></div>
+          <a class="more" href={href(lang, `guide/${x.guide}`)}>{t.checks.more}</a>
+        </div>
+      ))}
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="groups">
+  <div class="wrap">
+    <h2>{t.groups.title}</h2>
+    <div class="places">
+      {t.groups.items.map(([id, name, text, how]) => <a href={href(lang, `guide/${id}`)}><h3>{name}</h3><p>{text}</p><span class="how">{how}</span></a>)}
+    </div>
+  </div>
+</section>
+
+<section class="sec deep" id="trust">
+  <div class="wrap">
+    <h2>{t.trust.title}</h2>
+    <div class="trust">
+      <dl>{t.trust.does.map(([k, v]) => <div><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+      <div class="cant"><h3>{t.trust.cantTitle}</h3><ul>{t.trust.cant.map((x) => <li>{x}</li>)}</ul></div>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="privacy">
+  <div class="wrap split">
+    <div><h2>{t.privacy.title}</h2><p class="lead">{t.privacy.lead}</p><p><a class="more" href={href(lang, 'privacy')}>{t.privacy.more}</a></p><p>{t.privacy.code} <a href={REPO}>GitHub</a>{stop}</p></div>
+    <table class="sees">{t.privacy.to.map(([what, who]) => <tr><th scope="row">{what}</th><td>{who}</td></tr>)}</table>
+  </div>
+</section>
+
+<section class="sec tint" id="faq">
+  <div class="wrap split">
+    <div><h2>{t.faqTitle}</h2><p class="lead">{t.faqNote}</p></div>
+    <div class="qas">{t.faq.map(([q, a]) => <details><summary>{q}</summary><p>{a}</p></details>)}</div>
+  </div>
+</section>
+
+<section class="end">
+  <div class="wrap">
+    <div><h2>{t.end.title}</h2><p class="lead">{t.end.sub} {t.hero.free}{stop}</p><p class="go"><a class="btn" href={BOT}>{t.open}</a></p><p class="join">{t.joinTitle} <a href={COMMUNITY}>{t.join}</a></p></div>
+    <div class="scan"><img src="/assets/telegram-qr.svg" alt="QR: t.me/CheckSen_bot" width="160" height="160" loading="lazy" /><p>{t.end.scan}<b>t.me/CheckSen_bot</b></p></div>
+  </div>
+</section>
+</Layout>
