@@ -4412,6 +4412,28 @@ pub mod tests {
         assert!(removes(&reply, true) && !removes(&reply, false));
     }
 
+    #[tokio::test]
+    async fn ai_cannot_make_a_bare_app_link_high_risk() {
+        let mut services = services();
+        judging_as(ScamCategory::Malware, &mut services);
+        let bot = Bot::new("0:test");
+        for (text, level) in [
+            ("https://f-droid.org/F-Droid.apk", 1),
+            ("https://ababank-verify.top/aba.apk", 2),
+            ("Come to our wedding https://example.com/invitation.apk", 2),
+        ] {
+            let msg = message("group", text, None);
+            for progress in [
+                Progress::quiet(&bot, &msg, Lang::En),
+                Progress::silent(&bot, &msg, Lang::En),
+            ] {
+                let (reply, _) = check(&bot, &msg, &[], Lang::En, &services, &progress).await;
+                assert_eq!(severity(&reply), level, "{text}: {}", reply.text);
+                assert!(worth_warning(&reply));
+            }
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_group_sends_ai_only_forwarded_or_suspicious_pictures() {
         use crate::guest::tests::{ok, telegram};
