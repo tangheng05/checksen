@@ -15,6 +15,7 @@ use checksen::verdict::quiz::{
 };
 
 use crate::bot;
+use crate::community;
 use crate::errors;
 use crate::press;
 use crate::share;
@@ -111,7 +112,12 @@ fn button(label: &str, step: Step) -> InlineKeyboardButton {
 }
 
 /// The message a step shows. `inline` says whether a friend can be challenged.
-fn page(step: Step, lang: Lang, inline: bool) -> (String, InlineKeyboardMarkup) {
+fn page(
+    step: Step,
+    lang: Lang,
+    inline: bool,
+    join: Option<InlineKeyboardButton>,
+) -> (String, InlineKeyboardMarkup) {
     let Some(&question) = round(step.seed).get(step.index) else {
         let again = Step::start(step.seed.wrapping_add(1));
         let mut rows = vec![vec![button(AGAIN_BUTTON.get(lang), again)]];
@@ -121,6 +127,7 @@ fn page(step: Step, lang: Lang, inline: bool) -> (String, InlineKeyboardMarkup) 
                 share::quiz_query(step.score, lang),
             )]);
         }
+        rows.extend(join.map(|join| vec![join]));
         return (
             quiz::score_page(step.score, lang),
             InlineKeyboardMarkup::new(rows),
@@ -171,7 +178,7 @@ pub async fn send(bot: &Bot, to: &Message, lang: Lang) -> ResponseResult<()> {
     let seed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs() as u32);
-    let (text, keyboard) = page(Step::start(seed), lang, false);
+    let (text, keyboard) = page(Step::start(seed), lang, false, None);
     let question = bot::answer(bot, to, text)
         .link_preview_options(no_preview())
         .reply_markup(keyboard);
@@ -197,7 +204,9 @@ pub async fn handle_callback(
         return Ok(());
     };
     let lang = message.text().and_then(Lang::of).unwrap_or(Lang::Km);
-    let (text, keyboard) = page(step, lang, services.inline);
+    let join = community::button(services.alert_channel.as_ref(), lang)
+        .filter(|_| message.chat.is_private());
+    let (text, keyboard) = page(step, lang, services.inline, join);
     let edit = bot
         .edit_message_text(message.chat.id, message.id, text)
         .link_preview_options(no_preview())
@@ -211,9 +220,11 @@ pub async fn handle_callback(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::guest::tests::{ok, telegram};
     use checksen::verdict::quiz::{Question, answer_page, score_page};
+    use serde_json::json;
     use std::collections::HashSet;
-    use teloxide::types::InlineKeyboardButtonKind;
+    use teloxide::types::{InlineKeyboardButtonKind, Recipient};
 
     fn buttons(keyboard: &InlineKeyboardMarkup) -> Vec<(String, String)> {
         keyboard
@@ -232,7 +243,7 @@ mod tests {
         assert!(data.len() <= 64, "{data}");
         let step = Step::parse(data).unwrap_or_else(|| panic!("{data} does not parse"));
         assert_eq!(step.data(), data);
-        page(step, lang, true)
+        page(step, lang, true, None)
     }
 
     fn asked(page: &str, lang: Lang) -> &'static Question {
@@ -264,7 +275,7 @@ mod tests {
         for lang in [Lang::Km, Lang::En] {
             for seed in [0, 7, 1_766_000_000, u32::MAX] {
                 for (right, score) in [(true, 5), (false, 0)] {
-                    let (mut text, mut keyboard) = page(Step::start(seed), lang, true);
+                    let (mut text, mut keyboard) = page(Step::start(seed), lang, true, None);
                     for n in 1..=ROUND {
                         assert!(text.contains(&format!("({n}/5)")), "{text}");
                         let question = asked(&text, lang);
@@ -295,7 +306,37 @@ mod tests {
     #[test]
     fn no_challenge_button_without_inline_mode() {
         let end = Step::parse("q:1:5:4:q").unwrap();
-        assert_eq!(buttons(&page(end, Lang::En, false).1).len(), 1);
+        assert_eq!(buttons(&page(end, Lang::En, false, None).1).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn only_the_end_of_a_round_in_someones_own_chat_invites() {
+        for (data, chat, invited) in [
+            ("q:1:5:4:q", "private", true),
+            ("q:1:5:4:q", "group", false),
+            ("q:1:0:0:q", "private", false),
+            ("q:1:0:0:s", "private", false),
+        ] {
+            let (bot, calls) = telegram(|_, _| ok(true.into())).await;
+            let mut services = bot::tests::services();
+            services.alert_channel = Some(Recipient::ChannelUsername("@CheckSenAlerts".to_owned()));
+            let query = serde_json::from_value(json!({
+                "id": "q", "chat_instance": "i", "data": data,
+                "from": {"id": 7, "is_bot": false, "first_name": "Sok"},
+                "message": {
+                    "message_id": 1, "date": 1, "text": "Scam or not?",
+                    "chat": {"id": 7, "type": chat, "first_name": "Sok", "title": "Family"},
+                },
+            }));
+            handle_callback(bot, query.unwrap(), Arc::new(services))
+                .await
+                .unwrap();
+            let shown = calls.of("editMessageText").remove(0);
+            let joins = shown["reply_markup"]
+                .to_string()
+                .contains("t.me/CheckSenAlerts");
+            assert_eq!(joins, invited, "{data} {chat}: {shown}");
+        }
     }
 
     #[test]

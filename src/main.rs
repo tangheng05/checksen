@@ -1,5 +1,6 @@
 mod admin;
 mod bot;
+mod community;
 mod devices;
 mod downloads;
 mod errors;

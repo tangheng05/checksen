@@ -231,10 +231,11 @@ impl PerAi {
 static HELP: LazyLock<PerAi> = LazyLock::new(|| {
     PerAi::new(|ai, lang| {
         format!(
-            "{}\n\n{} {}",
+            "{}\n\n{} {}\n\n{}",
             HELP_BODY.get(lang),
             KEEPS.get(lang),
-            ai.notice().get(lang)
+            ai.notice().get(lang),
+            JOIN_HELP.get(lang)
         )
     })
 });
@@ -333,6 +334,15 @@ pub const NOT_HELPFUL_BUTTON: Text = text("👎 ខុស", "👎 Wrong");
 pub const FEEDBACK_THANKS: Text = text(
     "អរគុណ! មតិរបស់អ្នកជួយឱ្យ CheckSen កាន់តែប្រសើរ។",
     "Thanks! This helps CheckSen get better.",
+);
+pub const JOIN_BUTTON: Text = text("📢 ចូល CheckSen Community", "📢 Join CheckSen Community");
+pub const JOIN_THANKS: Text = text(
+    "អរគុណ! ចូល CheckSen Community ដើម្បីដឹងពីល្បិចបោកប្រាស់ថ្មីៗ។",
+    "Thanks! Join CheckSen Community to hear about new scams.",
+);
+const JOIN_HELP: Text = text(
+    "📢 ចង់ដឹងពីល្បិចបោកប្រាស់ថ្មីៗ? ចូល channel របស់យើង៖ @CheckSenAlerts",
+    "📢 Want to hear about new scams? Join our channel: @CheckSenAlerts",
 );
 pub const FEEDBACK_EXPIRED: Text = text("ប៊ូតុងនេះផុតកំណត់ហើយ។", "This button has expired.");
 pub const FEEDBACK_LIMIT: Text = text(
@@ -4649,6 +4659,9 @@ mod tests {
                 );
             }
             assert!(help(Ai::Off, lang).starts_with(HELP_BODY.get(lang)));
+            for ai in Ai::ALL {
+                assert!(help(ai, lang).ends_with(JOIN_HELP.get(lang)));
+            }
         }
     }
 
