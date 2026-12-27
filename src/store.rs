@@ -167,7 +167,8 @@ impl Store {
             .acquire_timeout(CONNECT_TIMEOUT)
             .connect(url)
             .await?;
-        sqlx::migrate!().run(&pool).await?;
+        // An older version still starts after a newer one added a table.
+        sqlx::migrate!().set_ignore_missing(true).run(&pool).await?;
         Ok(Self::with_pool(pool, secret))
     }
 
