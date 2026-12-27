@@ -19,6 +19,7 @@ mod protect;
 mod quiz;
 mod reports;
 mod share;
+mod spending;
 mod stats;
 mod store;
 mod updates;
@@ -33,6 +34,7 @@ use checksen::alerts::{self, Alerts};
 use checksen::analyzers::abusech::AbuseCh;
 use checksen::analyzers::link::{self, LinkChecker};
 use checksen::analyzers::llm::anthropic::AnthropicClassifier;
+use checksen::analyzers::llm::backup::{Backup, Spending, WithBackup};
 use checksen::analyzers::llm::gemini::GeminiClassifier;
 use checksen::analyzers::llm::{Classifier, Transcriber};
 use checksen::analyzers::reputation::SafeBrowsing;
@@ -79,7 +81,10 @@ async fn main() -> anyhow::Result<()> {
     let offline_links = Arc::new(LinkChecker::offline()?);
     // A deployment that must keep messages away from any AI service sets AI_MODE=off.
     let ai_off = switch("AI_MODE", "on", "off")?;
-    let (classifier, classifier_is_gemini) = if ai_off { (None, false) } else { classifier()? };
+    let (classifier, classifier_is_gemini) = match ai_off {
+        true => (None, false),
+        false => classifier_from_env(2)?,
+    };
     let gemini = |timeout, attempts| -> anyhow::Result<Option<Arc<dyn Transcriber>>> {
         Ok(match ai_off {
             true => None,
@@ -94,14 +99,17 @@ async fn main() -> anyhow::Result<()> {
         tracing::warn!("no transcriber; photos are checked for QR codes only");
     }
     let gemini_paid = switch("GEMINI_PAID", "false", "true")?;
-    let ai = if classifier.is_none() && transcriber.is_none() {
-        verdict::Ai::Off
-    } else if (transcriber.is_some() || classifier_is_gemini) && !gemini_paid {
-        verdict::Ai::Shared
-    } else {
-        verdict::Ai::Private
+    let ai = |backed: bool| {
+        if classifier.is_none() && transcriber.is_none() {
+            verdict::Ai::Off
+        } else if backed {
+            verdict::Ai::Backed
+        } else if (transcriber.is_some() || classifier_is_gemini) && !gemini_paid {
+            verdict::Ai::Shared
+        } else {
+            verdict::Ai::Private
+        }
     };
-    tracing::info!(?ai, "AI mode; /help and the privacy answer say the same");
     let store = match env_var("DATABASE_URL") {
         Some(url) => {
             let secret = env_var("HASH_SECRET").context(
@@ -114,6 +122,32 @@ async fn main() -> anyhow::Result<()> {
             None
         }
     };
+
+    let guard = Arc::new(guard::Guard::new());
+    let spending = store.clone().map(|store| {
+        let guard = guard.clone();
+        Arc::new(spending::Monthly { store, guard }) as Arc<dyn Spending>
+    });
+    let backup = if ai_off {
+        None
+    } else {
+        Backup::from_env(spending)?
+    }
+    .map(Arc::new);
+    let backed = match backup {
+        None => bot::Backed::default(),
+        // The first AI is asked only once, so there is time left for the backup.
+        Some(backup) => bot::Backed {
+            classifier: classifier_from_env(1)?.0.map(|first| {
+                let backup = backup.clone();
+                Arc::new(WithBackup { first, backup }) as Arc<dyn Classifier>
+            }),
+            transcriber: gemini(Duration::from_secs(8), 1)?
+                .map(|first| Arc::new(WithBackup { first, backup }) as Arc<dyn Transcriber>),
+        },
+    };
+    let ai = ai(backed.classifier.is_some() || backed.transcriber.is_some());
+    tracing::info!(?ai, "AI mode; /help and the privacy answer say the same");
 
     if let Some(store) = store.clone() {
         tokio::spawn(purge_old(store));
@@ -177,7 +211,8 @@ async fn main() -> anyhow::Result<()> {
         offline_links,
         classifier,
         transcriber,
-        guard: Arc::new(guard::Guard::new()),
+        backed,
+        guard,
         store: store.clone(),
         clamav,
         virustotal,
@@ -484,13 +519,13 @@ fn parse_switch(name: &str, value: Option<&str>, off: &str, on: &str) -> anyhow:
 }
 
 /// The text classifier, and whether it is Gemini, whose free tier may train on what it's sent.
-fn classifier() -> anyhow::Result<(Option<Arc<dyn Classifier>>, bool)> {
+fn classifier_from_env(attempts: u32) -> anyhow::Result<(Option<Arc<dyn Classifier>>, bool)> {
     let timeout = Duration::from_secs(10);
-    if let Some(classifier) = AnthropicClassifier::from_env(timeout, 2)? {
+    if let Some(classifier) = AnthropicClassifier::from_env(timeout, attempts)? {
         tracing::info!("text checks use Anthropic");
         return Ok((Some(Arc::new(classifier)), false));
     }
-    if let Some(classifier) = GeminiClassifier::from_env(timeout, 2)? {
+    if let Some(classifier) = GeminiClassifier::from_env(timeout, attempts)? {
         tracing::info!("text checks use Gemini");
         return Ok((Some(Arc::new(classifier)), true));
     }

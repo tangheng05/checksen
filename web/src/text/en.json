@@ -51,7 +51,7 @@
     ],
     [
       "AI checks",
-      "Text, photos (including ones with a QR code), voice messages, short audio files and the text of a page behind a link you send are sent to Google Gemini. Google may use them to improve its products and people may review them. That includes a message you tag @CheckSen_bot on in any chat, and messages and pictures that might be a scam in a group protected with /protect. <strong>Hide account numbers and personal details before you send.</strong>"
+      "Text, photos (including ones with a QR code), voice messages, short audio files and the text of a page behind a link you send are sent to Google Gemini. Google may use them to improve its products and people may review them. That includes a message you tag @CheckSen_bot on in any chat, and messages and pictures that might be a scam in a group protected with /protect. If Gemini is busy, text and photos you send to be checked may go to a second outside company's AI instead, which keeps them for up to 30 days and doesn't use them to train its AI. <strong>Hide account numbers and personal details before you send.</strong>"
     ],
     [
       "Private chats you connect",
@@ -293,7 +293,7 @@
       ],
       [
         "Text, photos, audio and text on linked pages",
-        "Google Gemini",
+        "Google Gemini, and a second AI company as a backup",
         "Google may use it and people may read it. Hide account numbers first."
       ]
     ],

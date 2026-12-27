@@ -1,4 +1,5 @@
 pub mod anthropic;
+pub mod backup;
 pub mod gemini;
 
 use std::time::Duration;
@@ -193,6 +194,19 @@ pub trait Transcriber: Send + Sync {
         media: &'a [u8],
         kind: Media,
     ) -> BoxFuture<'a, anyhow::Result<Option<String>>>;
+}
+
+/// What a transcriber answers with.
+#[derive(Deserialize)]
+struct Transcript {
+    is_message: bool,
+    text: String,
+}
+
+impl Transcript {
+    fn message(self) -> Option<String> {
+        self.is_message.then_some(self.text)
+    }
 }
 
 pub const TRANSCRIBE_PROMPT: &str = "\

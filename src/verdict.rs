@@ -171,6 +171,10 @@ const AI_SHARED: Text = text(
     "ដើម្បីឆែក អត្ថបទ រូបភាព (រួមទាំងរូបដែលមានកូដ QR) សារសំឡេង file សំឡេងខ្លីៗ និងអត្ថបទលើទំព័រក្នុង link ដែលអ្នកផ្ញើ អាចត្រូវផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ។ គេអាចយកវាទៅកែលម្អសេវារបស់គេ ហើយមនុស្សក៏អាចមើលឃើញដែរ។ សូមបិទលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
     "To check them, text, images (including ones with a QR code), voice messages, short audio files and the text of a page behind a link you send may be sent to an outside company's AI service, which may use them to improve its service and let people see them. Please hide account numbers and personal details before sending.",
 );
+const AI_BACKED: Text = text(
+    "ដើម្បីឆែក អត្ថបទ រូបភាព (រួមទាំងរូបដែលមានកូដ QR) សារសំឡេង file សំឡេងខ្លីៗ និងអត្ថបទលើទំព័រក្នុង link ដែលអ្នកផ្ញើ អាចត្រូវផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ។ គេអាចយកវាទៅកែលម្អសេវារបស់គេ ហើយមនុស្សក៏អាចមើលឃើញដែរ។ បើសេវានោះរវល់ អត្ថបទ និងរូបភាពអាចត្រូវផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅទីពីរជំនួសវិញ ដែលរក្សាទុកវារហូតដល់ ៣០ ថ្ងៃ តែមិនយកវាទៅបង្វឹក AI របស់គេទេ។ សូមបិទលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
+    "To check them, text, images (including ones with a QR code), voice messages, short audio files and the text of a page behind a link you send may be sent to an outside company's AI service, which may use them to improve its service and let people see them. If that service is busy, text and images may go to a second outside company's AI service instead, which keeps them for up to 30 days and doesn't use them to train its AI. Please hide account numbers and personal details before sending.",
+);
 const AI_PRIVATE: Text = text(
     "ដើម្បីឆែក អត្ថបទ រូបភាព (រួមទាំងរូបដែលមានកូដ QR) សារសំឡេង file សំឡេងខ្លីៗ និងអត្ថបទលើទំព័រក្នុង link ដែលអ្នកផ្ញើ អាចត្រូវផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ។ គេមិនយកវាទៅបង្វឹក AI របស់គេទេ។ ទោះយ៉ាងណា សូមបិទលេខគណនីសិន មុនផ្ញើ។",
     "To check them, text, images (including ones with a QR code), voice messages, short audio files and the text of a page behind a link you send may be sent to an outside company's AI service, which doesn't use them to train its AI. Please still hide account numbers before sending.",
@@ -186,6 +190,8 @@ pub enum Ai {
     /// A free tier that may use what it's sent to improve its service and have people read it.
     #[default]
     Shared,
+    /// The same, and a paid service of a second company when the first one fails.
+    Backed,
     /// A paid service that doesn't train on what it's sent.
     Private,
     /// Rules only.
@@ -193,11 +199,12 @@ pub enum Ai {
 }
 
 impl Ai {
-    const ALL: [Self; 3] = [Self::Shared, Self::Private, Self::Off];
+    const ALL: [Self; 4] = [Self::Shared, Self::Backed, Self::Private, Self::Off];
 
     fn notice(self) -> &'static Text {
         match self {
             Self::Shared => &AI_SHARED,
+            Self::Backed => &AI_BACKED,
             Self::Private => &AI_PRIVATE,
             Self::Off => &AI_OFF,
         }
@@ -205,7 +212,7 @@ impl Ai {
 }
 
 /// Each text built once for every AI mode and language, so callers still get `&'static str`.
-struct PerAi([String; 6]);
+struct PerAi([String; 8]);
 
 impl PerAi {
     fn new(build: impl Fn(Ai, Lang) -> String) -> Self {
@@ -4611,7 +4618,7 @@ mod tests {
     fn help_and_privacy_say_which_ai_sees_messages() {
         let privacy = |ai| answer(Intent::AsksPrivacy, Lang::En, ai).unwrap();
         for lang in [Lang::Km, Lang::En] {
-            for notice in [&AI_SHARED, &AI_PRIVATE] {
+            for notice in [&AI_SHARED, &AI_BACKED, &AI_PRIVATE] {
                 assert!(notice.get(lang).contains("QR"));
                 let page = lang.pick("អត្ថបទលើទំព័រក្នុង link", "the text of a page behind a link");
                 assert!(notice.get(lang).contains(page));
@@ -4621,6 +4628,11 @@ mod tests {
         assert!(privacy(Ai::Shared).contains("may use them to improve its service"));
         assert!(help(Ai::Private, Lang::En).contains("doesn't use them to train its AI"));
         assert!(!privacy(Ai::Private).contains("improve its service"));
+        for ai in Ai::ALL {
+            let second = help(ai, Lang::En).contains("second outside company");
+            assert_eq!(second, ai == Ai::Backed);
+            assert_eq!(privacy(ai).contains("second outside company"), second);
+        }
         for lang in [Lang::Km, Lang::En] {
             let off = [
                 help(Ai::Off, lang),
