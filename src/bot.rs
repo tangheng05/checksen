@@ -41,6 +41,7 @@ use checksen::verdict::{self, Lang, Level, Step, Text};
 use crate::admin::{self, Admins};
 use crate::downloads::Downloads;
 use crate::guard::{Admission, GroupCheck, Guard, ModelCall, Reply, Summary};
+use crate::lists::Lists;
 use crate::private::Owners;
 use crate::programs::{Ask, Found, Programs};
 use crate::protect::{self, Protected};
@@ -111,6 +112,7 @@ pub struct Services {
     pub clamav: Option<ClamAv>,
     pub virustotal: Option<VirusTotalClient>,
     pub abusech: Option<Arc<AbuseCh>>,
+    pub lists: Lists,
     pub max_file_bytes: u32,
     pub big_files: tokio::sync::Semaphore,
     pub small_files: tokio::sync::Semaphore,
@@ -2940,8 +2942,10 @@ async fn scan(bytes: &[u8], services: &Services, progress: &Progress<'_>) -> (Sc
     let heavy = progress.heavy(services).await;
     let packed = tokio::task::block_in_place(|| file::packed_fingerprint(bytes));
     drop(heavy);
+    let file = services.guard.key(("file", sha256.as_str()));
+    let known_virus = services.lists.know_virus(file);
     let clamav = async {
-        let clamav = progress.clamav(services)?;
+        let clamav = progress.clamav(services).filter(|_| !known_virus)?;
         let answer = clamav.scan(bytes, clamav_budget(bytes.len())).await;
         if !matches!(answer, Ok(None)) {
             alerts::tried(Problem::ClamAv, answer.is_ok());
@@ -2984,7 +2988,13 @@ async fn lookups(
     services: &Services,
     progress: &Progress<'_>,
 ) -> (Option<Result<VirusTotal, ()>>, Option<Result<bool, ()>>) {
+    let file = services.guard.key(("file", sha256));
+    let asked = progress.care == Care::Asked;
     let virustotal = async {
+        // Nothing is sent for what is remembered, so any check may use it.
+        if let Some(known) = services.lists.virustotal.get(file, asked) {
+            return Some(Ok(known));
+        }
         let virustotal = progress.virustotal(services)?;
         if !services
             .guard
@@ -2996,7 +3006,10 @@ async fn lookups(
         let answer = tokio::time::timeout(VIRUSTOTAL_BUDGET, virustotal.lookup(sha256)).await;
         alerts::tried(Problem::VirusTotal, matches!(answer, Ok(Ok(_))));
         match answer {
-            Ok(Ok(report)) => Some(Ok(report)),
+            Ok(Ok(report)) => {
+                services.lists.virustotal.keep(file, report);
+                Some(Ok(report))
+            }
             Ok(Err(error)) => {
                 tracing::warn!(%error, "VirusTotal lookup failed");
                 Some(Err(()))
@@ -3008,12 +3021,18 @@ async fn lookups(
         }
     };
     let malwarebazaar = async {
+        if let Some(known) = services.lists.malwarebazaar.get(file, asked) {
+            return Some(Ok(known));
+        }
         let malwarebazaar = progress.malwarebazaar(services)?;
         let answer =
             tokio::time::timeout(VIRUSTOTAL_BUDGET, malwarebazaar.known_file(sha256)).await;
         alerts::tried(Problem::MalwareBazaar, matches!(answer, Ok(Ok(_))));
         match answer {
-            Ok(Ok(known)) => Some(Ok(known)),
+            Ok(Ok(known)) => {
+                services.lists.malwarebazaar.keep(file, known);
+                Some(Ok(known))
+            }
             Ok(Err(error)) => {
                 tracing::warn!(%error, "MalwareBazaar lookup failed");
                 Some(Err(()))
@@ -3511,7 +3530,7 @@ pub fn url_from_entity_text(text: &str) -> Option<Url> {
 #[cfg(test)]
 pub mod tests {
     use std::path::Path;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use checksen::analyzers::llm::{Classification, Confidence};
     use checksen::analyzers::reputation::SafeBrowsing;
@@ -5262,6 +5281,7 @@ pub mod tests {
             clamav: None,
             virustotal: None,
             abusech: None,
+            lists: Lists::default(),
             max_file_bytes: 0,
             big_files: tokio::sync::Semaphore::new(1),
             small_files: tokio::sync::Semaphore::new(1),
@@ -6797,6 +6817,114 @@ pub mod tests {
         assert_eq!(outside.names(), 3);
     }
 
+    /// A ClamAV that calls everything a virus once `learned` is set, and how often it was asked.
+    async fn clamd() -> (ClamAv, Arc<AtomicBool>, Arc<AtomicUsize>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let (learned, asked) = (
+            Arc::new(AtomicBool::new(false)),
+            Arc::<AtomicUsize>::default(),
+        );
+        let (knows, counts) = (learned.clone(), Arc::clone(&asked));
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                socket.read_exact(&mut [0; 10]).await.unwrap();
+                while let Ok(length @ 1..) = socket.read_u32().await {
+                    let mut chunk = vec![0; length as usize];
+                    socket.read_exact(&mut chunk).await.unwrap();
+                }
+                counts.fetch_add(1, Ordering::Relaxed);
+                let answer: &[u8] = match knows.load(Ordering::Relaxed) {
+                    true => b"stream: Test FOUND\0",
+                    false => b"stream: OK\0",
+                };
+                socket.write_all(answer).await.unwrap();
+            }
+        });
+        (ClamAv::at(address), learned, asked)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_remembered_as_clean_is_still_scanned_each_time() {
+        let mut services = services();
+        let (clamav, learned, scanned) = clamd().await;
+        services.clamav = Some(clamav);
+        let msg = message("private", "", None);
+        let bot = Bot::new("0:test");
+        let asked = Progress::new(&bot, &msg, Lang::En);
+        let clean = VirusTotal::Seen {
+            malicious: 0,
+            engines: 70,
+        };
+        let key = services
+            .guard
+            .key(("file", scan::fingerprint(b"new virus").as_str()));
+        services.lists.virustotal.keep(key, clean);
+        services.lists.malwarebazaar.keep(key, false);
+        let (first, _) = scan(b"new virus", &services, &asked).await;
+        assert_eq!(first.virustotal, Some(clean));
+        assert_eq!(first.malwarebazaar, Some(false));
+        assert_eq!(first.clamav_clean, Some(true));
+        learned.store(true, Ordering::Relaxed);
+        let (second, _) = scan(b"new virus", &services, &asked).await;
+        assert_eq!(second.clamav_clean, Some(false));
+        assert_eq!(scanned.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_known_virus_is_told_everywhere_without_asking_anyone() {
+        let (mut services, outside) = Outside::services();
+        let (clamav, _, scanned) = clamd().await;
+        services.clamav = Some(clamav);
+        let bot = Bot::new("0:test");
+        let msg = message("private", "", None);
+        let virus = VirusTotal::Seen {
+            malicious: 40,
+            engines: 70,
+        };
+        let key = services
+            .guard
+            .key(("file", scan::fingerprint(b"MZ virus").as_str()));
+        services.lists.virustotal.keep(key, virus);
+        services.lists.malwarebazaar.keep(key, true);
+        let zip = zipped(&[("setup.exe", b"MZ virus")]);
+        for progress in [
+            Progress::private(&bot, &msg, Lang::En, 7),
+            Progress::quiet(&bot, &msg, Lang::En),
+            Progress::new(&bot, &msg, Lang::En),
+        ] {
+            let (scans, complete) = scan(b"MZ virus", &services, &progress).await;
+            assert!(complete);
+            assert_eq!(scans.virustotal, Some(virus));
+            assert_eq!(scans.malwarebazaar, Some(true));
+            assert_eq!((outside.names(), scanned.load(Ordering::Relaxed)), (0, 0));
+        }
+        // Packed again, it's another file, but the program inside is still known.
+        let private = Progress::private(&bot, &msg, Lang::En, 7);
+        let (scans, _) = scan(&zip, &services, &private).await;
+        assert_eq!(scans.packed.unwrap().virustotal, Some(virus));
+        assert_eq!((outside.names(), scanned.load(Ordering::Relaxed)), (0, 1));
+        // One changed byte makes it a file nobody knows.
+        let (scans, _) = scan(b"MZ virus!", &services, &private).await;
+        assert_eq!((scans.virustotal, scans.malwarebazaar), (None, None));
+        assert_eq!(scanned.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test]
+    async fn a_failed_lookup_is_tried_again() {
+        let (services, outside) = Outside::services();
+        let bot = Bot::new("0:test");
+        let msg = message("private", "", None);
+        let asked = Progress::new(&bot, &msg, Lang::En);
+        for tried in [2, 4] {
+            let failed = lookups("a file", &services, &asked).await;
+            assert_eq!(failed, (Some(Err(())), Some(Err(()))));
+            assert_eq!(outside.names(), tried);
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_file_in_a_private_chat_only_goes_to_a_clamd_on_this_server() {
         let mut services = services();
@@ -7007,6 +7135,7 @@ pub mod tests {
             clamav: _,
             virustotal: _,
             abusech: _,
+            lists: _,
             programs: _,
             // Telegram gets only counts from it.
             alerts: _,

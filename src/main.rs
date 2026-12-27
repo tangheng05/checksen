@@ -10,6 +10,7 @@ mod guide;
 mod inline;
 mod language;
 mod lines;
+mod lists;
 mod logs;
 mod panics;
 mod press;
@@ -182,6 +183,7 @@ async fn main() -> anyhow::Result<()> {
         clamav,
         virustotal,
         abusech,
+        lists: lists::Lists::default(),
         max_file_bytes: max_file_mb * 1024 * 1024,
         big_files: tokio::sync::Semaphore::new(4),
         small_files: tokio::sync::Semaphore::new(12),
