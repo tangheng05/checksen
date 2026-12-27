@@ -5,12 +5,11 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use futures::future::BoxFuture;
 use reqwest::Client;
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
     Classification, Classifier, LISTEN_PROMPT, Media, OUTPUT_FIELDS, Refused, SYSTEM_PROMPT,
-    TRANSCRIBE_PROMPT, Transcriber, output_schema, parse_classification, read_answer,
+    TRANSCRIBE_PROMPT, Transcriber, Transcript, output_schema, parse_classification, read_answer,
     send_with_retry, user_prompt,
 };
 use crate::analyzers::Signal;
@@ -169,15 +168,9 @@ fn parse_response(body: &[u8]) -> anyhow::Result<Classification> {
     parse_classification(&response_text(body)?)
 }
 
-#[derive(Deserialize)]
-struct Transcript {
-    is_message: bool,
-    text: String,
-}
-
 fn parse_transcript(body: &[u8]) -> anyhow::Result<Option<String>> {
     let transcript: Transcript = read_answer(response_text(body)?.as_bytes())?;
-    Ok(transcript.is_message.then_some(transcript.text))
+    Ok(transcript.message())
 }
 
 fn response_text(body: &[u8]) -> anyhow::Result<String> {

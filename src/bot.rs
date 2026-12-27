@@ -102,11 +102,20 @@ pub const MAX_WAIT: Duration = Duration::from_secs(30);
 /// Telegram sends an album's parts within a moment of each other, with no sign of which is last.
 const ALBUM_WAIT: Duration = Duration::from_millis(1500);
 
+/// The same AI with a paid backup behind it, only for people who ask: quiet group checks would
+/// use up its money.
+#[derive(Default)]
+pub struct Backed {
+    pub classifier: Option<Arc<dyn Classifier>>,
+    pub transcriber: Option<Arc<dyn Transcriber>>,
+}
+
 pub struct Services {
     pub links: Arc<LinkChecker>,
     pub offline_links: Arc<LinkChecker>,
     pub classifier: Option<Arc<dyn Classifier>>,
     pub transcriber: Option<Arc<dyn Transcriber>>,
+    pub backed: Backed,
     pub guard: Arc<Guard>,
     pub store: Option<Arc<Store>>,
     pub clamav: Option<ClamAv>,
@@ -1331,11 +1340,21 @@ impl<'a> Progress<'a> {
     }
 
     fn classifier<'s>(&self, services: &'s Services) -> Option<&'s dyn Classifier> {
-        services.classifier.as_deref().filter(|_| self.uses_ai())
+        let backed = &services.backed.classifier;
+        let backed = backed.as_ref().filter(|_| self.care == Care::Asked);
+        backed
+            .or(services.classifier.as_ref())
+            .map(Arc::as_ref)
+            .filter(|_| self.uses_ai())
     }
 
     fn transcriber<'s>(&self, services: &'s Services) -> Option<&'s dyn Transcriber> {
-        services.transcriber.as_deref().filter(|_| self.uses_ai())
+        let backed = &services.backed.transcriber;
+        let backed = backed.as_ref().filter(|_| self.care == Care::Asked);
+        backed
+            .or(services.transcriber.as_ref())
+            .map(Arc::as_ref)
+            .filter(|_| self.uses_ai())
     }
 
     /// Only for someone who asked: a group's voice messages are too personal to send away.
@@ -4412,6 +4431,29 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn only_people_who_ask_get_the_paid_backup() {
+        let mut services = services();
+        let plain = judged_by(&mut services, judges(ScamCategory::Job, true));
+        let mut other = super::tests::services();
+        let paid = judged_by(&mut other, judges(ScamCategory::Job, true));
+        services.backed.classifier = other.classifier.take();
+        let choice = crate::protect::Choice {
+            delete: true,
+            ai: true,
+        };
+        services.protected.set(ChatId(-5), Some(choice));
+        let work = "We need helpers this week, message 012 345 678 to join our team";
+        let msg = message("group", work, None);
+        let bot = Bot::new("0:test");
+        let asked = |judges: &Judges| judges.asked.lock().unwrap().len();
+        quiet_check(&bot, &msg, &me(), &services, Arc::default()).await;
+        assert_eq!((asked(&plain), asked(&paid)), (1, 0));
+        let progress = Progress::silent(&bot, &msg, Lang::En);
+        check(&bot, &msg, &[], Lang::En, &services, &progress).await;
+        assert_eq!((asked(&plain), asked(&paid)), (1, 1));
+    }
+
+    #[tokio::test]
     async fn ai_alone_warns_a_group_but_never_deletes() {
         let work = "We need helpers this week, message 012 345 678 to join our team";
         let (reply, _) = group_finds(true, false, work, false).await;
@@ -5326,6 +5368,7 @@ pub mod tests {
             offline_links: Arc::new(LinkChecker::offline().unwrap()),
             classifier: None,
             transcriber: None,
+            backed: Backed::default(),
             guard: Arc::new(Guard::new()),
             store: None,
             clamav: None,
@@ -7181,6 +7224,7 @@ pub mod tests {
             links: _,
             classifier: _,
             transcriber: _,
+            backed: _,
             listener: _,
             clamav: _,
             virustotal: _,

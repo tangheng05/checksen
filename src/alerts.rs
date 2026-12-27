@@ -99,6 +99,8 @@ problems! {
         "check that clamav-daemon runs and has enough memory.";
     Model, 5, Fails("The AI works again"), "The AI (Gemini or Claude) fails",
         "check its key, quota and status page. The rules still work.";
+    BackupMoney, 1, Every(24), "The backup AI's money for this month is used up",
+        "wait until next month. The first AI and the rules still work.";
     VirusTotal, 5, Fails("VirusTotal works again"), "VirusTotal fails",
         "check its key, quota and status page.";
     MalwareBazaar, 5, Fails("MalwareBazaar works again"), "MalwareBazaar fails",

@@ -43,6 +43,9 @@ const PAGE_CALLS_PER_DAY: u32 = 1_000;
 const GROUP_CALLS_PER_DAY: u32 = 300;
 const ONE_GROUP_CALLS_PER_DAY: u32 = 100;
 const GROUP_CALLS_PER_MINUTE: u32 = 6;
+/// The backup AI is paid for, and its key may be used elsewhere too.
+const BACKUP_CALLS_PER_DAY: u32 = 100;
+const BACKUP_CALLS_PER_MINUTE: u32 = 10;
 // VirusTotal's free key allows 500 lookups a day.
 const FILE_LOOKUPS_PER_DAY: u32 = 450;
 /// Programs behind links: how many one person has downloaded, and how much everyone together.
@@ -644,6 +647,23 @@ impl Guard {
             && self.allow_model_call(call, self.key(("group", chat)))
     }
 
+    /// A call to the paid backup AI, whose money is counted on its own.
+    pub fn allow_backup_call(&self) -> bool {
+        let under = |counts: &Cache<u64, Arc<AtomicU32>>, key: u64, limit: u32| {
+            let count = counts.get_with(key, Arc::default);
+            count.fetch_add(1, Ordering::Relaxed) < limit
+        };
+        under(
+            &self.minutes,
+            self.key("backup ai"),
+            BACKUP_CALLS_PER_MINUTE,
+        ) && under(
+            &self.shares,
+            self.key(("backup ai", today())),
+            BACKUP_CALLS_PER_DAY,
+        )
+    }
+
     /// For a program of at most `most` bytes, all of which count until it is known to be smaller.
     pub fn allow_program(&self, sender: u64, most: u64) -> Option<Allowance> {
         let day = today();
@@ -1067,6 +1087,13 @@ pub mod tests {
             );
             assert!(guard.allow_model_call(call, 2), "{call:?}");
         }
+    }
+
+    #[test]
+    fn the_backup_ai_has_a_limit_for_the_minute() {
+        let guard = Guard::new();
+        let allowed = (0..50).filter(|_| guard.allow_backup_call()).count();
+        assert_eq!(allowed, 10);
     }
 
     #[test]
