@@ -98,11 +98,25 @@
     "free": "Free, nothing to install",
     "high": "High risk",
     "message": [
-      "Your account will be frozen.",
-      "Send me the OTP code",
-      "right away."
+      [
+        "Your account will be",
+        "frozen."
+      ],
+      [
+        "",
+        "Send me the OTP code"
+      ],
+      [
+        "",
+        "right away."
+      ]
     ],
-    "why": "Banks never ask for your code."
+    "notes": [
+      "First, it scares you.",
+      "No real bank asks for this.",
+      "Then it rushes you."
+    ],
+    "sender": "XYZ Bank Support"
   },
   "privacy": {
     "title": "Your messages aren't kept",
@@ -151,7 +165,9 @@
     "sub": "Tap any step to see it on the phone."
   },
   "checks": {
-    "title": "Send it anything you're unsure about"
+    "title": "Send it anything you're unsure about",
+    "sub": "Choose one to see the answer CheckSen gives.",
+    "more": "Show me how"
   },
   "groups": {
     "title": "It can keep watch for you",

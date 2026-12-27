@@ -187,13 +187,13 @@ const GUIDES = [
 
 const JOB = t('ជ្រើសរើសបុគ្គលិកវាយអក្សរ និងឆាត ប្រាក់ខែ $1000 នៅប៉ោយប៉ែត។ មិនត្រូវការបទពិសោធន៍។ 097 XXX XXXX', 'Hiring typing and chat staff, salary $1000, in Poipet. No experience needed. 097 XXX XXXX');
 const stepOf = (id, n) => GUIDES.find((g) => g.id === id).steps[n][1];
-const KINDS = [
-  ['message', t('សារ', 'Messages'), t('សុំលេខកូដ ការងារបោកប្រាស់ ការគំរាម', 'Code requests, fake jobs, threats'), 'message'],
-  ['link', t('Link', 'Links'), t('នាំទៅណា ហើយក្លែងជាអ្នកណា', 'Where it goes and who it copies'), 'link'],
-  ['qr', t('កូដ KHQR', 'KHQR codes'), t('ឈ្មោះអ្នកទទួលពិត និងការកែបន្លំ', 'The real recipient, and any edits'), 'qr'],
-  ['file', t('File និង app', 'Files and apps'), t('មេរោគ និងអ្វីដែល app អាចធ្វើបាន', 'Viruses, and what an app can do'), 'file'],
-  ['shot', t('Screenshot', 'Screenshots'), t('អានអក្សរក្នុងរូប រួចឆែក', 'Reads the text, then checks it'), 'message'],
-  ['voice', t('សារសំឡេង', 'Voice messages'), t('សរសេរជាអក្សរ រួចឆែក', 'Written down, then checked'), 'message'],
+const EXAMPLES = [
+  { name: t('សារ', 'Messages'), note: t('សុំលេខកូដ ការងារបោកប្រាស់ ការគំរាម', 'Code requests, fake jobs, threats'), guide: 'message', screen: bot({ out: OTP, fwd: FROM_BANK }, OTP_REPLY) },
+  { name: t('Link', 'Links'), note: t('នាំទៅណា ហើយក្លែងជាអ្នកណា', 'Where it goes and who it copies'), guide: 'link', screen: stepOf('link', 2) },
+  { name: t('កូដ KHQR', 'KHQR codes'), note: t('ឈ្មោះអ្នកទទួលពិត និងការកែបន្លំ', 'The real recipient, and any edits'), guide: 'qr', screen: stepOf('qr', 1) },
+  { name: t('File និង app', 'Files and apps'), note: t('មេរោគ និងអ្វីដែល app អាចធ្វើបាន', 'Viruses, and what an app can do'), guide: 'file', screen: stepOf('file', 2) },
+  { name: t('Screenshot', 'Screenshots'), note: t('អានអក្សរក្នុងរូប រួចឆែក', 'Reads the text, then checks it'), guide: 'message', screen: bot({ out: '', shot: JOB }, { in: [SUSPICIOUS, t('សារនេះសន្យាថាមានការងារស្រួលៗ តែបានលុយច្រើនពេក ដូចជាចុចឡាយ ឬវាយអក្សរ។', 'This message promises easy work for too much money, like clicking likes or typing.'), t('👉 សូមឆែកតាមលេខ ឬ app ផ្លូវការសិន មុនពេលធ្វើតាមសារនេះ។', '👉 Check through an official number or app before you do what it asks.')], level: 'sus' }) },
+  { name: t('សារសំឡេង', 'Voice messages'), note: t('សរសេរជាអក្សរ រួចឆែក', 'Written down, then checked'), guide: 'message', screen: bot({ out: '', voice: '0:12' }, OTP_REPLY) },
 ];
 
 const COMMANDS = [
@@ -224,4 +224,4 @@ const pick = (value, lang) =>
 
 export const guides = (lang) => pick(GUIDES, lang).map((g) => ({ ...g, steps: g.steps.map(([text, screen]) => ({ text, screen })) }));
 export const commands = (lang) => pick(COMMANDS, lang);
-export const kinds = (lang) => pick(KINDS, lang);
+export const examples = (lang) => pick(EXAMPLES, lang);

@@ -31,6 +31,24 @@ for (const player of document.querySelectorAll('[data-player]')) {
   new IntersectionObserver(([entry]) => { if (!entry.isIntersecting && playing) play(false); }).observe(player);
 }
 
+for (const box of document.querySelectorAll('[data-examples]')) {
+  const picks = [...box.querySelectorAll('[role=tab]')], panels = [...box.querySelectorAll('[role=tabpanel]')];
+  const choose = (i, focus) => {
+    picks.forEach((b, k) => { b.setAttribute('aria-selected', k === i); b.tabIndex = k === i ? 0 : -1; });
+    panels.forEach((p, k) => { p.hidden = k !== i; });
+    if (focus) picks[i].focus();
+  };
+  picks.forEach((b, i) => {
+    b.addEventListener('click', () => choose(i));
+    b.addEventListener('keydown', (e) => {
+      const to = { ArrowDown: i + 1, ArrowRight: i + 1, ArrowUp: i - 1, ArrowLeft: i - 1, Home: 0, End: picks.length - 1 }[e.key];
+      if (to === undefined) return;
+      e.preventDefault();
+      choose((to + picks.length) % picks.length, true);
+    });
+  });
+}
+
 const menu = document.querySelector('.menu');
 document.addEventListener('click', (e) => { if (menu?.open && (!menu.contains(e.target) || e.target.closest('a'))) menu.open = false; });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && menu?.open) menu.open = false; });
