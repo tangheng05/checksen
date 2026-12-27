@@ -235,10 +235,3 @@ export const guides = (lang) => pick(GUIDES, lang).map((g) => ({ ...g, steps: g.
 export const commands = (lang) => pick(COMMANDS, lang);
 export const examples = (lang) => pick(EXAMPLES, lang);
 export const demo = (lang) => pick(DEMO, lang);
-
-const START = [
-  person('XYZ Bank Support', { from: OTP, menu: ['Forward'], tap: 0 }),
-  list('Forward to…', [['sen', 'CheckSen'], ['group', FAMILY]], 0),
-  bot({ in: [HIGH, DEMO[0].why], level: 'high' }),
-];
-export const start = (lang) => pick(START, lang);

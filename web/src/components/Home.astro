@@ -6,10 +6,11 @@ import { SITE, BOT, COMMUNITY, TIKTOK, REPO, TEXT, href } from '../site.js';
 import Quiz from './Quiz.astro';
 import Khqr from './Khqr.astro';
 import { sen } from '../art/sen.js';
-import { guides, examples, demo, start } from '../text/guide.js';
+import { guides, examples, demo } from '../text/guide.js';
 const { lang } = Astro.props;
 const t = TEXT[lang];
 const all = guides(lang), by = Object.fromEntries(all.map((g) => [g.id, g]));
+const ask = demo(lang)[0];
 const KINDS = ['message', 'link', 'qr', 'file', 'shot', 'voice', 'phone', 'paid'];
 const peek = { group: by.group.steps[3].screen, private: by.private.steps[3].screen, anywhere: by.anywhere.steps[2].screen };
 const ld = [
@@ -50,13 +51,10 @@ const ld = [
 
 <section class="full" id="start">
   <h2>{t.start.title}</h2>
-  <ol class="three">
-    {start(lang).map((screen, i) => (
-      <li>
-        <p><span class="n">{i + 1}</span>{t.start.steps[i]}</p>
-        <div class="phone" aria-hidden="true"><div class={`screen on ${screen.view}`}><Screen screen={screen} /></div></div>
-      </li>
-    ))}
+  <ol class="way">
+    <li><div class="step-art step-ask" aria-hidden="true"><p>{ask.text}</p><span class="step-fwd">Forward</span></div><p class="step-do"><span class="n">1</span>{t.start.steps[0]}</p></li>
+    <li><div class="step-art step-pick" aria-hidden="true"><p><i class="face group"></i>{by.group.steps[3].screen.title}</p><p class="on"><i class="face sen"></i>CheckSen</p><p><i class="face person"></i>Dara</p></div><p class="step-do"><span class="n">2</span>{t.start.steps[1]}</p></li>
+    <li><div class="step-art step-told" aria-hidden="true"><svg class="sen-svg" viewBox="-28 -47 56 48" set:html={sen({ face: 'happy', right: 150, left: 30 })} /><div><b>{t.hero.high}</b><p>{ask.why}</p></div></div><p class="step-do"><span class="n">3</span>{t.start.steps[2]}</p></li>
   </ol>
 </section>
 
