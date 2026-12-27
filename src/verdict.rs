@@ -163,7 +163,7 @@ const HOW_TO_REPORT: Text = text(
     "To report a scam:\n• If you lost money or shared a code, call your bank first, on the number in its app.\n• In Telegram, open that account or channel, tap ⋮ and choose Report.\n• Tap 🚩 under a CheckSen reply so it warns others about that number, account or site.\n• Report it to the police online: hotline.police.gov.kh",
 );
 const PRIVACY_CHECKS: Text = text(
-    "🔗 Link និង file\n• Link ត្រូវឆែកជាមួយបញ្ជីគេហទំព័រគ្រោះថ្នាក់របស់ Google និង URLhaus។\n• បើ link នាំទៅរក app ខ្ញុំអាចទាញយកវាមកឆែក រួចលុបចោល។\n• File ត្រូវឆែកលើ server របស់ខ្ញុំ រួចលុបចោល។ ខ្ញុំផ្ញើតែកូដសម្គាល់ (hash) ទៅ VirusTotal និង MalwareBazaar មិនដែលផ្ញើ file ទេ។\n\n👤 Chat ឯកជន (/guard)\n• ឆែកតែលើ server របស់ខ្ញុំ មិនផ្ញើទៅ AI ឬសេវាខាងក្រៅ ហើយមិនរក្សាទុកទេ។",
+    "🔗 Link និង file\n• ខ្ញុំឆែក link ជាមួយបញ្ជីគេហទំព័រគ្រោះថ្នាក់របស់ Google និង URLhaus។\n• បើ link នាំទៅរក app ខ្ញុំអាចទាញយកមកឆែក រួចលុបចោល។\n• ខ្ញុំឆែក file លើ server របស់ខ្ញុំ រួចលុបចោល។ ផ្ញើតែកូដសម្គាល់ (hash) ទៅ VirusTotal និង MalwareBazaar មិនដែលផ្ញើ file ទេ។\n\n👤 Chat ឯកជន (/guard)\n• ឆែកតែលើ server របស់ខ្ញុំ មិនផ្ញើទៅ AI ឬសេវាខាងក្រៅ ហើយមិនរក្សាទុកទេ។",
     "🔗 Links and files\n• Links are checked against Google's and URLhaus's lists of dangerous sites.\n• If a link leads to an app, I may download it to check, then drop it.\n• Files are checked on my server, then deleted. Only a fingerprint (hash) goes to VirusTotal and MalwareBazaar, never the file.\n\n👤 Private chats (/guard)\n• Checked only on my server: never sent to AI or outside services, and not saved.",
 );
 /// Only true while AI is on. Its first line belongs to the private chats section.
@@ -176,23 +176,23 @@ const PRIVACY_FORGET: Text = text(
     "🗑 Tap /forget to delete your reports, anything you shared, and your saved language.",
 );
 const KEEPS: Text = text(
-    "🗂 អ្វីដែលខ្ញុំរក្សាទុក\n• ខ្ញុំមិនរក្សាទុកសារ រូបភាព ឬសារសំឡេងរបស់អ្នកទេ។ បើអ្នកជ្រើសរើសចែករំលែកវា ក្រោយចុច 👎 ខ្ញុំលុបវាក្រោយ ៣០ ថ្ងៃ។\n• ភាសាដែលអ្នកប្រើ៖ ៣០ ថ្ងៃ។\n• ការរាយការណ៍ និង 👍/👎៖ រហូតដល់អ្នកផ្ញើ /forget។\n• ពេលរាយការណ៍៖ រក្សាទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ។\n• លេខ Telegram របស់អ្នកត្រូវបំប្លែងជាកូដ (hash)។",
+    "🗂 អ្វីដែលខ្ញុំរក្សាទុក\n• ខ្ញុំមិនរក្សាទុកសារ រូបភាព ឬសារសំឡេងរបស់អ្នកទេ។ បើអ្នកព្រមចែករំលែកក្រោយចុច 👎 ខ្ញុំលុបក្រោយ ៣០ ថ្ងៃ។\n• ភាសាដែលអ្នកប្រើ៖ ៣០ ថ្ងៃ។\n• ការរាយការណ៍ និង 👍/👎៖ រហូតដល់អ្នកផ្ញើ /forget។\n• ពេលរាយការណ៍ការបោកប្រាស់៖ ទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ។\n• លេខ Telegram របស់អ្នកត្រូវប្ដូរជាកូដ (hash)។",
     "🗂 What I keep\n• Not your messages, images or voice messages. If you choose to share one after tapping 👎, I delete it after 30 days.\n• The language you use: 30 days.\n• Your reports and 👍/👎: until you send /forget.\n• When you report a scam: only that phone number, username, website or QR account.\n• Your Telegram ID is turned into a code (hash).",
 );
 const AI_SHARED: Text = text(
-    "🤖 អ្វីដែល AI មើលឃើញ\n• អត្ថបទ រូបភាព (ទាំងរូប QR) សារសំឡេង file សំឡេងខ្លីៗ និងអត្ថបទលើទំព័រក្នុង link អាចទៅ AI របស់ក្រុមហ៊ុនខាងក្រៅ។\n• គេអាចយកវាទៅកែលម្អសេវារបស់គេ ហើយមនុស្សនៅទីនោះអាចមើលឃើញ។\n• សូមបាំងលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
+    "🤖 អ្វីដែល AI មើលឃើញ\n• អត្ថបទ រូបភាព (ទាំងរូប QR) សារសំឡេង file សំឡេងខ្លីៗ និងអក្សរលើទំព័រក្នុង link អាចទៅ AI ក្រុមហ៊ុនខាងក្រៅ។\n• គេអាចយកទៅកែលម្អសេវា ហើយមនុស្សនៅក្រុមហ៊ុននោះអាចមើលឃើញ។\n• សូមបាំងលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
     "🤖 What AI sees\n• Text, images (QR codes too), voice messages, short audio files and the text of a page behind a link may go to an outside company's AI.\n• That company may use them to improve its service, and people there may see them.\n• Please hide account numbers and personal details before sending.",
 );
 const AI_BACKED: Text = text(
-    "🤖 អ្វីដែល AI មើលឃើញ\n• អត្ថបទ រូបភាព (ទាំងរូប QR) សារសំឡេង file សំឡេងខ្លីៗ និងអត្ថបទលើទំព័រក្នុង link អាចទៅ AI របស់ក្រុមហ៊ុនខាងក្រៅ។\n• គេអាចយកវាទៅកែលម្អសេវារបស់គេ ហើយមនុស្សនៅទីនោះអាចមើលឃើញ។\n• បើ AI នោះរវល់ អត្ថបទ និងរូបភាពអាចទៅ AI របស់ក្រុមហ៊ុនទីពីរ ដែលរក្សាទុករហូតដល់ ៣០ ថ្ងៃ តែមិនយកទៅបង្វឹក AI ទេ។\n• សូមបាំងលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
+    "🤖 អ្វីដែល AI មើលឃើញ\n• អត្ថបទ រូបភាព (ទាំងរូប QR) សារសំឡេង file សំឡេងខ្លីៗ និងអក្សរលើទំព័រក្នុង link អាចទៅ AI ក្រុមហ៊ុនខាងក្រៅ។\n• គេអាចយកទៅកែលម្អសេវា ហើយមនុស្សនៅក្រុមហ៊ុននោះអាចមើលឃើញ។\n• បើ AI នោះរវល់ អត្ថបទ និងរូបភាពអាចទៅ AI ក្រុមហ៊ុនខាងក្រៅមួយទៀត ដែលទុករហូតដល់ ៣០ ថ្ងៃ តែមិនយកទៅបង្វឹកទេ។\n• សូមបាំងលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
     "🤖 What AI sees\n• Text, images (QR codes too), voice messages, short audio files and the text of a page behind a link may go to an outside company's AI.\n• That company may use them to improve its service, and people there may see them.\n• If it's busy, text and images may go to a second outside company's AI, which keeps them for up to 30 days and doesn't train on them.\n• Please hide account numbers and personal details before sending.",
 );
 const AI_PRIVATE: Text = text(
-    "🤖 អ្វីដែល AI មើលឃើញ\n• អត្ថបទ រូបភាព (ទាំងរូប QR) សារសំឡេង file សំឡេងខ្លីៗ និងអត្ថបទលើទំព័រក្នុង link អាចទៅ AI របស់ក្រុមហ៊ុនខាងក្រៅ។\n• គេមិនយកវាទៅបង្វឹក AI របស់គេទេ។\n• ទោះយ៉ាងណា សូមបាំងលេខគណនីសិន មុនផ្ញើ។",
+    "🤖 អ្វីដែល AI មើលឃើញ\n• អត្ថបទ រូបភាព (ទាំងរូប QR) សារសំឡេង file សំឡេងខ្លីៗ និងអក្សរលើទំព័រក្នុង link អាចទៅ AI ក្រុមហ៊ុនខាងក្រៅ។\n• គេមិនយកទៅបង្វឹក AI ទេ។\n• តែសូមបាំងលេខគណនីសិន មុនផ្ញើ។",
     "🤖 What AI sees\n• Text, images (QR codes too), voice messages, short audio files and the text of a page behind a link may go to an outside company's AI.\n• That company doesn't use them to train its AI.\n• Please still hide account numbers before sending.",
 );
 const AI_OFF: Text = text(
-    "🤖 អ្វីដែល AI មើលឃើញ\n• គ្មានទេ។ ខ្ញុំមិនប្រើ AI ដូច្នេះគ្មានសេវា AI ណាមើលឃើញសាររបស់អ្នកឡើយ។",
+    "🤖 អ្វីដែល AI មើលឃើញ\n• គ្មានទេ។ ខ្ញុំមិនប្រើ AI ដូច្នេះគ្មានសេវា AI ណាមើលឃើញសាររបស់អ្នកទេ។",
     "🤖 What AI sees\n• Nothing. I don't use AI, so no AI service sees your messages.",
 );
 
@@ -4690,7 +4690,7 @@ mod tests {
         for lang in [Lang::Km, Lang::En] {
             for notice in [&AI_SHARED, &AI_BACKED, &AI_PRIVATE] {
                 assert!(notice.get(lang).contains("QR"));
-                let page = lang.pick("អត្ថបទលើទំព័រក្នុង link", "the text of a page behind a link");
+                let page = lang.pick("អក្សរលើទំព័រក្នុង link", "the text of a page behind a link");
                 assert!(notice.get(lang).contains(page));
             }
         }
