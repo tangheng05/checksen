@@ -1,6 +1,6 @@
 ---
 import { sen } from '../art/sen.js';
-import { BOT } from '../site.js';
+import { BOT, href } from '../site.js';
 import { QUIZ } from '../text/quiz.js';
 const { lang, t } = Astro.props;
 const q = t.quiz, list = QUIZ[lang];
@@ -10,6 +10,7 @@ const q = t.quiz, list = QUIZ[lang];
     <div class="who-plays">
       <h2>{q.title}</h2>
       <p class="lead">{q.sub}</p>
+      <p class="all-scams"><a href={href(lang, 'scams')}>{t.scams.title}</a></p>
       <svg class="sen-svg" viewBox="-26 -47 52 48" aria-hidden="true" set:html={sen({ face: 'open', right: 35, left: 25 })} />
     </div>
     <div class="play" data-quiz={JSON.stringify(list)} data-score={q.score}>

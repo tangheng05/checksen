@@ -66,7 +66,7 @@ const graph = { '@context': 'https://schema.org', '@graph': ld };
   <footer>
     <div class="wrap">
       <div class="about"><b>CheckSen</b><p>{t.end.note}</p></div>
-      <nav aria-label="CheckSen">{t.nav.map(([to, name]) => <a href={link(to)}>{name}</a>)}</nav>
+      <nav aria-label="CheckSen">{t.nav.map(([to, name]) => <a href={link(to)}>{name}</a>)}<a href={href(lang, 'scams')}>{t.scams.title}</a><a href={href(lang, 'features')}>{t.facts.title}</a></nav>
       <nav aria-label="Links"><a href={BOT}>Telegram bot</a><a href={COMMUNITY}>CheckSen Community</a><a href={TIKTOK}>TikTok</a><a href={REPO}>GitHub</a><a href={`${REPO}/issues`}>{t.end.issue}</a></nav>
       <p class="legal">© 2026 CheckSen. {t.end.licence}. {t.end.by} <a href="https://github.com/udomia">Udomia</a></p>
     </div>

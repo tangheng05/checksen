@@ -1,0 +1,6 @@
+---
+import ScamPage from '../../components/ScamPage.astro';
+import { SCAMS } from '../../text/scams.js';
+export const getStaticPaths = () => SCAMS.map(({ id }) => ({ params: { id } }));
+---
+<ScamPage lang="en" id={Astro.params.id} />

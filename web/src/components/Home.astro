@@ -92,7 +92,7 @@ const ld = [
 
 <section class="full know" id="faq">
   <div class="promise" id="privacy"><Icon name="data" /><h2>{t.privacy.title}</h2><p class="lead">{t.privacy.lead}</p><p><a class="more" href={href(lang, 'privacy')}>{t.privacy.more}</a></p></div>
-  <div class="asks"><h2>{t.faqTitle}</h2><div class="qas">{t.faq.map(([q, a]) => <details><summary>{q}</summary><p>{a}</p></details>)}</div></div>
+  <div class="asks"><h2>{t.faqTitle}</h2><div class="qas">{t.faq.map(([q, a]) => <details><summary>{q}</summary><p>{a}</p></details>)}</div><p class="more-facts"><a href={href(lang, 'features')}>{t.facts.link}</a></p></div>
 </section>
 
 <section class="end">

@@ -1,7 +1,8 @@
 import { SITE, UPDATED, href } from '../site.js';
 import { guides } from '../text/guide.js';
+import { SCAMS } from '../text/scams.js';
 
-const pages = ['', 'guide', ...guides('en').map((g) => `guide/${g.id}`), 'privacy'];
+const pages = ['', 'guide', ...guides('en').map((g) => `guide/${g.id}`), 'scams', ...SCAMS.map((s) => `scams/${s.id}`), 'features', 'privacy'];
 const alternates = (page) => [['km', 'km'], ['en', 'en'], ['x-default', 'en']]
   .map(([tag, lang]) => `<xhtml:link rel="alternate" hreflang="${tag}" href="${SITE}${href(lang, page)}"/>`).join('');
 

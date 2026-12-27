@@ -1,5 +1,5 @@
 {
-  "title": "CheckSen: free scam checker for Cambodia on Telegram",
+  "title": "CheckSen: Free Telegram Scam Checker for Cambodia",
   "description": "Is it a scam? Forward a message, link, KHQR code, file or app to CheckSen on Telegram. Free, in Khmer and English, with an answer in seconds.",
   "ogTitle": "CheckSen: check before you click or pay",
   "faq": [
@@ -416,6 +416,72 @@
     "privacy": [
       "CheckSen privacy: what is kept and who sees it",
       "See what the CheckSen bot keeps, for how long, and what Google Gemini, VirusTotal and others receive. Messages are deleted unless you share one."
+    ]
+  },
+  "scams": {
+    "title": "Common scams in Cambodia",
+    "lead": "Thirteen tricks people meet most. See how each one goes, how to spot it and what to do.",
+    "how": "How it goes",
+    "spot": "How to spot it",
+    "act": "What to do",
+    "ask": "Not sure about a message? Forward it to CheckSen.",
+    "more": "Other scams",
+    "all": "All scams",
+    "seo": [
+      "Common scams in Cambodia and how to spot them",
+      "13 common scams in Cambodia: OTP codes, fake police, prizes, jobs, loans, APK files and more. How each one works, how to spot it and what to do."
+    ]
+  },
+  "facts": {
+    "title": "What CheckSen can do",
+    "lead": "Clear answers about price, limits and features.",
+    "link": "All features and limits",
+    "source": "See the code and test results",
+    "seo": [
+      "CheckSen features, price and limits",
+      "CheckSen is a free, open-source Telegram scam checker for Cambodia. It reads links, KHQR, screenshots, voice and files, and guards groups and private chats."
+    ],
+    "list": [
+      [
+        "Is CheckSen free?",
+        "Yes. Every feature is free, for people and for groups. There are no paid plans and nothing to install."
+      ],
+      [
+        "Is there a limit?",
+        "Each person can make up to 60 checks an hour, so the bot stays fast for everyone. Some AI and virus lookups also have a daily limit."
+      ],
+      [
+        "What can I send?",
+        "Messages, links, KHQR codes, pictures, screenshots, contacts, voice messages of up to 2 minutes, and files or apps of up to 150 MB."
+      ],
+      [
+        "Can it read screenshots?",
+        "Yes. AI reads the text in the picture, and CheckSen checks any QR code in it."
+      ],
+      [
+        "Can it watch my private chats?",
+        "Yes. Send /guard to the bot and connect it in Telegram under Settings → Chat Automation. You don't need Telegram Premium. When someone sends you a scam, it tells only you. It catches less there than when you forward a message, because nothing leaves our server."
+      ],
+      [
+        "Can it protect a Telegram group?",
+        "Yes, for free. Add the bot to the group, then an admin sends /protect. It checks quietly and warns everyone about scams and virus files. With /protect delete, it also removes High risk messages, if you let it delete messages."
+      ],
+      [
+        "Does it check for viruses?",
+        "Yes. It looks inside Android apps, documents and archives, and compares files with known viruses. The file itself is never sent to VirusTotal."
+      ],
+      [
+        "Does it work in Khmer?",
+        "Yes. CheckSen reads and answers in Khmer and English."
+      ],
+      [
+        "How accurate is it?",
+        "We test every change on real scam messages from Cambodia and publish the results. No checker catches everything, so also check with your bank's official app or number."
+      ],
+      [
+        "Who makes it?",
+        "Udomia, in Cambodia. CheckSen is open source, so anyone can read the code and see what happens to a message. It is not a service of any bank or government agency."
+      ]
     ]
   }
 }
