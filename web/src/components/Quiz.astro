@@ -1,0 +1,25 @@
+---
+import { sen } from '../art/sen.js';
+import { BOT } from '../site.js';
+import { QUIZ } from '../text/quiz.js';
+const { lang, t } = Astro.props;
+const q = t.quiz, list = QUIZ[lang];
+---
+<section class="sec quiz" id="quiz">
+  <div class="wrap">
+    <div class="who-plays">
+      <h2>{q.title}</h2>
+      <p class="lead">{q.sub}</p>
+      <svg class="sen-svg" viewBox="-26 -47 52 48" aria-hidden="true" set:html={sen({ face: 'open', right: 35, left: 25 })} />
+    </div>
+    <div class="play" data-quiz={JSON.stringify(list)} data-score={q.score}>
+      <div class="count" aria-hidden="true">{list.map((_, i) => <i class:list={[!i && 'on']}></i>)}</div>
+      <p class="ask">{q.ask}</p>
+      <p class="asked">{list[0][1]}</p>
+      <div class="pick"><button data-pick="true">{q.scam}</button><button data-pick="false">{q.ordinary}</button></div>
+      <div class="told" aria-live="polite" hidden><b data-right={q.right} data-wrong={q.wrong}></b><p></p><button class="btn" data-next={q.next} data-again={q.again}>{q.next}</button><a class="btn line" href={BOT} hidden>{t.openShort}</a></div>
+      <p class="hint"></p>
+      <template data-more>{q.more}</template>
+    </div>
+  </div>
+</section>

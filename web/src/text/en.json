@@ -108,27 +108,7 @@
     "sub": "Forward a message, link, QR code or file to CheckSen on Telegram. In seconds, it tells you the risk, the reason and what to do.",
     "how": "See how to use it",
     "free": "Free, nothing to install",
-    "high": "High risk",
-    "bait": {
-      "christmas": [
-        "Merry Christmas! You won a gift.",
-        "Pay $2 for delivery first",
-        "to get it.",
-        "This message asks you to pay first to get a loan, a job or a prize."
-      ],
-      "newyear": [
-        "Happy New Year! You won $200.",
-        "Send us your OTP code",
-        "to get the money.",
-        "This message asks for an OTP code or password. Real banks and companies never ask for these."
-      ],
-      "normal": [
-        "Your account will be frozen.",
-        "Send me the OTP code",
-        "right away.",
-        "This message asks for an OTP code or password. Real banks and companies never ask for these."
-      ]
-    }
+    "high": "High risk"
   },
   "privacy": {
     "title": "Your messages aren't kept",
@@ -275,5 +255,24 @@
     "phone": "Phone showing"
   },
   "joinTitle": "Hear about new scams",
-  "join": "Join CheckSen Community"
+  "join": "Join CheckSen Community",
+  "wall": {
+    "code": "Asks for your code",
+    "first": "Asks for money first",
+    "job": "Fake job",
+    "police": "Fake police"
+  },
+  "quiz": {
+    "title": "Scam or not?",
+    "sub": "Five messages. Can you tell which ones are scams?",
+    "ask": "If you got this message, is it a scam or an ordinary one?",
+    "scam": "Scam",
+    "ordinary": "Ordinary",
+    "right": "That's right!",
+    "wrong": "Not quite.",
+    "next": "Next",
+    "again": "Play again",
+    "score": "You got {n} of 5",
+    "more": "Not sure about a message? Send it to CheckSen first."
+  }
 }

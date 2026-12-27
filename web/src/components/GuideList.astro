@@ -1,5 +1,6 @@
 ---
 import Layout from './Layout.astro';
+import Icon from './Icon.astro';
 import { TEXT, href } from '../site.js';
 import { guides, commands } from '../text/guide.js';
 const { lang } = Astro.props;
@@ -7,11 +8,11 @@ const t = TEXT[lang], by = Object.fromEntries(guides(lang).map((g) => [g.id, g])
 ---
 <Layout lang={lang} page="guide" title={`${t.guide.title} | CheckSen`} description={t.guide.lead}>
 <section class="head"><div class="wrap"><h1>{t.guide.title}</h1><p class="lead">{t.guide.lead}</p></div></section>
-<a class="urgent" href={href(lang, 'guide/help')}><span class="wrap"><b>{t.urgent[0]}</b><span>{t.urgent[1]}</span></span></a>
+<a class="urgent" href={href(lang, 'guide/help')}><span class="wrap"><Icon name="help" /><b>{t.urgent[0]}</b><span>{t.urgent[1]}</span></span></a>
 <section class="sec">
   <div class="wrap tasks">
     {t.guide.groups.map(([name, ids]) => (
-      <div><h2>{name}</h2><ul>{ids.map((id) => <li><a href={href(lang, `guide/${id}`)}><b>{by[id].name}</b><span>{by[id].lead}</span></a></li>)}</ul></div>
+      <div><h2>{name}</h2><ul>{ids.map((id) => <li><a href={href(lang, `guide/${id}`)}><Icon name={id} /><span><b>{by[id].name}</b><small>{by[id].lead}</small></span></a></li>)}</ul></div>
     ))}
   </div>
 </section>
