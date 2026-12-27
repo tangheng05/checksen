@@ -30,6 +30,7 @@ use checksen::analyzers::link::{self, LinkChecker, Program, Visit, Visited};
 use checksen::analyzers::llm::{
     self, AudioFormat, Classifier, Media, MessageKind, Reading, ScamCategory, Transcriber,
 };
+use checksen::analyzers::maker;
 use checksen::analyzers::page::{self, PageText};
 use checksen::analyzers::scan::{self, ClamAv, VirusTotalClient};
 use checksen::analyzers::senders::{self, Sender};
@@ -2976,7 +2977,10 @@ async fn scan(bytes: &[u8], services: &Services, progress: &Progress<'_>) -> (Sc
     let sha256 = scan::fingerprint(bytes);
     // Unpacking takes a moment for a big program, so other tasks run meanwhile.
     let heavy = progress.heavy(services).await;
-    let packed = tokio::task::block_in_place(|| file::packed_fingerprint(bytes));
+    let (packed, makers) = tokio::task::block_in_place(|| {
+        let packed = file::packed_fingerprint(bytes);
+        (packed, maker::makers(bytes))
+    });
     drop(heavy);
     let file = services.guard.key(("file", sha256.as_str()));
     let known_virus = services.lists.know_virus(file);
@@ -2995,7 +2999,7 @@ async fn scan(bytes: &[u8], services: &Services, progress: &Progress<'_>) -> (Sc
         }
     };
     let packed_lookups = async {
-        let (name, sha256) = packed.as_ref()?;
+        let (name, sha256, _) = packed.as_ref()?;
         let (virustotal, malwarebazaar) = lookups(sha256, services, progress).await;
         Some(Packed {
             name: name.clone(),
@@ -3003,9 +3007,20 @@ async fn scan(bytes: &[u8], services: &Services, progress: &Progress<'_>) -> (Sc
             malwarebazaar: malwarebazaar.and_then(Result::ok),
         })
     };
-    let (clamav, (virustotal, malwarebazaar), packed) =
+    let (clamav, (virustotal, malwarebazaar), packed_scans) =
         tokio::join!(clamav, lookups(&sha256, services, progress), packed_lookups);
-    let scanned = !matches!(clamav, Some(Err(())))
+    let (packed_answer, packed_makers) = match (&packed_scans, &packed) {
+        (Some(scans), Some((.., makers))) => (scans.virustotal, makers.as_slice()),
+        _ => (None, &[][..]),
+    };
+    let own_answer = virustotal.and_then(Result::ok);
+    let (own, inside) = tokio::join!(
+        made_with_virus(&makers, own_answer, services),
+        made_with_virus(packed_makers, packed_answer, services),
+    );
+    let scanned = own.is_ok()
+        && inside.is_ok()
+        && !matches!(clamav, Some(Err(())))
         && !matches!(virustotal, Some(Err(())))
         && !matches!(malwarebazaar, Some(Err(())));
     let scans = Scans {
@@ -3013,12 +3028,30 @@ async fn scan(bytes: &[u8], services: &Services, progress: &Progress<'_>) -> (Sc
         clamav_clean: clamav.and_then(Result::ok),
         virustotal: virustotal.and_then(Result::ok),
         malwarebazaar: malwarebazaar.and_then(Result::ok),
-        packed,
+        packed: packed_scans,
+        made_with_virus: own == Ok(true) || inside == Ok(true),
     };
     (scans, scanned)
 }
 
 /// VirusTotal and MalwareBazaar by fingerprint; `None` when a check isn't set up, `Err` when it failed.
+/// Whether an app that isn't a known virus itself is signed with the key of one. The makers of one
+/// that is are remembered.
+async fn made_with_virus(
+    makers: &[String],
+    answer: Option<VirusTotal>,
+    services: &Services,
+) -> Result<bool, ()> {
+    let Some(store) = services.store.as_deref().filter(|_| !makers.is_empty()) else {
+        return Ok(false);
+    };
+    let made = match answer.is_some_and(VirusTotal::undisputed) {
+        true => store.blame_makers(makers).await.map(|()| false),
+        false => store.made_a_virus(makers).await,
+    };
+    made.map_err(|error| tracing::warn!(%error, "could not read or save makers of viruses"))
+}
+
 async fn lookups(
     sha256: &str,
     services: &Services,
@@ -7003,6 +7036,64 @@ pub mod tests {
         let (scans, _) = scan(b"MZ virus!", &services, &private).await;
         assert_eq!((scans.virustotal, scans.malwarebazaar), (None, None));
         assert_eq!(scanned.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_changed_copy_of_a_virus_is_known_by_its_maker() {
+        const VIRUS: &[u8] = include_bytes!("../tests/apps/virus.apk");
+        const COPY: &[u8] = include_bytes!("../tests/apps/same-maker.apk");
+        const OTHER: &[u8] = include_bytes!("../tests/apps/other-maker.apk");
+        let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+            return;
+        };
+        let store = Store::connect(&url, "test-secret-that-is-at-least-32-bytes")
+            .await
+            .unwrap();
+        let makers = maker::makers(VIRUS);
+        assert_eq!(makers, maker::makers(COPY));
+        assert_ne!(makers, maker::makers(OTHER));
+        store.forgive_makers(&makers).await;
+        let store = Arc::new(store);
+        let mut services = services();
+        services.store = Some(store.clone());
+        let bot = Bot::new("0:test");
+        let msg = message("private", "", None);
+        let asked = Progress::new(&bot, &msg, Lang::En);
+        let answered = |file: &[u8], malicious| {
+            let key = (services.guard).key(("file", scan::fingerprint(file).as_str()));
+            let answer = VirusTotal::Seen {
+                malicious,
+                engines: 70,
+            };
+            services.lists.virustotal.keep(key, answer);
+        };
+        let level = |name: &str, scans: Scans, bytes: &[u8]| {
+            verdict::decide(&file::inspect(name, None, Content::Bytes(bytes), scans))
+        };
+        // Not enough engines agree to blame the maker.
+        answered(VIRUS, 9);
+        assert!(!scan(VIRUS, &services, &asked).await.0.made_with_virus);
+        let (scans, _) = scan(COPY, &services, &asked).await;
+        assert!(!scans.made_with_virus);
+        assert_eq!(level("a.apk", scans, COPY), Level::Suspicious);
+
+        answered(VIRUS, 10);
+        assert!(!scan(VIRUS, &services, &asked).await.0.made_with_virus);
+        let zip = zipped(&[("photos/a.apk", COPY)]);
+        for progress in [
+            Progress::private(&bot, &msg, Lang::En, 7),
+            Progress::quiet(&bot, &msg, Lang::En),
+            Progress::new(&bot, &msg, Lang::En),
+        ] {
+            for (name, bytes) in [("a.apk", COPY), ("a.zip", &zip)] {
+                let (scans, complete) = scan(bytes, &services, &progress).await;
+                assert!(scans.made_with_virus && complete, "{name}");
+                assert_eq!(level(name, scans, bytes), Level::HighRisk, "{name}");
+            }
+            let (scans, _) = scan(OTHER, &services, &progress).await;
+            assert!(!scans.made_with_virus);
+        }
+        store.forgive_makers(&makers).await;
     }
 
     #[tokio::test]

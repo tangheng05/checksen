@@ -2510,6 +2510,10 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "App នេះអាចអានសារ SMS និងគ្រប់គ្រងអេក្រង់របស់អ្នក ដូច app លួចលុយពីគណនីធនាគារដែរ។",
             "This app can read your text messages and take over your screen, the way apps that steal from bank accounts work.",
         ),
+        Signal::VirusMaker => (
+            "អ្នកដែលបង្កើត app នេះ ក៏បានបង្កើត app មួយទៀតដែល antivirus ច្រើនប្រាប់ថាជាមេរោគដែរ។ កុំដំឡើងវា។",
+            "Whoever made this app also made one that many antivirus programs call a virus. Don't install it.",
+        ),
         Signal::TamperedApp => (
             "App នេះត្រូវគេខ្ចប់ខុសពីធម្មតា ធ្វើឱ្យប្រព័ន្ធស្កេនអានវាមិនបាន។ App ធម្មតាមិនធ្វើបែបនេះទេ។",
             "This app is packed in an unusual way that stops scanners from reading it. Normal apps don't do this.",

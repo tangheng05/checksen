@@ -7,6 +7,7 @@ pub mod intent;
 pub mod khqr;
 pub mod link;
 pub mod llm;
+pub mod maker;
 mod packed;
 pub mod page;
 pub mod pictures;
@@ -145,6 +146,8 @@ pub enum Signal {
     LockedDocument,
     KnownMalware(Detector),
     FlaggedByFewEngines(u16),
+    /// An app signed with the key of an app that is a known virus.
+    VirusMaker,
     AppPower(Power),
     StealsCodes,
     /// An app whose manifest is packed so that scanners can't read it.
@@ -255,6 +258,7 @@ impl Signal {
             | Self::PasteCommand
             | Self::RemoteAccess
             | Self::MalwareFile
+            | Self::VirusMaker
             | Self::DangerousFile(_)
             | Self::ProgramInArchive
             | Self::MacroDocument
