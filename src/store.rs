@@ -770,6 +770,52 @@ impl Store {
         .await
     }
 
+    /// Remembers who made an app that is a virus.
+    pub async fn blame_makers(&self, makers: &[String]) -> anyhow::Result<()> {
+        self.timed(async {
+            sqlx::query(
+                "INSERT INTO virus_makers (maker) SELECT DISTINCT unnest($1::text[])
+             ON CONFLICT (maker) DO UPDATE SET last_seen = CURRENT_DATE",
+            )
+            .bind(makers)
+            .execute(&self.pool)
+            .await?;
+            Ok(())
+        })
+        .await
+    }
+
+    #[cfg(test)]
+    pub async fn forgive_makers(&self, makers: &[String]) {
+        let forgiven = sqlx::query("DELETE FROM virus_makers WHERE maker = ANY($1)").bind(makers);
+        forgiven.execute(&self.pool).await.unwrap();
+    }
+
+    /// Whether any of them made a virus.
+    pub async fn made_a_virus(&self, makers: &[String]) -> anyhow::Result<bool> {
+        self.timed(async {
+            Ok(sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM virus_makers WHERE maker = ANY($1))",
+            )
+            .bind(makers)
+            .fetch_one(&self.pool)
+            .await?)
+        })
+        .await
+    }
+
+    pub async fn purge_makers(&self) -> anyhow::Result<u64> {
+        self.timed(async {
+            Ok(
+                sqlx::query("DELETE FROM virus_makers WHERE last_seen < CURRENT_DATE - 365")
+                    .execute(&self.pool)
+                    .await?
+                    .rows_affected(),
+            )
+        })
+        .await
+    }
+
     /// Each protected group, with whether it deletes High risk messages and whether it uses AI.
     pub async fn protected_chats(&self) -> anyhow::Result<Vec<(i64, bool, bool)>> {
         self.timed(async {
@@ -994,7 +1040,7 @@ mod tests {
             subject: "text",
             signals: Vec::new(),
         };
-        let calls: [BoxFuture<bool>; 26] = [
+        let calls: [BoxFuture<bool>; 29] = [
             Box::pin(store.ask().map(|done| done.is_err())),
             Box::pin(store.reporters_of(&site).map(|done| done.is_err())),
             Box::pin(store.next_to_review(0).map(|done| done.is_err())),
@@ -1025,6 +1071,9 @@ mod tests {
             Box::pin(store.unprotect(1).map(|done| done.is_err())),
             Box::pin(store.reserve_spending(day, 1, 1).map(|done| done.is_err())),
             Box::pin(store.settle_spending(day, 1).map(|done| done.is_err())),
+            Box::pin(store.blame_makers(&[]).map(|done| done.is_err())),
+            Box::pin(store.made_a_virus(&[]).map(|done| done.is_err())),
+            Box::pin(store.purge_makers().map(|done| done.is_err())),
             Box::pin(store.protect(1, false, true).map(|done| done.is_err())),
             Box::pin(store.unclaim_week(day).map(|done| done.is_err())),
             Box::pin(store.mark_posted(day, true).map(|done| done.is_err())),
@@ -1428,6 +1477,34 @@ mod tests {
             .execute(&store.pool)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn makers_of_a_virus_are_remembered_for_a_year() {
+        let Some(store) = database().await else {
+            return;
+        };
+        let maker = |name: &str| format!("test-{name}-{}", unique_user());
+        let (bad, other) = (maker("bad"), maker("other"));
+        let both = [other.clone(), bad.clone()];
+        assert!(!store.made_a_virus(&both).await.unwrap());
+        for _ in 0..2 {
+            let twice = [bad.clone(), bad.clone()];
+            store.blame_makers(&twice).await.unwrap();
+        }
+        assert!(store.made_a_virus(&both).await.unwrap());
+        assert!(!store.made_a_virus(&[other]).await.unwrap());
+        assert!(!store.made_a_virus(&[]).await.unwrap());
+        for (days, kept) in [(365, true), (366, false)] {
+            sqlx::query("UPDATE virus_makers SET last_seen = CURRENT_DATE - $2 WHERE maker = $1")
+                .bind(&bad)
+                .bind(days)
+                .execute(&store.pool)
+                .await
+                .unwrap();
+            store.purge_makers().await.unwrap();
+            assert_eq!(store.made_a_virus(&both).await.unwrap(), kept);
+        }
     }
 
     #[tokio::test]

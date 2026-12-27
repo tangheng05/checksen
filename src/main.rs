@@ -537,7 +537,8 @@ fn classifier_from_env(attempts: u32) -> anyhow::Result<(Option<Arc<dyn Classifi
     Ok((None, false))
 }
 
-/// Shared messages and saved languages are deleted after 30 days, so check every hour.
+/// Shared messages and saved languages are deleted after 30 days, and makers of viruses after a
+/// year, so check every hour.
 async fn purge_old(store: Arc<store::Store>) {
     let mut hourly = tokio::time::interval(Duration::from_secs(60 * 60));
     loop {
@@ -551,6 +552,9 @@ async fn purge_old(store: Arc<store::Store>) {
             Ok(0) => {}
             Ok(removed) => tracing::info!(removed, "deleted languages saved over 30 days ago"),
             Err(error) => tracing::warn!(%error, "could not delete old saved languages"),
+        }
+        if let Err(error) = store.purge_makers().await {
+            tracing::warn!(%error, "could not delete old makers of viruses");
         }
     }
 }

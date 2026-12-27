@@ -7,7 +7,7 @@ use url::Url;
 
 use super::inside::{self, OLE, Power};
 use super::pictures::{self, Pictures};
-use super::{Check, Signal, Subject, khqr, packed, rar, scan};
+use super::{Check, Signal, Subject, khqr, maker, packed, rar, scan};
 
 pub(super) const RTF: &[u8] = br"{\rt";
 /// Pictures up to this size get the full photo check instead.
@@ -132,6 +132,8 @@ pub struct Scans {
     pub malwarebazaar: Option<bool>,
     /// The same lookups for a program packed inside an archive.
     pub packed: Option<Packed>,
+    /// The app, or one packed inside, is signed with the key of a known virus.
+    pub made_with_virus: bool,
     /// ClamAV failed or ran out of time.
     pub unfinished: bool,
 }
@@ -143,9 +145,9 @@ pub struct Packed {
     pub malwarebazaar: Option<bool>,
 }
 
-/// The name and fingerprint of the first program packed in a zip or 7z: archives are repacked all
+/// The name, fingerprint and makers of the first program packed in a zip or 7z: archives are repacked all
 /// the time, but the program inside is often already known.
-pub fn packed_fingerprint(bytes: &[u8]) -> Option<(String, String)> {
+pub fn packed_fingerprint(bytes: &[u8]) -> Option<(String, String, Vec<String>)> {
     let is_7z = bytes.starts_with(packed::SEVEN_Z);
     if !is_7z && !(bytes.starts_with(b"PK\x03\x04") && zip_kind(bytes) == FileKind::Archive) {
         return None;
@@ -166,7 +168,7 @@ pub fn packed_fingerprint(bytes: &[u8]) -> Option<(String, String)> {
             (room, inside::zip_entry(bytes, &name, MAX_PACKED_BYTES))
         };
         if let Some(program) = program {
-            return Some((name, scan::fingerprint(&program)));
+            return Some((name, scan::fingerprint(&program), maker::makers(&program)));
         }
     }
     None
@@ -182,6 +184,17 @@ impl VirusTotal {
     /// Enough engines agree that it's a virus.
     pub fn confirmed(self) -> bool {
         matches!(self, Self::Seen { malicious: 3.., .. })
+    }
+
+    /// Enough to also blame whoever made it.
+    pub fn undisputed(self) -> bool {
+        matches!(
+            self,
+            Self::Seen {
+                malicious: 10..,
+                ..
+            }
+        )
     }
 }
 
@@ -631,6 +644,9 @@ pub fn inspect(name: &str, mime: Option<&str>, content: Content, scans: Scans) -
     }
     if scans.clamav_clean == Some(false) {
         signals.push(Signal::KnownMalware(Detector::ClamAv));
+    }
+    if scans.made_with_virus {
+        signals.push(Signal::VirusMaker);
     }
     let mut unique = Vec::with_capacity(signals.len());
     for signal in signals {
@@ -1126,7 +1142,8 @@ mod tests {
             packed_fingerprint(&zip),
             Some((
                 "course.pdf.exe".to_owned(),
-                scan::fingerprint(b"MZ program")
+                scan::fingerprint(b"MZ program"),
+                Vec::new()
             ))
         );
         assert_eq!(packed_fingerprint(&zipped(&[("a.jpg", b"x")])), None);
@@ -1535,7 +1552,8 @@ mod tests {
             packed_fingerprint(&packed),
             Some((
                 "course.pdf.exe".to_owned(),
-                scan::fingerprint(b"MZ program")
+                scan::fingerprint(b"MZ program"),
+                Vec::new()
             ))
         );
         assert_eq!(packed_fingerprint(&sevenz_with(&[("a.jpg", b"x")])), None);
