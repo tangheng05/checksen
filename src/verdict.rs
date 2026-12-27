@@ -83,6 +83,8 @@ pub const WELCOME: Text = text(
     "សួស្តី! ខ្ញុំជា CheckSen 👋\nមុននឹងចុច link ឬបង់ប្រាក់ សូមផ្ញើវាមកឱ្យខ្ញុំឆែកសិន៖\n• សារដែលអ្នកមិនច្បាស់ (forward មកក៏បាន)\n• link\n• កូដ KHQR ឬ screenshot\n• file ដូចជា .apk\n\nក្នុងរយៈពេលប៉ុន្មានវិនាទី ខ្ញុំនឹងប្រាប់កម្រិតហានិភ័យ និងមូលហេតុ។ ចុច /help ដើម្បីដឹងបន្ថែម។\n\nI reply in English too: just write to me in English.",
     "Hi! I'm CheckSen 👋\nBefore you click a link or pay, send it to me first:\n• a message you're unsure about (forwarding works)\n• a link\n• a KHQR code or a screenshot\n• a file, like an .apk\n\nWithin seconds I'll tell you the risk level and why. Tap /help to learn more.",
 );
+pub const TRY_QUIZ_BUTTON: Text = text("🎮 សាកលេង quiz", "🎮 Try the quiz");
+pub const COMMON_SCAMS_BUTTON: Text = text("📚 ល្បិចបោកប្រាស់ទូទៅ", "📚 Common scams");
 pub const GREETING: Text = text(
     "សួស្តី! 👋 ផ្ញើសារ link កូដ QR ឬ screenshot ដែលអ្នកមិនច្បាស់ មកឱ្យខ្ញុំឆែក។",
     "Hi! 👋 Send me a message, link, QR code or screenshot you're unsure about, and I'll check it.",

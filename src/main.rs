@@ -25,6 +25,7 @@ mod spending;
 mod stats;
 mod store;
 mod updates;
+mod welcome;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -394,6 +395,11 @@ fn handlers() -> UpdateHandler<RequestError> {
             Update::filter_callback_query()
                 .filter(quiz::is_quiz)
                 .endpoint(quiz::handle_callback),
+        )
+        .branch(
+            Update::filter_callback_query()
+                .filter(welcome::is_welcome)
+                .endpoint(welcome::handle_callback),
         )
         .branch(
             Update::filter_callback_query()

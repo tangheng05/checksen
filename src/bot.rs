@@ -50,7 +50,7 @@ use crate::reports;
 use crate::share;
 use crate::stats::{self, Stats};
 use crate::store::Store;
-use crate::{devices, errors, guide, language, panics, quiz};
+use crate::{devices, errors, guide, language, panics, quiz, welcome};
 
 const MAX_PHOTO_BYTES: u32 = file::BIG_PICTURE_BYTES as u32;
 /// Long enough for any scam call script; longer ones are music or lectures.
@@ -473,7 +473,11 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         _ => own.map(|text| text.get(lang)),
     };
     if let Some(text) = fixed {
-        send(answer(&bot, target, text)).await?;
+        let mut reply = answer(&bot, target, text);
+        if msg.chat.is_private() && text == verdict::WELCOME.get(lang) {
+            reply = reply.reply_markup(welcome::keyboard(lang));
+        }
+        send(reply).await?;
         return Ok(());
     }
     let Some(key) = key else {
@@ -590,7 +594,7 @@ fn unchecked(msg: &Message, ai: verdict::Ai, lang: Lang) -> &'static str {
     }
 }
 
-async fn send_guide(bot: &Bot, to: &Message, lang: Lang) -> ResponseResult<()> {
+pub async fn send_guide(bot: &Bot, to: &Message, lang: Lang) -> ResponseResult<()> {
     let guide = answer(bot, to, verdict::scams_guide(lang));
     send(guide.reply_markup(guide::keyboard(lang))).await?;
     Ok(())
