@@ -178,6 +178,13 @@ pub enum VirusTotal {
     Seen { malicious: u16, engines: u16 },
 }
 
+impl VirusTotal {
+    /// Enough engines agree that it's a virus.
+    pub fn confirmed(self) -> bool {
+        matches!(self, Self::Seen { malicious: 3.., .. })
+    }
+}
+
 pub fn kind_from_name(name: &str) -> Option<FileKind> {
     let extension = name.rsplit_once('.')?.1.trim().to_ascii_lowercase();
     kind_from_extension(&extension)
@@ -675,7 +682,7 @@ fn is_plain_text(bytes: &[u8]) -> bool {
 
 fn lookup_signals(virustotal: Option<VirusTotal>, bazaar: Option<bool>, signals: &mut Vec<Signal>) {
     match virustotal {
-        Some(VirusTotal::Seen { malicious, .. }) if malicious >= 3 => {
+        Some(seen @ VirusTotal::Seen { malicious, .. }) if seen.confirmed() => {
             signals.push(Signal::KnownMalware(Detector::VirusTotal(malicious)));
         }
         Some(VirusTotal::Seen { malicious, .. }) if malicious > 0 => {
