@@ -235,3 +235,10 @@ export const guides = (lang) => pick(GUIDES, lang).map((g) => ({ ...g, steps: g.
 export const commands = (lang) => pick(COMMANDS, lang);
 export const examples = (lang) => pick(EXAMPLES, lang);
 export const demo = (lang) => pick(DEMO, lang);
+
+const START = [
+  GUIDES[0].steps[0][1],
+  GUIDES[0].steps[1][1],
+  bot({ out: OTP, fwd: FROM_BANK }, { in: [HIGH, DEMO[0].why], level: 'high' }),
+];
+export const start = (lang) => pick(START, lang);
