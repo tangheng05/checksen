@@ -141,9 +141,10 @@ pub mod tests {
         let mut services = vec![Arc::new(bot::tests::services())];
         services.extend(with_store().await);
         for services in services {
-            let mut forged: Vec<String> = ["q:1:0:0:q", "g:Codes", "g:list", "l:en", "d:Mac"]
-                .map(str::to_owned)
-                .into();
+            let mut forged: Vec<String> =
+                ["q:1:0:0:q", "g:Codes", "g:list", "w:quiz", "l:en", "d:Mac"]
+                    .map(str::to_owned)
+                    .into();
             if let Some(store) = &services.store {
                 forged.extend(store.callback_data(true, "sok@abaa"));
                 forged.push(store.report_callback(1));
