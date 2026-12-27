@@ -187,13 +187,19 @@ const GUIDES = [
 
 const JOB = t('ជ្រើសរើសបុគ្គលិកវាយអក្សរ និងឆាត ប្រាក់ខែ $1000 នៅប៉ោយប៉ែត។ មិនត្រូវការបទពិសោធន៍។ 097 XXX XXXX', 'Hiring typing and chat staff, salary $1000, in Poipet. No experience needed. 097 XXX XXXX');
 const stepOf = (id, n) => GUIDES.find((g) => g.id === id).steps[n][1];
+const DEMO = [
+  [t('ធនាគារ', 'Bank'), 'XYZ Bank Support', OTP, t('ធនាគារមិនដែលសុំលេខកូដ OTP ទេ។ កុំប្រាប់លេខកូដនេះទៅអ្នកណា។', "Banks never ask for your OTP code. Don't share it with anyone.")],
+  [t('រង្វាន់', 'Prize'), 'Lucky Draw', t('អបអរសាទរ! អ្នកឈ្នះ iPhone មួយគ្រឿង។ បង់ថ្លៃដឹក $15 ថ្ងៃនេះ ដើម្បីទទួលរង្វាន់។', "You've won an iPhone! Pay the $15 delivery fee today to get your prize."), t('រង្វាន់ពិតមិនឱ្យបង់លុយមុនទេ។ កុំផ្ទេរលុយ។', "Real prizes don't ask you to pay first. Don't send money.")],
+  [t('ការងារ', 'Job'), 'Online Jobs', t('ការងារធ្វើនៅផ្ទះ ចុច like វីដេអូ បានលុយ $50 ក្នុងមួយថ្ងៃ។ បង់លុយកក់ $20 សិន ដើម្បីចាប់ផ្តើម។', 'Work from home: tap Like on videos and earn $50 a day. Pay a $20 deposit to start.'), t('ការងារពិតមិនឱ្យបង់លុយមុនទេ។ កុំផ្ទេរលុយ។', "Real jobs don't ask you to pay first. Don't send money.")],
+];
+
 const EXAMPLES = [
-  { name: t('សារ', 'Messages'), note: t('សុំលេខកូដ ការងារបោកប្រាស់ ការគំរាម', 'Code requests, fake jobs, threats'), guide: 'message', screen: bot({ out: OTP, fwd: FROM_BANK }, OTP_REPLY) },
-  { name: t('Link', 'Links'), note: t('នាំទៅណា ហើយក្លែងជាអ្នកណា', 'Where it goes and who it copies'), guide: 'link', screen: stepOf('link', 2) },
-  { name: t('កូដ KHQR', 'KHQR codes'), note: t('ឈ្មោះអ្នកទទួលពិត និងការកែបន្លំ', 'The real recipient, and any edits'), guide: 'qr', screen: stepOf('qr', 1) },
-  { name: t('File និង app', 'Files and apps'), note: t('មេរោគ និងអ្វីដែល app អាចធ្វើបាន', 'Viruses, and what an app can do'), guide: 'file', screen: stepOf('file', 2) },
-  { name: t('Screenshot', 'Screenshots'), note: t('អានអក្សរក្នុងរូប រួចឆែក', 'Reads the text, then checks it'), guide: 'message', screen: bot({ out: '', shot: JOB }, { in: [SUSPICIOUS, t('សារនេះសន្យាថាមានការងារស្រួលៗ តែបានលុយច្រើនពេក ដូចជាចុចឡាយ ឬវាយអក្សរ។', 'This message promises easy work for too much money, like clicking likes or typing.'), t('👉 សូមឆែកតាមលេខ ឬ app ផ្លូវការសិន មុនពេលធ្វើតាមសារនេះ។', '👉 Check through an official number or app before you do what it asks.')], level: 'sus' }) },
-  { name: t('សារសំឡេង', 'Voice messages'), note: t('សរសេរជាអក្សរ រួចឆែក', 'Written down, then checked'), guide: 'message', screen: bot({ out: '', voice: '0:12' }, OTP_REPLY) },
+  { name: t('សារ', 'Messages'), guide: 'message', screen: bot({ out: OTP, fwd: FROM_BANK }, OTP_REPLY) },
+  { name: t('Link', 'Links'), guide: 'link', screen: stepOf('link', 2) },
+  { name: t('កូដ KHQR', 'KHQR codes'), guide: 'qr', screen: stepOf('qr', 1) },
+  { name: t('File និង app', 'Files and apps'), guide: 'file', screen: stepOf('file', 2) },
+  { name: t('Screenshot', 'Screenshots'), guide: 'message', screen: bot({ out: '', shot: JOB }, { in: [SUSPICIOUS, t('សារនេះសន្យាថាមានការងារស្រួលៗ តែបានលុយច្រើនពេក ដូចជាចុចឡាយ ឬវាយអក្សរ។', 'This message promises easy work for too much money, like clicking likes or typing.'), t('👉 សូមឆែកតាមលេខ ឬ app ផ្លូវការសិន មុនពេលធ្វើតាមសារនេះ។', '👉 Check through an official number or app before you do what it asks.')], level: 'sus' }) },
+  { name: t('សារសំឡេង', 'Voice messages'), guide: 'message', screen: bot({ out: '', voice: '0:12' }, OTP_REPLY) },
 ];
 
 const COMMANDS = [
@@ -225,3 +231,4 @@ const pick = (value, lang) =>
 export const guides = (lang) => pick(GUIDES, lang).map((g) => ({ ...g, steps: g.steps.map(([text, screen]) => ({ text, screen })) }));
 export const commands = (lang) => pick(COMMANDS, lang);
 export const examples = (lang) => pick(EXAMPLES, lang);
+export const demo = (lang) => pick(DEMO, lang);

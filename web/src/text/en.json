@@ -92,31 +92,15 @@
     ]
   ],
   "hero": {
-    "title": "Not sure it's real? Check it first.",
-    "sub": "Forward a message, link, QR code or file to CheckSen on Telegram. In seconds, it tells you the risk, the reason and what to do.",
+    "title": [
+      "Is it a scam?",
+      "Ask CheckSen."
+    ],
+    "sub": "Got a strange message, link, QR code or file? Forward it to our Telegram bot. It answers in seconds.",
     "how": "See how to use it",
-    "free": "Free, nothing to install",
     "high": "High risk",
-    "message": [
-      [
-        "Your account will be",
-        "frozen."
-      ],
-      [
-        "",
-        "Send me the OTP code"
-      ],
-      [
-        "",
-        "right away."
-      ]
-    ],
-    "notes": [
-      "First, it scares you.",
-      "No real bank asks for this.",
-      "Then it rushes you."
-    ],
-    "sender": "XYZ Bank Support"
+    "got": "You got this message",
+    "says": "CheckSen answers"
   },
   "privacy": {
     "title": "Your messages aren't kept",
@@ -161,8 +145,7 @@
     "See what to do now"
   ],
   "start": {
-    "title": "Three steps, in the app you already use",
-    "sub": "Tap any step to see it on the phone."
+    "title": "Check a message in 3 steps"
   },
   "checks": {
     "title": "Send it anything you're unsure about",
@@ -175,19 +158,19 @@
       [
         "group",
         "In your group",
-        "Family, work or school. It checks quietly and warns everyone when something looks like a scam. It can also delete clear scams.",
+        "It checks quietly and warns everyone about scams.",
         "Send /protect in the group"
       ],
       [
         "private",
         "In your private chats",
-        "When someone sends you a scam, it tells you in your own chat. The other person sees nothing.",
+        "If someone sends you a scam, only you get a warning.",
         "Send /guard to the bot"
       ],
       [
         "anywhere",
         "In any other chat",
-        "Type its name and paste the message. The answer is posted right there.",
+        "Paste a message and the answer appears right there.",
         "Type @CheckSen_bot"
       ]
     ]
