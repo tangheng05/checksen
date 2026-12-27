@@ -47,7 +47,7 @@
     ],
     [
       "Files",
-      "Downloaded to our server, checked and deleted. ClamAV runs on our own server; VirusTotal and MalwareBazaar get only the file's fingerprint (a hash), never the file. What VirusTotal and MalwareBazaar say is remembered in memory for up to 7 days, under a code made from the file. Links inside are checked without being opened."
+      "Downloaded, checked, then deleted. ClamAV runs on our own server. VirusTotal and MalwareBazaar get only the file's code (a hash), never the file, and we remember their answers for up to 7 days. Links inside are checked without being opened."
     ],
     [
       "AI checks",
