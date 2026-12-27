@@ -162,30 +162,38 @@ const HOW_TO_REPORT: Text = text(
     "ដើម្បីរាយការណ៍ការបោកប្រាស់៖\n• បើអ្នកបានបាត់លុយ ឬប្រាប់លេខកូដ សូមតេទៅធនាគាររបស់អ្នកមុនគេ តាមលេខក្នុង app។\n• ក្នុង Telegram សូមបើកគណនី ឬ channel នោះ ចុច ⋮ ហើយជ្រើស Report។\n• ចុច 🚩 នៅក្រោមចម្លើយរបស់ CheckSen ដើម្បីឱ្យ CheckSen ព្រមានអ្នកដទៃអំពីលេខ គណនី ឬគេហទំព័រនោះ។\n• រាយការណ៍ទៅប៉ូលិសតាមអនឡាញ៖ hotline.police.gov.kh",
     "To report a scam:\n• If you lost money or shared a code, call your bank first, on the number in its app.\n• In Telegram, open that account or channel, tap ⋮ and choose Report.\n• Tap 🚩 under a CheckSen reply so it warns others about that number, account or site.\n• Report it to the police online: hotline.police.gov.kh",
 );
-/// The rest of the privacy answer, after what CheckSen keeps and which AI sees messages.
-const PRIVACY_REST: Text = text(
-    "Link ត្រូវបានឆែកជាមួយបញ្ជីគេហទំព័រគ្រោះថ្នាក់របស់ Google និង URLhaus។ បើ link របស់អ្នកនាំទៅរក app ឬកម្មវិធី CheckSen អាចទាញយកវាចូលក្នុង memory ដើម្បីឆែក រួចលុបវាចោលវិញ។ File ត្រូវទាញយកមក server របស់ CheckSen ដើម្បីឆែក រួចលុបចោល គឺផ្ញើតែកូដសម្គាល់ file (hash) ប៉ុណ្ណោះទៅ VirusTotal និង MalwareBazaar មិនដែលផ្ញើ file នោះទៅទេ។ បើអ្នករាយការណ៍ការបោកប្រាស់ CheckSen រក្សាទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ ជាមួយលេខ Telegram របស់អ្នកដែលបានបំប្លែងជាកូដ (hash)។ បើអ្នកបើក /guard សារក្នុង chat ឯកជនរបស់អ្នកត្រូវឆែកតែនៅលើ server របស់ CheckSen ប៉ុណ្ណោះ មិនផ្ញើទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកដែរ។ ទាល់តែមានអ្នក tag @CheckSen_bot ក្នុង chat នោះ ទើបសារដែលគេ tag នោះអាចនឹងត្រូវផ្ញើទៅ AI។ ក្នុង group ដែល admin បើក /protect សារ និងរូបភាពដែលអាចជាការបោកប្រាស់ ក៏អាចត្រូវផ្ញើទៅ AI ដែរ។ ខ្ញុំនឹងប្រាប់ group ពេលបើកមុខងារនេះ ហើយ admin អាចបិទវាដោយផ្ញើ /protect noai។ ចុច /forget ដើម្បីលុបការរាយការណ៍របស់អ្នក អ្វីដែលអ្នកបានចែករំលែក និងភាសាដែលបានរក្សាទុក។",
-    "Links are checked against Google's and URLhaus's lists of dangerous sites. If a link you send leads to an app or program, CheckSen may download it into memory to check it, then drops it. Files are downloaded to CheckSen's server, checked and deleted; only a file's fingerprint (hash) is sent to VirusTotal and MalwareBazaar, never the file itself. If you report a scam, CheckSen stores only that phone number, username, website or QR account, with your Telegram ID hashed. If you turn on /guard, messages in your private chats are checked only on CheckSen's server: they never go to AI or outside services, and aren't saved. Only if someone tags @CheckSen_bot in that chat can the tagged message go to AI. In a group where an admin turned on /protect, messages and pictures that might be a scam can also go to AI. The bot tells the group when this is on, and an admin can turn it off with /protect noai. Tap /forget to delete your reports, anything you shared, and your saved language.",
+const PRIVACY_CHECKS: Text = text(
+    "🔗 Link និង file\n• Link ត្រូវឆែកជាមួយបញ្ជីគេហទំព័រគ្រោះថ្នាក់របស់ Google និង URLhaus។\n• បើ link នាំទៅរក app ខ្ញុំអាចទាញយកវាមកឆែក រួចលុបចោល។\n• File ត្រូវឆែកលើ server របស់ខ្ញុំ រួចលុបចោល។ ខ្ញុំផ្ញើតែកូដសម្គាល់ (hash) ទៅ VirusTotal និង MalwareBazaar មិនដែលផ្ញើ file ទេ។\n\n👤 Chat ឯកជន (/guard)\n• ឆែកតែលើ server របស់ខ្ញុំ មិនផ្ញើទៅ AI ឬសេវាខាងក្រៅ ហើយមិនរក្សាទុកទេ។",
+    "🔗 Links and files\n• Links are checked against Google's and URLhaus's lists of dangerous sites.\n• If a link leads to an app, I may download it to check, then drop it.\n• Files are checked on my server, then deleted. Only a fingerprint (hash) goes to VirusTotal and MalwareBazaar, never the file.\n\n👤 Private chats (/guard)\n• Checked only on my server: never sent to AI or outside services, and not saved.",
+);
+/// Only true while AI is on. Its first line belongs to the private chats section.
+const PRIVACY_AI_CHATS: Text = text(
+    "• ទាល់តែមានអ្នក tag @CheckSen_bot ក្នុង chat នោះ ទើបសារដែលគេ tag អាចទៅ AI។\n\n👥 Group (/protect)\n• សារ និងរូបភាពដែលអាចជាការបោកប្រាស់ អាចទៅ AI។ ខ្ញុំប្រាប់ group ពេលបើកមុខងារនេះ។\n• Admin អាចបិទ AI ដោយផ្ញើ /protect noai។",
+    "• Only if someone tags @CheckSen_bot there can the tagged message go to AI.\n\n👥 Groups (/protect)\n• Messages and pictures that might be a scam can go to AI. I tell the group when this is on.\n• Admins can turn AI off with /protect noai.",
+);
+const PRIVACY_FORGET: Text = text(
+    "🗑 ចុច /forget ដើម្បីលុបការរាយការណ៍ អ្វីដែលអ្នកបានចែករំលែក និងភាសាដែលបានរក្សាទុក។",
+    "🗑 Tap /forget to delete your reports, anything you shared, and your saved language.",
 );
 const KEEPS: Text = text(
-    "CheckSen មិនរក្សាទុកសារ រូបភាព ឬសារសំឡេងរបស់អ្នកទេ លុះត្រាតែអ្នកជ្រើសរើសចែករំលែកវា ក្រោយពេលចុច 👎។ CheckSen ចងចាំភាសាដែលអ្នកប្រើរយៈពេល ៣០ ថ្ងៃ ហើយក៏ចងចាំការរាយការណ៍ និង 👍/👎 របស់អ្នករហូតដល់អ្នកផ្ញើ /forget ដែរ។ ព័ត៌មានទាំងអស់នេះត្រូវបានរក្សាទុកដោយប្រើលេខ Telegram របស់អ្នកដែលបំប្លែងជាកូដ (hash)។",
-    "CheckSen doesn't keep your messages, images or voice messages, unless you choose to share one after tapping 👎. It remembers the language you use for 30 days, and your reports and 👍/👎 until you send /forget. All of it is kept under your Telegram ID turned into a code (hash).",
+    "🗂 អ្វីដែលខ្ញុំរក្សាទុក\n• ខ្ញុំមិនរក្សាទុកសារ រូបភាព ឬសារសំឡេងរបស់អ្នកទេ។ បើអ្នកជ្រើសរើសចែករំលែកវា ក្រោយចុច 👎 ខ្ញុំលុបវាក្រោយ ៣០ ថ្ងៃ។\n• ភាសាដែលអ្នកប្រើ៖ ៣០ ថ្ងៃ។\n• ការរាយការណ៍ និង 👍/👎៖ រហូតដល់អ្នកផ្ញើ /forget។\n• ពេលរាយការណ៍៖ រក្សាទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ។\n• លេខ Telegram របស់អ្នកត្រូវបំប្លែងជាកូដ (hash)។",
+    "🗂 What I keep\n• Not your messages, images or voice messages. If you choose to share one after tapping 👎, I delete it after 30 days.\n• The language you use: 30 days.\n• Your reports and 👍/👎: until you send /forget.\n• When you report a scam: only that phone number, username, website or QR account.\n• Your Telegram ID is turned into a code (hash).",
 );
 const AI_SHARED: Text = text(
-    "ដើម្បីឆែក អត្ថបទ រូបភាព (រួមទាំងរូបដែលមានកូដ QR) សារសំឡេង file សំឡេងខ្លីៗ និងអត្ថបទលើទំព័រក្នុង link ដែលអ្នកផ្ញើ អាចត្រូវផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ។ គេអាចយកវាទៅកែលម្អសេវារបស់គេ ហើយមនុស្សក៏អាចមើលឃើញដែរ។ សូមបិទលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
-    "To check them, text, images (including ones with a QR code), voice messages, short audio files and the text of a page behind a link you send may be sent to an outside company's AI service, which may use them to improve its service and let people see them. Please hide account numbers and personal details before sending.",
+    "🤖 អ្វីដែល AI មើលឃើញ\n• អត្ថបទ រូបភាព (ទាំងរូប QR) សារសំឡេង file សំឡេងខ្លីៗ និងអត្ថបទលើទំព័រក្នុង link អាចទៅ AI របស់ក្រុមហ៊ុនខាងក្រៅ។\n• គេអាចយកវាទៅកែលម្អសេវារបស់គេ ហើយមនុស្សនៅទីនោះអាចមើលឃើញ។\n• សូមបាំងលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
+    "🤖 What AI sees\n• Text, images (QR codes too), voice messages, short audio files and the text of a page behind a link may go to an outside company's AI.\n• That company may use them to improve its service, and people there may see them.\n• Please hide account numbers and personal details before sending.",
 );
 const AI_BACKED: Text = text(
-    "ដើម្បីឆែក ខ្ញុំអាចបញ្ជូនអត្ថបទ រូបភាព (ទាំងរូប QR) សារសំឡេង file សំឡេងខ្លីៗ និងអត្ថបទលើទំព័រក្នុង link ទៅ AI របស់ក្រុមហ៊ុនខាងក្រៅ។ គេអាចយកវាទៅកែលម្អសេវារបស់គេ ហើយមនុស្សក៏អាចមើលឃើញដែរ។ បើ AI នោះរវល់ អត្ថបទ និងរូបភាពអាចទៅ AI របស់ក្រុមហ៊ុនខាងក្រៅមួយទៀត ដែលរក្សាទុករហូតដល់ ៣០ ថ្ងៃ តែមិនយកទៅបង្វឹក AI ទេ។ សូមបាំងលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
-    "To check them, text, images (QR codes too), voice messages, short audio files and the text of a page behind a link may be sent to an outside company's AI, which may use them to improve its service and let people see them. If it's busy, text and images may go to a second outside company's AI, which keeps them for up to 30 days and doesn't train on them. Please hide account numbers and personal details first.",
+    "🤖 អ្វីដែល AI មើលឃើញ\n• អត្ថបទ រូបភាព (ទាំងរូប QR) សារសំឡេង file សំឡេងខ្លីៗ និងអត្ថបទលើទំព័រក្នុង link អាចទៅ AI របស់ក្រុមហ៊ុនខាងក្រៅ។\n• គេអាចយកវាទៅកែលម្អសេវារបស់គេ ហើយមនុស្សនៅទីនោះអាចមើលឃើញ។\n• បើ AI នោះរវល់ អត្ថបទ និងរូបភាពអាចទៅ AI របស់ក្រុមហ៊ុនទីពីរ ដែលរក្សាទុករហូតដល់ ៣០ ថ្ងៃ តែមិនយកទៅបង្វឹក AI ទេ។\n• សូមបាំងលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
+    "🤖 What AI sees\n• Text, images (QR codes too), voice messages, short audio files and the text of a page behind a link may go to an outside company's AI.\n• That company may use them to improve its service, and people there may see them.\n• If it's busy, text and images may go to a second outside company's AI, which keeps them for up to 30 days and doesn't train on them.\n• Please hide account numbers and personal details before sending.",
 );
 const AI_PRIVATE: Text = text(
-    "ដើម្បីឆែក អត្ថបទ រូបភាព (រួមទាំងរូបដែលមានកូដ QR) សារសំឡេង file សំឡេងខ្លីៗ និងអត្ថបទលើទំព័រក្នុង link ដែលអ្នកផ្ញើ អាចត្រូវផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ។ គេមិនយកវាទៅបង្វឹក AI របស់គេទេ។ ទោះយ៉ាងណា សូមបិទលេខគណនីសិន មុនផ្ញើ។",
-    "To check them, text, images (including ones with a QR code), voice messages, short audio files and the text of a page behind a link you send may be sent to an outside company's AI service, which doesn't use them to train its AI. Please still hide account numbers before sending.",
+    "🤖 អ្វីដែល AI មើលឃើញ\n• អត្ថបទ រូបភាព (ទាំងរូប QR) សារសំឡេង file សំឡេងខ្លីៗ និងអត្ថបទលើទំព័រក្នុង link អាចទៅ AI របស់ក្រុមហ៊ុនខាងក្រៅ។\n• គេមិនយកវាទៅបង្វឹក AI របស់គេទេ។\n• ទោះយ៉ាងណា សូមបាំងលេខគណនីសិន មុនផ្ញើ។",
+    "🤖 What AI sees\n• Text, images (QR codes too), voice messages, short audio files and the text of a page behind a link may go to an outside company's AI.\n• That company doesn't use them to train its AI.\n• Please still hide account numbers before sending.",
 );
 const AI_OFF: Text = text(
-    "CheckSen មិនប្រើ AI ទេ ដូច្នេះគ្មានសេវា AI ណាមើលឃើញសាររបស់អ្នកឡើយ។",
-    "CheckSen doesn't use AI, so no AI service sees your messages.",
+    "🤖 អ្វីដែល AI មើលឃើញ\n• គ្មានទេ។ ខ្ញុំមិនប្រើ AI ដូច្នេះគ្មានសេវា AI ណាមើលឃើញសាររបស់អ្នកឡើយ។",
+    "🤖 What AI sees\n• Nothing. I don't use AI, so no AI service sees your messages.",
 );
 
 /// Which AI service, if any, sees messages. What the bot says about privacy follows it.
@@ -247,11 +255,16 @@ static HELP: LazyLock<PerAi> = LazyLock::new(|| {
 });
 static PRIVACY: LazyLock<PerAi> = LazyLock::new(|| {
     PerAi::new(|ai, lang| {
+        let ai_chats = match ai {
+            Ai::Off => String::new(),
+            _ => format!("\n{}", PRIVACY_AI_CHATS.get(lang)),
+        };
         format!(
-            "{} {} {}",
+            "{}\n\n{}\n\n{}{ai_chats}\n\n{}",
             KEEPS.get(lang),
             ai.notice().get(lang),
-            PRIVACY_REST.get(lang)
+            PRIVACY_CHECKS.get(lang),
+            PRIVACY_FORGET.get(lang)
         )
     })
 });
@@ -4697,6 +4710,40 @@ mod tests {
                 let help = help(ai, lang);
                 assert_eq!(help.contains(voice), ai != Ai::Off, "only AI can listen");
                 assert!(help.ends_with(JOIN_HELP.get(lang)));
+            }
+        }
+    }
+
+    #[test]
+    fn privacy_is_short_lines_under_headings() {
+        for ai in Ai::ALL {
+            for lang in [Lang::Km, Lang::En] {
+                let text = PRIVACY.get(ai, lang);
+                let sections: Vec<&str> = text.split("\n\n").collect();
+                assert_eq!(sections.len(), if ai == Ai::Off { 5 } else { 6 }, "{text}");
+                for section in &sections[..sections.len() - 1] {
+                    let (heading, lines) = section.split_once('\n').expect(section);
+                    assert!(heading.chars().count() < 40, "{heading}");
+                    for line in lines.lines() {
+                        assert!(line.starts_with("• "), "{line}");
+                        assert!(line.chars().count() < 200, "{line}");
+                    }
+                }
+                for fact in [
+                    "👎",
+                    "hash",
+                    "Google",
+                    "URLhaus",
+                    "VirusTotal",
+                    "MalwareBazaar",
+                    "/guard",
+                    "/forget",
+                ] {
+                    assert!(text.contains(fact), "{fact}: {text}");
+                }
+                for fact in ["@CheckSen_bot", "/protect noai"] {
+                    assert_eq!(text.contains(fact), ai != Ai::Off, "{fact}: {text}");
+                }
             }
         }
     }
