@@ -463,6 +463,11 @@ pub fn is_program(kind: FileKind) -> bool {
     kind.is_dangerous() && kind != FileKind::WebPage
 }
 
+/// A program that people pass around to install or open, unlike homework code or a saved page.
+pub fn is_installable(kind: FileKind) -> bool {
+    is_program(kind) && kind != FileKind::Script
+}
+
 /// Whether a file's name or stated type says that it is a program.
 pub fn named_program(name: &str, mime: Option<&str>) -> bool {
     [kind_from_name(name), mime.and_then(kind_from_mime)]
@@ -474,7 +479,7 @@ pub fn named_program(name: &str, mime: Option<&str>) -> bool {
 /// What a program in an archive pretends to be. Code projects are full of names like "app.log.py".
 fn disguise_inside(name: &str) -> Option<Signal> {
     let real = kind_from_name(name).filter(|&kind| is_program(kind))?;
-    let shown = decoy_extension(name)?;
+    let shown = decoy_extension(name).or_else(|| named_like_media(name, real))?;
     (real != FileKind::Script || shown != FileKind::Text)
         .then_some(Signal::DisguisedInArchive { shown, real })
 }
@@ -520,7 +525,9 @@ pub fn inspect(name: &str, mime: Option<&str>, content: Content, scans: Scans) -
             dangerous.or_else(|| kinds.next())
         }
     };
-    let decoy = decoy_extension(name).or(named.filter(|kind| kind.is_harmless_looking()));
+    let decoy = decoy_extension(name)
+        .or(named.filter(|kind| kind.is_harmless_looking()))
+        .or_else(|| named_like_media(name, real?));
     match (decoy, real) {
         (Some(shown), Some(real)) if shown != real && real.is_dangerous() => {
             signals.push(Signal::DisguisedFile { shown, real });
@@ -690,6 +697,44 @@ fn decoy_extension(name: &str) -> Option<FileKind> {
     let real = kind_from_extension(&last.trim().to_ascii_lowercase())?;
     let shown = kind_from_extension(&before.trim().to_ascii_lowercase())?;
     (real.is_dangerous() && shown.is_harmless_looking()).then_some(shown)
+}
+
+static PHOTO_NAME: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(concat!(
+        r"^(?:whatsapp )?(?:img|dsc|pxl|screenshot|photos?|images?|pictures?) ?\d[\d ]{2,}(?:at [\d ]+|wa\d+)?$",
+        r"|(?:^| )\d{1,3} ?(?:photos?|pics?|pictures?|images?|រូបថត|រូបភាព|រូប|សន្លឹក)$",
+        r"|^(?:រូបថត|រូបភាព)|^រូប(?: |$)",
+    ))
+    .expect("valid regex")
+});
+
+static VIDEO_NAME: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(concat!(
+        r"^(?:whatsapp )?(?:vid|videos?) ?\d[\d ]{2,}(?:at [\d ]+|wa\d+)?$",
+        r"|(?:^| )\d{1,3} ?(?:videos?|clips?|វីដេអូ)$",
+        r"|^វីដេអូ",
+    ))
+    .expect("valid regex")
+});
+
+/// What a program named like photos or a video pretends to be, as in "2026_12_23_6_photos.exe".
+fn named_like_media(name: &str, real: FileKind) -> Option<FileKind> {
+    if !is_installable(real) {
+        return None;
+    }
+    let base = name.rsplit(['/', '\\']).next()?;
+    let stem = base.rsplit_once('.').map_or(base, |(stem, _)| stem);
+    let words = stem
+        .split(|c: char| c.is_whitespace() || "_-.,()[]+".contains(c))
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    if PHOTO_NAME.is_match(&words) {
+        Some(FileKind::Image)
+    } else {
+        VIDEO_NAME.is_match(&words).then_some(FileKind::Video)
+    }
 }
 
 #[cfg(test)]
@@ -912,6 +957,50 @@ mod tests {
                 Signal::DangerousFile(FileKind::AndroidApp),
                 Signal::FakeBankApp("ABA")
             ]
+        );
+    }
+
+    #[test]
+    fn programs_named_like_photos_and_videos_are_disguised() {
+        let unread = Content::Unread(Unread::TooBig(20));
+        let found = |name: &str| inspect(name, None, unread, Scans::default()).signals;
+        for (name, shown) in [
+            ("2026_12_23_មីង_ស្រីពៅ_6_សន្លឹក.exe", FileKind::Image),
+            ("Wedding 12 photos.apk", FileKind::Image),
+            ("IMG_20261223_101500.scr", FileKind::Image),
+            ("WhatsApp Image 2026-12-23 at 10.34.12.exe", FileKind::Image),
+            ("រូបថតការ.lnk", FileKind::Image),
+            ("រូប ៦ សន្លឹក.exe", FileKind::Image),
+            ("VID-20261223-WA0001.apk", FileKind::Video),
+            ("វីដេអូ.exe", FileKind::Video),
+        ] {
+            let real = kind_from_name(name).unwrap();
+            assert_eq!(
+                found(name),
+                [Signal::DisguisedFile { shown, real }],
+                "{name}"
+            );
+        }
+        for name in [
+            "Photo Editor.exe",
+            "100 photos editor.apk",
+            "Video Downloader.apk",
+            "Screenshot Tool 2.exe",
+            "រូបិយប័ណ្ណ.apk",
+            "setup_2026_12_23.exe",
+        ] {
+            let real = kind_from_name(name).unwrap();
+            assert_eq!(found(name), [Signal::DangerousFile(real)], "{name}");
+        }
+        assert!(found("6 photos.zip").is_empty());
+        assert_eq!(
+            found("resize_6_photos.py"),
+            [Signal::DangerousFile(FileKind::Script)]
+        );
+        let zip = zipped(&[("6 photos.exe", b"MZ")]);
+        assert_eq!(
+            signals("album.zip", &zip),
+            [disguised_inside(FileKind::Image, FileKind::WindowsProgram)]
         );
     }
 

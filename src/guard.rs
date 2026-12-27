@@ -17,9 +17,9 @@ use checksen::verdict::{Context, Lang, Scam};
 
 use crate::store::Store;
 
-const CHECKS_PER_WINDOW: u32 = 30;
+const CHECKS_PER_WINDOW: u32 = 60;
 /// Messages nobody asked about in one protected group, so a busy group can't crowd out people.
-const GROUP_CHECKS_PER_WINDOW: u32 = 200;
+const GROUP_CHECKS_PER_WINDOW: u32 = 600;
 /// Messages in the private chats one person connected, and from each contact there, so a chatty
 /// one can't crowd out the others.
 const PRIVATE_CHECKS_PER_WINDOW: u32 = 1_000;
@@ -28,7 +28,7 @@ const CONTACT_CHECKS_PER_WINDOW: u32 = 200;
 const CONTACT_WARNINGS_PER_WINDOW: u32 = 3;
 /// Telegram sends a query as the person types, so a single check takes several.
 const INLINE_CHECKS_PER_WINDOW: u32 = 200;
-const BIG_FILES_PER_WINDOW: u32 = 10;
+const BIG_FILES_PER_WINDOW: u32 = 20;
 const PRESSES_PER_MINUTE: u32 = 30;
 /// Also for a whole group, where Telegram lets a bot send 20 messages a minute, warnings included.
 const FIXED_ANSWERS_PER_MINUTE: u32 = 10;
@@ -46,8 +46,8 @@ const GROUP_CALLS_PER_MINUTE: u32 = 6;
 // VirusTotal's free key allows 500 lookups a day.
 const FILE_LOOKUPS_PER_DAY: u32 = 450;
 /// Programs behind links: how many one person has downloaded, and how much everyone together.
-const PROGRAMS_PER_DAY: u32 = 5;
-const PROGRAM_BYTES_PER_DAY: u64 = 2 * 1024 * 1024 * 1024;
+const PROGRAMS_PER_DAY: u32 = 10;
+const PROGRAM_BYTES_PER_DAY: u64 = 5 * 1024 * 1024 * 1024;
 /// The biggest program that is downloaded.
 pub const PROGRAM_BYTES: u32 = 60 * 1024 * 1024;
 /// One person gets at most a tenth of a day's budget.
@@ -82,9 +82,9 @@ pub struct Reply {
     pub context: Option<Arc<Context>>,
     /// The only sign found is the name of the account that wrote the message.
     pub only_name: bool,
-    /// The message brings an Android app, which stolen accounts send as an invitation or a photo.
-    pub android_app: bool,
-    /// That app is the only sign found.
+    /// The message brings an app or program, which stolen accounts send as an invitation or a photo.
+    pub program: bool,
+    /// An Android app is the only sign found.
     pub only_app: bool,
     /// It is High risk only with the model's opinion, which never deletes a message.
     pub high_by_model: bool,
@@ -128,7 +128,7 @@ impl ModelCall {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Warning {
     Suspicious,
-    /// An Android app, which is how accounts get stolen.
+    /// An app or program, which is how accounts get stolen.
     App,
     HighRisk,
 }
@@ -792,21 +792,21 @@ pub mod tests {
         }
         assert!(guard.allow_program(1, 60 * MB).is_none());
 
-        // 34 files of 60 MB fit in the day while they are on their way.
-        let running: Vec<_> = (10..60)
+        // 85 files of 60 MB fit in the day while they are on their way.
+        let running: Vec<_> = (10..110)
             .map_while(|person| guard.allow_program(person, 60 * MB))
             .collect();
-        assert_eq!(running.len(), 34);
+        assert_eq!(running.len(), 85);
         for allowance in running {
             allowance.received.store(MB, Ordering::Relaxed);
         }
-        // Only what arrived is counted: 34 MB, and then 33 whole files.
+        // Only what arrived is counted: 85 MB, and then 83 whole files.
         let mut whole = 0;
-        while let Some(allowance) = guard.allow_program(100 + whole, 60 * MB) {
+        while let Some(allowance) = guard.allow_program(200 + whole, 60 * MB) {
             allowance.received.store(60 * MB, Ordering::Relaxed);
             whole += 1;
         }
-        assert_eq!(whole, 33);
+        assert_eq!(whole, 83);
         assert!(guard.allow_program(500, 20 * MB).is_some());
     }
 
@@ -1075,7 +1075,7 @@ pub mod tests {
         let allowed = (0..CHECKS_PER_WINDOW)
             .filter(|_| guard.admit_big_file(1))
             .count();
-        assert_eq!(allowed, 10);
+        assert_eq!(allowed, 20);
         assert!(guard.admit_big_file(2));
     }
 

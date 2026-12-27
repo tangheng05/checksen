@@ -322,6 +322,10 @@ impl Outcome {
                             || file.inside.contains(&FileKind::AndroidApp))
                 };
                 let android_app = checks.iter().any(is_app);
+                let program = checks.iter().any(|check| {
+                    matches!(&check.subject, Subject::File(file)
+                        if file.real.iter().chain(&file.inside).any(|&kind| file::is_installable(kind)))
+                });
                 let about_app = |check: &Check| {
                     is_app(check) || check.signals.iter().all(|signal| signal.weight() <= 0.0)
                 };
@@ -341,7 +345,7 @@ impl Outcome {
                     devices: false,
                     context,
                     only_name,
-                    android_app,
+                    program,
                     only_app,
                     high_by_model,
                     link_only: None,
@@ -961,8 +965,7 @@ pub async fn check_private(
     ));
     let progress = Progress::private(bot, msg, lang, owner);
     let reply = cached_or_checked(msg, &[], key, services, &progress).await;
-    // No friend needs to send an app, but groups share them, so only this check minds one.
-    (worth_warning(&reply) || reply.android_app).then_some(reply)
+    worth_warning(&reply).then_some(reply)
 }
 
 /// Only High risk messages are deleted, and only in groups that chose `/protect delete`.
@@ -986,15 +989,15 @@ fn removed_note(reply: &Reply, lang: Lang) -> Reply {
     }
 }
 
-/// High risk, or Suspicious when the message gives a way to contact or pay someone, which
-/// genuine messages that only look odd rarely do. Anything less stays silent in a group.
+/// High risk, or Suspicious when the message brings a program or a way to contact or pay someone,
+/// which genuine messages that only look odd rarely do. Anything less stays silent in a group.
 fn worth_warning(reply: &Reply) -> bool {
     let Some(summary) = &reply.summary else {
         return false;
     };
     let contact = !reply.reportable.is_empty() || reply.account.is_some() || reply.bank_account;
     summary.level == Level::HighRisk.name()
-        || (summary.level == Level::Suspicious.name() && contact)
+        || (summary.level == Level::Suspicious.name() && (contact || reply.program))
 }
 
 /// Album parts arrive as separate messages, so they're held here until no more come.
@@ -4268,37 +4271,54 @@ pub mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_protected_group_is_not_warned_about_an_ordinary_app() {
+    async fn a_protected_group_is_warned_about_programs_but_only_fakes_are_deleted() {
         use crate::guest::tests::{ok, telegram};
-        let (bot, calls) = telegram(|_, _| {
-            ok(
+        let (bot, calls) = telegram(|method, _| match method {
+            "getFile" => ok(
                 serde_json::json!({"file_id": "f", "file_unique_id": "u", "file_size": 8,
                                   "file_path": "files/1"}),
-            )
+            ),
+            _ => ok(true.into()),
         })
         .await;
         let mut services = services();
         services.max_file_bytes = 150 * 1024 * 1024;
-        let mut msg = serde_json::to_value(message("group", "hello", None)).unwrap();
-        msg.as_object_mut().unwrap().remove("text");
-        msg["document"] = serde_json::json!({"file_id": "f", "file_unique_id": "a",
-            "file_size": 8, "file_name": "Wedding invitation.apk"});
+        let choice = crate::protect::Choice {
+            delete: true,
+            ai: false,
+        };
+        services.protected.set(ChatId(-5), Some(choice));
         let services = Arc::new(services);
-        let small = serde_json::from_value(msg.clone()).unwrap();
-        watch(bot.clone(), small, me(), services.clone()).await;
-        assert_eq!(calls.methods(), ["getFile"]);
-        msg["document"]["file_size"] = (60 * 1024 * 1024).into();
-        msg["document"]["file_unique_id"] = "big".into();
-        let big = serde_json::from_value(msg.clone()).unwrap();
-        watch(bot.clone(), big, me(), services.clone()).await;
-        assert_eq!(calls.methods(), ["getFile", "getFile"]);
-        for name in ["photos.zip", "lesson.pdf"] {
-            msg["document"]["file_name"] = name.into();
-            msg["document"]["file_unique_id"] = name.into();
-            let other = serde_json::from_value(msg.clone()).unwrap();
-            watch(bot.clone(), other, me(), services.clone()).await;
+        let (small, big) = (8, 60 * 1024 * 1024);
+        for (id, name, size, warns, deletes) in [
+            (1, "Wedding invitation.apk", small, true, false),
+            (2, "Wedding invitation.apk", big, true, false),
+            (3, "setup.exe", small, true, false),
+            (4, "2026_12_23_6_សន្លឹក.exe", small, true, true),
+            (5, "2026_12_23_6_សន្លឹក.exe", big, true, true),
+            (6, "homework.py", small, false, false),
+            (7, "page.html", small, false, false),
+            (8, "photos.zip", big, false, false),
+            (9, "lesson.pdf", big, false, false),
+        ] {
+            let mut msg = serde_json::to_value(message("group", "hello", None)).unwrap();
+            msg.as_object_mut().unwrap().remove("text");
+            msg["message_id"] = id.into();
+            msg["document"] = serde_json::json!({"file_id": "f",
+                "file_unique_id": id.to_string(), "file_size": size, "file_name": name});
+            let count = || {
+                (
+                    calls.of("sendMessage").len(),
+                    calls.of("deleteMessage").len(),
+                )
+            };
+            let before = count();
+            let msg = serde_json::from_value(msg).unwrap();
+            watch(bot.clone(), msg, me(), services.clone()).await;
+            let after = count();
+            assert_eq!(after.0 > before.0, warns, "{id} {name}");
+            assert_eq!(after.1 > before.1, deletes, "{id} {name}");
         }
-        assert_eq!(calls.methods(), ["getFile", "getFile"]);
     }
 
     /// What the group's quiet check finds, with an AI that calls everything a job scam.
@@ -4843,7 +4863,7 @@ pub mod tests {
                 // The steps say "here", which would be wrong in a group.
                 let expected = match (steps, chat) {
                     (true, "private") => verdict::GUARD_HOW.get(Lang::Km),
-                    (true, _) => "សូមផ្ញើ /guard មកខ្ញុំក្នុងឆាតផ្ទាល់ (@CheckSen_bot) ខ្ញុំនឹងប្រាប់របៀបបើក។",
+                    (true, _) => "សូមផ្ញើ /guard មកខ្ញុំក្នុង chat ផ្ទាល់ (@CheckSen_bot) ខ្ញុំនឹងប្រាប់របៀបបើក។",
                     (false, _) => verdict::WELCOME.get(Lang::Km),
                 };
                 assert_eq!(shown, expected, "{text} in a {chat}");

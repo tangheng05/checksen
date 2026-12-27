@@ -1025,17 +1025,17 @@ pub mod tests {
         let services = Arc::new(services());
         services.guard.language(7, Some(Lang::En));
         let (bot, calls) = stand_in().await;
-        for turn in 0..7 {
+        for turn in 0..12 {
             // The first link again is no new download.
-            let link = site.url(&format!("/{}.apk", if turn == 6 { 0 } else { turn }));
+            let link = site.url(&format!("/{}.apk", if turn == 11 { 0 } else { turn }));
             dispatch(&bot, &services, vec![update(sent(turn, 7, 7, &link))]).await;
             let last = shown(&calls).pop().unwrap();
-            let mark = if turn == 5 { "🟠" } else { "🔴" };
+            let mark = if turn == 10 { "🟠" } else { "🔴" };
             assert!(last.starts_with(&format!("<b>{mark}")), "{turn}: {last}");
             assert!(!last.contains(NOT_INSIDE), "{turn}: {last}");
-            assert_eq!(last.contains(APP_MISSING), turn == 5, "{turn}: {last}");
+            assert_eq!(last.contains(APP_MISSING), turn == 10, "{turn}: {last}");
         }
-        assert_eq!(site.downloads().len(), 5);
+        assert_eq!(site.downloads().len(), 10);
     }
 
     #[tokio::test]
@@ -1499,7 +1499,7 @@ pub mod tests {
         let checks = (0..40_u64).map(async |n| {
             let link = site.url(&format!("/{n}.apk"));
             let ask = Ask {
-                // Under the day's five for each person.
+                // Under the day's ten for each person.
                 asker: n % 10,
                 ..ask(&link, n / 3 % 4, program.clone(), &services)
             };

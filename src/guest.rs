@@ -990,7 +990,7 @@ pub mod tests {
     async fn a_tagged_scam_gets_one_html_answer_and_nothing_else() {
         let services = Arc::new(bot::tests::services());
         english(&services);
-        for _ in 0..28 {
+        for _ in 0..58 {
             services.guard.admit(7);
         }
         let (bot, calls) = telegram(accepts).await;
@@ -1013,7 +1013,7 @@ pub mod tests {
     async fn over_the_limit_is_said_once() {
         let services = Arc::new(bot::tests::services());
         english(&services);
-        for _ in 0..30 {
+        for _ in 0..60 {
             services.guard.admit(7);
         }
         let (bot, calls) = telegram(accepts).await;
@@ -2125,7 +2125,7 @@ pub mod tests {
     async fn fixed_answers_count_against_the_limit() {
         let services = Arc::new(bot::tests::services());
         english(&services);
-        for _ in 0..29 {
+        for _ in 0..59 {
             services.guard.admit(7);
         }
         let (bot, calls) = telegram(accepts).await;
@@ -2220,7 +2220,7 @@ pub mod tests {
     #[tokio::test]
     async fn one_person_cannot_fill_the_queue() {
         let (answered, most, log) = hear(std::iter::repeat_n(1, 300)).await;
-        assert_eq!((answered.len(), most), (31, 1));
+        assert_eq!((answered.len(), most), (61, 1));
         assert!(!log.contains("dropped"), "{log}");
     }
 
