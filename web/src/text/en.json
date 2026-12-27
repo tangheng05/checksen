@@ -22,18 +22,6 @@
     [
       "Can CheckSen promise a message is fine?",
       "No. It can only say whether it found known scam signs. A new trick may not be caught yet, so when in doubt, check through your bank's official number or app."
-    ],
-    [
-      "Can CheckSen check a file or app for viruses?",
-      "Yes. It looks inside to see what the file really is, so a “PDF” that is really a program gets caught, shows what an Android app is allowed to do, and checks it with ClamAV, VirusTotal and MalwareBazaar. It can often do the same for an app behind a link you send. A brand-new virus may not be known yet, so only open files from people you trust."
-    ],
-    [
-      "Can I add CheckSen to a family or work group?",
-      "Yes. Add @CheckSen_bot to the group. It stays quiet until someone mentions @CheckSen_bot, replies to one of its messages, or replies to a message with /check. A group admin can also send /protect: it then quietly checks messages, links, QR codes and files, and only speaks up when something looks like a scam. With /protect delete, it also deletes clear scams and says why. Make the bot an admin first, with the “Delete messages” right if it should delete. AI helps with these checks: messages and pictures that might be a scam, like ones that are forwarded or have a link, a phone number or an amount of money, can go to AI. The bot tells the group, and an admin can turn AI off with /protect noai. Group messages aren't saved. When someone asks with a mention or /check, that message can go to AI, like in a private chat."
-    ],
-    [
-      "Can CheckSen watch my private chats for scams?",
-      "Yes. Send /guard to @CheckSen_bot for the steps: you add it under Settings → Chat Automation in Telegram and choose which chats it may check. When someone sends you a message, link, QR code or file with clear scam signs, it tells only you, in your own chat with it. The other person sees nothing, and it never replies for you. These messages are checked only on CheckSen's own server. They never go to AI or any outside service, and aren't saved. Only if someone tags @CheckSen_bot in that chat can the tagged message go to AI."
     ]
   ],
   "details": [
@@ -108,7 +96,13 @@
     "sub": "Forward a message, link, QR code or file to CheckSen on Telegram. In seconds, it tells you the risk, the reason and what to do.",
     "how": "See how to use it",
     "free": "Free, nothing to install",
-    "high": "High risk"
+    "high": "High risk",
+    "message": [
+      "Your account will be frozen.",
+      "Send me the OTP code",
+      "right away."
+    ],
+    "why": "Banks never ask for your code."
   },
   "privacy": {
     "title": "Your messages aren't kept",
@@ -157,9 +151,7 @@
     "sub": "Tap any step to see it on the phone."
   },
   "checks": {
-    "title": "Send it anything you're unsure about",
-    "sub": "Choose one to see the answer CheckSen gives.",
-    "more": "Show me how"
+    "title": "Send it anything you're unsure about"
   },
   "groups": {
     "title": "It can keep watch for you",
@@ -256,12 +248,6 @@
   },
   "joinTitle": "Hear about new scams",
   "join": "Join CheckSen Community",
-  "wall": {
-    "code": "Asks for your code",
-    "first": "Asks for money first",
-    "job": "Fake job",
-    "police": "Fake police"
-  },
   "quiz": {
     "title": "Scam or not?",
     "sub": "Five messages. Can you tell which ones are scams?",

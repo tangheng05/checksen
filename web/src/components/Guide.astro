@@ -1,6 +1,8 @@
 ---
 import Layout from './Layout.astro';
 import Player from './Player.astro';
+import Quiz from './Quiz.astro';
+import Trust from './Trust.astro';
 import { SITE, BOT, TEXT, href } from '../site.js';
 import { guides } from '../text/guide.js';
 const { lang, id } = Astro.props;
@@ -20,4 +22,6 @@ const ld = [{ '@type': 'HowTo', name: g.name, description: g.lead, inLanguage: l
     <div class="onward"><a class="btn" href={BOT}>{t.guide.try_}</a><a class="next" href={href(lang, `guide/${next.id}`)}><small>{t.guide.next}</small><b>{next.name}</b></a></div>
   </div>
 </section>
+{id === 'learn' && <Quiz lang={lang} t={t} />}
+{id === 'answer' && <Trust t={t} />}
 </Layout>
