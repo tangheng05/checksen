@@ -183,10 +183,10 @@ async fn main() -> anyhow::Result<()> {
         virustotal,
         abusech,
         max_file_bytes: max_file_mb * 1024 * 1024,
-        big_files: tokio::sync::Semaphore::new(3),
-        small_files: tokio::sync::Semaphore::new(8),
-        quiet_files: tokio::sync::Semaphore::new(3),
-        quiet_big_files: tokio::sync::Semaphore::new(1),
+        big_files: tokio::sync::Semaphore::new(4),
+        small_files: tokio::sync::Semaphore::new(12),
+        quiet_files: tokio::sync::Semaphore::new(6),
+        quiet_big_files: tokio::sync::Semaphore::new(2),
         albums: bot::Albums::default(),
         admins,
         stats: stats.clone(),
@@ -385,10 +385,10 @@ const KHMER_MENU: Menu = Menu {
     scams: "ល្បិចបោកប្រាស់ទូទៅ និងរបៀបសម្គាល់",
     quiz: "ល្បែង៖ បោក ឬអត់?",
     lang: "ប្តូរភាសា (ខ្មែរ ឬ English)",
-    guard: "ជួយមើលការបោកប្រាស់ក្នុងឆាតឯកជន",
+    guard: "ជួយមើលការបោកប្រាស់ក្នុង chat ឯកជន",
     forget: "លុបការរាយការណ៍ និងសារដែលខ្ញុំបានចែករំលែក",
-    protect: "ពិនិត្យសារក្នុងក្រុមនេះដោយស្ងាត់ៗ",
-    unprotect: "ឈប់ពិនិត្យក្រុមនេះ",
+    protect: "ពិនិត្យសារក្នុង group នេះដោយស្ងាត់ៗ",
+    unprotect: "ឈប់ពិនិត្យ group នេះ",
     review: "ពិនិត្យការរាយការណ៍ និងសារដែលបានចែករំលែក",
     export: "នាំចេញសារដែលបានសម្គាល់",
     stats: "ចំនួនក្នុង ៧ ថ្ងៃចុងក្រោយ",
@@ -1128,7 +1128,7 @@ mod tests {
             "CheckSen runs since",
             "Nothing is wrong now.",
             "\nAI, voice messages: 1 of 500",
-            "\nApps behind links, MB: 0 of 2048",
+            "\nApps behind links, MB: 0 of 5120",
         ] {
             assert!(status[0].contains(part), "{part}: {}", status[0]);
         }
@@ -1445,10 +1445,10 @@ mod tests {
                 while services.guard.allow_model_call(call, person) {}
             }
         }
-        let used: Vec<_> = (WHO..WHO + 34)
+        let used: Vec<_> = (WHO..WHO + 85)
             .map(|person| services.guard.allow_program(person, 60 * 1024 * 1024))
             .collect();
-        assert!(used.iter().flatten().count() == 34);
+        assert!(used.iter().flatten().count() == 85);
         let guard = &services.guard;
         let unsent = COUNTS.of(Problem::Replies);
         let blocked = Err::<(), _>(teloxide::ApiError::BotBlocked.into());
@@ -1532,7 +1532,7 @@ mod tests {
         (0..2).for_each(|_| person());
         assert_eq!(COUNTS.of(Problem::OnePerson), 21);
         let group = || assert!(!guard.admit_group(-4_242_424));
-        assert!((0..200).all(|_| guard.admit_group(-4_242_424)));
+        assert!((0..600).all(|_| guard.admit_group(-4_242_424)));
         (0..99).for_each(|_| group());
         assert_eq!(COUNTS.of(Problem::OneGroup), 0);
         group();

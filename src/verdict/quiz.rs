@@ -91,7 +91,7 @@ pub const QUESTIONS: [Question; 12] = [
             "Here's my wedding invitation, take a look 👉 wedding-card.apk",
         ),
         text(
-            "ឯកសារ .apk ជា app មិនមែនសំបុត្រការទេ។ វាអាចលួចលេខកូដពីទូរស័ព្ទរបស់អ្នក។",
+            "File .apk ជា app មិនមែនសំបុត្រការទេ។ វាអាចលួចលេខកូដពីទូរស័ព្ទរបស់អ្នក។",
             "An .apk file is an app, not an invitation. It can steal codes from your phone.",
         ),
     ),

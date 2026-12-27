@@ -76,23 +76,23 @@ const fn text(km: &'static str, en: &'static str) -> Text {
 
 /// What CheckSen does; `help` adds what it keeps and which AI sees messages.
 const HELP_BODY: Text = text(
-    "ផ្ញើសារ link កូដ KHQR រូបថតអេក្រង់ ឬឯកសារដែលអ្នកមិនច្បាស់ មកឱ្យខ្ញុំ។ ខ្ញុំនឹងប្រាប់ថា QR នោះបង់ប្រាក់ទៅអ្នកណា link នាំទៅគេហទំព័រណា ឯកសារនោះជាអ្វីពិតប្រាកដ និងថាសារនោះមានសញ្ញាបោកប្រាស់ឬអត់។\n\nបើអ្នកដឹងថាវាជាការបោកប្រាស់ សូមចុច 🚩 នៅក្រោមចម្លើយរបស់ខ្ញុំ។ ពេលមានអ្នករាយការណ៍គ្រប់ ៣ នាក់ CheckSen នឹងព្រមានអ្នកដទៃ ហើយក្រុមការងាររបស់យើងនឹងពិនិត្យមើលវា។ បើខ្ញុំប្រាប់ខុស សូមចុច 👎។\n\nក្នុងក្រុម admin អាចផ្ញើ /protect នោះខ្ញុំនឹងជួយព្រមានក្រុមដោយស្ងាត់ៗ ពេលឃើញសារបោកប្រាស់។\n\nផ្ញើ /guard ដើម្បីឱ្យខ្ញុំជួយមើលឆាតឯកជនរបស់អ្នក ហើយប្រាប់តែអ្នក ពេលឃើញសញ្ញាបោកប្រាស់។\n\nផ្ញើ /scams ដើម្បីស្គាល់ល្បិចបោកប្រាស់ដែលឧស្សាហ៍ជួបជាងគេ និងរបៀបសម្គាល់វា។",
+    "ផ្ញើសារ link កូដ KHQR, screenshot ឬ file ដែលអ្នកមិនច្បាស់ មកឱ្យខ្ញុំ។ ខ្ញុំនឹងប្រាប់ថា QR នោះបង់ប្រាក់ទៅអ្នកណា link នាំទៅគេហទំព័រណា file នោះជាអ្វីពិតប្រាកដ និងថាសារនោះមានសញ្ញាបោកប្រាស់ឬអត់។\n\nបើអ្នកដឹងថាវាជាការបោកប្រាស់ សូមចុច 🚩 នៅក្រោមចម្លើយរបស់ខ្ញុំ។ ពេលមានអ្នករាយការណ៍គ្រប់ ៣ នាក់ CheckSen នឹងព្រមានអ្នកដទៃ ហើយក្រុមការងាររបស់យើងនឹងពិនិត្យមើលវា។ បើខ្ញុំប្រាប់ខុស សូមចុច 👎។\n\nក្នុង group admin អាចផ្ញើ /protect នោះខ្ញុំនឹងជួយព្រមាន group ដោយស្ងាត់ៗ ពេលឃើញសារបោកប្រាស់។\n\nផ្ញើ /guard ដើម្បីឱ្យខ្ញុំជួយមើល chat ឯកជនរបស់អ្នក ហើយប្រាប់តែអ្នក ពេលឃើញសញ្ញាបោកប្រាស់។\n\nផ្ញើ /scams ដើម្បីស្គាល់ល្បិចបោកប្រាស់ដែលឧស្សាហ៍ជួបជាងគេ និងរបៀបសម្គាល់វា។",
     "Send me a message, link, KHQR code, screenshot or file you're unsure about. I'll tell you who a QR really pays, where a link goes, what a file really is, and whether a message has scam signs.\n\nIf you know it's a scam, tap 🚩 under my reply. Once 3 people report it, CheckSen warns others, and our team reviews it. If I got something wrong, tap 👎.\n\nIn a group, an admin can send /protect and I'll quietly warn the group about scams.\n\nSend /guard and I'll watch your private chats and tell only you when something has scam signs.\n\nSend /scams to learn the most common scams and how to spot them.",
 );
 pub const WELCOME: Text = text(
-    "សួស្តី! ខ្ញុំជា CheckSen 👋\nមុននឹងចុច link ឬបង់ប្រាក់ សូមផ្ញើវាមកឱ្យខ្ញុំឆែកសិន៖\n• សារដែលអ្នកមិនច្បាស់ (forward មកក៏បាន)\n• link\n• កូដ KHQR ឬរូបថតអេក្រង់\n• ឯកសារ ដូចជា .apk\n\nក្នុងរយៈពេលប៉ុន្មានវិនាទី ខ្ញុំនឹងប្រាប់កម្រិតហានិភ័យ និងមូលហេតុ។ ចុច /help ដើម្បីដឹងបន្ថែម។\n\nI reply in English too: just write to me in English.",
+    "សួស្តី! ខ្ញុំជា CheckSen 👋\nមុននឹងចុច link ឬបង់ប្រាក់ សូមផ្ញើវាមកឱ្យខ្ញុំឆែកសិន៖\n• សារដែលអ្នកមិនច្បាស់ (forward មកក៏បាន)\n• link\n• កូដ KHQR ឬ screenshot\n• file ដូចជា .apk\n\nក្នុងរយៈពេលប៉ុន្មានវិនាទី ខ្ញុំនឹងប្រាប់កម្រិតហានិភ័យ និងមូលហេតុ។ ចុច /help ដើម្បីដឹងបន្ថែម។\n\nI reply in English too: just write to me in English.",
     "Hi! I'm CheckSen 👋\nBefore you click a link or pay, send it to me first:\n• a message you're unsure about (forwarding works)\n• a link\n• a KHQR code or a screenshot\n• a file, like an .apk\n\nWithin seconds I'll tell you the risk level and why. Tap /help to learn more.",
 );
 pub const GREETING: Text = text(
-    "សួស្តី! 👋 ផ្ញើសារ link កូដ QR ឬរូបថតអេក្រង់ដែលអ្នកមិនច្បាស់ មកឱ្យខ្ញុំឆែក។",
+    "សួស្តី! 👋 ផ្ញើសារ link កូដ QR ឬ screenshot ដែលអ្នកមិនច្បាស់ មកឱ្យខ្ញុំឆែក។",
     "Hi! 👋 Send me a message, link, QR code or screenshot you're unsure about, and I'll check it.",
 );
 pub const CANT_LISTEN: Text = text(
-    "ខ្ញុំមិនទាន់អាចស្តាប់ ឬមើលវាបានទេ។ សូមវាយប្រាប់អ្វីដែលគេនិយាយ ឬផ្ញើរូបថតអេក្រង់មកវិញ។",
+    "ខ្ញុំមិនទាន់អាចស្តាប់ ឬមើលវាបានទេ។ សូមវាយប្រាប់អ្វីដែលគេនិយាយ ឬផ្ញើ screenshot មកវិញ។",
     "I can't listen to or watch this yet. Type what they said, or send me a screenshot instead.",
 );
 pub const VOICE_TOO_LONG: Text = text(
-    "សារសំឡេងនេះវែងពេកសម្រាប់ខ្ញុំ (លើស ២ នាទី)។ សូមវាយប្រាប់ត្រង់ចំណុចសំខាន់ ឬផ្ញើរូបថតអេក្រង់មកវិញ។",
+    "សារសំឡេងនេះវែងពេកសម្រាប់ខ្ញុំ (លើស ២ នាទី)។ សូមវាយប្រាប់ត្រង់ចំណុចសំខាន់ ឬផ្ញើ screenshot មកវិញ។",
     "This voice message is too long for me (over 2 minutes). Type the important part, or send a screenshot instead.",
 );
 pub const VOICE_UNHEARD: Text = text(
@@ -104,7 +104,7 @@ pub const ABOUT_CONTACT: Text = text(
     "To check a number, share their contact card with me or forward a message from them, and I'll tell you whether others reported it. But a number alone can't show who's really behind it:\n• If they say they're from a bank or company, call the number in that company's official app or website, not a number they gave you.\n• If they want you to pay, send me their QR code or the message they sent, and I'll check it.",
 );
 pub const NOTHING_IN_PHOTO: Text = text(
-    "រូបនេះមិនមានកូដ QR ឬអក្សរសារសម្រាប់ឱ្យខ្ញុំឆែកទេ។ បើជារូប QR សូមថតឱ្យច្បាស់ ឱ្យឃើញកូដទាំងមូល។ បើជាសារ សូមផ្ញើរូបថតអេក្រង់សារនោះ ឬ paste អក្សរសារនោះមក។",
+    "រូបនេះមិនមានកូដ QR ឬអក្សរសារសម្រាប់ឱ្យខ្ញុំឆែកទេ។ បើជារូប QR សូមថតឱ្យច្បាស់ ឱ្យឃើញកូដទាំងមូល។ បើជាសារ សូមផ្ញើ screenshot សារនោះ ឬ paste អក្សរសារនោះមក។",
     "This photo has no QR code or message text for me to check. If it's a QR, take a clear photo of the whole code. If it's a message, send a screenshot of it or paste the text.",
 );
 /// For messages forwarded from Telegram's own service account, which nobody else can send as.
@@ -121,7 +121,7 @@ pub const NOTHING_TO_CHECK: Text = text(
     "There's nothing to check in a location. Send me a message, link or QR code you're unsure about.",
 );
 const QR_IN_CHAT: Text = text(
-    "ផ្ញើ QR នេះទៅ CheckSen ក្នុងឆាតផ្ទាល់ខ្លួន ដើម្បីដឹងថាវាបង់ទៅអ្នកណាពិតប្រាកដ។",
+    "ផ្ញើ QR នេះទៅ CheckSen ក្នុង chat ផ្ទាល់ខ្លួន ដើម្បីដឹងថាវាបង់ទៅអ្នកណាពិតប្រាកដ។",
     "Send this QR to CheckSen in a private chat to see who it really pays.",
 );
 pub const LANG_ASK: Text = text(
@@ -134,7 +134,7 @@ pub const LANG_FAILED: Text = text(
     "Couldn't save your language right now. Please try again.",
 );
 pub const UNCHECKABLE: Text = text(
-    "ក្នុងនេះគ្មានអ្វីឱ្យខ្ញុំឆែកទេ។ សូម forward សារ link ឬឯកសារដែលអ្នកសង្ស័យ មកខ្ញុំ។",
+    "ក្នុងនេះគ្មានអ្វីឱ្យខ្ញុំឆែកទេ។ សូម forward សារ link ឬ file ដែលអ្នកសង្ស័យ មកខ្ញុំ។",
     "There's nothing here for me to check. Forward me the message, link or file you're unsure about.",
 );
 const THANKS: Text = text(
@@ -142,7 +142,7 @@ const THANKS: Text = text(
     "Happy to help! Whenever you're unsure about a message, link or QR code, send it to me.",
 );
 const ALREADY_SCAMMED: Text = text(
-    "សូមធ្វើតាមនេះភ្លាមៗ៖\n1. តេទៅធនាគាររបស់អ្នកឥឡូវនេះ តាមលេខក្នុង app ឬនៅខាងក្រោយកាត ហើយសុំឱ្យគេបញ្ឈប់ការផ្ទេរ ឬបង្កកគណនី។\n2. បើអ្នកបានប្រាប់លេខកូដ ឬលេខសម្ងាត់ សូមប្តូរលេខសម្ងាត់ភ្លាម។ ក្នុង Telegram ចូល Settings → Devices ហើយបិទឧបករណ៍ផ្សេងទាំងអស់ រួចបើក Two-Step Verification។\n3. កុំបង់លុយឱ្យអ្នកណាដែលសន្យាថាយកលុយមកវិញឱ្យ។ នោះក៏ជាការបោកប្រាស់ដែរ។\n4. ទុករូបថតអេក្រង់ និងលេខប្រតិបត្តិការ ហើយរាយការណ៍ទៅធនាគារ និងប៉ូលិស (hotline.police.gov.kh)។",
+    "សូមធ្វើតាមនេះភ្លាមៗ៖\n1. តេទៅធនាគាររបស់អ្នកឥឡូវនេះ តាមលេខក្នុង app ឬនៅខាងក្រោយកាត ហើយសុំឱ្យគេបញ្ឈប់ការផ្ទេរ ឬបង្កកគណនី។\n2. បើអ្នកបានប្រាប់លេខកូដ ឬលេខសម្ងាត់ សូមប្តូរលេខសម្ងាត់ភ្លាម។ ក្នុង Telegram ចូល Settings → Devices ហើយបិទឧបករណ៍ផ្សេងទាំងអស់ រួចបើក Two-Step Verification។\n3. កុំបង់លុយឱ្យអ្នកណាដែលសន្យាថាយកលុយមកវិញឱ្យ។ នោះក៏ជាការបោកប្រាស់ដែរ។\n4. ទុក screenshot និងលេខប្រតិបត្តិការ ហើយរាយការណ៍ទៅធនាគារ និងប៉ូលិស (hotline.police.gov.kh)។",
     "Do this now:\n1. Call your bank right away on the number in its app or on the back of your card, and ask them to stop the transfer or freeze your account.\n2. If you shared a code or password, change your password now. In Telegram, go to Settings → Devices, end all other sessions, and turn on Two-Step Verification.\n3. Don't pay anyone who promises to get your money back. That's a scam too.\n4. Keep screenshots and the transaction ID, and report it to your bank and the police (hotline.police.gov.kh).",
 );
 pub const OPENED_ASK: Text = text(
@@ -155,12 +155,12 @@ const ABOUT_CODES: Text = text(
 );
 // hotline.police.gov.kh: the police's "Hotline Scam Reporting 24/7" form (2026-11-20).
 const HOW_TO_REPORT: Text = text(
-    "ដើម្បីរាយការណ៍ការបោកប្រាស់៖\n• បើអ្នកបានបាត់លុយ ឬប្រាប់លេខកូដ សូមតេទៅធនាគាររបស់អ្នកមុនគេ តាមលេខក្នុង app។\n• ក្នុង Telegram សូមបើកគណនី ឬឆានែលនោះ ចុច ⋮ ហើយជ្រើស Report។\n• ចុច 🚩 នៅក្រោមចម្លើយរបស់ CheckSen ដើម្បីឱ្យ CheckSen ព្រមានអ្នកដទៃអំពីលេខ គណនី ឬគេហទំព័រនោះ។\n• រាយការណ៍ទៅប៉ូលិសតាមអនឡាញ៖ hotline.police.gov.kh",
+    "ដើម្បីរាយការណ៍ការបោកប្រាស់៖\n• បើអ្នកបានបាត់លុយ ឬប្រាប់លេខកូដ សូមតេទៅធនាគាររបស់អ្នកមុនគេ តាមលេខក្នុង app។\n• ក្នុង Telegram សូមបើកគណនី ឬ channel នោះ ចុច ⋮ ហើយជ្រើស Report។\n• ចុច 🚩 នៅក្រោមចម្លើយរបស់ CheckSen ដើម្បីឱ្យ CheckSen ព្រមានអ្នកដទៃអំពីលេខ គណនី ឬគេហទំព័រនោះ។\n• រាយការណ៍ទៅប៉ូលិសតាមអនឡាញ៖ hotline.police.gov.kh",
     "To report a scam:\n• If you lost money or shared a code, call your bank first, on the number in its app.\n• In Telegram, open that account or channel, tap ⋮ and choose Report.\n• Tap 🚩 under a CheckSen reply so it warns others about that number, account or site.\n• Report it to the police online: hotline.police.gov.kh",
 );
 /// The rest of the privacy answer, after what CheckSen keeps and which AI sees messages.
 const PRIVACY_REST: Text = text(
-    "Link ត្រូវបានឆែកជាមួយបញ្ជីគេហទំព័រគ្រោះថ្នាក់របស់ Google និង URLhaus។ បើ link របស់អ្នកនាំទៅរក app ឬកម្មវិធី CheckSen អាចទាញយកវាចូលក្នុង memory ដើម្បីឆែក រួចលុបវាចោលវិញ។ ឯកសារត្រូវទាញយកមក server របស់ CheckSen ដើម្បីឆែក រួចលុបចោល គឺផ្ញើតែកូដសម្គាល់ឯកសារ (hash) ប៉ុណ្ណោះទៅ VirusTotal និង MalwareBazaar មិនដែលផ្ញើឯកសារនោះទៅទេ។ បើអ្នករាយការណ៍ការបោកប្រាស់ CheckSen រក្សាទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ ជាមួយលេខ Telegram របស់អ្នកដែលបានបំប្លែងជាកូដ (hash)។ បើអ្នកបើក /guard សារក្នុងឆាតឯកជនរបស់អ្នកត្រូវឆែកតែនៅលើម៉ាស៊ីនមេរបស់ CheckSen ប៉ុណ្ណោះ មិនផ្ញើទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកដែរ។ ទាល់តែមានអ្នក tag @CheckSen_bot ក្នុងឆាតនោះ ទើបសារដែលគេ tag នោះអាចនឹងត្រូវផ្ញើទៅ AI។ ក្នុងក្រុមដែល admin បើក /protect សារ និងរូបភាពដែលអាចជាការបោកប្រាស់ ក៏អាចត្រូវផ្ញើទៅ AI ដែរ។ ខ្ញុំនឹងប្រាប់ក្រុមពេលបើកមុខងារនេះ ហើយ admin អាចបិទវាដោយផ្ញើ /protect noai។ ចុច /forget ដើម្បីលុបការរាយការណ៍របស់អ្នក អ្វីដែលអ្នកបានចែករំលែក និងភាសាដែលបានរក្សាទុក។",
+    "Link ត្រូវបានឆែកជាមួយបញ្ជីគេហទំព័រគ្រោះថ្នាក់របស់ Google និង URLhaus។ បើ link របស់អ្នកនាំទៅរក app ឬកម្មវិធី CheckSen អាចទាញយកវាចូលក្នុង memory ដើម្បីឆែក រួចលុបវាចោលវិញ។ File ត្រូវទាញយកមក server របស់ CheckSen ដើម្បីឆែក រួចលុបចោល គឺផ្ញើតែកូដសម្គាល់ file (hash) ប៉ុណ្ណោះទៅ VirusTotal និង MalwareBazaar មិនដែលផ្ញើ file នោះទៅទេ។ បើអ្នករាយការណ៍ការបោកប្រាស់ CheckSen រក្សាទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ ជាមួយលេខ Telegram របស់អ្នកដែលបានបំប្លែងជាកូដ (hash)។ បើអ្នកបើក /guard សារក្នុង chat ឯកជនរបស់អ្នកត្រូវឆែកតែនៅលើ server របស់ CheckSen ប៉ុណ្ណោះ មិនផ្ញើទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកដែរ។ ទាល់តែមានអ្នក tag @CheckSen_bot ក្នុង chat នោះ ទើបសារដែលគេ tag នោះអាចនឹងត្រូវផ្ញើទៅ AI។ ក្នុង group ដែល admin បើក /protect សារ និងរូបភាពដែលអាចជាការបោកប្រាស់ ក៏អាចត្រូវផ្ញើទៅ AI ដែរ។ ខ្ញុំនឹងប្រាប់ group ពេលបើកមុខងារនេះ ហើយ admin អាចបិទវាដោយផ្ញើ /protect noai។ ចុច /forget ដើម្បីលុបការរាយការណ៍របស់អ្នក អ្វីដែលអ្នកបានចែករំលែក និងភាសាដែលបានរក្សាទុក។",
     "Links are checked against Google's and URLhaus's lists of dangerous sites. If a link you send leads to an app or program, CheckSen may download it into memory to check it, then drops it. Files are downloaded to CheckSen's server, checked and deleted; only a file's fingerprint (hash) is sent to VirusTotal and MalwareBazaar, never the file itself. If you report a scam, CheckSen stores only that phone number, username, website or QR account, with your Telegram ID hashed. If you turn on /guard, messages in your private chats are checked only on CheckSen's server: they never go to AI or outside services, and aren't saved. Only if someone tags @CheckSen_bot in that chat can the tagged message go to AI. In a group where an admin turned on /protect, messages and pictures that might be a scam can also go to AI. The bot tells the group when this is on, and an admin can turn it off with /protect noai. Tap /forget to delete your reports, anything you shared, and your saved language.",
 );
 const KEEPS: Text = text(
@@ -168,11 +168,11 @@ const KEEPS: Text = text(
     "CheckSen doesn't keep your messages, images or voice messages, unless you choose to share one after tapping 👎. It remembers the language you use for 30 days, and your reports and 👍/👎 until you send /forget. All of it is kept under your Telegram ID turned into a code (hash).",
 );
 const AI_SHARED: Text = text(
-    "ដើម្បីឆែក អត្ថបទ រូបភាព (រួមទាំងរូបដែលមានកូដ QR) សារសំឡេង ឯកសារសំឡេងខ្លីៗ និងអត្ថបទលើទំព័រក្នុង link ដែលអ្នកផ្ញើ អាចត្រូវផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ។ គេអាចយកវាទៅកែលម្អសេវារបស់គេ ហើយមនុស្សក៏អាចមើលឃើញដែរ។ សូមបិទលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
+    "ដើម្បីឆែក អត្ថបទ រូបភាព (រួមទាំងរូបដែលមានកូដ QR) សារសំឡេង file សំឡេងខ្លីៗ និងអត្ថបទលើទំព័រក្នុង link ដែលអ្នកផ្ញើ អាចត្រូវផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ។ គេអាចយកវាទៅកែលម្អសេវារបស់គេ ហើយមនុស្សក៏អាចមើលឃើញដែរ។ សូមបិទលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
     "To check them, text, images (including ones with a QR code), voice messages, short audio files and the text of a page behind a link you send may be sent to an outside company's AI service, which may use them to improve its service and let people see them. Please hide account numbers and personal details before sending.",
 );
 const AI_PRIVATE: Text = text(
-    "ដើម្បីឆែក អត្ថបទ រូបភាព (រួមទាំងរូបដែលមានកូដ QR) សារសំឡេង ឯកសារសំឡេងខ្លីៗ និងអត្ថបទលើទំព័រក្នុង link ដែលអ្នកផ្ញើ អាចត្រូវផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ។ គេមិនយកវាទៅបង្វឹក AI របស់គេទេ។ ទោះយ៉ាងណា សូមបិទលេខគណនីសិន មុនផ្ញើ។",
+    "ដើម្បីឆែក អត្ថបទ រូបភាព (រួមទាំងរូបដែលមានកូដ QR) សារសំឡេង file សំឡេងខ្លីៗ និងអត្ថបទលើទំព័រក្នុង link ដែលអ្នកផ្ញើ អាចត្រូវផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ។ គេមិនយកវាទៅបង្វឹក AI របស់គេទេ។ ទោះយ៉ាងណា សូមបិទលេខគណនីសិន មុនផ្ញើ។",
     "To check them, text, images (including ones with a QR code), voice messages, short audio files and the text of a page behind a link you send may be sent to an outside company's AI service, which doesn't use them to train its AI. Please still hide account numbers before sending.",
 );
 const AI_OFF: Text = text(
@@ -264,7 +264,7 @@ pub fn opens_guard(payload: &str) -> bool {
 }
 
 const OTHER_QUESTION: Text = text(
-    "ខ្ញុំអាចជួយឆែកបានតែសារ link កូដ QR រូបថតអេក្រង់ និងឯកសារដែលអ្នកសង្ស័យប៉ុណ្ណោះ។ សូម forward ឬចម្លងសារនោះផ្ញើមកខ្ញុំ ខ្ញុំនឹងប្រាប់ថាមានសញ្ញាបោកប្រាស់ឬអត់។",
+    "ខ្ញុំអាចជួយឆែកបានតែសារ link កូដ QR, screenshot និង file ដែលអ្នកសង្ស័យប៉ុណ្ណោះ។ សូម forward ឬចម្លងសារនោះផ្ញើមកខ្ញុំ ខ្ញុំនឹងប្រាប់ថាមានសញ្ញាបោកប្រាស់ឬអត់។",
     "I can only check messages, links, QR codes, screenshots and files you're unsure about. Forward or paste the message to me and I'll tell you whether it has scam signs.",
 );
 
@@ -374,11 +374,11 @@ pub const WEEKLY_DRAFT: Text = text(
 );
 pub const STATS_FAILED: Text = text("ទាញយកតួលេខមិនបានទេ។", "Couldn't load the numbers.");
 const PROTECT_ON: Text = text(
-    "🛡 CheckSen កំពុងការពារក្រុមនេះហើយ។ ខ្ញុំនឹងឆែកមើលសារ link សារដែលផ្ញើបន្ត QR និងឯកសារ ដោយស្ងាត់ៗ ហើយប្រាប់តែពេលឃើញអ្វីដែលដូចជាការបោកប្រាស់ច្បាស់ៗប៉ុណ្ណោះ។ ការឆែកស្ងាត់ៗទាំងនេះមិនដែលប្រើ AI ទេ ហើយខ្ញុំក៏មិនរក្សាទុកសារនៅទីនេះដែរ។ បើមានអ្នក tag ខ្ញុំ ឬផ្ញើ /check សារនោះអាចនឹងត្រូវផ្ញើទៅ AI។ ផ្ញើ /protect delete ដើម្បីឱ្យខ្ញុំលុបសារបោកប្រាស់ច្បាស់ៗ ឬ /unprotect ដើម្បីបិទ។",
+    "🛡 CheckSen កំពុងការពារ group នេះហើយ។ ខ្ញុំនឹងឆែកមើលសារ link សារដែល forward, QR និង file ដោយស្ងាត់ៗ ហើយប្រាប់តែពេលឃើញអ្វីដែលដូចជាការបោកប្រាស់ច្បាស់ៗប៉ុណ្ណោះ។ ការឆែកស្ងាត់ៗទាំងនេះមិនដែលប្រើ AI ទេ ហើយខ្ញុំក៏មិនរក្សាទុកសារនៅទីនេះដែរ។ បើមានអ្នក tag ខ្ញុំ ឬផ្ញើ /check សារនោះអាចនឹងត្រូវផ្ញើទៅ AI។ ផ្ញើ /protect delete ដើម្បីឱ្យខ្ញុំលុបសារបោកប្រាស់ច្បាស់ៗ ឬ /unprotect ដើម្បីបិទ។",
     "🛡 CheckSen is now protecting this group. I'll quietly check messages, links, forwarded posts, QR codes and files, and only speak up when something clearly looks like a scam. These quiet checks never use AI, and messages here aren't saved. If someone tags me or sends /check, that message can go to AI. Send /protect delete to have me delete clear scams, or /unprotect to turn this off.",
 );
 const PROTECT_ON_DELETE: Text = text(
-    "🛡 CheckSen កំពុងការពារក្រុមនេះហើយ។ ខ្ញុំនឹងឆែកមើលសារ link សារដែលផ្ញើបន្ត QR និងឯកសារ ដោយស្ងាត់ៗ។ សារដែលមានហានិភ័យខ្ពស់ ខ្ញុំនឹងលុបចេញ ហើយប្រាប់ក្រុមពីមូលហេតុ។ សារដែលគួរឱ្យសង្ស័យ ខ្ញុំគ្រាន់តែព្រមានប៉ុណ្ណោះ។ ការឆែកស្ងាត់ៗទាំងនេះមិនដែលប្រើ AI ទេ ហើយខ្ញុំក៏មិនរក្សាទុកសារនៅទីនេះដែរ។ បើមានអ្នក tag ខ្ញុំ ឬផ្ញើ /check សារនោះអាចនឹងត្រូវផ្ញើទៅ AI។ ផ្ញើ /protect warn ដើម្បីឈប់លុប ឬ /unprotect ដើម្បីបិទ។",
+    "🛡 CheckSen កំពុងការពារ group នេះហើយ។ ខ្ញុំនឹងឆែកមើលសារ link សារដែល forward, QR និង file ដោយស្ងាត់ៗ។ សារដែលមានហានិភ័យខ្ពស់ ខ្ញុំនឹងលុបចេញ ហើយប្រាប់ group ពីមូលហេតុ។ សារដែលគួរឱ្យសង្ស័យ ខ្ញុំគ្រាន់តែព្រមានប៉ុណ្ណោះ។ ការឆែកស្ងាត់ៗទាំងនេះមិនដែលប្រើ AI ទេ ហើយខ្ញុំក៏មិនរក្សាទុកសារនៅទីនេះដែរ។ បើមានអ្នក tag ខ្ញុំ ឬផ្ញើ /check សារនោះអាចនឹងត្រូវផ្ញើទៅ AI។ ផ្ញើ /protect warn ដើម្បីឈប់លុប ឬ /unprotect ដើម្បីបិទ។",
     "🛡 CheckSen is now protecting this group. I'll quietly check messages, links, forwarded posts, QR codes and files. I'll delete High risk messages and tell the group why, and only warn about Suspicious ones. These quiet checks never use AI, and messages here aren't saved. If someone tags me or sends /check, that message can go to AI. Send /protect warn to stop deleting, or /unprotect to turn this off.",
 );
 pub const PROTECT_NEEDS_DELETE: Text = text(
@@ -386,16 +386,16 @@ pub const PROTECT_NEEDS_DELETE: Text = text(
     "🛡 Protection is on. To let me delete scams, make me an admin with the \"Delete messages\" right. Until then, I'll only warn.",
 );
 const PROTECT_WARNS: Text = text(
-    "🛡 CheckSen កំពុងការពារក្រុមនេះហើយ។ ខ្ញុំនឹងឆែកមើលសារ, link, សារផ្ញើបន្ត, QR, រូបភាព និងឯកសារ ដោយស្ងាត់ៗ ហើយប្រាប់តែពេលឃើញអ្វីដែលទំនងជាការបោកប្រាស់ប៉ុណ្ណោះ។ ផ្ញើ /protect delete ដើម្បីឱ្យខ្ញុំលុបសារបោកប្រាស់ច្បាស់ៗ ឬ /unprotect ដើម្បីបិទ។",
+    "🛡 CheckSen កំពុងការពារ group នេះហើយ។ ខ្ញុំនឹងឆែកមើលសារ, link, សារ forward, QR, រូបភាព និង file ដោយស្ងាត់ៗ ហើយប្រាប់តែពេលឃើញអ្វីដែលទំនងជាការបោកប្រាស់ប៉ុណ្ណោះ។ ផ្ញើ /protect delete ដើម្បីឱ្យខ្ញុំលុបសារបោកប្រាស់ច្បាស់ៗ ឬ /unprotect ដើម្បីបិទ។",
     "🛡 CheckSen is now protecting this group. I'll quietly check messages, links, forwarded posts, QR codes, pictures and files, and only speak up when something looks like a scam. Send /protect delete to have me delete clear scams, or /unprotect to turn this off.",
 );
 const PROTECT_DELETES: Text = text(
-    "🛡 CheckSen កំពុងការពារក្រុមនេះហើយ។ ខ្ញុំនឹងឆែកមើលសារ, link, សារផ្ញើបន្ត, QR, រូបភាព និងឯកសារ ដោយស្ងាត់ៗ។ សារបោកប្រាស់ច្បាស់ៗ ខ្ញុំនឹងលុបចេញ ហើយប្រាប់ក្រុមពីមូលហេតុ។ បើមិនសូវច្បាស់ ខ្ញុំគ្រាន់តែព្រមានប៉ុណ្ណោះ។ ខ្ញុំមិនដែលលុបសារ ដោយសារ AI តែម្យ៉ាងទេ។ ផ្ញើ /protect warn ដើម្បីឈប់លុប ឬ /unprotect ដើម្បីបិទ។",
+    "🛡 CheckSen កំពុងការពារ group នេះហើយ។ ខ្ញុំនឹងឆែកមើលសារ, link, សារ forward, QR, រូបភាព និង file ដោយស្ងាត់ៗ។ សារបោកប្រាស់ច្បាស់ៗ ខ្ញុំនឹងលុបចេញ ហើយប្រាប់ group ពីមូលហេតុ។ បើមិនសូវច្បាស់ ខ្ញុំគ្រាន់តែព្រមានប៉ុណ្ណោះ។ ខ្ញុំមិនដែលលុបសារ ដោយសារ AI តែម្យ៉ាងទេ។ ផ្ញើ /protect warn ដើម្បីឈប់លុប ឬ /unprotect ដើម្បីបិទ។",
     "🛡 CheckSen is now protecting this group. I'll quietly check messages, links, forwarded posts, QR codes, pictures and files. I'll delete clear scams and tell the group why, and only warn about anything less certain. I never delete a message because of AI alone. Send /protect warn to stop deleting, or /unprotect to turn this off.",
 );
 /// For everyone in a group whose quiet checks use AI.
 const GROUP_USES_AI: Text = text(
-    "🤖 AI ជួយឆែកក្រុមនេះ។ សារ និងរូបភាពដែលអាចជាការបោកប្រាស់ ដូចជាសារផ្ញើបន្ត ឬមាន link, លេខទូរស័ព្ទ ឬចំនួនលុយ អាចត្រូវផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ។ គេអាចយកវាទៅកែលម្អសេវារបស់គេ ហើយអាចឱ្យមនុស្សមើលឃើញដែរ។ CheckSen មិនរក្សាទុកសារ និងរូបភាពទាំងនោះទេ។ សូមបាំងលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួន។ Admin អាចផ្ញើ /protect noai ដើម្បីឈប់ប្រើ AI។",
+    "🤖 AI ជួយឆែក group នេះ។ សារ និងរូបភាពដែលអាចជាការបោកប្រាស់ ដូចជាសារ forward ឬមាន link, លេខទូរស័ព្ទ ឬចំនួនលុយ អាចត្រូវផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ។ គេអាចយកវាទៅកែលម្អសេវារបស់គេ ហើយអាចឱ្យមនុស្សមើលឃើញដែរ។ CheckSen មិនរក្សាទុកសារ និងរូបភាពទាំងនោះទេ។ សូមបាំងលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួន។ Admin អាចផ្ញើ /protect noai ដើម្បីឈប់ប្រើ AI។",
     "🤖 AI helps check this group. Messages and pictures that might be a scam, like ones that are forwarded or have a link, a phone number or an amount of money, may be sent to an outside company's AI service, which may use them to improve its service and let people see them. CheckSen doesn't save them. Please hide account numbers and personal details. An admin can send /protect noai to stop using AI.",
 );
 
@@ -422,23 +422,23 @@ pub fn protected(
 
 /// Heads a group warning whose message was deleted.
 pub const REMOVED: Text = text(
-    "🗑 ខ្ញុំបានលុបសារមួយចេញពីក្រុមនេះ ព្រោះវាមានហានិភ័យខ្ពស់។",
+    "🗑 ខ្ញុំបានលុបសារមួយចេញពី group នេះ ព្រោះវាមានហានិភ័យខ្ពស់។",
     "🗑 I removed a message from this group because it's high risk.",
 );
 pub const PROTECT_NEEDS_ADMIN: Text = text(
-    "🛡 ការការពារបានបើកហើយ។ ជំហានមួយទៀត៖ សូមដាក់ខ្ញុំជា admin របស់ក្រុមនេះ ដើម្បីឱ្យខ្ញុំមើលឃើញសារ។ ខ្ញុំមិនត្រូវការសិទ្ធិពិសេសអ្វីទេ។",
+    "🛡 ការការពារបានបើកហើយ។ ជំហានមួយទៀត៖ សូមដាក់ខ្ញុំជា admin របស់ group នេះ ដើម្បីឱ្យខ្ញុំមើលឃើញសារ។ ខ្ញុំមិនត្រូវការសិទ្ធិពិសេសអ្វីទេ។",
     "🛡 Protection is on. One more step: make me an admin of this group so I can see its messages. I don't need any special rights.",
 );
 pub const PROTECT_OFF: Text = text(
-    "CheckSen ឈប់ឆែកក្រុមនេះហើយ។ អ្នកនៅតែអាចសួរខ្ញុំបាន ដោយឆ្លើយតបនឹងសារណាមួយ រួចផ្ញើ /check។",
+    "CheckSen ឈប់ឆែក group នេះហើយ។ អ្នកនៅតែអាចសួរខ្ញុំបាន ដោយឆ្លើយតបនឹងសារណាមួយ រួចផ្ញើ /check។",
     "CheckSen stopped checking this group. You can still ask me by replying to a message with /check.",
 );
 pub const PROTECT_ADMINS_ONLY: Text = text(
-    "មានតែ admin របស់ក្រុមទេ ដែលអាចបើក ឬបិទការការពារបាន។",
+    "មានតែ admin របស់ group ទេ ដែលអាចបើក ឬបិទការការពារបាន។",
     "Only the group's admins can turn protection on or off.",
 );
 pub const PROTECT_GROUPS_ONLY: Text = text(
-    "សូមបញ្ចូលខ្ញុំទៅក្នុងក្រុម ហើយផ្ញើ /protect នៅទីនោះ នោះខ្ញុំនឹងឆែកមើលសារក្នុងក្រុម។",
+    "សូមបញ្ចូលខ្ញុំទៅក្នុង group ហើយផ្ញើ /protect នៅទីនោះ នោះខ្ញុំនឹងឆែកមើលសារក្នុង group។",
     "Add me to a group and send /protect there, and I'll check its messages.",
 );
 pub const PROTECT_FAILED: Text = text(
@@ -446,19 +446,19 @@ pub const PROTECT_FAILED: Text = text(
     "Couldn't change that right now. Please try again.",
 );
 pub const GUARD_HOW: Text = text(
-    "🛡 ឱ្យ CheckSen ជួយមើលឆាតឯកជនរបស់អ្នក\n\n1. ក្នុង Telegram ចូល Settings → Chat Automation (លើ iPhone៖ Settings → Edit → Chat Automation)។\n2. វាយ @CheckSen_bot រួចចុច Add។\n3. ជ្រើសរើសឆាតដែលឱ្យខ្ញុំឆែក។ ខ្ញុំមិនត្រូវការសិទ្ធិអ្វីទេ អ្នកអាចបិទសិទ្ធិទាំងអស់បាន។\n\nពេលមានគេផ្ញើសារ link QR ឬឯកសារដែលមានសញ្ញាបោកប្រាស់ច្បាស់ៗមកអ្នក ខ្ញុំនឹងប្រាប់អ្នកនៅទីនេះ។ អ្នកផ្ញើមើលមិនឃើញអ្វីទេ ហើយខ្ញុំមិនដែលឆ្លើយជំនួសអ្នកទេ។\n\nសារទាំងនេះត្រូវឆែកតែលើម៉ាស៊ីនមេផ្ទាល់របស់ CheckSen ប៉ុណ្ណោះ។ ខ្ញុំមិនផ្ញើវាទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកវាដែរ។ ទាល់តែមានអ្នក tag @CheckSen_bot ក្នុងឆាតនោះ ទើបសារដែលគេ tag នោះអាចនឹងត្រូវផ្ញើទៅ AI។ បើចង់ឈប់ សូមដកខ្ញុំចេញនៅកន្លែងដដែល។",
+    "🛡 ឱ្យ CheckSen ជួយមើល chat ឯកជនរបស់អ្នក\n\n1. ក្នុង Telegram ចូល Settings → Chat Automation (លើ iPhone៖ Settings → Edit → Chat Automation)។\n2. វាយ @CheckSen_bot រួចចុច Add។\n3. ជ្រើសរើស chat ដែលឱ្យខ្ញុំឆែក។ ខ្ញុំមិនត្រូវការសិទ្ធិអ្វីទេ អ្នកអាចបិទសិទ្ធិទាំងអស់បាន។\n\nពេលមានគេផ្ញើសារ link QR ឬ file ដែលមានសញ្ញាបោកប្រាស់ច្បាស់ៗមកអ្នក ខ្ញុំនឹងប្រាប់អ្នកនៅទីនេះ។ អ្នកផ្ញើមើលមិនឃើញអ្វីទេ ហើយខ្ញុំមិនដែលឆ្លើយជំនួសអ្នកទេ។\n\nសារទាំងនេះត្រូវឆែកតែលើ server ផ្ទាល់របស់ CheckSen ប៉ុណ្ណោះ។ ខ្ញុំមិនផ្ញើវាទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកវាដែរ។ ទាល់តែមានអ្នក tag @CheckSen_bot ក្នុង chat នោះ ទើបសារដែលគេ tag នោះអាចនឹងត្រូវផ្ញើទៅ AI។ បើចង់ឈប់ សូមដកខ្ញុំចេញនៅកន្លែងដដែល។",
     "🛡 Let CheckSen watch your private chats\n\n1. In Telegram, open Settings → Chat Automation (on iPhone: Settings → Edit → Chat Automation).\n2. Type @CheckSen_bot and tap Add.\n3. Choose which chats I may check. I don't need any permissions, so you can turn them all off.\n\nWhen someone sends you a message, link, QR code or file with clear scam signs, I'll tell you here. The other person sees nothing, and I never reply for you.\n\nThese messages are checked only on CheckSen's own server. They never go to AI or any outside service, and I don't save them. Only if someone tags @CheckSen_bot in that chat can the tagged message go to AI. To stop, remove me in the same place.",
 );
 pub const GUARD_IN_GROUP: Text = text(
-    "សូមផ្ញើ /guard មកខ្ញុំក្នុងឆាតផ្ទាល់ (@CheckSen_bot) ខ្ញុំនឹងប្រាប់របៀបបើក។",
+    "សូមផ្ញើ /guard មកខ្ញុំក្នុង chat ផ្ទាល់ (@CheckSen_bot) ខ្ញុំនឹងប្រាប់របៀបបើក។",
     "Send me /guard in our own chat (@CheckSen_bot) and I'll show you how to turn it on.",
 );
 pub const GUARD_ON: Text = text(
-    "🛡 បើករួចហើយ! ខ្ញុំកំពុងជួយមើលឆាតដែលអ្នកបានជ្រើសរើស។ បើឃើញសញ្ញាបោកប្រាស់ ខ្ញុំនឹងប្រាប់អ្នកនៅទីនេះ ហើយអ្នកផ្ញើមិនដឹងទេ។ ខ្ញុំមិនផ្ញើសារទាំងនោះទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកដែរ។ ទាល់តែមានអ្នក tag @CheckSen_bot ក្នុងឆាតនោះ ទើបសារដែលគេ tag នោះអាចនឹងត្រូវផ្ញើទៅ AI។",
+    "🛡 បើករួចហើយ! ខ្ញុំកំពុងជួយមើល chat ដែលអ្នកបានជ្រើសរើស។ បើឃើញសញ្ញាបោកប្រាស់ ខ្ញុំនឹងប្រាប់អ្នកនៅទីនេះ ហើយអ្នកផ្ញើមិនដឹងទេ។ ខ្ញុំមិនផ្ញើសារទាំងនោះទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកដែរ។ ទាល់តែមានអ្នក tag @CheckSen_bot ក្នុង chat នោះ ទើបសារដែលគេ tag នោះអាចនឹងត្រូវផ្ញើទៅ AI។",
     "🛡 It's on. I'm watching the chats you chose. If I see scam signs, I'll tell you here, and the sender won't know. Those messages never go to AI or outside services, and I don't save them. Only if someone tags @CheckSen_bot in that chat can the tagged message go to AI.",
 );
 pub const GUARD_OFF: Text = text(
-    "ខ្ញុំឈប់មើលឆាតឯកជនរបស់អ្នកហើយ។ ចុច /guard បើចង់បើកម្តងទៀត។",
+    "ខ្ញុំឈប់មើល chat ឯកជនរបស់អ្នកហើយ។ ចុច /guard បើចង់បើកម្តងទៀត។",
     "I've stopped watching your private chats. Tap /guard to turn it on again.",
 );
 
@@ -476,7 +476,7 @@ pub fn guard_warning(name: &str, verdict: &str, only_app: bool, lang: Lang) -> S
     };
     let why = match only_app {
         true => lang.pick(
-            "គេទើបផ្ញើ app Android មកអ្នក។ គណនីដែលត្រូវគេលួច ច្រើនតែផ្ញើឯកសារបែបនេះ។ សូមតេសួរគេសិន មុនពេលដំឡើង។",
+            "គេទើបផ្ញើ app Android មកអ្នក។ គណនីដែលត្រូវគេលួច ច្រើនតែផ្ញើ file បែបនេះ។ សូមតេសួរគេសិន មុនពេលដំឡើង។",
             "They just sent you an Android app. Stolen accounts often send files like this. Call them before you install it.",
         ),
         false => lang.pick(
@@ -550,7 +550,7 @@ const WINDOWS_ONLY: Text = text(
     "It can only harm a Windows computer. On a phone or Mac, just delete it.",
 );
 const WINDOWS_STEPS: Text = text(
-    "💻 នៅលើ Windows៖\n1. បិទ Wi-Fi។\n2. លុបឯកសារ ហើយស្កេនពេញលេញ (Full scan) ក្នុង Windows Security។\n3. ប្រើទូរស័ព្ទ ប្តូរលេខសម្ងាត់ ហើយលុបឧបករណ៍ដែលមិនស្គាល់ ក្នុង Telegram → Settings → Devices។\n4. បើលុយបាត់ តេទៅធនាគារភ្លាម។",
+    "💻 នៅលើ Windows៖\n1. បិទ Wi-Fi។\n2. លុប file ហើយស្កេនពេញលេញ (Full scan) ក្នុង Windows Security។\n3. ប្រើទូរស័ព្ទ ប្តូរលេខសម្ងាត់ ហើយលុបឧបករណ៍ដែលមិនស្គាល់ ក្នុង Telegram → Settings → Devices។\n4. បើលុយបាត់ តេទៅធនាគារភ្លាម។",
     "💻 On Windows:\n1. Turn off Wi-Fi.\n2. Delete the file and run a Full scan in Windows Security.\n3. On your phone, change your passwords and remove unknown devices in Telegram → Settings → Devices.\n4. Money missing? Call your bank now.",
 );
 const ANDROID_ONLY: Text = text(
@@ -570,19 +570,19 @@ const PROFILE_STEPS: Text = text(
     "🍎 On iPhone:\n1. Go to Settings → General → VPN & Device Management and remove any profile you don't recognise.\n2. Delete any app it added, and don't put more money into it.\n3. From another device, change your passwords and remove unknown devices in Telegram → Settings → Devices.",
 );
 const IPHONE_STEPS: Text = text(
-    "🍎 នៅលើ iPhone៖\nឯកសារ .apk និង .exe មិនអាចដំឡើងលើ iPhone បានទេ។ គ្រាន់តែលុបវាចោល។\n• បើបានវាយលេខសម្ងាត់ក្នុងទំព័រណាមួយ សូមប្តូរវាភ្លាម។\n• បើបានដំឡើង Profile សូមលុបវាក្នុង Settings → General → VPN & Device Management។",
+    "🍎 នៅលើ iPhone៖\nFile .apk និង .exe មិនអាចដំឡើងលើ iPhone បានទេ។ គ្រាន់តែលុបវាចោល។\n• បើបានវាយលេខសម្ងាត់ក្នុងទំព័រណាមួយ សូមប្តូរវាភ្លាម។\n• បើបានដំឡើង Profile សូមលុបវាក្នុង Settings → General → VPN & Device Management។",
     "🍎 On iPhone:\n.apk and .exe files can't install on an iPhone. Just delete it.\n• Typed a password into a page? Change it now.\n• Installed a profile? Remove it in Settings → General → VPN & Device Management.",
 );
 const MAC_STEPS: Text = text(
-    "💻 នៅលើ Mac៖\nឯកសារ .exe និង .apk មិនអាចដំណើរការលើ Mac បានទេ។ គ្រាន់តែលុបវាចោល។\n• បើបានបើក app Mac ឬវាយលេខសម្ងាត់ Mac សូមលុប app នោះ ហើយប្រើទូរស័ព្ទប្តូរលេខសម្ងាត់។",
+    "💻 នៅលើ Mac៖\nFile .exe និង .apk មិនអាចដំណើរការលើ Mac បានទេ។ គ្រាន់តែលុបវាចោល។\n• បើបានបើក app Mac ឬវាយលេខសម្ងាត់ Mac សូមលុប app នោះ ហើយប្រើទូរស័ព្ទប្តូរលេខសម្ងាត់។",
     "💻 On Mac:\n.exe and .apk files can't run on a Mac. Just delete it.\n• Opened a Mac app or typed your Mac password? Delete the app and change your passwords from your phone.",
 );
 const SEND_FILE: Text = text(
-    "មិនប្រាកដថាវាជាអ្វី? ផ្ញើឯកសារមកខ្ញុំ។",
+    "មិនប្រាកដថាវាជាអ្វី? ផ្ញើ file មកខ្ញុំ។",
     "Not sure what it was? Send me the file.",
 );
 const APP_MISSING: Text = text(
-    "ខ្ញុំមិនអាចឆែក app នោះផ្ទាល់បានទេ។ បើអ្នកមានឯកសារនោះរួចហើយ សូមផ្ញើមកខ្ញុំដោយកុំបើកវា។",
+    "ខ្ញុំមិនអាចឆែក app នោះផ្ទាល់បានទេ។ បើអ្នកមាន file នោះរួចហើយ សូមផ្ញើមកខ្ញុំដោយកុំបើកវា។",
     "I couldn't check the app itself. If you already have the file, send it to me without opening it.",
 );
 const OPENED_PAGE: Text = text(
@@ -758,17 +758,17 @@ const SHOPPING_CARD: Card = Card {
     ),
 };
 const APPS_CARD: Card = Card {
-    title: text("📲 App និងឯកសារពី link", "📲 Apps and files from a link"),
+    title: text("📲 App និង file ពី link", "📲 Apps and files from a link"),
     how: text(
-        "គេផ្ញើឯកសារ .apk ឯកសារផ្សេង ឬ link ឱ្យ «update» app ធនាគារ ពន្ធ អគ្គិសនី ឬដឹកជញ្ជូន។ ពេលដំឡើងរួច វាអានលេខកូដ SMS ហើយបញ្ជាទូរស័ព្ទអ្នក ដើម្បីដកលុយអស់ពីគណនី។",
+        "គេផ្ញើ file .apk, file ផ្សេង ឬ link ឱ្យ «update» app ធនាគារ ពន្ធ អគ្គិសនី ឬដឹកជញ្ជូន។ ពេលដំឡើងរួច វាអានលេខកូដ SMS ហើយបញ្ជាទូរស័ព្ទអ្នក ដើម្បីដកលុយអស់ពីគណនី។",
         "You're sent an .apk or another file, or a link to \"update\" a bank, tax, electricity or delivery app. Once installed, it reads your SMS codes and controls your phone to empty your account.",
     ),
     spot: text(
-        "App ដែលផ្ញើតាមឆាត ឬពីគេហទំព័រក្រៅពី Google Play ឬ App Store និង app ដែលសុំសិទ្ធិ Accessibility ឬ SMS។",
+        "App ដែលផ្ញើតាម chat ឬពីគេហទំព័រក្រៅពី Google Play ឬ App Store និង app ដែលសុំសិទ្ធិ Accessibility ឬ SMS។",
         "Apps sent in a chat or from sites other than Google Play or the App Store, and apps that ask for Accessibility or SMS access.",
     ),
     act: text(
-        "ដំឡើង app តែពី Google Play ឬ App Store ប៉ុណ្ណោះ។ ផ្ញើឯកសារឱ្យ CheckSen ឆែកសិន មុនបើក។ បើបានដំឡើងរួចហើយ សូមបិទអ៊ីនធឺណិត ហើយតេទៅធនាគារ។",
+        "ដំឡើង app តែពី Google Play ឬ App Store ប៉ុណ្ណោះ។ ផ្ញើ file ឱ្យ CheckSen ឆែកសិន មុនបើក។ បើបានដំឡើងរួចហើយ សូមបិទអ៊ីនធឺណិត ហើយតេទៅធនាគារ។",
         "Only install apps from Google Play or the App Store. Send the file to CheckSen before you open it. If you installed one, turn off the internet and call your bank.",
     ),
 };
@@ -819,7 +819,7 @@ const SEXTORTION_CARD: Card = Card {
         "A new online friend who rushes to video calls or private photos, then demands money.",
     ),
     act: text(
-        "កុំបង់លុយ ព្រោះបង់ហើយគេនឹងទាមទារថែមទៀត។ ឈប់ឆ្លើយតប ទុករូបថតអេក្រង់ បិទ (block) គណនីនោះ ហើយរាយការណ៍ក្នុង app នោះ និងទៅប៉ូលិស។ នេះមិនមែនជាកំហុសរបស់អ្នកទេ។",
+        "កុំបង់លុយ ព្រោះបង់ហើយគេនឹងទាមទារថែមទៀត។ ឈប់ឆ្លើយតប ទុក screenshot បិទ (block) គណនីនោះ ហើយរាយការណ៍ក្នុង app នោះ និងទៅប៉ូលិស។ នេះមិនមែនជាកំហុសរបស់អ្នកទេ។",
         "Don't pay: paying only brings more demands. Stop replying, keep screenshots, block them, and report the account in that app and to the police. It's not your fault.",
     ),
 };
@@ -864,7 +864,7 @@ const INVESTMENT_CARD: Card = Card {
         "Guaranteed profit, pressure to add more, and a tax or fee before you can withdraw.",
     ),
     act: text(
-        "កុំផ្ទេរលុយថែម ទោះគេថាត្រូវបង់ដើម្បីដកលុយក៏ដោយ។ ទុករូបថតអេក្រង់ ហើយប្រាប់ធនាគារ និងប៉ូលិស។",
+        "កុំផ្ទេរលុយថែម ទោះគេថាត្រូវបង់ដើម្បីដកលុយក៏ដោយ។ ទុក screenshot ហើយប្រាប់ធនាគារ និងប៉ូលិស។",
         "Don't send more, even if they say it unlocks your money. Keep screenshots, and tell your bank and the police.",
     ),
 };
@@ -1031,7 +1031,7 @@ fn spreads_malware(signal: &Signal) -> bool {
 }
 
 pub const OWN_PAGE: Text = text(
-    "📣 នេះជាសាររបស់ CheckSen ផ្ទាល់ សម្រាប់ចែកឱ្យគ្រួសារ និងមិត្តភក្តិ។ បើមានសារ link ឬឯកសារណាដែលអ្នកសង្ស័យ ផ្ញើមកខ្ញុំឆែកបាន។",
+    "📣 នេះជាសាររបស់ CheckSen ផ្ទាល់ សម្រាប់ចែកឱ្យគ្រួសារ និងមិត្តភក្តិ។ បើមានសារ link ឬ file ណាដែលអ្នកសង្ស័យ ផ្ញើមកខ្ញុំឆែកបាន។",
     "📣 This is CheckSen's own message, made to share with family and friends. If you're not sure about a message, link or file, send it to me to check.",
 );
 
@@ -1137,7 +1137,7 @@ impl Level {
                 "⚪ No signs of danger found yet",
             ),
             (Self::CantTell, Subject::File(_)) => lang.pick(
-                "❔ មើលខាងក្នុងឯកសារនេះមិនបានទេ",
+                "❔ មើលខាងក្នុង file នេះមិនបានទេ",
                 "❔ Couldn't look inside this file",
             ),
             _ => self.label(lang),
@@ -1202,12 +1202,12 @@ pub enum Step {
 impl Step {
     fn name(self, lang: Lang) -> &'static str {
         match self {
-            Self::Download => lang.pick("ទាញយកឯកសារ", "Download the file"),
+            Self::Download => lang.pick("ទាញយក file", "Download the file"),
             Self::Scan => lang.pick("ស្កេនរកមេរោគ", "Scan for viruses"),
             Self::FindQr => lang.pick("រក QR ក្នុងរូប", "Look for a QR code"),
             Self::ReadText => lang.pick("អានអក្សរក្នុងរូប", "Read the text in the image"),
             Self::Listen => lang.pick("ស្តាប់សារសំឡេង", "Listen to the voice message"),
-            Self::CheckLinks => lang.pick("ឆែក link ក្នុងឯកសារ", "Check the links inside"),
+            Self::CheckLinks => lang.pick("ឆែក link ក្នុង file", "Check the links inside"),
         }
     }
 }
@@ -1428,7 +1428,7 @@ pub fn render(checks: &[Check], about: About, lang: Lang) -> String {
     {
         lines.push(format!(
             "🔗 {} {}",
-            escape(lang.pick("Link ក្នុងឯកសារ៖", "Link inside the file:")),
+            escape(lang.pick("Link ក្នុង file៖", "Link inside the file:")),
             escape(&defang(&link.host))
         ));
     }
@@ -1811,14 +1811,14 @@ fn inside_reason(signal: Signal, name: &str, lang: Lang) -> String {
     let name = file_name(name);
     match (signal, lang) {
         (Signal::KnownMalware(Detector::VirusTotal(engines)), Lang::Km) => format!(
-            "កម្មវិធីកម្ចាត់មេរោគចំនួន {} បានសម្គាល់ កម្មវិធីមួយក្នុងឯកសារនេះថាជាមេរោគ៖ {name}",
+            "Antivirus ចំនួន {} បានសម្គាល់ app មួយក្នុង file នេះថាជាមេរោគ៖ {name}",
             khmer_digits(engines.into())
         ),
         (Signal::KnownMalware(Detector::VirusTotal(engines)), Lang::En) => {
             format!("{engines} antivirus programs flag a program inside this file: {name}")
         }
         (_, Lang::Km) => {
-            format!("MalwareBazaar ដែលជាបញ្ជីមេរោគសាធារណៈ បានកត់ត្រាកម្មវិធីមួយក្នុងឯកសារនេះថាជាមេរោគ៖ {name}")
+            format!("MalwareBazaar ដែលជាបញ្ជីមេរោគសាធារណៈ បានកត់ត្រា app មួយក្នុង file នេះថាជាមេរោគ៖ {name}")
         }
         (_, Lang::En) => {
             format!(
@@ -1909,11 +1909,11 @@ fn action(check: &Check, level: Level, kind: Option<MessageKind>, lang: Lang) ->
         ),
         (_, Level::CantTell) => return None,
         (Subject::File(_), Level::HighRisk) => lang.pick(
-            "កុំបើក ឬដំឡើងឯកសារនេះ ហើយលុបវាចោល។",
+            "កុំបើក ឬដំឡើង file នេះ ហើយលុបវាចោល។",
             "Don't open or install this file. Delete it.",
         ),
         (Subject::File(_), Level::Suspicious) => lang.pick(
-            "កុំបើកឯកសារនេះ បើអ្នកមិនស្គាល់អ្នកផ្ញើ ឬមិនទាន់បានសួរគេផ្ទាល់។",
+            "កុំបើក file នេះ បើអ្នកមិនស្គាល់អ្នកផ្ញើ ឬមិនទាន់បានសួរគេផ្ទាល់។",
             "Don't open it unless you know the sender and have asked them directly.",
         ),
         (Subject::Unreadable, Level::HighRisk)
@@ -2046,7 +2046,7 @@ fn about_line(about: About, lang: Lang) -> Option<String> {
     }
     if let Some(owner) = about.official {
         parts.push(match lang {
-            Lang::Km => format!("បញ្ជូនបន្តពីឆានែលផ្លូវការរបស់ {owner}"),
+            Lang::Km => format!("forward ពី channel ផ្លូវការរបស់ {owner}"),
             Lang::En => format!("forwarded from {owner}'s official channel"),
         });
     } else if let Some(name) = about
@@ -2057,7 +2057,10 @@ fn about_line(about: About, lang: Lang) -> Option<String> {
         })
         .filter(|name| !name.trim().is_empty())
     {
-        parts.push(format!("{} {name}", lang.pick("បញ្ជូនបន្តពី", "forwarded from")));
+        parts.push(format!(
+            "{} {name}",
+            lang.pick("forward ពី", "forwarded from")
+        ));
     }
     if parts.is_empty() {
         return None;
@@ -2342,11 +2345,11 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "This message asks you to scan your face through a link or app. Scammers use face scans to get into bank accounts. Only do this inside your bank's official app.",
         ),
         Signal::RecruitmentBait => (
-            "សារនេះផ្សាយការងារវាយអក្សរ ឆាត ឬ call center ប្រាក់ខែខ្ពស់ ដែលច្រើនតែបោកមនុស្សឱ្យទៅធ្វើការក្នុងទីតាំងបោកប្រាស់។ គេអាចដកលិខិតឆ្លងដែនរបស់អ្នក ហើយបង្ខំឱ្យធ្វើការ។",
+            "សារនេះផ្សាយការងារវាយអក្សរ chat ឬ call center ប្រាក់ខែខ្ពស់ ដែលច្រើនតែបោកមនុស្សឱ្យទៅធ្វើការក្នុងទីតាំងបោកប្រាស់។ គេអាចដកលិខិតឆ្លងដែនរបស់អ្នក ហើយបង្ខំឱ្យធ្វើការ។",
             "This message advertises high-paid typing, chat or call-centre work, a common way of luring people into scam compounds. They may take your passport and force you to work.",
         ),
         Signal::MalwareFile => (
-            "ឯកសារនេះជាកម្មវិធី (ដូចជា .apk ឬ .exe) មិនមែនឯកសារធម្មតាទេ។ កុំបើក ឬដំឡើងវា ព្រោះវាអាចចូលគ្រប់គ្រងទូរស័ព្ទរបស់អ្នក។",
+            "File នេះជា app (ដូចជា .apk ឬ .exe) មិនមែន file ធម្មតាទេ។ កុំបើក ឬដំឡើងវា ព្រោះវាអាចចូលគ្រប់គ្រងទូរស័ព្ទរបស់អ្នក។",
             "This file is a program (like .apk or .exe), not a normal document. Don't open or install it, because it can take control of your phone.",
         ),
         Signal::InstallFromLink | Signal::PastTheWarning => (
@@ -2362,7 +2365,7 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "This message advertises online betting or a casino. Online gambling is illegal in Cambodia, and sites like this often won't let you withdraw your money.",
         ),
         Signal::ShopBait => (
-            "សារនេះលក់ឥវ៉ាន់ថោកពេក ឬបញ្ចុះតម្លៃខ្លាំង ហើយឱ្យផ្ទេរលុយមុន ឬទៅឆាតតាម Telegram។ ហាងក្លែងក្លាយតែងបាត់ខ្លួនក្រោយទទួលបានលុយ។ សូមទិញពីហាងដែលអ្នកស្គាល់ ឬបង់លុយពេលទទួលឥវ៉ាន់។",
+            "សារនេះលក់ឥវ៉ាន់ថោកពេក ឬបញ្ចុះតម្លៃខ្លាំង ហើយឱ្យផ្ទេរលុយមុន ឬទៅ chat តាម Telegram។ ហាងក្លែងក្លាយតែងបាត់ខ្លួនក្រោយទទួលបានលុយ។ សូមទិញពីហាងដែលអ្នកស្គាល់ ឬបង់លុយពេលទទួលឥវ៉ាន់។",
             "This message offers goods too cheap or at a huge discount, and asks you to pay first or move to Telegram. Fake shops disappear once they're paid. Buy from shops you know, or pay on delivery.",
         ),
         Signal::WrongTransfer => (
@@ -2392,7 +2395,7 @@ fn reason(signal: Signal, lang: Lang) -> String {
         Signal::DisguisedFile { shown, real } => {
             let (shown, real) = (file_kind_name(shown, lang), file_kind_name(real, lang));
             return match lang {
-                Lang::Km => format!("ឯកសារនេះបន្លំធ្វើជា{shown} តែតាមពិតជា{real}។"),
+                Lang::Km => format!("File នេះបន្លំធ្វើជា{} តែតាមពិតជា{}។", spaced(shown), spaced(real)),
                 Lang::En => format!("This file pretends to be {shown}, but it's really {real}."),
             };
         }
@@ -2411,7 +2414,7 @@ fn reason(signal: Signal, lang: Lang) -> String {
         Signal::DangerousFile(kind) => {
             let kind = file_kind_name(kind, lang);
             return match lang {
-                Lang::Km => format!("ឯកសារនេះជា{kind}។"),
+                Lang::Km => format!("File នេះជា{}។", spaced(kind)),
                 Lang::En => format!("This file is {kind}."),
             };
         }
@@ -2428,7 +2431,7 @@ fn reason(signal: Signal, lang: Lang) -> String {
         Signal::ImpersonatedSender(brand) => {
             return match lang {
                 Lang::Km => format!(
-                    "សារនេះត្រូវបានបញ្ជូនបន្តពីគណនីផ្ទាល់ខ្លួន ដែលដាក់ឈ្មោះដូច {brand}។ {brand} មិនដែលផ្ញើសារទៅអ្នកណាពីគណនីផ្ទាល់ខ្លួនទេ។"
+                    "សារនេះត្រូវបាន forward ពីគណនីផ្ទាល់ខ្លួន ដែលដាក់ឈ្មោះដូច {brand}។ {brand} មិនដែលផ្ញើសារទៅអ្នកណាពីគណនីផ្ទាល់ខ្លួនទេ។"
                 ),
                 Lang::En => format!(
                     "This was forwarded from a personal account named like {brand}. {brand} never messages people from personal accounts."
@@ -2444,24 +2447,28 @@ fn reason(signal: Signal, lang: Lang) -> String {
             };
         }
         Signal::HiddenFileName => (
-            "ឈ្មោះឯកសារនេះមានតួអក្សរលាក់ ដែលបង្វិលអក្សរ ដើម្បីលាក់ប្រភេទពិតរបស់វា។",
+            "ឈ្មោះ file នេះមានតួអក្សរលាក់ ដែលបង្វិលអក្សរ ដើម្បីលាក់ប្រភេទពិតរបស់វា។",
             "This file's name has a hidden character that flips the text to hide its real type.",
         ),
         Signal::ProgramInArchive => (
-            "ឯកសារនេះមានកម្មវិធីនៅខាងក្នុង។",
+            "File នេះមាន app នៅខាងក្នុង។",
             "This file has a program inside it.",
         ),
         Signal::DisguisedInArchive { shown, real } => {
             let (shown, real) = (file_kind_name(shown, lang), file_kind_name(real, lang));
             return match lang {
-                Lang::Km => format!("ខាងក្នុងមានឯកសារមួយ ដែលបន្លំធ្វើជា{shown} តែតាមពិតជា{real}។"),
+                Lang::Km => format!(
+                    "ខាងក្នុងមាន file មួយ ដែលបន្លំធ្វើជា{} តែតាមពិតជា{}។",
+                    spaced(shown),
+                    spaced(real)
+                ),
                 Lang::En => {
                     format!("A file inside pretends to be {shown}, but it's really {real}.")
                 }
             };
         }
         Signal::EscapingArchive => (
-            "ឯកសារបង្ហាប់នេះព្យាយាមដាក់ឯកសារមួយទៅក្រៅ folder ដែលអ្នកពន្លា។ មេរោគប្រើល្បិចនេះ ដើម្បីដំណើរការដោយខ្លួនឯងពេលបើកកុំព្យូទ័រ។",
+            "File បង្ហាប់នេះព្យាយាមដាក់ file មួយទៅក្រៅ folder ដែលអ្នកពន្លា។ មេរោគប្រើល្បិចនេះ ដើម្បីដំណើរការដោយខ្លួនឯងពេលបើកកុំព្យូទ័រ។",
             "This archive tries to put a file outside the folder you unpack it to. Viruses use this trick to run by themselves when the computer starts.",
         ),
         Signal::AppPower(Power::ReadsNotifications) => (
@@ -2501,19 +2508,19 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "This app is packed in an unusual way that stops scanners from reading it. Normal apps don't do this.",
         ),
         Signal::LoadsOnOpen => (
-            "ឯកសារនេះព្យាយាមទាញយកអ្វីផ្សេងទៀតភ្លាមៗ នៅពេលអ្នកបើកវា។ មេរោគច្រើនតែឆ្លងចូលតាមវិធីនេះ។",
+            "File នេះព្យាយាមទាញយកអ្វីផ្សេងទៀតភ្លាមៗ នៅពេលអ្នកបើកវា។ មេរោគច្រើនតែឆ្លងចូលតាមវិធីនេះ។",
             "This document tries to load something else as soon as you open it. Viruses are often delivered this way.",
         ),
         Signal::DropsFile => (
-            "គេហទំព័រនេះមានលាក់ឯកសារមួយនៅខាងក្នុង ហើយរក្សាទុកវាក្នុងឧបករណ៍របស់អ្នក។",
+            "គេហទំព័រនេះមានលាក់ file មួយនៅខាងក្នុង ហើយរក្សាទុកវាក្នុងឧបករណ៍របស់អ្នក។",
             "This web page has a file hidden inside it that it saves to your device.",
         ),
         Signal::MacroDocument => (
-            "ឯកសារនេះមាន macro ដែលអាចដំណើរការកូដ បើអ្នកចុច Enable Content។",
+            "File នេះមាន macro ដែលអាចដំណើរការកូដ បើអ្នកចុច Enable Content។",
             "This document has macros, which can run code if you click Enable Content.",
         ),
         Signal::PdfLaunch => (
-            "PDF នេះព្យាយាមបើកកម្មវិធីផ្សេង ពេលអ្នកបើកវា។",
+            "PDF នេះព្យាយាមបើក app ផ្សេង ពេលអ្នកបើកវា។",
             "This PDF tries to start a program when you open it.",
         ),
         Signal::PdfScript => (
@@ -2527,20 +2534,20 @@ fn reason(signal: Signal, lang: Lang) -> String {
         Signal::DownloadsProgram(kind) => {
             let kind = file_kind_name(kind, lang);
             return match lang {
-                Lang::Km => format!("Link នេះទាញយក{kind} មិនមែនបើកគេហទំព័រទេ។"),
+                Lang::Km => format!("Link នេះទាញយក{} មិនមែនបើកគេហទំព័រទេ។", spaced(kind)),
                 Lang::En => format!("This link downloads {kind} instead of opening a page."),
             };
         }
         Signal::LockedDocument => (
-            "ឯកសារនេះជាប់សោ ទើបខ្ញុំមើលខាងក្នុងមិនបាន។ ធនាគារក៏មានផ្ញើរបាយការណ៍ជាប់សោដែរ តែអ្នកបោកប្រាស់ក៏ចាក់សោឯកសារ ដើម្បីលាក់អ្វីនៅខាងក្នុងដូចគ្នា។",
+            "File នេះជាប់សោ ទើបខ្ញុំមើលខាងក្នុងមិនបាន។ ធនាគារក៏មានផ្ញើរបាយការណ៍ជាប់សោដែរ តែអ្នកបោកប្រាស់ក៏ចាក់សោ file ដើម្បីលាក់អ្វីនៅខាងក្នុងដូចគ្នា។",
             "This document is locked, so I couldn't look inside. Banks do send locked statements, but scammers also lock files to hide what's in them.",
         ),
         Signal::LockedArchive => (
-            "ឯកសារបង្ហាប់នេះជាប់លេខសម្ងាត់ ទើបទាំងខ្ញុំ ទាំង កម្មវិធីកម្ចាត់មេរោគ មើលខាងក្នុងមិនបាន។ អ្នកបោកប្រាស់ច្រើនតែធ្វើបែបនេះ។",
+            "File បង្ហាប់នេះជាប់លេខសម្ងាត់ ទើបទាំងខ្ញុំ ទាំង antivirus មើលខាងក្នុងមិនបាន។ អ្នកបោកប្រាស់ច្រើនតែធ្វើបែបនេះ។",
             "This archive is locked with a password, so neither I nor antivirus can look inside. Scammers often do this.",
         ),
         Signal::KnownMalware(Detector::MalwareBazaar) => (
-            "MalwareBazaar ដែលជាបញ្ជីមេរោគសាធារណៈ បានកត់ត្រាឯកសារនេះថាជាមេរោគ។",
+            "MalwareBazaar ដែលជាបញ្ជីមេរោគសាធារណៈ បានកត់ត្រា file នេះថាជាមេរោគ។",
             "MalwareBazaar, a public list of malware, knows this file as malware.",
         ),
         Signal::KnownMalwareLink => (
@@ -2548,13 +2555,13 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "URLhaus, a public list of links that spread malware, lists this link. Don't download anything from it.",
         ),
         Signal::KnownMalware(Detector::ClamAv) => (
-            "កម្មវិធីកម្ចាត់មេរោគ ClamAV បានរកឃើញមេរោគក្នុងឯកសារនេះ។",
+            "Antivirus ClamAV បានរកឃើញមេរោគក្នុង file នេះ។",
             "ClamAV antivirus found a virus in this file.",
         ),
         Signal::KnownMalware(Detector::VirusTotal(engines)) => {
             return match lang {
                 Lang::Km => format!(
-                    "កម្មវិធីកម្ចាត់មេរោគចំនួន {} បានរកឃើញថាឯកសារនេះជាមេរោគ។",
+                    "Antivirus ចំនួន {} បានរកឃើញថា file នេះជាមេរោគ។",
                     khmer_digits(engines.into())
                 ),
                 Lang::En => {
@@ -2565,7 +2572,7 @@ fn reason(signal: Signal, lang: Lang) -> String {
         Signal::FlaggedByFewEngines(engines) => {
             return match lang {
                 Lang::Km => format!(
-                    "កម្មវិធីកម្ចាត់មេរោគចំនួន {} សង្ស័យលើឯកសារនេះ។",
+                    "Antivirus ចំនួន {} សង្ស័យលើ file នេះ។",
                     khmer_digits(engines.into())
                 ),
                 Lang::En => {
@@ -2729,7 +2736,7 @@ fn age(days: i64, lang: Lang) -> String {
 
 fn render_link(link: &LinkInfo, lang: Lang) -> String {
     let label = match link.in_file {
-        true => lang.pick("• Link ក្នុងឯកសារ៖", "• Link inside the file:"),
+        true => lang.pick("• Link ក្នុង file៖", "• Link inside the file:"),
         false => lang.pick("• គេហទំព័រ៖", "• Site:"),
     };
     let mut lines = vec![format!("{label} {}", defang(&link.host))];
@@ -2917,39 +2924,49 @@ impl Device {
 
 fn file_kind_name(kind: FileKind, lang: Lang) -> &'static str {
     let (km, en) = match kind {
-        FileKind::Pdf => ("ឯកសារ PDF", "a PDF"),
+        FileKind::Pdf => ("file PDF", "a PDF"),
         FileKind::Image => ("រូបភាព", "a photo"),
         FileKind::Video => ("វីដេអូ", "a video"),
         FileKind::Audio => ("សំឡេង", "an audio file"),
-        FileKind::Text => ("ឯកសារអក្សរ", "a text file"),
-        FileKind::Document => ("ឯកសារ Word ឬ Excel", "a Word or Excel document"),
+        FileKind::Text => ("file អក្សរ", "a text file"),
+        FileKind::Document => ("file Word ឬ Excel", "a Word or Excel document"),
         FileKind::Archive => (
-            "ឯកសារបង្ហាប់ (ដូចជា zip, rar ឬ 7z)",
+            "file បង្ហាប់ (ដូចជា zip, rar ឬ 7z)",
             "an archive (like zip, rar or 7z)",
         ),
-        FileKind::WindowsProgram => ("កម្មវិធីកុំព្យូទ័រ Windows", "a Windows program"),
-        FileKind::AndroidApp => ("កម្មវិធីទូរស័ព្ទ Android (.apk)", "an Android app (.apk)"),
-        FileKind::OtherProgram => ("កម្មវិធី", "a program"),
+        FileKind::WindowsProgram => ("app កុំព្យូទ័រ Windows", "a Windows program"),
+        FileKind::AndroidApp => ("app ទូរស័ព្ទ Android (.apk)", "an Android app (.apk)"),
+        FileKind::OtherProgram => ("app", "a program"),
         FileKind::Script => ("ស្គ្រីប ដែលអាចដំណើរការកូដ", "a script that runs code"),
         FileKind::WebPage => (
             "ទំព័រវេប ដែលអាចបង្ហាញទំព័រចូលគណនីក្លែងក្លាយ",
             "a web page that can show a fake login",
         ),
-        FileKind::Shortcut => ("ផ្លូវកាត់ ដែលអាចបើកកម្មវិធី", "a shortcut that can run programs"),
+        FileKind::Shortcut => ("ផ្លូវកាត់ ដែលអាចបើក app", "a shortcut that can run programs"),
         FileKind::IosProfile => (
-            "Profile របស់ iPhone ដែលអាចដំឡើងកម្មវិធីក្លែងក្លាយ",
+            "Profile របស់ iPhone ដែលអាចដំឡើង app ក្លែងក្លាយ",
             "an iPhone profile that can install fake apps",
         ),
         FileKind::DiskImage => (
-            "ឯកសារ disk image ដែលអាចមានកម្មវិធី",
+            "file disk image ដែលអាចមាន app",
             "a disk image that can hold programs",
         ),
         FileKind::RemoteDesktop => (
-            "ឯកសារ remote desktop ដែលភ្ជាប់កុំព្យូទ័ររបស់អ្នកទៅកុំព្យូទ័រអ្នកដទៃ",
+            "file remote desktop ដែលភ្ជាប់កុំព្យូទ័ររបស់អ្នកទៅកុំព្យូទ័រអ្នកដទៃ",
             "a remote desktop file that connects your computer to someone else's",
         ),
     };
     lang.pick(km, en)
+}
+
+/// Khmer words run together, but an English one needs a space before it.
+fn spaced(name: &str) -> String {
+    let space = if name.starts_with(|c: char| c.is_ascii()) {
+        " "
+    } else {
+        ""
+    };
+    format!("{space}{name}")
 }
 
 /// File endings like .zip are also web domains, so the dot is swapped for a look-alike that Telegram won't link.
@@ -2974,7 +2991,7 @@ fn file_notes(file: &FileInfo, summary: Option<&str>, lang: Lang) -> Vec<String>
     }
     match file.unread {
         Some(Unread::TooBig(limit)) => lines.push(match lang {
-            Lang::Km => format!("⚠️ មើលខាងក្នុងមិនបានទេ ព្រោះឯកសារធំជាង {limit} MB"),
+            Lang::Km => format!("⚠️ មើលខាងក្នុងមិនបានទេ ព្រោះ file ធំជាង {limit} MB"),
             Lang::En => format!("⚠️ Couldn't look inside: the file is over {limit} MB"),
         }),
         Some(Unread::DownloadFailed) => lines.push(
@@ -2986,7 +3003,7 @@ fn file_notes(file: &FileInfo, summary: Option<&str>, lang: Lang) -> Vec<String>
         ),
         Some(Unread::Archive) => lines.push(
             lang.pick(
-                "⚠️ ខ្ញុំបើកឯកសារបង្ហាប់ប្រភេទនេះមិនបានទេ ឬវាខូចហើយ",
+                "⚠️ ខ្ញុំបើក file បង្ហាប់ប្រភេទនេះមិនបានទេ ឬវាខូចហើយ",
                 "⚠️ I can't open this kind of archive, or it's damaged",
             )
             .to_owned(),
@@ -3010,14 +3027,14 @@ fn file_notes(file: &FileInfo, summary: Option<&str>, lang: Lang) -> Vec<String>
         Some(Unread::Picture) => {}
         Some(Unread::Part) => lines.push(
             lang.pick(
-                "⚠️ ឆែកខាងក្នុងឯកសារនេះមិនបានទាំងអស់ទេ",
+                "⚠️ ឆែកខាងក្នុង file នេះមិនបានទាំងអស់ទេ",
                 "⚠️ Couldn't check everything inside this file",
             )
             .to_owned(),
         ),
         Some(Unread::UnknownType) => lines.push(
             lang.pick(
-                "⚠️ ខ្ញុំមិនស្គាល់ប្រភេទឯកសារនេះទេ ទើបមើលខាងក្នុងមិនបាន",
+                "⚠️ ខ្ញុំមិនស្គាល់ប្រភេទ file នេះទេ ទើបមើលខាងក្នុងមិនបាន",
                 "⚠️ I don't know this type of file, so I couldn't look inside",
             )
             .to_owned(),
@@ -3027,7 +3044,7 @@ fn file_notes(file: &FileInfo, summary: Option<&str>, lang: Lang) -> Vec<String>
     if file.scans.unfinished {
         lines.push(
             lang.pick(
-                "⚠️ ការស្កេនមេរោគមិនចប់ទេ។ សូមផ្ញើឯកសារនេះមកសាកម្តងទៀត",
+                "⚠️ ការស្កេនមេរោគមិនចប់ទេ។ សូមផ្ញើ file នេះមកសាកម្តងទៀត",
                 "⚠️ The virus scan didn't finish. Send this file again to retry",
             )
             .to_owned(),
@@ -3090,7 +3107,7 @@ fn file_card(file: &FileInfo, summary: Option<&str>, about: Option<&str>, lang: 
         Some(VirusTotal::Unknown) => scans.push(format!(
             "VirusTotal: {}",
             lang.pick(
-                "មិនទាន់មានអ្នកណាស្កេនឯកសារនេះទេ",
+                "មិនទាន់មានអ្នកណាស្កេន file នេះទេ",
                 "nobody has scanned this file yet"
             )
         )),
@@ -3136,9 +3153,9 @@ fn power_name(power: Power, lang: Lang) -> &'static str {
     match power {
         Power::ReadsSms => lang.pick("អាន SMS", "read SMS"),
         Power::ControlsScreen => lang.pick("គ្រប់គ្រងអេក្រង់", "control the screen"),
-        Power::DrawsOverApps => lang.pick("បង្ហាញពីលើកម្មវិធីផ្សេង", "draw over apps"),
+        Power::DrawsOverApps => lang.pick("បង្ហាញពីលើ app ផ្សេង", "draw over apps"),
         Power::DeviceAdmin => lang.pick("គ្រប់គ្រងឧបករណ៍", "act as device admin"),
-        Power::InstallsApps => lang.pick("ដំឡើងកម្មវិធីផ្សេង", "install apps"),
+        Power::InstallsApps => lang.pick("ដំឡើង app ផ្សេង", "install apps"),
         Power::ReadsNotifications => lang.pick("អាន notification", "read notifications"),
         Power::ReadsCards => lang.pick("អានកាតតាម NFC", "read cards by NFC"),
     }
@@ -3198,23 +3215,23 @@ fn kind_name(kind: Kind, lang: Lang) -> &'static str {
         Kind::Wallet => ("កាបូបលុយអេឡិចត្រូនិក", "e-wallet"),
         Kind::Telecom => ("ក្រុមហ៊ុនទូរស័ព្ទ", "mobile network"),
         Kind::Government => ("ស្ថាប័នរដ្ឋ", "government"),
-        Kind::Messaging => ("កម្មវិធីផ្ញើសារ", "messaging app"),
+        Kind::Messaging => ("app ផ្ញើសារ", "messaging app"),
         Kind::Social => ("បណ្តាញសង្គម", "social network"),
         Kind::Video => ("គេហទំព័រវីដេអូ", "video site"),
         Kind::Code => ("ជាកន្លែងសម្រាប់រក្សាទុក និងចែករំលែកកូដកម្មវិធី", "code hosting site"),
         Kind::Files => ("សេវាឯកសារ និងទម្រង់បំពេញ", "documents and forms"),
         Kind::Email => ("សេវាអ៊ីមែល", "email"),
         Kind::Tech => ("ក្រុមហ៊ុនបច្ចេកវិទ្យា", "tech company"),
-        Kind::AppStore => ("ហាងកម្មវិធីទូរស័ព្ទ", "app store"),
+        Kind::AppStore => ("ហាង app ទូរស័ព្ទ", "app store"),
         Kind::Shopping => ("ហាងទំនិញអនឡាញ", "online shop"),
         Kind::Classifieds => ("គេហទំព័រលក់ទិញ", "buy and sell site"),
         Kind::News => ("សារព័ត៌មាន", "news"),
         Kind::Reference => ("សព្វវចនាធិប្បាយអនឡាញ", "online encyclopedia"),
         Kind::Ai => ("សេវា AI", "AI service"),
-        Kind::Ride => ("កម្មវិធីហៅឡាន និងកុម្ម៉ង់ម្ហូប", "ride and food delivery app"),
-        Kind::Shortener => ("សេវាតំណខ្លី", "link shortener"),
+        Kind::Ride => ("app ហៅឡាន និងកុម្ម៉ង់ម្ហូប", "ride and food delivery app"),
+        Kind::Shortener => ("សេវា link ខ្លី", "link shortener"),
         Kind::Hosting => ("សេវាបង្កើតគេហទំព័រ", "website builder"),
-        Kind::Design => ("កម្មវិធីរចនា", "design tool"),
+        Kind::Design => ("app រចនា", "design tool"),
     };
     lang.pick(km, en)
 }
@@ -3238,9 +3255,9 @@ fn subject_name(subject: &Subject, lang: Lang) -> &'static str {
     match subject {
         Subject::Text => lang.pick("💬 សារ", "💬 Message"),
         Subject::Contact => lang.pick("👤 ទំនាក់ទំនង", "👤 Contact"),
-        Subject::Link(_) => lang.pick("🔗 តំណ", "🔗 Link"),
+        Subject::Link(_) => lang.pick("🔗 Link", "🔗 Link"),
         Subject::Khqr(_) => "💳 KHQR",
-        Subject::File(_) => lang.pick("📎 ឯកសារ", "📎 File"),
+        Subject::File(_) => lang.pick("📎 File", "📎 File"),
         Subject::Unreadable => lang.pick("🖼 រូបភាព", "🖼 Image"),
     }
 }
@@ -3729,7 +3746,7 @@ mod tests {
         for (lang, says) in [
             (
                 Lang::Km,
-                "\nគេទើបផ្ញើ app Android មកអ្នក។ គណនីដែលត្រូវគេលួច ច្រើនតែផ្ញើឯកសារបែបនេះ។ សូមតេសួរគេសិន មុនពេលដំឡើង។\n\nverdict",
+                "\nគេទើបផ្ញើ app Android មកអ្នក។ គណនីដែលត្រូវគេលួច ច្រើនតែផ្ញើ file បែបនេះ។ សូមតេសួរគេសិន មុនពេលដំឡើង។\n\nverdict",
             ),
             (
                 Lang::En,
@@ -4655,7 +4672,7 @@ mod tests {
         };
         assert_eq!(
             about_line(impostor, Lang::Km).as_deref(),
-            Some("បញ្ជូនបន្តពី ＠ABA_Support")
+            Some("forward ពី ＠ABA_Support")
         );
         assert_eq!(about_line(About::default(), Lang::Km), None);
     }

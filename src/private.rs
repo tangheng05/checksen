@@ -186,7 +186,7 @@ async fn check(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
     let level = reply.summary.as_ref().map(|summary| summary.level);
     let kind = match level == Some(Level::HighRisk.name()) {
         true => Warning::HighRisk,
-        false if reply.android_app => Warning::App,
+        false if reply.program => Warning::App,
         false => Warning::Suspicious,
     };
     let (to, by) = (owner.id.0, from.id.0);
@@ -1167,7 +1167,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn an_android_app_is_warned_about_and_an_ordinary_file_is_not() {
+    async fn a_program_is_warned_about_and_an_ordinary_file_is_not() {
         let folder = folder("app");
         let path = folder.join("file");
         let served = path.clone();
@@ -1193,6 +1193,7 @@ mod tests {
             (2, "Wedding invitation.zip", &zip, 2),
             (3, "Menu.pdf", b"%PDF-1.4", 2),
             (4, "Wedding.zip", &photos, 2),
+            (5, "Wedding invitation.exe", b"MZ", 3),
         ] {
             std::fs::write(&path, bytes).unwrap();
             let msg = message(json!({"message_id": id, "document": {"file_id": "f",
@@ -1205,7 +1206,7 @@ mod tests {
                             "width": 1, "height": 1}]);
         check(bot, message(json!({"photo": photo})), me(), services).await;
         let texts = warnings(&calls);
-        assert_eq!(texts.len(), 2);
+        assert_eq!(texts.len(), 3);
         for text in texts {
             assert!(text.contains("🟠 Suspicious"), "{text}");
         }
