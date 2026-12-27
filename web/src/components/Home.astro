@@ -6,7 +6,7 @@ import { SITE, BOT, COMMUNITY, TIKTOK, REPO, TEXT, href } from '../site.js';
 import Quiz from './Quiz.astro';
 import Khqr from './Khqr.astro';
 import { sen } from '../art/sen.js';
-import { guides, examples, demo } from '../text/guide.js';
+import { guides, examples, demo, start } from '../text/guide.js';
 const { lang } = Astro.props;
 const t = TEXT[lang];
 const all = guides(lang), by = Object.fromEntries(all.map((g) => [g.id, g]));
@@ -51,10 +51,10 @@ const ld = [
 <section class="full" id="start">
   <h2>{t.start.title}</h2>
   <ol class="three">
-    {by.message.steps.map((step, i) => (
+    {start(lang).map((screen, i) => (
       <li>
-        <p><span class="n">{i + 1}</span>{step.text}</p>
-        <div class="phone" aria-hidden="true"><div class={`screen on ${step.screen.view}`}><Screen screen={step.screen} /></div></div>
+        <p><span class="n">{i + 1}</span>{t.start.steps[i]}</p>
+        <div class="phone" aria-hidden="true"><div class={`screen on ${screen.view}`}><Screen screen={screen} /></div></div>
       </li>
     ))}
   </ol>
