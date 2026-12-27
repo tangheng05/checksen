@@ -14,7 +14,7 @@ mod codes;
 mod installs;
 mod jobs;
 
-pub const RULES_VERSION: u32 = 34;
+pub const RULES_VERSION: u32 = 35;
 
 // Bare otp/pin only as whole Latin words, so "pink" or "shipping" don't count.
 const SECRET_CODE_KM: &str = r"(?:លេខកូដ(?:otp|pin|ផ្ទៀងផ្ទាត់|សម្ងាត់|\d+ខ្ទង់|ដែល(?:ទើបតែ)?(?:ទទួល|ផ្ញើ))|លេខសម្ងាត់|(?:^|[^a-z0-9])(?:otp|pin)(?:$|[^a-z0-9]))";
@@ -346,6 +346,7 @@ static DELIVERY_PAYMENT: LazyLock<Regex> = LazyLock::new(|| {
         SUM = SUM,
     ))
 });
+const PAYS_PRIZE_FEE: &str = r"(?:បង់|ផ្ទេរ|ផ្ញើ|វេរ)(?:លុយ|ប្រាក់)?(?:ថ្លៃ(?:សេវា|រដ្ឋបាល|ពិនិត្យ|ដំណើរការ|(?:រត់(?:ការ)?)?ឯកសារ)|ពន្ធ|ប្រាក់ធានា)";
 const FREE_DELIVERY: &str = r"មិន(?:ចាំ)?បាច់បង់(?:តែ)?ថ្លៃដឹក";
 
 struct Rule {
@@ -768,6 +769,16 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Signal::PrizeBait,
             &[r"(?:អ្នក|បង)(?:បាន)?ឈ្នះ", PAYS_DELIVERY_FOR_PRIZE],
             Some(&format!("{FREE_DELIVERY}|{NEWS_OR_WARNING}")),
+        ),
+        Rule::new(
+            Signal::PrizeBait,
+            &[
+                r"(?:អ្នក|បង)(?:ស្រី|ប្រុស|ឯង|ប្អូន)?(?:បាន)?(?:ត្រូវ(?:បាន)?|ឈ្នះ|ទទួលបាន|បាន)(?:កាដូ|រង្វាន់|អំណោយ)",
+                PAYS_PRIZE_FEE,
+            ],
+            Some(&format!(
+                r"(?:មិន(?:ចាំ)?(?:បាច់|ត្រូវ)|កុំ|អត់(?:បាច់)?){PAYS_PRIZE_FEE}|(?:ប្អូន|កូន|មិត្ត)(?:របស់)?បង|{NEWS_OR_WARNING}"
+            )),
         ),
         Rule::new(
             Signal::PrizeBait,
@@ -2371,6 +2382,33 @@ mod tests {
             "សាលាយើងបានឈ្នះពានរង្វាន់ជាតិ សូមឧបត្ថម្ភសៀវភៅតាម QR",
         ] {
             assert!(!promises_or_presses(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_khmer_prize_with_a_service_fee_is_high_risk() {
+        use crate::verdict::{Level, decide};
+        for message in [
+            "បងឈ្នះរង្វាន់ $500! សូមបង់ថ្លៃសេវា $10 ដើម្បីទទួល",
+            "បងត្រូវរង្វាន់ ១០០០ដុល្លារ ត្រូវបង់ថ្លៃសេវា ២០ដុល្លារសិន",
+            "អបអរសាទរ! បងបានរង្វាន់ម៉ូតូ សូមផ្ទេរថ្លៃរដ្ឋបាល $30 មក",
+            "បងស្រីឈ្នះរង្វាន់ធំ សូមបង់ពន្ធ ៥០ដុល្លារជាមុន ទើបបើកបាន",
+            "អ្នកត្រូវរង្វាន់ឆ្នាំថ្មីហើយ! បង់ថ្លៃដំណើរការ $15 ថ្ងៃនេះ",
+        ] {
+            assert_eq!(decide(&check(message)), Level::HighRisk, "{message}");
+        }
+        for message in [
+            "បងឈ្នះរង្វាន់ពីហាង! មិនបាច់បង់ថ្លៃសេវាទេ មកយកបានហើយ",
+            "បងត្រូវរង្វាន់ហើយ យើងមិនគិតថ្លៃសេវា ហើយមិនត្រូវបង់ពន្ធទេ",
+            "អ្នកឈ្នះការដេញថ្លៃត្រូវបង់ថ្លៃសេវា 5%",
+            "ប្អូនបងឈ្នះរង្វាន់នៅសាលា។ ខែនេះកុំភ្លេចបង់ថ្លៃសេវាទឹក",
+            "កុំបង់ថ្លៃសេវា បើមានគេថាបងឈ្នះរង្វាន់",
+        ] {
+            let signals = signals(message);
+            assert!(
+                !signals.contains(&Signal::PrizeBait),
+                "{message}: {signals:?}"
+            );
         }
     }
 
