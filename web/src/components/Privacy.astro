@@ -11,7 +11,7 @@ const icons = ['link', 'file', 'message', 'group'];
 <Layout lang={lang} page="privacy" title={t.seo.privacy[0]} description={t.seo.privacy[1]}>
 <section class="vow">
   <div class="wrap">
-    <div><p class="back"><a href={href(lang)}>{t.nav[0][1]}</a></p><h1>{t.privacy.title.replace('រក្សាទុក', 'រក្សា\u2060ទុក')}</h1><p class="lead">{t.privacy.lead}</p></div>
+    <div><p class="back"><a href={href(lang)}>{t.nav[0][1]}</a></p><h1>{t.nav.find(([to]) => to === 'privacy')[1]}</h1><p class="promise">{t.privacy.title.replace('រក្សាទុក', 'រក្សា\u2060ទុក')}</p><p class="lead">{t.privacy.lead}</p></div>
     <div class="scene" aria-hidden="true">
       <div class="gone"><p>{demo(lang)[0].text}</p><b><Icon name="data" />{t.privacy.gone}</b></div>
       <svg class="sen-svg" viewBox="-28 -47 56 48" set:html={sen({ face: 'happy', right: 120, left: 30 })} />
