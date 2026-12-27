@@ -496,6 +496,30 @@ mod tests {
         assert!(!format!("{:?}", wrong.err().unwrap()).contains("a\nb"));
     }
 
+    /// Run where the settings are: cargo test --lib the_real_backup -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore = "costs money"]
+    async fn the_real_backup_answers() {
+        dotenvy::dotenv().ok();
+        let purse = Arc::new(Purse::default());
+        let backup = Backup::from_env(Some(purse.clone())).unwrap();
+        let backup = backup.expect("BACKUP_AI_KEY is not set");
+        let started = std::time::Instant::now();
+        let text = "Easy online job! Like videos and earn $50 a day. Pay a $20 deposit to start.";
+        let answer = backup.classify(text, &[]).await.unwrap();
+        eprintln!("{:?} in {:?}", answer.category, started.elapsed());
+        assert_ne!(answer.category, ScamCategory::None);
+
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(256, 256)
+            .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+            .unwrap();
+        let read = backup.read_picture(jpeg.get_ref()).await.unwrap();
+        let spent = *purse.spent.lock().unwrap();
+        eprintln!("empty picture: {read:?}, spent {spent} millionths of a dollar");
+        assert!((1..RESERVED).contains(&spent));
+    }
+
     #[test]
     fn prices_are_read_only_when_both_are_given() {
         assert_eq!(Prices::parse(" 1.25, 2.50 "), Some(PRICES));
