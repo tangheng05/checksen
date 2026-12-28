@@ -7,6 +7,7 @@ use futures::future::BoxFuture;
 use reqwest::Client;
 use serde_json::{Value, json};
 
+use super::writer::{Draft, WRITER_PROMPT, Writer, draft_schema, parse_draft};
 use super::{
     Classification, Classifier, LISTEN_PROMPT, Media, OUTPUT_FIELDS, Refused, SYSTEM_PROMPT,
     TRANSCRIBE_PROMPT, Transcriber, Transcript, output_schema, parse_classification, read_answer,
@@ -158,6 +159,30 @@ fn transcribe_body(media: &[u8], kind: Media) -> Value {
     })
 }
 
+impl Writer for GeminiClassifier {
+    fn write<'a>(&'a self, prompt: &'a str) -> BoxFuture<'a, anyhow::Result<Draft>> {
+        Box::pin(self.generate(write_body(prompt), parse_written))
+    }
+}
+
+fn write_body(prompt: &str) -> Value {
+    json!({
+        "systemInstruction": {"parts": [{"text": *WRITER_PROMPT}]},
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "responseSchema": draft_schema("OBJECT", "STRING", "ARRAY", "BOOLEAN"),
+            "temperature": 0,
+            "maxOutputTokens": 2048,
+            "thinkingConfig": {"thinkingLevel": "low"},
+        },
+    })
+}
+
+fn parse_written(body: &[u8]) -> anyhow::Result<Draft> {
+    parse_draft(&response_text(body)?)
+}
+
 fn schema() -> Value {
     let mut schema = output_schema("OBJECT", "STRING", "ARRAY");
     schema["propertyOrdering"] = json!(OUTPUT_FIELDS);
@@ -233,6 +258,21 @@ mod tests {
                 LISTEN_PROMPT
             );
         }
+    }
+
+    #[test]
+    fn a_question_is_sent_with_the_facts() {
+        let body = write_body("<question>hi</question>");
+        assert_eq!(
+            body["systemInstruction"]["parts"][0]["text"],
+            WRITER_PROMPT.as_str()
+        );
+        assert_eq!(
+            body["contents"][0]["parts"][0]["text"],
+            "<question>hi</question>"
+        );
+        let answer = br#"{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"{\"answer\":\"Hang up.\",\"fact_ids\":[\"codes\"],\"can_answer\":true}"}]}}]}"#;
+        assert_eq!(parse_written(answer).unwrap().answer, "Hang up.");
     }
 
     async fn respond(socket: tokio::net::TcpStream) -> std::io::Result<()> {

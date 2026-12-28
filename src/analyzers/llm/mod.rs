@@ -1,6 +1,7 @@
 pub mod anthropic;
 pub mod backup;
 pub mod gemini;
+pub mod writer;
 
 use std::time::Duration;
 

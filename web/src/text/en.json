@@ -55,7 +55,7 @@
       "AI checks",
       [
         "Text, pictures (QR codes too), voice messages, short audio files and the text of linked pages can go to Google Gemini. Google may use them to improve its products, and people may read them.",
-        "If Gemini is busy, text and pictures you send may go to a second company's AI. It keeps them for up to 30 days and doesn't train on them.",
+        "Questions you type to the bot, with its last result and answers, also go to a second company's AI. If Gemini is busy, text and pictures you send may go there too. It keeps them for up to 30 days and doesn't train on them.",
         "A picture where we find a Telegram login QR is never sent to AI.",
         "<strong>Hide account numbers and personal details before you send.</strong>"
       ]
@@ -191,7 +191,7 @@
       ],
       [
         "Text, pictures and voice",
-        "Google Gemini, and for text and pictures a second AI company as a backup. People at Google may read them, so hide account numbers first."
+        "Google Gemini, and a second AI company for questions you type and as a backup for text and pictures. People at Google may read them, so hide account numbers first."
       ],
       [
         "Our team",
@@ -212,7 +212,7 @@
       ],
       [
         "1 hour",
-        "Our answer, in memory, so the same check is faster next time"
+        "Our answer to a check, in memory, so the same one is faster next time. Your last 3 questions stay for 30 minutes, so you can ask more."
       ],
       [
         "30 days",

@@ -13,6 +13,7 @@ use tokio_util::task::task_tracker::TaskTrackerToken;
 
 use checksen::alerts::{self, Daily, PERSON_REFUSALS, Problem, QUIET_REFUSALS, Use};
 use checksen::analyzers::indicators::Indicator;
+use checksen::analyzers::llm::writer::Turn;
 use checksen::verdict::{Context, Lang, Scam};
 
 use crate::store::Store;
@@ -43,6 +44,18 @@ const PAGE_CALLS_PER_DAY: u32 = 1_000;
 const GROUP_CALLS_PER_DAY: u32 = 300;
 const ONE_GROUP_CALLS_PER_DAY: u32 = 100;
 const GROUP_CALLS_PER_MINUTE: u32 = 6;
+/// Answers to typed questions. The paid AI gives the first ones, and Gemini the rest from a small
+/// part of its free quota.
+const ANSWERS_PER_DAY: u32 = 150;
+const QUESTIONS_PER_MINUTE: u32 = 3;
+/// So a few accounts can't use up a month's money in days.
+const PAID_ANSWERS_PER_DAY: u32 = 40;
+const PAID_ANSWERS_PER_PERSON: u32 = 8;
+const PAID_ANSWERS_PER_MINUTE: u32 = 5;
+const FREE_ANSWERS_PER_DAY: u32 = 100;
+const FREE_ANSWERS_PER_MINUTE: u32 = 5;
+/// Questions and answers remembered for each person, so they can ask on.
+const TURNS_KEPT: usize = 3;
 /// The backup AI is paid for, and its key may be used elsewhere too.
 const BACKUP_CALLS_PER_DAY: u32 = 100;
 const BACKUP_CALLS_PER_MINUTE: u32 = 10;
@@ -97,6 +110,8 @@ pub struct Reply {
     pub high_by_model: bool,
     /// The answer without what the program behind the link showed, for when this can't be sent.
     pub link_only: Option<Arc<Reply>>,
+    /// It answers a question that AI may answer better.
+    pub asks: bool,
 }
 
 /// A verdict without the message: its level, what was checked, and the signals found.
@@ -117,6 +132,8 @@ pub enum ModelCall {
     /// The text of a page behind a link.
     Page,
     FileLookup,
+    /// An answer to a question typed to the bot.
+    Chat,
 }
 
 impl ModelCall {
@@ -127,6 +144,7 @@ impl ModelCall {
             Self::Voice => VOICE_CALLS_PER_DAY,
             Self::Page => PAGE_CALLS_PER_DAY,
             Self::FileLookup => FILE_LOOKUPS_PER_DAY,
+            Self::Chat => ANSWERS_PER_DAY,
         }
     }
 }
@@ -201,6 +219,7 @@ pub struct Guard {
     refusals: Cache<u64, Arc<AtomicU32>>,
     seen: Cache<u64, ()>,
     drafts: Cache<u64, Arc<str>>,
+    talks: Cache<u64, Arc<Vec<Turn>>>,
 }
 
 #[derive(Clone)]
@@ -293,6 +312,10 @@ impl Guard {
             drafts: Cache::builder()
                 .max_capacity(10_000)
                 .time_to_live(DRAFT_TTL)
+                .build(),
+            talks: Cache::builder()
+                .max_capacity(10_000)
+                .time_to_live(CONTEXT_TTL)
                 .build(),
         }
     }
@@ -673,6 +696,60 @@ impl Guard {
         )
     }
 
+    /// An answer to a question by the paid AI, apart from the calls that checks may need.
+    pub fn allow_paid_answer(&self) -> bool {
+        self.under_minute("paid answers", PAID_ANSWERS_PER_MINUTE)
+            && self.under_day("paid answers", PAID_ANSWERS_PER_DAY)
+    }
+
+    /// Whether this person may ask AI another question now, and whether the paid one may answer.
+    pub fn allow_question(&self, sender: u64) -> Option<bool> {
+        let allowed = self.under_minute(("question", sender), QUESTIONS_PER_MINUTE)
+            && self.allow_model_call(ModelCall::Chat, sender);
+        allowed.then(|| self.under_day(("paid answer", sender), PAID_ANSWERS_PER_PERSON))
+    }
+
+    /// An answer to a question by Gemini, which checks need too.
+    pub fn allow_free_answer(&self) -> bool {
+        self.under_minute("free answers", FREE_ANSWERS_PER_MINUTE)
+            && self.under_day("free answers", FREE_ANSWERS_PER_DAY)
+    }
+
+    fn under_minute(&self, what: impl Hash, limit: u32) -> bool {
+        let minute = self.minutes.get_with(self.key(what), Arc::default);
+        minute.fetch_add(1, Ordering::Relaxed) < limit
+    }
+
+    fn under_day(&self, what: impl Hash, limit: u32) -> bool {
+        let day = self
+            .shares
+            .get_with(self.key((what, today())), Arc::default);
+        day.fetch_add(1, Ordering::Relaxed) < limit
+    }
+
+    /// The last questions this person asked and their answers, oldest first.
+    pub fn talk(&self, sender: u64) -> Arc<Vec<Turn>> {
+        self.talks
+            .get(&self.key(("talk", sender)))
+            .unwrap_or_default()
+    }
+
+    pub fn add_turn(&self, sender: u64, question: &str, answer: &str) {
+        let mut talk = self.talk(sender).to_vec();
+        talk.push(Turn {
+            question: question.into(),
+            answer: answer.into(),
+        });
+        let old = talk.len().saturating_sub(TURNS_KEPT);
+        talk.drain(..old);
+        self.talks
+            .insert(self.key(("talk", sender)), Arc::new(talk));
+    }
+
+    pub fn forget_talk(&self, sender: u64) {
+        self.talks.invalidate(&self.key(("talk", sender)));
+    }
+
     /// Keeps a suggestion until its sender taps Send or Cancel, and returns the id the buttons carry.
     pub fn draft(&self, of: impl Hash, text: &str) -> u64 {
         let id = self.key(("draft", of));
@@ -753,6 +830,7 @@ impl Guard {
             (ModelCall::Voice, Daily::Voice),
             (ModelCall::Page, Daily::Pages),
             (ModelCall::FileLookup, Daily::FileLookups),
+            (ModelCall::Chat, Daily::Answers),
         ];
         let used = |count: Arc<AtomicU32>| count.load(Ordering::Relaxed).into();
         let calls = calls.map(|(call, daily)| Use {
@@ -1156,6 +1234,48 @@ pub mod tests {
         let guard = Guard::new();
         let allowed = (0..50).filter(|_| guard.allow_backup_call()).count();
         assert_eq!(allowed, 10);
+    }
+
+    #[test]
+    fn answers_to_questions_never_use_up_what_checks_need() {
+        let guard = Guard::new();
+        let paid = (0..50).filter(|_| guard.allow_paid_answer()).count();
+        assert_eq!(paid, 5);
+        assert!(guard.allow_backup_call());
+        let free = (0..50).filter(|_| guard.allow_free_answer()).count();
+        assert_eq!(free, 5);
+        assert!(guard.allow_model_call(ModelCall::Text, 1));
+        let day = (0..500).filter(|_| guard.under_day("test", 100)).count();
+        assert_eq!(day, 100);
+    }
+
+    #[test]
+    fn one_person_asks_ai_a_few_times_a_minute_and_leaves_some_for_others() {
+        let guard = Guard::new();
+        let asked = (0..50).filter(|_| guard.allow_question(1).is_some());
+        assert_eq!(asked.count(), 3);
+        assert_eq!(guard.allow_question(2), Some(true));
+        for _ in 0..PAID_ANSWERS_PER_PERSON {
+            guard.under_day(("paid answer", 3_u64), PAID_ANSWERS_PER_PERSON);
+        }
+        assert_eq!(guard.allow_question(3), Some(false), "only the free one");
+    }
+
+    #[test]
+    fn the_last_three_questions_are_remembered_until_forgotten() {
+        let guard = Guard::new();
+        assert!(guard.talk(1).is_empty());
+        for asked in ["one", "two", "three", "four"] {
+            guard.add_turn(1, asked, "answer");
+        }
+        let questions = |sender| -> Vec<String> {
+            let talk = guard.talk(sender);
+            talk.iter().map(|turn| turn.question.to_string()).collect()
+        };
+        assert_eq!(questions(1), ["two", "three", "four"]);
+        assert!(questions(2).is_empty());
+        guard.forget_talk(1);
+        assert!(questions(1).is_empty());
     }
 
     #[test]

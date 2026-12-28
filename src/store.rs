@@ -751,22 +751,30 @@ impl Store {
         .await
     }
 
-    /// Adds `amount` to what the backup AI cost in `month`, unless that would pass `limit`.
+    /// Adds `amount` to what the backup AI cost in `month`, unless that would pass `limit`, or
+    /// `chat_limit` for an answer to a question.
     pub async fn reserve_spending(
         &self,
         month: NaiveDate,
         amount: i64,
         limit: i64,
+        chat_limit: Option<i64>,
     ) -> anyhow::Result<bool> {
         self.timed(async {
             let reserved = sqlx::query(
-                "INSERT INTO ai_spending (month, micro_usd) SELECT $1, $2 WHERE $2 <= $3
-             ON CONFLICT (month) DO UPDATE SET micro_usd = ai_spending.micro_usd + $2
-             WHERE ai_spending.micro_usd + $2 <= $3",
+                "INSERT INTO ai_spending (month, micro_usd, chat_micro_usd)
+             SELECT $1, $2, CASE WHEN $4 IS NULL THEN 0 ELSE $2 END
+             WHERE $2 <= $3 AND ($4 IS NULL OR $2 <= $4)
+             ON CONFLICT (month) DO UPDATE SET
+                 micro_usd = ai_spending.micro_usd + excluded.micro_usd,
+                 chat_micro_usd = ai_spending.chat_micro_usd + excluded.chat_micro_usd
+             WHERE ai_spending.micro_usd + $2 <= $3
+                 AND ($4 IS NULL OR ai_spending.chat_micro_usd + $2 <= $4)",
             )
             .bind(month)
             .bind(amount)
             .bind(limit)
+            .bind(chat_limit)
             .execute(&self.pool)
             .await?;
             Ok(reserved.rows_affected() == 1)
@@ -775,13 +783,23 @@ impl Store {
     }
 
     /// Corrects what the backup AI cost in `month` by `change`.
-    pub async fn settle_spending(&self, month: NaiveDate, change: i64) -> anyhow::Result<()> {
+    pub async fn settle_spending(
+        &self,
+        month: NaiveDate,
+        change: i64,
+        chat: bool,
+    ) -> anyhow::Result<()> {
         self.timed(async {
-            sqlx::query("UPDATE ai_spending SET micro_usd = micro_usd + $2 WHERE month = $1")
-                .bind(month)
-                .bind(change)
-                .execute(&self.pool)
-                .await?;
+            sqlx::query(
+                "UPDATE ai_spending SET micro_usd = micro_usd + $2,
+                 chat_micro_usd = chat_micro_usd + CASE WHEN $3 THEN $2 ELSE 0 END
+             WHERE month = $1",
+            )
+            .bind(month)
+            .bind(change)
+            .bind(chat)
+            .execute(&self.pool)
+            .await?;
             Ok(())
         })
         .await
@@ -1151,8 +1169,16 @@ mod tests {
             Box::pin(store.claim_week(day).map(|done| done.is_err())),
             Box::pin(store.protected_chats().map(|done| done.is_err())),
             Box::pin(store.unprotect(1).map(|done| done.is_err())),
-            Box::pin(store.reserve_spending(day, 1, 1).map(|done| done.is_err())),
-            Box::pin(store.settle_spending(day, 1).map(|done| done.is_err())),
+            Box::pin(
+                store
+                    .reserve_spending(day, 1, 1, None)
+                    .map(|done| done.is_err()),
+            ),
+            Box::pin(
+                store
+                    .settle_spending(day, 1, true)
+                    .map(|done| done.is_err()),
+            ),
             Box::pin(store.blame_makers(&[]).map(|done| done.is_err())),
             Box::pin(store.made_a_virus(&[]).map(|done| done.is_err())),
             Box::pin(store.purge_makers().map(|done| done.is_err())),
@@ -1540,22 +1566,59 @@ mod tests {
         let years = i32::try_from(unique_user() % 200_000).unwrap();
         let month = NaiveDate::from_ymd_opt(3_000 + years, 1, 1).unwrap();
         // Each may be the last that fits, and they all ask at once.
-        let calls = (0..30).map(|_| store.reserve_spending(month, 100, 1_000));
+        let calls = (0..30).map(|_| store.reserve_spending(month, 100, 1_000, None));
         let allowed = join_all(calls).await.into_iter();
         assert_eq!(
             allowed.filter(|allowed| *allowed.as_ref().unwrap()).count(),
             10
         );
-        store.settle_spending(month, -60).await.unwrap();
-        assert!(!store.reserve_spending(month, 100, 1_000).await.unwrap());
-        store.settle_spending(month, -40).await.unwrap();
-        assert!(store.reserve_spending(month, 100, 1_000).await.unwrap());
+        let reserve = |month, amount| store.reserve_spending(month, amount, 1_000, None);
+        store.settle_spending(month, -60, false).await.unwrap();
+        assert!(!reserve(month, 100).await.unwrap());
+        store.settle_spending(month, -40, false).await.unwrap();
+        assert!(reserve(month, 100).await.unwrap());
         let next = month.checked_add_months(chrono::Months::new(1)).unwrap();
-        assert!(!store.reserve_spending(next, 1_001, 1_000).await.unwrap());
-        assert!(store.reserve_spending(next, 100, 1_000).await.unwrap());
+        assert!(!reserve(next, 1_001).await.unwrap());
+        assert!(reserve(next, 100).await.unwrap());
         let made_up = [month, next];
         sqlx::query("DELETE FROM ai_spending WHERE month = ANY($1)")
             .bind(&made_up[..])
+            .execute(&store.pool)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn answers_to_questions_leave_money_for_checks() {
+        let Some(store) = database().await else {
+            return;
+        };
+        let years = i32::try_from(unique_user() % 200_000).unwrap();
+        let month = NaiveDate::from_ymd_opt(3_000 + years, 2, 1).unwrap();
+        let chat = || store.reserve_spending(month, 100, 1_000, Some(600));
+        let check = || store.reserve_spending(month, 100, 1_000, None);
+        assert!(
+            !store
+                .reserve_spending(month, 700, 1_000, Some(600))
+                .await
+                .unwrap()
+        );
+        let allowed = join_all((0..30).map(|_| chat())).await;
+        let allowed = allowed.iter().filter(|allowed| *allowed.as_ref().unwrap());
+        assert_eq!(allowed.count(), 6);
+        for _ in 0..4 {
+            assert!(check().await.unwrap());
+        }
+        assert!(!check().await.unwrap());
+        // What a check gives back is not for chat, but what chat gives back is for both.
+        store.settle_spending(month, -100, false).await.unwrap();
+        assert!(!chat().await.unwrap());
+        store.settle_spending(month, -100, true).await.unwrap();
+        assert!(chat().await.unwrap());
+        assert!(check().await.unwrap());
+        assert!(!check().await.unwrap());
+        sqlx::query("DELETE FROM ai_spending WHERE month = $1")
+            .bind(month)
             .execute(&store.pool)
             .await
             .unwrap();
