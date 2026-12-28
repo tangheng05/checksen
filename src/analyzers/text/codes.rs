@@ -141,10 +141,10 @@ fn asks_for_a_sent_one(text: &Normalized) -> bool {
             r"\b(?:{EXCUSE}|api|bugs?|pr|page|button|tests?|repo|server|template|script|website|logs|bot|agent|counter|staff|driver|courier)\b|{EXCUSE_KM}|ភ្នាក់ងារ|ដកលុយ|អ្នកដឹក"
         ))
     });
-    // Only how it's sent, or a code the writer got.
+    // Only how it's sent, a code the writer got, or who the writer says they are.
     static NOT_ITS: LazyLock<Regex> = LazyLock::new(|| {
         compile(&format!(
-            r"(?:តាម|លើ)\s?(?:រយៈ)?\s?(?:{LOGS_IN}|{LOGS_IN_KM})|\b(?:on|via|by|through|over) {LOGS_IN}\b|នៅ\s?(?:ធនាគារ|{LOGS_IN}|{LOGS_IN_KM})|\bat (?:the )?(?:bank|{LOGS_IN})\b|(?:កូដ|code|otp)[^។!?\n]{{0,25}}(?:មក|ចូល|ទៅ)\s?(?:លេខ|ទូរស័ព្ទ)\s?(?:របស់)?\s?ខ្ញុំ"
+            r"(?:តាម|លើ)\s?(?:រយៈ)?\s?(?:{LOGS_IN}|{LOGS_IN_KM})|\b(?:on|via|by|through|over) {LOGS_IN}\b|នៅ\s?(?:ធនាគារ|{LOGS_IN}|{LOGS_IN_KM})|\bat (?:the )?(?:bank|{LOGS_IN})\b|\b(?:bank|{LOGS_IN}) staff\b|(?:កូដ|code|otp)[^។!?\n]{{0,25}}(?:មក|ចូល|ទៅ)\s?(?:លេខ|ទូរស័ព្ទ)\s?(?:របស់)?\s?ខ្ញុំ"
         ))
     });
     static A_PLACES: LazyLock<Regex> = LazyLock::new(|| {
@@ -166,7 +166,9 @@ fn asks_for_a_sent_one(text: &Normalized) -> bool {
 
 /// The start of a Khmer request, also in the middle of a line.
 fn opens_km() -> String {
-    format!(r"(?:{OPENS_KM}|\s(?:បង|អ្នក|លោក|ម៉ាក់|ប៉ា)\s?(?:ជួយ\s?)?)")
+    // "Your account has a problem, send ...", with no one named as the sender.
+    const YOUR_ACCOUNT: &str = r"(?:គណនី|កុង)[^។!?\n]{0,20}(?:បង|អ្នក|លោក)(?:ស្រី|ប្រុស)?\s?(?:មានបញ្ហា|ខូច|ត្រូវ\s?(?:បាន)?\s?(?:ផ្អាក|បិទ|ចាក់សោ|បង្កក))(?:ហើយ)?\s+";
+    format!(r"(?:{OPENS_KM}|\s(?:បង|អ្នក|លោក|ម៉ាក់|ប៉ា)\s?(?:ជួយ\s?)?|{YOUR_ACCOUNT})")
 }
 
 /// Asking the reader to hand over `code`, in the ways people do.
