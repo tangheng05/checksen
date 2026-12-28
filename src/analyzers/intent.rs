@@ -134,16 +134,20 @@ static ABOUT_IT: LazyLock<Regex> = LazyLock::new(|| {
 
 static ABOUT_ONESELF: LazyLock<Regex> = LazyLock::new(|| {
     compile(concat!(
-        r"^\W*(?:(?:hi|hello|ok|okay|so|but|and)\W+)?(?:(?:what|how|why|when|where|who)(?: \w+)? )?(?:can|could|should|may|must|do|will|would|am|if) i\b[^.!។]*$",
-        r"|^\W*is it \w+ (?:to|if i|for me)\b[^.!។]*$",
-        r"|^(?:តើ)?\s*ខ្ញុំ[^.!។]*(?:បាន|គួរ|អាច)[^.!។]*$",
+        r"^\W*(?:(?:hi|hello|ok|okay|so|but|and)\W+)?(?:(?:what|how|why|when|where|who)(?: \w+)? )?(?:can|could|should|may|must|do|will|would|am|if) i\b[^.!?？។]*[?？\s]*$",
+        r"|^\W*is it \w+ (?:to|if i|for me)\b[^.!?？។]*[?？\s]*$",
+        r"|^(?:តើ)?\s*(?:ខ្ញុំ|លក់គណនី)[^.!?？។]*(?:បាន|គួរ|អាច)[^.!?？។]*[?？\s]*$",
     ))
 });
-/// Scammers ask questions too, but about the reader, a loan or a price.
+/// Scammers ask questions too, but about the reader, a loan, a price or getting a code.
 static OFFER: LazyLock<Regex> = LazyLock::new(|| {
     compile(
-        r"\b(?:you|your|yours|u|ur|borrow|lend|buy|pay)\b|[$៛]|\d{2,}|អ្នក|បង|ប្អូន|លោក|ខ្ចី|ទិញ|ជួល|ដុល្លារ",
+        r"\b(?:you|your|yours|u|ur|borrow|buy)\b|\bi (?:\w+ )?(?:have|get|see|know|take|use|check|ask|receive)\b.*\b(?:codes?|otp|pin|passwords?|accounts?)\b|[$៛]|\d{2,}|អ្នក|បង|ប្អូន|លោក|ខ្ចី|ទិញ|ជួល|ដុល្លារ|សុំ",
     )
+});
+/// Selling, sharing or paying what is the writer's own, which the rules take for a scam's demand.
+static ONES_OWN: LazyLock<Regex> = LazyLock::new(|| {
+    compile(r"\b(?:sell|rent|lend|give|share|send|tell|show)\b.*\bmy\b|\bi pay\b|លក់គណនី")
 });
 
 /// A message that only makes sense about the result the bot just gave.
@@ -215,6 +219,11 @@ pub fn about_oneself(text: &str) -> bool {
     text.chars().count() <= RULES_QUESTION_MAX_CHARS
         && normalized.matches(&ABOUT_ONESELF)
         && !normalized.matches(&OFFER)
+}
+
+/// Whether that is also why the rules see a scam's words in it.
+pub fn about_ones_own(text: &str) -> bool {
+    about_oneself(text) && Normalized::new(text).matches(&ONES_OWN)
 }
 
 /// Either side can spot a victim or someone who opened a file; otherwise the model's reading wins.
@@ -433,6 +442,9 @@ mod tests {
             "can i sell my telegram account?",
             "What should I do with this app?",
             "is it ok to share my ID card?",
+            "Should I pay a fee to get a loan?",
+            "can i lend my bank account to a friend?",
+            "លក់គណនីធនាគារបានអត់?",
             "ខ្ញុំលក់ account Telegram បានអត់?",
             "តើខ្ញុំគួរលក់គណនី Telegram ទេ?",
         ] {

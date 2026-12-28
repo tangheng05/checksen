@@ -328,6 +328,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_question_about_ones_own_account_or_code_is_answered_despite_the_rules() {
+        let why = "Don't do it. Scammers use it to receive stolen money.";
+        for question in [
+            "can I sell my bank account?",
+            "can i sell my account",
+            "how much can i sell my bank account for?",
+            "should I share my OTP with the bank?",
+            "can i give my PIN to my wife?",
+            "Can I pay a deposit for a job?",
+        ] {
+            let reply = asks(&doubting(&writes(why)), question).await;
+            assert!(reply.starts_with(why), "{question} gave {reply}");
+            let reply = asks(&doubting(&fails()), question).await;
+            assert!(reply.contains("🔴") || reply.contains("🟠"), "{reply}");
+        }
+        let khmer = "កុំលក់។ គេយកវាទៅទទួលលុយបោកប្រាស់។";
+        for question in ["ខ្ញុំលក់គណនីធនាគារបានអត់?", "លក់គណនីធនាគារបានអត់?"]
+        {
+            let reply = asks(&doubting(&writes(khmer)), question).await;
+            assert!(reply.starts_with(khmer), "{question} gave {reply}");
+        }
+    }
+
+    #[tokio::test]
+    async fn someone_asking_for_a_code_or_account_keeps_the_warning() {
+        let paid = writes(GOOD);
+        for scam in [
+            "Can I have the OTP code now?",
+            "Can I get my code? I sent the OTP by mistake",
+            "Can I get my OTP code back?",
+            "Can I have the PIN and password?",
+            "ខ្ញុំសុំលេខកូដ OTP បានអត់?",
+            "Can I rent your bank account for a month?",
+            "We buy bank accounts, can I sell my account to you?",
+            "Can I sell my account? Send me the OTP code",
+        ] {
+            let reply = asks(&doubting(&paid), scam).await;
+            let warned = reply.contains("🔴") || reply.contains("🟠");
+            assert!(warned, "{scam} gave {reply}");
+        }
+        assert!(paid.asked().is_empty(), "{:?}", paid.asked());
+    }
+
+    #[tokio::test]
     async fn an_offer_that_looks_like_a_question_keeps_its_warning() {
         let paid = writes(GOOD);
         for offer in [

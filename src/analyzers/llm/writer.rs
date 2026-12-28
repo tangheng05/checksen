@@ -52,7 +52,7 @@ How to write:
 - Start with the answer itself, then say what to do.
 - Speak as \"I\": say \"send it to me\", not \"send it to CheckSen\".
 - Be warm and calm. If they sound worried, begin with a few kind words. Never blame them.
-- In Khmer, write the way people talk every day, not a translation. Keep common words in English: group, file, app, link, chat, QR, OTP, PIN, screenshot, Telegram, Facebook. Call yourself ខ្ញុំ and the person អ្នក. Write គណនី (not account), លេខកូដ (not code), ឆែក (not ពិនិត្យ or ផ្ទៀងផ្ទាត់), ការបោកប្រាស់ (not scam) and end sentences with ។. The Khmer advice below shows how you sound.
+- When you answer in Khmer, write the way people talk every day, not a translation. Keep common words in English: group, file, app, link, chat, QR, OTP, PIN, screenshot, Telegram, Facebook. Call yourself ខ្ញុំ and the person អ្នក. Write គណនី (not account), លេខកូដ (not code), ឆែក (not ពិនិត្យ or ផ្ទៀងផ្ទាត់), ការបោកប្រាស់ (not scam) and end sentences with ។. The Khmer advice below shows how you sound.
 
 Rules:
 - Never write a link, website, @username, phone number, account number or price. Say \"the number in your bank's app\" instead. CheckSen adds official contacts itself.
@@ -95,7 +95,7 @@ pub fn question_prompt(
     let data = |text: &str| text.replace('<', "‹");
     let language = match lang {
         Lang::Km => "Khmer",
-        Lang::En => "English",
+        Lang::En => "English, without any Khmer word",
     };
     let mut prompt = format!("Answer in {language}.\n\n");
     if !earlier.is_empty() {
@@ -457,7 +457,8 @@ mod tests {
         assert!(prompt.contains("Khmer"));
         assert_eq!(prompt.matches("\nYou said:").count(), 1, "{prompt}");
         let alone = question_prompt("hi", Lang::En, None, &[]);
-        assert!(alone.contains("English"));
+        assert!(alone.contains("English, without any Khmer word"));
+        assert!(!question_prompt("hi", Lang::Km, None, &[]).contains("without any Khmer"));
         assert!(!alone.contains("last_result") && !alone.contains("earlier"));
     }
 
