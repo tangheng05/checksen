@@ -15,7 +15,7 @@ const peek = { group: by.group.steps[3].screen, private: by.private.steps[3].scr
 const ld = [
   { '@type': 'WebSite', '@id': `${SITE}/#website`, url: `${SITE}/`, name: 'CheckSen', alternateName: ['ឆែកសិន', 'CheckSen ឆែកសិន'], inLanguage: ['km', 'en'] },
   { '@type': 'Organization', '@id': `${SITE}/#org`, name: 'CheckSen', url: `${SITE}/`, logo: `${SITE}/assets/icon-512.png`, sameAs: [BOT, COMMUNITY, TIKTOK, REPO] },
-  { '@type': 'WebApplication', name: 'CheckSen', alternateName: 'ឆែកសិន', url: BOT, description: t.description, applicationCategory: 'SecurityApplication', operatingSystem: 'Telegram', inLanguage: ['km', 'en'], isAccessibleForFree: true, image: `${SITE}/assets/icon-512.png`, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, sameAs: [REPO] },
+  { '@type': 'WebApplication', name: 'CheckSen', alternateName: 'ឆែកសិន', url: BOT, description: t.description, applicationCategory: 'SecurityApplication', operatingSystem: 'Telegram', inLanguage: ['km', 'en'], isAccessibleForFree: true, license: `${REPO}/blob/main/LICENSE`, image: `${SITE}/assets/icon-512.png`, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, sameAs: [REPO] },
   { '@type': 'FAQPage', inLanguage: lang, mainEntity: t.faq.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) },
 ];
 ---

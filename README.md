@@ -7,7 +7,7 @@
 [![CI](https://github.com/tangheng05/checksen/actions/workflows/ci.yml/badge.svg)](https://github.com/tangheng05/checksen/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-5CC4B8.svg)](LICENSE)
 
-CheckSen is a free Telegram scam checker for Cambodia. It checks messages, links, KHQR codes, screenshots, voice messages and files for scam signs, and replies in Khmer or English with a risk level and the reasons behind it.
+CheckSen is a free, open-source Telegram scam checker for Cambodia that doesn't keep your messages. It checks messages, links, KHQR codes, screenshots, voice messages and files for scam signs, and replies in Khmer or English with a risk level and the reasons behind it.
 
 "ឆែកសិន" means "check first". Scams in Cambodia arrive on Telegram as fake bank support, edited KHQR codes, loan and job fees, and apps that steal SMS codes. CheckSen lets anyone forward the thing they're unsure about before they click, open or pay.
 

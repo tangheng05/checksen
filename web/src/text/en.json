@@ -1,6 +1,6 @@
 {
   "title": "CheckSen: Free Telegram Scam Checker for Cambodia",
-  "description": "Is it a scam? Forward a message, link, KHQR code, file or app to CheckSen on Telegram. Free, in Khmer and English, with an answer in seconds.",
+  "description": "Free, open-source Telegram bot that checks messages, links and files for scams and explains why in Khmer or English. It doesn't keep your messages.",
   "ogTitle": "CheckSen: check before you click or pay",
   "faq": [
     [
@@ -438,13 +438,21 @@
     "link": "All features and limits",
     "source": "See the code and test results",
     "seo": [
-      "CheckSen features, price and limits",
-      "CheckSen is a free, open-source Telegram scam checker for Cambodia. It reads links, KHQR, screenshots, voice and files, and guards groups and private chats."
+      "Free, open-source scam checker: features and limits",
+      "CheckSen is free, open source and doesn't keep your messages. It reads links, KHQR, screenshots, voice and files, and guards groups and private chats."
     ],
     "list": [
       [
         "Is CheckSen free?",
         "Yes. Every feature is free, for people and for groups. There are no paid plans and nothing to install."
+      ],
+      [
+        "Does CheckSen keep my messages?",
+        "No. Your message is checked and then deleted, unless you choose to share it with our team. There is no sign-up, and this website has no cookies or trackers. The bot saves only small things, such as your language, reports and ratings, under a scrambled code instead of your Telegram ID. Send /forget to delete them. The AI companies that help with checks may keep what they receive, so hide account numbers first."
+      ],
+      [
+        "Is CheckSen open source?",
+        "Yes. All of its code is public on GitHub under the MIT license. Anyone can check what happens to a message and what is saved, and even run their own copy."
       ],
       [
         "Is there a limit?",
@@ -463,6 +471,10 @@
         "Yes. Send /guard to the bot and connect it in Telegram under Settings → Chat Automation. You don't need Telegram Premium. When someone sends you a scam, it tells only you. It catches less there than when you forward a message, because nothing leaves our server."
       ],
       [
+        "Do I have to forward every message?",
+        "No. Connect it with /guard and it watches the private chats you choose. In a group, /protect does the same for everyone. Forwarding a message to the bot yourself gets the fullest check."
+      ],
+      [
         "Can it protect a Telegram group?",
         "Yes, for free. Add the bot to the group, then an admin sends /protect. It checks quietly and warns everyone about scams and virus files. With /protect delete, it also removes High risk messages, if you let it delete messages."
       ],
@@ -475,12 +487,24 @@
         "Yes. CheckSen reads and answers in Khmer and English."
       ],
       [
+        "Does it explain why something is risky?",
+        "Yes, in plain Khmer or English. Every answer gives the risk level, the signs it found and what to do next."
+      ],
+      [
+        "Can I report a scammer?",
+        "Yes. You can report a phone number, username, website or QR account. Once 3 different people report the same one, others who check it see a warning. Our team reviews the reports."
+      ],
+      [
+        "Is there a dashboard or scan history?",
+        "No. CheckSen doesn't keep your messages, so there is no history to look through. Everything happens in Telegram."
+      ],
+      [
         "How accurate is it?",
         "We test every change on real scam messages from Cambodia and publish the results. No checker catches everything, so also check with your bank's official app or number."
       ],
       [
         "Who makes it?",
-        "Udomia, in Cambodia. CheckSen is open source, so anyone can read the code and see what happens to a message. It is not a service of any bank or government agency."
+        "Udomia, in Cambodia. It is not a service of any bank or government agency."
       ]
     ]
   }
