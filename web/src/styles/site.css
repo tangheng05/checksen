@@ -164,3 +164,4 @@ footer { background: var(--deep); color: #CFE5DF; padding: 52px 0 40px; font-siz
 @media (max-width: 1000px) { .scams { grid-template-columns: 1fr 1fr; } } @media (max-width: 700px) { .scams, .trick > div, .facts > div { grid-template-columns: minmax(0, 1fr); } .scams a { min-height: 76px; padding: 14px 18px; } }
 @media (max-width: 700px) { .urgent .wrap { flex-direction: column; align-items: flex-start; justify-content: center; } }
 .more-facts { margin-top: 22px; font-weight: 650; }
+html[lang=km] .facts h2 { font-size: clamp(19px, 1.7vw, 22px); line-height: 1.6; }
