@@ -67,8 +67,75 @@ const ABOUT_THE_BOT: [(&str, &str); 5] = [
     ),
 ];
 
+/// What Cambodia's ministries, police and National Bank warned about, from the pages named here.
+const WARNINGS: [(&str, &str); 12] = [
+    // https://cambodianess.com/article/one-click-total-control-cambodia-warns-of-telegram-malware-surge
+    // https://www.vietnam.vn/en/campuchia-canh-bao-nguy-co-lua-dao-cong-nghe-cao-qua-telegram
+    (
+        "dangerous_files",
+        "The telecom ministry warned about files on Telegram that look like ordinary documents, often with Khmer names, and steal passwords or control the computer. Don't open a file whose name ends in exe, bat, vbs, msi, scr or sh, or in zip if you didn't expect it, even from a friend: their account may be stolen. Never press Run or Install. Send the file here first.",
+    ),
+    // https://cambodianess.com/article/one-click-total-control-cambodia-warns-of-telegram-malware-surge
+    // https://cambodianess.com/article/public-warned-of-fake-cash-reward-video-scam
+    (
+        "opened_a_file",
+        "If you opened a bad file or app: in Telegram, end sessions you don't know and change your Two-Step Verification password. Scan the computer for viruses, and log out of bank and other accounts on it. On a phone, delete the app. Call your bank at once to block your account or card. Keep screenshots.",
+    ),
+    // https://cambodianess.com/article/one-click-total-control-cambodia-warns-of-telegram-malware-surge
+    (
+        "lost_telegram",
+        "If you can't get into your Telegram: try a device that used it before and ask for the code by SMS, or use Telegram's password recovery by email. Tell your friends not to send money, and report it to the police if someone uses your name.",
+    ),
+    // https://opendevelopmentcambodia.net/announcements/announcement-rising-incidents-of-fraudulent-activities-on-telegram/
+    (
+        "fake_telegram_support",
+        "The telecom regulator warned about messages pretending to be Telegram itself. They say your account was hacked or will be deleted, and ask for a password or code. Don't answer or tap. Look at Settings → Devices yourself.",
+    ),
+    // https://www.akp.gov.kh/post/detail/379158
+    (
+        "account_protection",
+        "The telecom regulator warned about people who sell \"account protection\" or \"page protection\" and claim to know Facebook or have special tools. Nobody can promise that for a fee. Don't pay, don't share codes, and don't make people you don't know well an admin of your page.",
+    ),
+    // https://cambodianess.com/article/public-warned-of-fake-cash-reward-video-scam
+    (
+        "video_rewards",
+        "The telecom ministry warned about posts on Facebook and TikTok that promise cash for watching videos. They send you to a link or group, ask for bank details, then have you install an app that steals your OTP, PIN and money.",
+    ),
+    // https://www.thestar.com.my/aseanplus/aseanplus-news/2026/06/22/beware-facebook-shoppers-cambodian-police-bust-telegram-scam-over-us100000-extorted
+    (
+        "live_shoppers",
+        "Police arrested a man who watched Facebook Live sales, then wrote to buyers on Telegram as the shop. He said they had paid wrongly and blocked the shop's account, so they must pay more. If they refused, fake police accounts would threaten arrest. Don't pay again: contact the shop on the page where you ordered.",
+    ),
+    // https://freshnews.com.kh/localnews/418180-2026-02-13-21-46-28
+    (
+        "online_loan_papers",
+        "Police warned about online loans on Facebook and Telegram that ask for photos of your ID card, family book and workplace, then send a QR for a \"paperwork\" or \"admin\" fee, again and again. No loan comes, and they use your photos and friends to shame you. If they have your ID card, don't pay, keep screenshots and tell the police.",
+    ),
+    // http://nokorwatnews.com/archives/1417570
+    (
+        "fake_qr",
+        "Police warned that scammers put their own QR over a shop's real one, or use a QR that opens a fake website asking for passwords. Check the receiver's name and the amount before you confirm. If the name is wrong, stop and ask the shop.",
+    ),
+    // https://opendevelopmentcambodia.net/announcements/public-notice-nbc-warning-on-fraudulent-activities-and-scams-using-the-banks-name-and-image/
+    (
+        "selling_accounts",
+        "The National Bank warned people not to sell their bank account, even for a lot of money. Scammers use it to receive stolen money, and you can be involved in a crime. The same goes for renting or lending it. Scammers also use the National Bank's name, logo and leaders' photos.",
+    ),
+    // https://www.thestar.com.my/aseanplus/aseanplus-news/2026/12/24/cambodia-warns-public-to-guard-against-cyberattacks
+    (
+        "ai_voices",
+        "The telecom ministry warned that AI can copy a person's face or voice. If someone you know asks for money or a code by voice message or video, hang up and call their usual number, or ask something only they know.",
+    ),
+    // https://cambodianess.com/article/cambodia-launches-the-kapea-scams-app-to-help-the-public-report-online-scams
+    (
+        "police_app",
+        "The National Police have an app called Kapea Scams, in Khmer and English, on Google Play and the App Store. People can report scams in it, and it warns about scam phone numbers and blocks their calls.",
+    ),
+];
+
 pub static FACTS: LazyLock<Vec<Fact>> = LazyLock::new(|| {
-    let bot = ABOUT_THE_BOT.map(|(id, text)| Fact {
+    let written = ABOUT_THE_BOT.iter().chain(&WARNINGS);
+    let written = written.map(|&(id, text)| Fact {
         id,
         text: text.to_owned(),
     });
@@ -93,5 +160,5 @@ pub static FACTS: LazyLock<Vec<Fact>> = LazyLock::new(|| {
             text: format!("{title}. {how} How to spot it: {spot} What to do: {act}"),
         }
     });
-    bot.into_iter().chain(advice).chain(scams).collect()
+    written.chain(advice).chain(scams).collect()
 });
