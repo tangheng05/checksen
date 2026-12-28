@@ -2048,6 +2048,14 @@ fn fixed_reply(msg: &Message) -> Option<&'static Text> {
     }
 }
 
+/// What the rules find in someone's question about their own account, code or money.
+fn excused_signs(text: &str) -> Vec<Signal> {
+    match intent::about_ones_own(text) {
+        true => text::check(text).signals,
+        false => Vec::new(),
+    }
+}
+
 /// A question someone wrote to the bot themselves, not words from another chat.
 fn typed_question(msg: &Message) -> Option<&str> {
     let brings_more = msg.forward_origin().is_some()
@@ -2055,8 +2063,11 @@ fn typed_question(msg: &Message) -> Option<&str> {
         || own_words(msg).is_some()
         || !urls_in(msg).is_empty();
     let harmless = |text: &&str| {
+        let excused = excused_signs(text);
         let signals = text::check(text).signals;
-        signals.iter().all(|signal| signal.weight() <= 0.0)
+        signals
+            .iter()
+            .all(|signal| signal.weight() <= 0.0 || excused.contains(signal))
     };
     msg.text()
         .filter(|text| !brings_more && !text.starts_with('/'))
@@ -2649,6 +2660,7 @@ async fn check_text(
         || checks
             .iter()
             .any(|check| verdict::decide(check) != Level::NoKnownSignals);
+    let excused = excused_signs(message);
     // Then the warning stays only if AI has no answer.
     let own_question = !has_links
         && rules.is_some_and(ai_may_answer)
@@ -2656,7 +2668,11 @@ async fn check_text(
         && checks
             .iter()
             .flat_map(|check| &check.signals)
-            .all(|signal| signal.weight() <= 0.0 || matches!(signal, Signal::Model { .. }));
+            .all(|signal| {
+                signal.weight() <= 0.0
+                    || matches!(signal, Signal::Model { .. })
+                    || excused.contains(signal)
+            });
     let ai_is_down = checks
         .iter()
         .any(|check| check.signals.contains(&Signal::ModelUnavailable));
