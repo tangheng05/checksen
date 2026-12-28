@@ -352,6 +352,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn what_a_group_is_told_is_short_and_honest_about_ai() {
+        use verdict::Ai;
+        for (lang, outside) in [(Lang::Km, "ក្រុមហ៊ុនខាងក្រៅ"), (Lang::En, "outside company")]
+        {
+            for (delete, ai) in [(false, false), (false, true), (true, false), (true, true)] {
+                let told = verdict::protected(delete, ai, Ai::Shared, None, lang);
+                let length = told.chars().count();
+                assert!(length <= 480, "{length}: {told}");
+                assert_eq!(told.contains(outside), ai, "{told}");
+                assert_eq!(told.contains("/protect warn"), delete, "{told}");
+                assert_eq!(told.contains("/protect delete"), !delete, "{told}");
+                assert!(told.contains("/unprotect"), "{told}");
+            }
+        }
+    }
+
     #[tokio::test]
     async fn a_group_that_could_not_be_told_gets_no_ai() {
         use crate::guest::tests::{ok, telegram};
