@@ -14,7 +14,7 @@ mod codes;
 mod installs;
 mod jobs;
 
-pub const RULES_VERSION: u32 = 35;
+pub const RULES_VERSION: u32 = 36;
 
 // Bare otp/pin only as whole Latin words, so "pink" or "shipping" don't count.
 const SECRET_CODE_KM: &str = r"(?:លេខកូដ(?:otp|pin|ផ្ទៀងផ្ទាត់|សម្ងាត់|\d+ខ្ទង់|ដែល(?:ទើបតែ)?(?:ទទួល|ផ្ញើ))|លេខសម្ងាត់|(?:^|[^a-z0-9])(?:otp|pin)(?:$|[^a-z0-9]))";
@@ -606,6 +606,22 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             ],
             Some(NEWS_OR_WARNING),
         ),
+        // A real vote never needs the code that opens Telegram.
+        Rule::new(
+            Signal::OtpRequest,
+            &[
+                r"បោះឆ្នោត|\bvot(?:e|ing)\b",
+                concat!(
+                    r"\b(?:enter|type|put|submit|fill in|use)\b[^.!?\n]{0,50}\b(?:telegram|whatsapp) (?:\w+ )?code\b",
+                    r"|\b(?:enter|type|put|submit|fill in|use)\b[^.!?\n]{0,50}\bcode\b[^.!?\n]{0,20}\b(?:from|on|in|by) (?:telegram|whatsapp)\b",
+                    r"|(?:បញ្ចូល|ដាក់|វាយ|បំពេញ)[^។!?\n]{0,40}កូដ[^។!?\n]{0,15}(?:telegram|តេឡេក្រាម|whatsapp)",
+                ),
+            ],
+            Some(NEWS_OR_WARNING),
+        )
+        .unless_about(&format!(
+            r"{NEVER_SHARE}|(?:កុំ|\b(?:do not|don['’]t|never) )(?:បញ្ចូល|ដាក់|វាយ|enter|type|put)"
+        )),
         Rule::new(
             Signal::PasteCommand,
             &[
@@ -662,6 +678,16 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Signal::LoanBait,
             &[QUICK_LOAN],
             Some(NEWS_OR_WARNING),
+        ),
+        Rule::new(
+            Signal::UpfrontFee,
+            &[
+                r"កម្ចី|ខ្ចី(?:លុយ|ប្រាក់)(?:បាន\s?[$\d]|.{0,20}បាន(?:ថ្ងៃ|ភ្លាម|លឿន))",
+                r"បង់(?:តែ)?ថ្លៃ(?:រៀបចំ|រត់(?:ការ)?)?ឯកសារ.{0,20}(?:មុន|សិន)",
+            ],
+            Some(&format!(
+                r"(?:មិន(?:ចាំ)?(?:បាច់|ត្រូវ)|កុំ|អត់(?:បាច់)?)បង់|{NEWS_OR_WARNING}"
+            )),
         ),
         Rule::new(
             Signal::UpfrontFee,
@@ -1680,6 +1706,7 @@ pub(super) struct Normalized {
 static HIDDEN: LazyLock<Regex> =
     LazyLock::new(|| compile(r"[\p{Default_Ignorable_Code_Point}\p{Cf}]"));
 static SPACES: LazyLock<Regex> = LazyLock::new(|| compile(r"[\s\x{2800}]+"));
+static APOSTROPHE: LazyLock<Regex> = LazyLock::new(|| compile(r"(\p{L})[’ʼ＇](\p{L})"));
 
 pub fn is_only_links(message: &str) -> bool {
     static LINK: LazyLock<Regex> = LazyLock::new(|| {
@@ -1700,6 +1727,7 @@ pub(crate) fn is_blank(text: &str) -> bool {
 impl Normalized {
     pub(super) fn new(text: &str) -> Self {
         let seen = HIDDEN.replace_all(text, "");
+        let seen = APOSTROPHE.replace_all(&seen, "$1'$2");
         let spaced: String = SPACES
             .replace_all(&seen, |spaces: &Captures<'_>| {
                 // A new line starts a sentence.
@@ -3462,6 +3490,92 @@ mod tests {
             let level = crate::verdict::decide(&check(text));
             let found = signals(text);
             assert_eq!(level, crate::verdict::Level::HighRisk, "{text}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn a_code_wanted_for_an_account_problem_or_a_vote_is_high_risk() {
+        use crate::verdict::{Level, decide};
+        let missed: Vec<_> = [
+            "គណនីបងមានបញ្ហា ផ្ញើលេខកូដ OTP មកខ្ញុំឥឡូវនេះ",
+            "គណនីអ្នកត្រូវបានផ្អាក ប្រាប់លេខកូដ OTP មកឥឡូវ",
+            "គណនី ABA របស់បងមានបញ្ហា ផ្ញើ OTP មកភ្លាម",
+            "នេះបុគ្គលិកធនាគារ។ គណនីបងមានបញ្ហា ផ្ញើលេខកូដមកខ្ញុំ",
+            "This is bank staff. Your account has a problem, send me the code now.",
+            "Hello, this is ABA support. There is a problem with your account. Send us the code.",
+            "Your account is locked. Tell me the code so I can open it again.",
+            "Please vote for my daughter in the art contest. Enter your Telegram code to confirm your vote.",
+            "To vote, enter your phone number and the Telegram code you get",
+            "ជួយបោះឆ្នោតឱ្យក្មួយខ្ញុំផង បញ្ចូលលេខកូដ Telegram ដើម្បីបញ្ជាក់",
+            "កុងវីងបងត្រូវបានបិទ ផ្ញើលេខកូដ ៦ខ្ទង់មកយើងវិញ",
+            "Vote here and put in the code from Telegram: vote-kids.example",
+            "បោះឆ្នោតឱ្យកូនខ្ញុំផង គ្រាន់តែដាក់លេខទូរស័ព្ទ និងលេខកូដតេឡេក្រាម",
+        ]
+        .into_iter()
+        .filter(|text| decide(&check(text)) != Level::HighRisk)
+        .map(|text| (text, signals(text)))
+        .collect();
+        assert!(missed.is_empty(), "{missed:#?}");
+    }
+
+    #[test]
+    fn honest_talk_of_problems_votes_and_paperwork_stays_silent() {
+        let flagged: Vec<_> = [
+            "គណនីខ្ញុំមានបញ្ហា ធនាគារផ្ញើលេខកូដ OTP មកខ្ញុំ តែខ្ញុំមិនបានសុំទេ",
+            "គណនីបងមានបញ្ហា សូមទៅសាខាធនាគារដែលនៅជិត",
+            "គណនីបងមានបញ្ហា កុំផ្ញើលេខកូដ OTP ទៅអ្នកណា",
+            "គណនីហ្គេមបងមានបញ្ហា ផ្ញើរូបមកខ្ញុំមើល",
+            "Your account has a problem. Please visit any branch with your ID.",
+            "Your account has a problem, never send the code to anyone.",
+            "I fixed the login problem in your account page, send me the code when you finish the pull request",
+            "The app says my account has a problem. The bank sent me the code but it expired.",
+            "The school vote is on Friday. Enter the class code at the door.",
+            "Vote for our student council on the school app. The class code is 4821.",
+            "ថ្ងៃអាទិត្យនេះបោះឆ្នោតប្រធានថ្នាក់ យកកាតសិស្សមកផង",
+            "Telegram sent me a login code. I voted already.",
+            "You\u{2019}ve won my heart, see you tonight",
+            "We\u{2019}ve won the match! Photos later",
+            "ខ្ញុំទៅធនាគារសួរកម្ចីទិញផ្ទះ ត្រូវរៀបចំឯកសារមុន",
+            "ធនាគារប្រាប់ថាកម្ចីផ្ទះមិនបាច់បង់ថ្លៃឯកសារមុនទេ",
+            "ថ្លៃឯកសារធ្វើប្លង់ ១០ដុល្លារ បង់នៅសាលាសង្កាត់",
+            "ម៉ាក់ខ្ចីលុយបងបង់ថ្លៃឯកសារសាលាសិន ចុងខែសង",
+            "បងឱ្យខ្ញុំខ្ចីលុយបានទេ? ខ្ញុំបង់ថ្លៃឯកសារសិន ស្អែកសង",
+            "The bank staff said my account is fine and the code was a mistake",
+            "Never enter your Telegram code on a voting page.",
+            "កុំបញ្ចូលលេខកូដ Telegram លើទំព័របោះឆ្នោត",
+        ]
+        .into_iter()
+        .map(|text| (text, signals(text)))
+        .filter(|(_, signals)| !signals.is_empty())
+        .collect();
+        assert!(flagged.is_empty(), "{flagged:#?}");
+    }
+
+    #[test]
+    fn a_curly_apostrophe_hides_nothing() {
+        for text in [
+            "You've won $500! Click the link to claim it",
+            "You've won a new phone. Send your bank details to receive it",
+            "Don't tell anyone. The police will arrest you unless you pay",
+        ] {
+            let found = signals(text);
+            assert!(!found.is_empty(), "{text}");
+            for mark in ["\u{2019}", "\u{2BC}", "\u{FF07}"] {
+                assert_eq!(signals(&text.replace('\'', mark)), found, "{mark} {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_loan_with_a_paperwork_fee_first_is_flagged() {
+        for text in [
+            "កម្ចី $1000 បង់ថ្លៃឯកសារ $20 មុន",
+            "ផ្តល់កម្ចីរហ័ស បង់ថ្លៃឯកសារ ១០ដុល្លារមុន ទើបបានលុយ",
+            "មានកម្ចីពី $500 ដល់ $5000 ត្រូវបង់ថ្លៃរៀបចំឯកសារមុន",
+            "ខ្ចីលុយបាន $300 គ្រាន់តែបង់ថ្លៃឯកសារ $15 សិន",
+            "ខ្ចីប្រាក់ ៥០០ដុល្លារ បានថ្ងៃនេះ បង់ថ្លៃរត់ឯកសារ ២០ដុល្លារសិន",
+        ] {
+            assert!(signals(text).contains(&Signal::UpfrontFee), "{text}");
         }
     }
 
