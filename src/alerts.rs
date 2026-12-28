@@ -99,6 +99,10 @@ problems! {
         "check that clamav-daemon runs and has enough memory.";
     Model, 5, Fails("The AI works again"), "The AI (Gemini or Claude) fails",
         "check its key, quota and status page. The rules still work.";
+    Answers, 5, Fails("AI answers to questions work again"), "AI answers to questions fail",
+        "check the backup AI's key and status page. Questions get the fixed answers.";
+    AnswersMoney, 1, Every(24), "The money for AI answers to questions is used up for this month",
+        "wait until next month. Gemini still answers some, and checks still have money.";
     BackupMoney, 1, Every(24), "The backup AI's money for this month is used up",
         "wait until next month. The first AI and the rules still work.";
     VirusTotal, 5, Fails("VirusTotal works again"), "VirusTotal fails",
@@ -125,6 +129,10 @@ problems! {
         "nothing yet; look at /alerts later today.";
     PagesUsedUp, 1, Today, "AI readings of web pages are used up for today",
         "wait until 7:00 AM. Links are still checked.";
+    AnswersNear, 1, Today, "AI answers to questions are at 80% of today's limit",
+        "nothing yet; look at /alerts later today.";
+    AnswersUsedUp, 1, Today, "AI answers to questions are used up for today",
+        "wait until 7:00 AM. Questions get the fixed answers.";
     FileLookupsNear, 1, Today, "VirusTotal lookups are at 80% of today's limit",
         "nothing yet; look at /alerts later today.";
     FileLookupsUsedUp, 1, Today, "VirusTotal lookups are used up for today",
@@ -209,6 +217,7 @@ pub enum Daily {
     Voice,
     Pages,
     FileLookups,
+    Answers,
     /// In bytes.
     Programs,
 }
@@ -221,6 +230,7 @@ impl Daily {
             Self::Voice => (Problem::VoiceNear, Problem::VoiceUsedUp),
             Self::Pages => (Problem::PagesNear, Problem::PagesUsedUp),
             Self::FileLookups => (Problem::FileLookupsNear, Problem::FileLookupsUsedUp),
+            Self::Answers => (Problem::AnswersNear, Problem::AnswersUsedUp),
             Self::Programs => (Problem::ProgramsNear, Problem::ProgramsUsedUp),
         }
     }
@@ -232,6 +242,7 @@ impl Daily {
             Self::Voice => "AI, voice messages",
             Self::Pages => "AI, web pages",
             Self::FileLookups => "VirusTotal",
+            Self::Answers => "AI, answers",
             Self::Programs => "Apps behind links, MB",
         }
     }

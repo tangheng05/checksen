@@ -25,6 +25,7 @@ mod spending;
 mod stats;
 mod store;
 mod suggest;
+mod talk;
 mod updates;
 mod welcome;
 
@@ -40,6 +41,7 @@ use checksen::analyzers::link::{self, LinkChecker};
 use checksen::analyzers::llm::anthropic::AnthropicClassifier;
 use checksen::analyzers::llm::backup::{Backup, Spending, WithBackup};
 use checksen::analyzers::llm::gemini::GeminiClassifier;
+use checksen::analyzers::llm::writer::Writer;
 use checksen::analyzers::llm::{Classifier, Transcriber};
 use checksen::analyzers::reputation::SafeBrowsing;
 use checksen::analyzers::scan::{ClamAv, VirusTotalClient};
@@ -128,16 +130,18 @@ async fn main() -> anyhow::Result<()> {
     };
 
     let guard = Arc::new(guard::Guard::new());
-    let spending = store.clone().map(|store| {
-        let guard = guard.clone();
-        Arc::new(spending::Monthly { store, guard }) as Arc<dyn Spending>
-    });
-    let backup = if ai_off {
-        None
-    } else {
-        Backup::from_env(spending)?
-    }
-    .map(Arc::new);
+    let backup = |chat| -> anyhow::Result<Option<Arc<Backup>>> {
+        if ai_off {
+            return Ok(None);
+        }
+        let spending = store.clone().map(|store| {
+            let guard = guard.clone();
+            Arc::new(spending::Monthly { store, guard, chat }) as Arc<dyn Spending>
+        });
+        Ok(Backup::from_env(spending)?.map(Arc::new))
+    };
+    let paid_writer = backup(true)?;
+    let backup = backup(false)?;
     let backed = match backup {
         None => bot::Backed::default(),
         // The first AI is asked only once, so there is time left for the backup.
@@ -152,6 +156,15 @@ async fn main() -> anyhow::Result<()> {
     };
     let ai = ai(backed.classifier.is_some() || backed.transcriber.is_some());
     tracing::info!(?ai, "AI mode; /help and the privacy answer say the same");
+    let writers = match ai {
+        verdict::Ai::Off => talk::Writers::default(),
+        _ => talk::Writers {
+            paid: paid_writer.map(|backup| backup as Arc<dyn Writer>),
+            free: GeminiClassifier::from_env(Duration::from_secs(8), 1)?
+                .map(|gemini| Arc::new(gemini) as Arc<dyn Writer>),
+            ..talk::Writers::default()
+        },
+    };
 
     if let Some(store) = store.clone() {
         tokio::spawn(purge_old(store));
@@ -240,6 +253,7 @@ async fn main() -> anyhow::Result<()> {
         downloads: downloads::Downloads::new(local_server),
         programs: programs::Programs::default(),
         running: TaskTracker::new(),
+        writers,
     });
     if let Some(store) = store.clone() {
         tokio::spawn(suggest::keep_removing(bot.clone(), store));

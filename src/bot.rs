@@ -50,6 +50,7 @@ use crate::reports;
 use crate::share;
 use crate::stats::{self, Stats};
 use crate::store::Store;
+use crate::talk::{self, Question, Writers};
 use crate::{devices, errors, guide, language, panics, quiz, suggest, welcome};
 
 const MAX_PHOTO_BYTES: u32 = file::BIG_PICTURE_BYTES as u32;
@@ -147,6 +148,8 @@ pub struct Services {
     pub programs: Programs,
     /// Checks off the update queue, which are finished before stopping.
     pub running: TaskTracker,
+    /// For answers to questions typed to the bot.
+    pub writers: Writers,
 }
 
 impl Services {
@@ -184,6 +187,8 @@ struct Outcome {
     donation: Option<Vec<Indicator>>,
     /// Its words hurry, threaten or promise something, which the rules may have no sign for.
     presses: bool,
+    /// A question that AI may answer better.
+    asks: bool,
 }
 
 impl Outcome {
@@ -201,6 +206,7 @@ impl Outcome {
             unheard: None,
             donation: None,
             presses: false,
+            asks: false,
         }
     }
 
@@ -219,6 +225,7 @@ impl Outcome {
             unheard: None,
             donation: None,
             presses: false,
+            asks: false,
         }
     }
 
@@ -230,7 +237,10 @@ impl Outcome {
                 body: Body::AskDevice,
                 ..Self::text("", cacheable)
             },
-            _ => Self::text(text, cacheable),
+            _ => Self {
+                asks: ai_may_answer(intent),
+                ..Self::text(text, cacheable)
+            },
         })
     }
 
@@ -281,6 +291,7 @@ impl Outcome {
         let reply = match self.body {
             Body::Text(text) => Reply {
                 text,
+                asks: self.asks,
                 ..Reply::default()
             },
             Body::AskDevice => Reply {
@@ -363,6 +374,7 @@ impl Outcome {
                     only_app,
                     high_by_model,
                     link_only: None,
+                    asks: false,
                 }
             }
         };
@@ -459,6 +471,7 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
             let user = msg.from.as_ref();
             let reply = reports::forget_reply(&bot, services.store.as_deref(), user, lang).await;
             guard.forget_language(sender);
+            guard.forget_talk(sender);
             send(answer(&bot, target, reply)).await?;
             return Ok(());
         }
@@ -714,8 +727,20 @@ async fn respond(
     }
 
     let private = target.chat.is_private();
-    if private && let Some((text, context)) = follow_up(target, guard, sender, lang) {
-        let sent = send(answer(bot, target, text)).await?;
+    if private && let Some((text, context, about_it)) = follow_up(target, guard, sender, lang) {
+        let progress = Progress::new(bot, target, lang).asked_by(sender);
+        let explained = match about_it {
+            true => progress.talk(services).await,
+            false => None,
+        };
+        let request = match explained {
+            Some(why) => {
+                let text = format!("{}\n\n{why}", verdict::escape(&text));
+                answer(bot, target, text).parse_mode(ParseMode::Html)
+            }
+            None => answer(bot, target, text),
+        };
+        let sent = send(request).await?;
         guard.remember_answer(sender, sent.id, context);
         return Ok(());
     }
@@ -742,6 +767,15 @@ async fn respond(
 
     if let Some(summary) = &reply.summary {
         services.stats.count(summary);
+    }
+    if reply.asks
+        && let Some(text) = progress.talk(services).await
+    {
+        reply = Arc::new(Reply {
+            text,
+            html: true,
+            ..Reply::default()
+        });
     }
     let keyboard = |reply: &Reply| buttons(services, reply, target.chat.is_private(), lang);
     let Some((sent, context)) = progress.finish(&reply, keyboard).await? else {
@@ -1385,6 +1419,23 @@ impl<'a> Progress<'a> {
         }
     }
 
+    /// AI's answer to a question someone typed in their own chat with the bot.
+    async fn talk(&self, services: &Services) -> Option<String> {
+        if self.care != Care::Asked || self.silent || !self.to.chat.is_private() {
+            return None;
+        }
+        let text = typed_question(self.to)?;
+        let result = last_result(self.to, &services.guard, self.asker);
+        let question = Question {
+            text,
+            sender: self.asker,
+            lang: self.lang,
+            result: result.as_deref(),
+        };
+        let _typing = StopOnDrop(tokio::spawn(keep_typing(self.bot.clone(), self.to.chat.id)));
+        talk::answer(question, &services.writers, &services.guard).await
+    }
+
     fn links<'s>(&self, services: &'s Services) -> &'s LinkChecker {
         match self.care {
             Care::Asked | Care::Group => &services.links,
@@ -1947,6 +1998,11 @@ fn typed_words(msg: &Message, me: &Me) -> Option<Added> {
     })
 }
 
+/// Other questions have fixed answers with contacts, or promises that must be exact.
+fn ai_may_answer(intent: Intent) -> bool {
+    matches!(intent, Intent::OtherQuestion | Intent::AsksAboutCodes)
+}
+
 fn needs_help(intent: Intent) -> bool {
     matches!(intent, Intent::AlreadyScammed | Intent::OpenedFile)
 }
@@ -1992,30 +2048,51 @@ fn fixed_reply(msg: &Message) -> Option<&'static Text> {
     }
 }
 
-/// The answer to a typed question about the result it replies to, or the last one, if it is one.
+/// A question someone wrote to the bot themselves, not words from another chat.
+fn typed_question(msg: &Message) -> Option<&str> {
+    let brings_more = msg.forward_origin().is_some()
+        || msg.via_bot.is_some()
+        || own_words(msg).is_some()
+        || !urls_in(msg).is_empty();
+    let harmless = |text: &&str| {
+        let signals = text::check(text).signals;
+        signals.iter().all(|signal| signal.weight() <= 0.0)
+    };
+    msg.text()
+        .filter(|text| !brings_more && !text.starts_with('/'))
+        .filter(harmless)
+}
+
+/// What the bot said in the message this one replies to, or last.
+fn last_result(msg: &Message, guard: &Guard, sender: u64) -> Option<Arc<verdict::Context>> {
+    let answer = msg
+        .reply_to_message()
+        .filter(|replied| sent_by_bot(replied) || replied.via_bot.is_some());
+    match answer {
+        Some(answer) => guard.answered(sender, answer.id),
+        None => guard.context(sender),
+    }
+}
+
+/// The answer to a typed question about the result it replies to, or the last one, if it is one,
+/// and whether it only repeats that result.
 fn follow_up(
     msg: &Message,
     guard: &Guard,
     sender: u64,
     lang: Lang,
-) -> Option<(String, Arc<verdict::Context>)> {
+) -> Option<(String, Arc<verdict::Context>, bool)> {
     let text = msg.text().filter(|text| !text.starts_with('/'))?;
     let brings_more = msg.forward_origin().is_some() || own_words(msg).is_some();
     if brings_more || !urls_in(msg).is_empty() {
         return None;
     }
-    let answer = msg
-        .reply_to_message()
-        .filter(|replied| sent_by_bot(replied) || replied.via_bot.is_some());
-    let context = match answer {
-        Some(answer) => guard.answered(sender, answer.id)?,
-        None => guard.context(sender)?,
+    let context = last_result(msg, guard, sender)?;
+    let (text, about_it) = match intent::follow_up(text)? {
+        FollowUp::Opened => (context.opened(lang)?, false),
+        FollowUp::AboutIt => (context.recap(lang), true),
     };
-    let text = match intent::follow_up(text)? {
-        FollowUp::Opened => context.opened(lang)?.to_owned(),
-        FollowUp::AboutIt => context.recap(lang).to_owned(),
-    };
-    Some((text, context))
+    Some((text.to_owned(), context, about_it))
 }
 
 /// Posts sent as a channel or by an anonymous admin carry a shared bot in `from`.
@@ -2589,7 +2666,11 @@ async fn check_text(
             Some(answer) if added.plain => answer.to_owned(),
             _ => verdict::new_words_unknown(ai_is_down, lang),
         };
-        return (Outcome::text(text, cacheable), None);
+        let outcome = Outcome {
+            asks: added.plain && ai_may_answer(intent),
+            ..Outcome::text(text, cacheable)
+        };
+        return (outcome, None);
     }
     let outcome = match verdict::answer(intent, lang, services.ai) {
         Some(answer) if intent == Intent::AlreadyScammed && flagged => Outcome {
@@ -5474,6 +5555,7 @@ pub mod tests {
             downloads: Downloads::default(),
             programs: Programs::default(),
             running: TaskTracker::new(),
+            writers: Writers::default(),
         }
     }
 
@@ -7391,6 +7473,7 @@ pub mod tests {
             owners: _,
             downloads: _,
             running: _,
+            writers: _,
         } = services;
     }
 
@@ -7416,6 +7499,7 @@ pub mod tests {
             "virustotal",
             "abusech",
             "programs",
+            "writers",
         ] {
             let used = format!("services.{service}");
             assert!(gates.contains(&used), "{service} has no gate");

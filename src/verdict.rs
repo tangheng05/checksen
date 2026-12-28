@@ -1,4 +1,5 @@
 pub mod quiz;
+pub mod talk;
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -76,8 +77,13 @@ const fn text(km: &'static str, en: &'static str) -> Text {
 
 /// What CheckSen does; `help` adds what it keeps and which AI sees messages.
 const HELP_BODY: Text = text(
-    "🔎 របៀបប្រើ\nផ្ញើ ឬ forward អ្វីដែលអ្នកមិនច្បាស់មកខ្ញុំ៖ សារ link កូដ KHQR, screenshot{voice} ឬ file។\nខ្ញុំនឹងប្រាប់កម្រិតហានិភ័យ និងមូលហេតុ។\n\n👇 ប៊ូតុងក្រោមចម្លើយរបស់ខ្ញុំ\n🚩 រាយការណ៍ បើដឹងថាជាការបោកប្រាស់\n👍 👎 ប្រាប់ថាខ្ញុំត្រូវ ឬខុស\n📣 ប្រាប់គ្រួសារឱ្យប្រយ័ត្ន\n\n👥 ក្នុង group\n/check ឆែកសារមួយ (reply លើសារនោះ)\n/protect ជួយមើលសារបោកប្រាស់ និង file មានមេរោគ (សម្រាប់ admin)\n/protect delete លុបសារបោកប្រាស់ច្បាស់ៗចេញពី group (សម្រាប់ admin)\n/unprotect បិទមុខងារនេះ (សម្រាប់ admin)\n\n👤 សម្រាប់អ្នក\n/guard ជួយមើល chat ឯកជនរបស់អ្នក\n/scams ល្បិចបោកប្រាស់ទូទៅ និងរបៀបសម្គាល់\n/quiz សាកល្បង៖ បោក ឬអត់?\n/lang ប្តូរភាសា (ខ្មែរ ឬ English)\n/suggest ប្រាប់យោបល់ ឬបញ្ហាដល់ក្រុមការងារយើង\n/forget លុបការរាយការណ៍ និងសារដែលអ្នកបានចែករំលែក\n/privacy អ្វីដែលខ្ញុំរក្សាទុក និងអ្វីដែល AI មើលឃើញ\n\n💬 ក្នុង chat ណាក៏បាន វាយ @CheckSen_bot រួចដាក់សារ ឬ link ដែលចង់ឆែក។\n🆘 បានផ្ញើលុយ ឬបើក file គ្រោះថ្នាក់ហើយ? ប្រាប់ខ្ញុំ ខ្ញុំនឹងប្រាប់ថាត្រូវធ្វើអ្វី។",
-    "🔎 How to use\nSend or forward me anything you're unsure about: a message, link, KHQR code, screenshot{voice} or file.\nI'll tell you the risk level and why.\n\n👇 Buttons under my reply\n🚩 Report it, if you know it's a scam\n👍 👎 Tell me if I was right or wrong\n📣 Warn your family\n\n👥 In a group\n/check Check one message (reply to it)\n/protect Watch for scams and virus files (admins)\n/protect delete Also delete clear scams (admins)\n/unprotect Turn that off (admins)\n\n👤 For you\n/guard Watch your private chats\n/scams Common scams and how to spot them\n/quiz Scam or not? Test yourself\n/lang Khmer or English\n/suggest Tell our team an idea or problem\n/forget Delete your reports and shared messages\n/privacy What I keep and what AI sees\n\n💬 In any chat, type @CheckSen_bot and then the message or link to check.\n🆘 Already sent money or opened a bad file? Tell me, and I'll show you what to do.",
+    "🔎 របៀបប្រើ\nផ្ញើ ឬ forward អ្វីដែលអ្នកមិនច្បាស់មកខ្ញុំ៖ សារ link កូដ KHQR, screenshot{voice} ឬ file។\nខ្ញុំនឹងប្រាប់កម្រិតហានិភ័យ និងមូលហេតុ។{ask}\n\n👇 ប៊ូតុងក្រោមចម្លើយរបស់ខ្ញុំ\n🚩 រាយការណ៍ បើដឹងថាជាការបោកប្រាស់\n👍 👎 ប្រាប់ថាខ្ញុំត្រូវ ឬខុស\n📣 ប្រាប់គ្រួសារឱ្យប្រយ័ត្ន\n\n👥 ក្នុង group\n/check ឆែកសារមួយ (reply លើសារនោះ)\n/protect ជួយមើលសារបោកប្រាស់ និង file មានមេរោគ (សម្រាប់ admin)\n/protect delete លុបសារបោកប្រាស់ច្បាស់ៗចេញពី group (សម្រាប់ admin)\n/unprotect បិទមុខងារនេះ (សម្រាប់ admin)\n\n👤 សម្រាប់អ្នក\n/guard ជួយមើល chat ឯកជនរបស់អ្នក\n/scams ល្បិចបោកប្រាស់ទូទៅ និងរបៀបសម្គាល់\n/quiz សាកល្បង៖ បោក ឬអត់?\n/lang ប្តូរភាសា (ខ្មែរ ឬ English)\n/suggest ប្រាប់យោបល់ ឬបញ្ហាដល់ក្រុមការងារយើង\n/forget លុបការរាយការណ៍ និងសារដែលអ្នកបានចែករំលែក\n/privacy អ្វីដែលខ្ញុំរក្សាទុក និងអ្វីដែល AI មើលឃើញ\n\n💬 ក្នុង chat ណាក៏បាន វាយ @CheckSen_bot រួចដាក់សារ ឬ link ដែលចង់ឆែក។\n🆘 បានផ្ញើលុយ ឬបើក file គ្រោះថ្នាក់ហើយ? ប្រាប់ខ្ញុំ ខ្ញុំនឹងប្រាប់ថាត្រូវធ្វើអ្វី។",
+    "🔎 How to use\nSend or forward me anything you're unsure about: a message, link, KHQR code, screenshot{voice} or file.\nI'll tell you the risk level and why.{ask}\n\n👇 Buttons under my reply\n🚩 Report it, if you know it's a scam\n👍 👎 Tell me if I was right or wrong\n📣 Warn your family\n\n👥 In a group\n/check Check one message (reply to it)\n/protect Watch for scams and virus files (admins)\n/protect delete Also delete clear scams (admins)\n/unprotect Turn that off (admins)\n\n👤 For you\n/guard Watch your private chats\n/scams Common scams and how to spot them\n/quiz Scam or not? Test yourself\n/lang Khmer or English\n/suggest Tell our team an idea or problem\n/forget Delete your reports and shared messages\n/privacy What I keep and what AI sees\n\n💬 In any chat, type @CheckSen_bot and then the message or link to check.\n🆘 Already sent money or opened a bad file? Tell me, and I'll show you what to do.",
+);
+/// Only AI can answer any question.
+const HELP_ASK: Text = text(
+    "\nមានសំណួរអំពីការបោកប្រាស់? វាយសួរខ្ញុំមក។",
+    "\nGot a question about scams? Just type it.",
 );
 /// Only AI can listen, so without it voice messages aren't offered.
 const HELP_VOICE: Text = text(", សារសំឡេង", ", voice message");
@@ -157,7 +163,8 @@ const ABOUT_CODES: Text = text(
     "ធនាគារ Wing Telegram និងប៉ូលិស មិនដែលសុំលេខកូដ OTP លេខ PIN ឬលេខសម្ងាត់របស់អ្នកទេ មិនថាតាមសារ តាមទូរស័ព្ទ ឬតាម link ឡើយ។ បើមានអ្នកណាសុំ នោះជាការបោកប្រាស់។ លេខកូដ OTP គឺសម្រាប់តែអ្នកវាយចូលក្នុង app ដោយខ្លួនឯងប៉ុណ្ណោះ។",
     "Banks, Wing, Telegram and the police never ask for your OTP code, PIN or password, whether by message, phone call or link. If someone asks, it's a scam. An OTP is only for you to type into the app yourself.",
 );
-// hotline.police.gov.kh: the police's "Hotline Scam Reporting 24/7" form (2026-11-20).
+const POLICE_SITE: &str = "hotline.police.gov.kh";
+// The police's "Hotline Scam Reporting 24/7" form (2026-11-20).
 const HOW_TO_REPORT: Text = text(
     "ដើម្បីរាយការណ៍ការបោកប្រាស់៖\n• បើអ្នកបានបាត់លុយ ឬប្រាប់លេខកូដ សូមតេទៅធនាគាររបស់អ្នកមុនគេ តាមលេខក្នុង app។\n• ក្នុង Telegram សូមបើកគណនី ឬ channel នោះ ចុច ⋮ ហើយជ្រើស Report។\n• ចុច 🚩 នៅក្រោមចម្លើយរបស់ CheckSen ដើម្បីឱ្យ CheckSen ព្រមានអ្នកដទៃអំពីលេខ គណនី ឬគេហទំព័រនោះ។\n• រាយការណ៍ទៅប៉ូលិសតាមអនឡាញ៖ hotline.police.gov.kh",
     "To report a scam:\n• If you lost money or shared a code, call your bank first, on the number in its app.\n• In Telegram, open that account or channel, tap ⋮ and choose Report.\n• Tap 🚩 under a CheckSen reply so it warns others about that number, account or site.\n• Report it to the police online: hotline.police.gov.kh",
@@ -165,6 +172,11 @@ const HOW_TO_REPORT: Text = text(
 const PRIVACY_CHECKS: Text = text(
     "🔗 Link និង file\n• ខ្ញុំឆែក link ជាមួយបញ្ជីគេហទំព័រគ្រោះថ្នាក់របស់ Google និង URLhaus។\n• បើ link នាំទៅរក app ខ្ញុំអាចទាញយកមកឆែក រួចលុបចោល។\n• ខ្ញុំឆែក file លើ server របស់ខ្ញុំ រួចលុបចោល។ ផ្ញើតែកូដសម្គាល់ (hash) ទៅ VirusTotal និង MalwareBazaar មិនដែលផ្ញើ file ទេ។\n\n👤 Chat ឯកជន (/guard)\n• ឆែកតែលើ server របស់ខ្ញុំ មិនផ្ញើទៅ AI ឬសេវាខាងក្រៅ ហើយមិនរក្សាទុកទេ។",
     "🔗 Links and files\n• Links are checked against Google's and URLhaus's lists of dangerous sites.\n• If a link leads to an app, I may download it to check, then drop it.\n• Files are checked on my server, then deleted. Only a fingerprint (hash) goes to VirusTotal and MalwareBazaar, never the file.\n\n👤 Private chats (/guard)\n• Checked only on my server: never sent to AI or outside services, and not saved.",
+);
+/// Only true while AI is on. It belongs to what the bot keeps.
+const KEEPS_QUESTIONS: Text = text(
+    "• សំណួរ ៣ ចុងក្រោយរបស់អ្នក និងចម្លើយរបស់ខ្ញុំ៖ ៣០ នាទី ក្នុង memory ប៉ុណ្ណោះ។",
+    "• Your last 3 questions and my answers: 30 minutes, only in memory.",
 );
 /// Only true while AI is on. Its first line belongs to the private chats section.
 const PRIVACY_AI_CHATS: Text = text(
@@ -184,8 +196,8 @@ const AI_SHARED: Text = text(
     "🤖 What AI sees\n• Text, images (QR codes too), voice messages, short audio files and the text of a page behind a link may go to an outside company's AI.\n• That company may use them to improve its service, and people there may see them.\n• Please hide account numbers and personal details before sending.",
 );
 const AI_BACKED: Text = text(
-    "🤖 អ្វីដែល AI មើលឃើញ\n• អត្ថបទ រូបភាព (ទាំងរូប QR) សារសំឡេង file សំឡេងខ្លីៗ និងអក្សរលើទំព័រក្នុង link អាចទៅ AI ក្រុមហ៊ុនខាងក្រៅ។\n• គេអាចយកទៅកែលម្អសេវា ហើយមនុស្សនៅក្រុមហ៊ុននោះអាចមើលឃើញ។\n• បើ AI នោះរវល់ អត្ថបទ និងរូបភាពអាចទៅ AI ក្រុមហ៊ុនខាងក្រៅមួយទៀត ដែលទុករហូតដល់ ៣០ ថ្ងៃ តែមិនយកទៅបង្វឹកទេ។\n• សូមបាំងលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
-    "🤖 What AI sees\n• Text, images (QR codes too), voice messages, short audio files and the text of a page behind a link may go to an outside company's AI.\n• That company may use them to improve its service, and people there may see them.\n• If it's busy, text and images may go to a second outside company's AI, which keeps them for up to 30 days and doesn't train on them.\n• Please hide account numbers and personal details before sending.",
+    "🤖 អ្វីដែល AI មើលឃើញ\n• អត្ថបទ រូបភាព (ទាំងរូប QR) សារសំឡេង file សំឡេងខ្លីៗ និងអក្សរលើទំព័រក្នុង link អាចទៅ AI ក្រុមហ៊ុនខាងក្រៅ។\n• គេអាចយកទៅកែលម្អសេវា ហើយមនុស្សនៅក្រុមហ៊ុននោះអាចមើលឃើញ។\n• សំណួរដែលអ្នកវាយសួរខ្ញុំ ជាមួយលទ្ធផល និងចម្លើយចុងក្រោយរបស់ខ្ញុំ ក៏ទៅ AI ក្រុមហ៊ុនខាងក្រៅមួយទៀតដែរ។\n• បើ AI ទីមួយរវល់ អត្ថបទ និងរូបភាពអាចទៅទីនោះដែរ។ គេទុករហូតដល់ ៣០ ថ្ងៃ តែមិនយកទៅបង្វឹកទេ។\n• សូមបាំងលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
+    "🤖 What AI sees\n• Text, images (QR codes too), voice messages, short audio files and the text of a page behind a link may go to an outside company's AI.\n• That company may use them to improve its service, and people there may see them.\n• Questions you type to me also go to a second outside company's AI, with my last result and answers.\n• If the first one is busy, text and images may go there too. It keeps them for up to 30 days and doesn't train on them.\n• Please hide account numbers and personal details before sending.",
 );
 const AI_PRIVATE: Text = text(
     "🤖 អ្វីដែល AI មើលឃើញ\n• អត្ថបទ រូបភាព (ទាំងរូប QR) សារសំឡេង file សំឡេងខ្លីៗ និងអក្សរលើទំព័រក្នុង link អាចទៅ AI ក្រុមហ៊ុនខាងក្រៅ។\n• គេមិនយកទៅបង្វឹក AI ទេ។\n• តែសូមបាំងលេខគណនីសិន មុនផ្ញើ។",
@@ -242,25 +254,29 @@ impl PerAi {
 
 static HELP: LazyLock<PerAi> = LazyLock::new(|| {
     PerAi::new(|ai, lang| {
-        let voice = match ai {
-            Ai::Off => "",
-            _ => HELP_VOICE.get(lang),
+        let (voice, ask) = match ai {
+            Ai::Off => ("", ""),
+            _ => (HELP_VOICE.get(lang), HELP_ASK.get(lang)),
         };
         format!(
             "{}\n{}",
-            HELP_BODY.get(lang).replace("{voice}", voice),
+            HELP_BODY
+                .get(lang)
+                .replace("{voice}", voice)
+                .replace("{ask}", ask),
             JOIN_HELP.get(lang)
         )
     })
 });
 static PRIVACY: LazyLock<PerAi> = LazyLock::new(|| {
     PerAi::new(|ai, lang| {
-        let ai_chats = match ai {
+        let with_ai = |text: &Text| match ai {
             Ai::Off => String::new(),
-            _ => format!("\n{}", PRIVACY_AI_CHATS.get(lang)),
+            _ => format!("\n{}", text.get(lang)),
         };
+        let (questions, ai_chats) = (with_ai(&KEEPS_QUESTIONS), with_ai(&PRIVACY_AI_CHATS));
         format!(
-            "{}\n\n{}\n\n{}{ai_chats}\n\n{}",
+            "{}{questions}\n\n{}\n\n{}{ai_chats}\n\n{}",
             KEEPS.get(lang),
             ai.notice().get(lang),
             PRIVACY_CHECKS.get(lang),
@@ -374,8 +390,8 @@ const SUGGEST_CONFIRM: Text = text(
     "📨 Send this to the CheckSen team?",
 );
 const SUGGEST_NOTE: Text = text(
-    "ក្រុមការងារមិនឃើញឈ្មោះអ្នកទេ ដូច្នេះគេមិនអាចឆ្លើយតបអ្នកបានទេ។ សូមកុំដាក់លេខទូរស័ព្ទ ឬព័ត៌មានផ្ទាល់ខ្លួន។ សារនេះនឹងលុបចោលក្រោយ ៣០ ថ្ងៃ ឬពេលអ្នកផ្ញើ /forget។\n\nចង់ឱ្យខ្ញុំឆែកវាវិញ? ចុច «បោះបង់» រួចផ្ញើវាម្តងទៀត។",
-    "The team won't see your name, so they can't reply to you. Leave out phone numbers and personal details. It's deleted after 30 days, or when you send /forget.\n\nWanted me to check it instead? Tap Cancel, then send it again.",
+    "គេមិនឃើញឈ្មោះអ្នកទេ ហើយឆ្លើយតបវិញមិនបានទេ។ សូមកុំដាក់លេខទូរស័ព្ទ។ លុបក្រោយ ៣០ ថ្ងៃ ឬពេលអ្នកផ្ញើ /forget។\n\nចង់ឱ្យខ្ញុំឆែកវិញទេ? ចុច «បោះបង់» រួចផ្ញើម្តងទៀត។",
+    "They won't see your name and can't reply. Please leave out phone numbers. Deleted after 30 days, or with /forget.\n\nWant me to check it instead? Tap Cancel and send it again.",
 );
 pub const SUGGEST_SEND_BUTTON: Text = text("📨 ផ្ញើទៅក្រុមការងារ", "📨 Send to the team");
 pub const SUGGEST_CANCEL_BUTTON: Text = text("បោះបង់", "Cancel");
@@ -1088,6 +1104,30 @@ impl Scam {
             | ScamCategory::OtherScam
             | ScamCategory::None => return None,
         })
+    }
+
+    /// The name AI cites the card by.
+    fn id(self) -> &'static str {
+        match self {
+            Self::Codes => "codes",
+            Self::MoveMoney => "move_money",
+            Self::Officials => "officials",
+            Self::Prize => "prize",
+            Self::Jobs => "jobs",
+            Self::Shopping => "shopping",
+            Self::Apps => "apps",
+            Self::Family => "family",
+            Self::Telegram => "telegram",
+            Self::Sextortion => "sextortion",
+            Self::Links => "links",
+            Self::Loans => "loans",
+            Self::Investment => "investment",
+        }
+    }
+
+    /// What the card says to do.
+    pub fn advice(self, lang: Lang) -> &'static str {
+        self.card().act.get(lang)
     }
 
     /// The card as plain text, ending with where to report.
@@ -2133,12 +2173,16 @@ fn contact_line(about: About, level: Level, lang: Lang) -> Option<String> {
     let named = about
         .names
         .filter(|_| matches!(level, Level::HighRisk | Level::Suspicious))?;
-    let (km, en) = named.reach;
-    let name = named.name;
-    Some(match lang {
+    Some(how_to_reach(named, lang))
+}
+
+fn how_to_reach(official: &Official, lang: Lang) -> String {
+    let (km, en) = official.reach;
+    let name = official.name;
+    match lang {
         Lang::Km => format!("📞 បើចង់ឆែក សូមទាក់ទង {name}៖ {km} (ពីគេហទំព័ររបស់ {name} ផ្ទាល់)។"),
         Lang::En => format!("📞 To check, contact {name}: {en} (from {name}'s own website)."),
-    })
+    }
 }
 
 fn about_line(about: About, lang: Lang) -> Option<String> {
@@ -2925,6 +2969,8 @@ fn opened_steps(info: &FileInfo, lang: Lang) -> String {
 #[derive(Debug)]
 pub struct Context {
     warns: bool,
+    /// The result with its reasons, for the AI that explains it.
+    told: String,
     km: Recall,
     en: Recall,
 }
@@ -2944,6 +2990,10 @@ impl Context {
     /// The result again, for "is it real?" or "what should I do?".
     pub fn recap(&self, lang: Lang) -> &str {
         &self.recall(lang).recap
+    }
+
+    pub fn told(&self) -> &str {
+        &self.told
     }
 
     /// Steps for someone who opened the flagged file or link.
@@ -2991,9 +3041,23 @@ pub fn context(checks: &[Check], kind: Option<MessageKind>, asked: bool) -> Opti
     };
     Some(Context {
         warns: !asked || matches!(level, Level::HighRisk | Level::Suspicious),
+        told: told(lead, level, kind),
         km: recall(Lang::Km),
         en: recall(Lang::En),
     })
+}
+
+fn told(lead: &Check, level: Level, kind: Option<MessageKind>) -> String {
+    let label = level.label_for(&lead.subject, Lang::En);
+    let label = label.trim_start_matches(|c: char| !c.is_alphabetic());
+    let reasons = shown_signals(lead, level).into_iter();
+    let reasons = reasons.map(|signal| reason_for(lead, signal, Lang::En));
+    let advice = action(lead, level, kind, Lang::En);
+    let lines: Vec<String> = std::iter::once(format!("Result: {label}"))
+        .chain(reasons.map(|reason| format!("Reason: {reason}")))
+        .chain(advice.map(|advice| format!("Advice given: {advice}")))
+        .collect();
+    lines.join("\n")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3381,7 +3445,7 @@ fn defang(host: &str) -> String {
     host.replace('.', "[.]")
 }
 
-fn visible(value: &str) -> String {
+pub(crate) fn visible(value: &str) -> String {
     value
         .chars()
         .filter(|&c| {
@@ -4760,6 +4824,17 @@ mod tests {
                 assert!(notice.get(lang).contains("QR"));
                 let page = lang.pick("អក្សរលើទំព័រក្នុង link", "the text of a page behind a link");
                 assert!(notice.get(lang).contains(page));
+            }
+        }
+        for lang in [Lang::Km, Lang::En] {
+            let kept = lang.pick("សំណួរ ៣ ចុងក្រោយ", "Your last 3 questions");
+            let first = lang.pick("សំណួរដែលអ្នកវាយសួរខ្ញុំ", "Questions you type to me");
+            for ai in Ai::ALL {
+                let told = start(Some("privacy"), ai, lang);
+                assert_eq!(told.contains(kept), ai != Ai::Off, "{told}");
+                assert_eq!(told.contains(first), ai == Ai::Backed, "{told}");
+                let asks = lang.pick("សំណួរអំពីការបោកប្រាស់", "question about scams");
+                assert_eq!(help(ai, lang).contains(asks), ai != Ai::Off);
             }
         }
         assert!(privacy(Ai::Shared).contains("may use them to improve its service"));
