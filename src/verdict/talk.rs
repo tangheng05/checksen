@@ -44,7 +44,7 @@ pub fn reply(answer: &str, fact_ids: &[String], about: Option<&Official>, lang: 
 /// The id a writer uses for the result it was given.
 pub const LAST_RESULT: &str = "last_result";
 
-const ABOUT_THE_BOT: [(&str, &str); 5] = [
+const ABOUT_THE_BOT: [(&str, &str); 6] = [
     (
         "bot",
         "CheckSen is a Telegram bot, not a person, and AI writes these answers. People send or forward it a message, link, KHQR code, screenshot, voice message or file, and it replies with a risk level and the reasons. /scams explains common scams, /quiz is for practice, /help lists everything, and /suggest sends an idea or a problem to the team.",
@@ -65,10 +65,14 @@ const ABOUT_THE_BOT: [(&str, &str); 5] = [
         "privacy",
         "/privacy shows what CheckSen keeps and what AI sees. /forget deletes what it keeps about you.",
     ),
+    (
+        "words",
+        "What words mean: OTP is a one-time code, sent by SMS or shown in an app, that proves it's you. PIN is your secret number for a card or app. KHQR is Cambodia's QR code for paying from any bank app. Phishing is a fake page or message that steals your password. Malware is a harmful app or file. Two-Step Verification is an extra password for Telegram.",
+    ),
 ];
 
 /// What Cambodia's ministries, police and National Bank warned about, from the pages named here.
-const WARNINGS: [(&str, &str); 12] = [
+const WARNINGS: [(&str, &str); 19] = [
     // https://cambodianess.com/article/one-click-total-control-cambodia-warns-of-telegram-malware-surge
     // https://www.vietnam.vn/en/campuchia-canh-bao-nguy-co-lua-dao-cong-nghe-cao-qua-telegram
     (
@@ -130,6 +134,42 @@ const WARNINGS: [(&str, &str); 12] = [
     (
         "police_app",
         "The National Police have an app called Kapea Scams, in Khmer and English, on Google Play and the App Store. People can report scams in it, and it warns about scam phone numbers and blocks their calls.",
+    ),
+    // https://e.vnexpress.net/news/news/crime/cambodia-arrests-2-for-using-hun-sen-s-name-in-180-000-telegram-scam-4853163.html
+    // https://akp.gov.kh/post/detail/359793
+    (
+        "famous_people",
+        "Scammers copy the Telegram or Facebook accounts of leaders, ministers and other famous people, then ask people to invest or send money. Police arrested two people who did this with a copy of a leader's channel. A name, photo or logo proves nothing. Don't invest or pay because of a message from a famous name.",
+    ),
+    // https://akp.gov.kh/post/detail/359793
+    (
+        "family_emergency",
+        "The information ministry warned about messages that say a relative was in an accident, or that your bank account will be closed, unless you send money right away. Call that relative or another family member yourself first.",
+    ),
+    // https://thestar.com.my/aseanplus/aseanplus-news/2026/09/01/illegal-online-lender-in-cambodia-arrested-for-leaking-borrowers-nude-photos-in-sextortion-scheme
+    (
+        "private_photo_loans",
+        "Police arrested an online lender who made borrowers send private photos, then posted them when they couldn't pay. Lending online outside licensed banks and lenders is banned in Cambodia. Never send private photos for a loan. If someone threatens you with them, it's not your fault: keep screenshots and go to the police.",
+    ),
+    // https://www.wingbank.com.kh/en/company/security-awareness-center/scam-awareness
+    (
+        "fake_wing",
+        "Wing Bank warned about fake Wing pages, Telegram groups and apps. They promise a fast loan or a prize, then ask for a \"commission fee\", your OTP, PIN or a photo of your ID card. Use only the Wing Bank app, and if you shared something, freeze your account in the app or call the number in it.",
+    ),
+    // https://e.vnexpress.net/news/news/crime/cambodia-arrests-2-for-using-hun-sen-s-name-in-180-000-telegram-scam-4853163.html
+    (
+        "quiz_prizes",
+        "Police warned about messages that say someone won a reward just for answering some questions, and that you should hurry. They want a payment first, or your PIN and card details. Don't tap, and don't send it on to friends.",
+    ),
+    // https://m.freshnews.com.kh/localnews/423100-2026-04-03-16-05-28
+    (
+        "online_betting",
+        "Online betting, casino and lottery games are against the law in Cambodia, and many are tied to scams. Don't send money to play, or to \"unlock\" winnings.",
+    ),
+    // https://www.phnompenhpost.com/national/edc-release-warnings-falsified-bills
+    (
+        "electricity_bills",
+        "The electricity company EDC warned about people who call or write in its name and ask for a transfer for a bill, a new meter or to keep the power on. Don't pay them. Check the bill in your bank's app or at an EDC office.",
     ),
 ];
 
