@@ -67,7 +67,7 @@ const ABOUT_THE_BOT: [(&str, &str); 6] = [
     ),
     (
         "words",
-        "What words mean: OTP is a one-time code, sent by SMS or shown in an app, that proves it's you. PIN is your secret number for a card or app. KHQR is Cambodia's QR code for paying from any bank app. Phishing is a fake page or message that steals your password. Malware is a harmful app or file. Two-Step Verification is an extra password for Telegram.",
+        "What words mean: OTP is a one-time code, sent by SMS or shown in an app, that proves it's you. PIN is your secret number for a card or app. Never give an OTP or PIN to anyone: banks never ask for them. KHQR is Cambodia's QR code for paying from any bank app. Phishing is a fake page or message that steals your password. Malware is a harmful app or file. Two-Step Verification is an extra password for Telegram.",
     ),
 ];
 
