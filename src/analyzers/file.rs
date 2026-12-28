@@ -488,12 +488,12 @@ pub fn is_installable(kind: FileKind) -> bool {
     is_program(kind) && kind != FileKind::Script
 }
 
-/// Whether a file's name or stated type says that it is a program.
-pub fn named_program(name: &str, mime: Option<&str>) -> bool {
+/// Whether a file's name or stated type says that it is a program, or something to unpack one from.
+pub fn may_bring_program(name: &str, mime: Option<&str>) -> bool {
     [kind_from_name(name), mime.and_then(kind_from_mime)]
         .into_iter()
         .flatten()
-        .any(is_program)
+        .any(|kind| is_program(kind) || matches!(kind, FileKind::Archive | FileKind::DiskImage))
 }
 
 /// What a program in an archive pretends to be. Code projects are full of names like "app.log.py".
