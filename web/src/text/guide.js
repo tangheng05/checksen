@@ -96,7 +96,7 @@ const GUIDES = [
       [t('ដាក់វាជា admin ដើម្បីឱ្យវាមើលឃើញសារ។ ចង់ឱ្យវាលុបសារបោកប្រាស់ បើក «Delete messages»។', 'Make it an admin so it can see messages. To let it delete scams, turn on “Delete messages”.'),
         list('Admin rights', [['on', 'Delete messages'], ['off', 'Ban users'], ['off', 'Pin messages']], 0)],
       [t('ផ្ញើ /protect ក្នុង group។', 'Send /protect in the group.'),
-        group({ out: '/protect' }, { in: [t('🛡 CheckSen កំពុងការពារ group នេះហើយ។', '🛡 CheckSen is now protecting this group.'), t('ខ្ញុំនឹងឆែកមើលសារ, link, សារ forward, QR, រូបភាព និង file ដោយស្ងាត់ៗ ហើយប្រាប់តែពេលឃើញអ្វីដែលទំនងជាការបោកប្រាស់ប៉ុណ្ណោះ។', "I'll quietly check messages, links, forwarded posts, QR codes, pictures and files, and only speak up when something looks like a scam.")], by: true })],
+        group({ out: '/protect' }, { in: [t('🛡 CheckSen កំពុងការពារ group នេះហើយ។', '🛡 CheckSen is now protecting this group.'), t('ខ្ញុំនិយាយតែពេលឃើញអ្វីដែលដូចជាការបោកប្រាស់ប៉ុណ្ណោះ។', 'I only speak up when something looks like a scam.')], by: true })],
       [t('ពេលមានសារបោកប្រាស់ វាព្រមានគ្រប់គ្នា។', 'When a scam appears, it warns everyone.'),
         group({ from: PRIZE, name: 'Lucky Draw' }, { ...PRIZE_REPLY, by: true })],
       [t('ចង់ឱ្យលុបសារបោកប្រាស់ច្បាស់ៗ? ផ្ញើ /protect delete។', 'Want clear scams removed? Send /protect delete.'),

@@ -491,29 +491,29 @@ pub const WEEKLY_DRAFT: Text = text(
 );
 pub const STATS_FAILED: Text = text("ទាញយកតួលេខមិនបានទេ។", "Couldn't load the numbers.");
 const PROTECT_ON: Text = text(
-    "🛡 CheckSen កំពុងការពារ group នេះហើយ។ ខ្ញុំនឹងឆែកមើលសារ link សារដែល forward, QR និង file ដោយស្ងាត់ៗ ហើយប្រាប់តែពេលឃើញអ្វីដែលដូចជាការបោកប្រាស់ច្បាស់ៗប៉ុណ្ណោះ។ ការឆែកស្ងាត់ៗទាំងនេះមិនដែលប្រើ AI ទេ ហើយខ្ញុំក៏មិនរក្សាទុកសារនៅទីនេះដែរ។ បើមានអ្នក tag ខ្ញុំ ឬផ្ញើ /check សារនោះអាចនឹងត្រូវផ្ញើទៅ AI។ ផ្ញើ /protect delete ដើម្បីឱ្យខ្ញុំលុបសារបោកប្រាស់ច្បាស់ៗ ឬ /unprotect ដើម្បីបិទ។",
-    "🛡 CheckSen is now protecting this group. I'll quietly check messages, links, forwarded posts, QR codes and files, and only speak up when something clearly looks like a scam. These quiet checks never use AI, and messages here aren't saved. If someone tags me or sends /check, that message can go to AI. Send /protect delete to have me delete clear scams, or /unprotect to turn this off.",
+    "🛡 CheckSen កំពុងការពារ group នេះហើយ។ ខ្ញុំនិយាយតែពេលឃើញអ្វីដែលដូចជាការបោកប្រាស់ប៉ុណ្ណោះ។\n\nខ្ញុំមិនរក្សាទុកសារទេ។ AI ឃើញសារ តែពេលមានអ្នក tag ខ្ញុំ ឬផ្ញើ /check ប៉ុណ្ណោះ។\n\n/protect delete – លុបសារបោកប្រាស់ច្បាស់ៗដែរ\n/unprotect – បិទ",
+    "🛡 CheckSen is now protecting this group. I only speak up when something looks like a scam.\n\nI don't save messages. AI only sees one if someone tags me or sends /check.\n\n/protect delete – also delete clear scams\n/unprotect – turn off",
 );
 const PROTECT_ON_DELETE: Text = text(
-    "🛡 CheckSen កំពុងការពារ group នេះហើយ។ ខ្ញុំនឹងឆែកមើលសារ link សារដែល forward, QR និង file ដោយស្ងាត់ៗ។ សារដែលមានហានិភ័យខ្ពស់ ខ្ញុំនឹងលុបចេញ ហើយប្រាប់ group ពីមូលហេតុ។ សារដែលគួរឱ្យសង្ស័យ ខ្ញុំគ្រាន់តែព្រមានប៉ុណ្ណោះ។ ការឆែកស្ងាត់ៗទាំងនេះមិនដែលប្រើ AI ទេ ហើយខ្ញុំក៏មិនរក្សាទុកសារនៅទីនេះដែរ។ បើមានអ្នក tag ខ្ញុំ ឬផ្ញើ /check សារនោះអាចនឹងត្រូវផ្ញើទៅ AI។ ផ្ញើ /protect warn ដើម្បីឈប់លុប ឬ /unprotect ដើម្បីបិទ។",
-    "🛡 CheckSen is now protecting this group. I'll quietly check messages, links, forwarded posts, QR codes and files. I'll delete High risk messages and tell the group why, and only warn about Suspicious ones. These quiet checks never use AI, and messages here aren't saved. If someone tags me or sends /check, that message can go to AI. Send /protect warn to stop deleting, or /unprotect to turn this off.",
+    "🛡 CheckSen កំពុងការពារ group នេះហើយ។ ខ្ញុំលុបសារដែលមានហានិភ័យខ្ពស់ ហើយគ្រាន់តែព្រមានពីសារគួរឱ្យសង្ស័យ។\n\nខ្ញុំមិនរក្សាទុកសារទេ។ AI ឃើញសារ តែពេលមានអ្នក tag ខ្ញុំ ឬផ្ញើ /check ប៉ុណ្ណោះ។\n\n/protect warn – គ្រាន់តែព្រមាន មិនលុប\n/unprotect – បិទ",
+    "🛡 CheckSen is now protecting this group. I delete High risk messages, and only warn about Suspicious ones.\n\nI don't save messages. AI only sees one if someone tags me or sends /check.\n\n/protect warn – only warn, don't delete\n/unprotect – turn off",
 );
 pub const PROTECT_NEEDS_DELETE: Text = text(
     "🛡 ការការពារបានបើកហើយ។ ដើម្បីឱ្យខ្ញុំលុបសារបោកប្រាស់បាន សូមដាក់ខ្ញុំជា admin ដែលមានសិទ្ធិ «Delete messages»។ ទម្រាំដល់ពេលនោះ ខ្ញុំគ្រាន់តែព្រមានប៉ុណ្ណោះ។",
     "🛡 Protection is on. To let me delete scams, make me an admin with the \"Delete messages\" right. Until then, I'll only warn.",
 );
 const PROTECT_WARNS: Text = text(
-    "🛡 CheckSen កំពុងការពារ group នេះហើយ។ ខ្ញុំនឹងឆែកមើលសារ, link, សារ forward, QR, រូបភាព និង file ដោយស្ងាត់ៗ ហើយប្រាប់តែពេលឃើញអ្វីដែលទំនងជាការបោកប្រាស់ប៉ុណ្ណោះ។ ផ្ញើ /protect delete ដើម្បីឱ្យខ្ញុំលុបសារបោកប្រាស់ច្បាស់ៗ ឬ /unprotect ដើម្បីបិទ។",
-    "🛡 CheckSen is now protecting this group. I'll quietly check messages, links, forwarded posts, QR codes, pictures and files, and only speak up when something looks like a scam. Send /protect delete to have me delete clear scams, or /unprotect to turn this off.",
+    "🛡 CheckSen កំពុងការពារ group នេះហើយ។ ខ្ញុំនិយាយតែពេលឃើញអ្វីដែលដូចជាការបោកប្រាស់ប៉ុណ្ណោះ។\n\n/protect delete – លុបសារបោកប្រាស់ច្បាស់ៗដែរ\n/unprotect – បិទ",
+    "🛡 CheckSen is now protecting this group. I only speak up when something looks like a scam.\n\n/protect delete – also delete clear scams\n/unprotect – turn off",
 );
 const PROTECT_DELETES: Text = text(
-    "🛡 CheckSen កំពុងការពារ group នេះហើយ។ ខ្ញុំនឹងឆែកមើលសារ, link, សារ forward, QR, រូបភាព និង file ដោយស្ងាត់ៗ។ សារបោកប្រាស់ច្បាស់ៗ ខ្ញុំនឹងលុបចេញ ហើយប្រាប់ group ពីមូលហេតុ។ បើមិនសូវច្បាស់ ខ្ញុំគ្រាន់តែព្រមានប៉ុណ្ណោះ។ ខ្ញុំមិនដែលលុបសារ ដោយសារ AI តែម្យ៉ាងទេ។ ផ្ញើ /protect warn ដើម្បីឈប់លុប ឬ /unprotect ដើម្បីបិទ។",
-    "🛡 CheckSen is now protecting this group. I'll quietly check messages, links, forwarded posts, QR codes, pictures and files. I'll delete clear scams and tell the group why, and only warn about anything less certain. I never delete a message because of AI alone. Send /protect warn to stop deleting, or /unprotect to turn this off.",
+    "🛡 CheckSen កំពុងការពារ group នេះហើយ។ ខ្ញុំលុបសារបោកប្រាស់ច្បាស់ៗ ហើយគ្រាន់តែព្រមានពីសារដែលមិនសូវច្បាស់។\n\n/protect warn – គ្រាន់តែព្រមាន មិនលុប\n/unprotect – បិទ",
+    "🛡 CheckSen is now protecting this group. I delete clear scams, and only warn about less certain ones.\n\n/protect warn – only warn, don't delete\n/unprotect – turn off",
 );
 /// For everyone in a group whose quiet checks use AI.
 const GROUP_USES_AI: Text = text(
-    "🤖 AI ជួយឆែក group នេះ។ សារ និងរូបភាពដែលអាចជាការបោកប្រាស់ ដូចជាសារ forward ឬមាន link, លេខទូរស័ព្ទ ឬចំនួនលុយ អាចត្រូវផ្ញើទៅសេវា AI របស់ក្រុមហ៊ុនខាងក្រៅ។ គេអាចយកវាទៅកែលម្អសេវារបស់គេ ហើយអាចឱ្យមនុស្សមើលឃើញដែរ។ CheckSen មិនរក្សាទុកសារ និងរូបភាពទាំងនោះទេ។ សូមបាំងលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួន។ Admin អាចផ្ញើ /protect noai ដើម្បីឈប់ប្រើ AI។",
-    "🤖 AI helps check this group. Messages and pictures that might be a scam, like ones that are forwarded or have a link, a phone number or an amount of money, may be sent to an outside company's AI service, which may use them to improve its service and let people see them. CheckSen doesn't save them. Please hide account numbers and personal details. An admin can send /protect noai to stop using AI.",
+    "🤖 AI ជួយឆែក group នេះ។ សារ និងរូបភាពដែលគេ forward, មាន link, លេខទូរស័ព្ទ ឬចំនួនលុយ ឬដូចជាការបោកប្រាស់ អាចត្រូវផ្ញើទៅ AI របស់ក្រុមហ៊ុនខាងក្រៅ។ គេអាចយកវាទៅកែលម្អសេវារបស់គេ ហើយអាចឱ្យមនុស្សមើលឃើញដែរ។ CheckSen មិនរក្សាទុកវាទេ។\n/protect noai – ឈប់ប្រើ AI",
+    "🤖 AI helps here. Messages and pictures that are forwarded, have a link, phone number or amount of money, or look like a scam may go to an outside company's AI. It may use them to improve its service and let people see them. CheckSen doesn't save them.\n/protect noai – stop using AI",
 );
 
 /// What a group is told when it is protected, or `missing` when the bot still lacks a right.
