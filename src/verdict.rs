@@ -384,7 +384,6 @@ pub const SUGGEST_ASK: Text = text(
     "💡 What's your idea or problem?\nReply to this message with it. I'll show it to you before anything is sent.",
 );
 /// Telegram takes 64 characters at most.
-pub const SUGGEST_HINT: Text = text("សរសេរយោបល់របស់អ្នក…", "Your idea or problem…");
 const SUGGEST_CONFIRM: Text = text(
     "📨 ផ្ញើសារនេះទៅក្រុមការងារ CheckSen ទេ?",
     "📨 Send this to the CheckSen team?",
@@ -790,7 +789,7 @@ const CODES_CARD: Card = Card {
         "Anyone asking for an OTP, PIN, password or Telegram login code. Real banks and Telegram never ask.",
     ),
     act: text(
-        "កុំប្រាប់លេខកូដទៅនរណាឡើយ។ បើប្រាប់រួចហើយ សូមតេទៅធនាគារតាមលេខក្នុង app ហើយក្នុង Telegram ចូល Settings → Devices បិទឧបករណ៍ដែលអ្នកមិនស្គាល់។",
+        "កុំប្រាប់លេខកូដទៅនរណាមួយឡើយ។ បើប្រាប់រួចហើយ សូមតេទៅធនាគារតាមលេខក្នុង app ហើយក្នុង Telegram ចូល Settings → Devices បិទឧបករណ៍ដែលអ្នកមិនស្គាល់។",
         "Never share a code with anyone. If you already did, call your bank on the number in its app, and in Telegram end unknown sessions in Settings → Devices.",
     ),
 };

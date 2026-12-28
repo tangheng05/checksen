@@ -123,7 +123,7 @@ const WARNINGS: [(&str, &str); 19] = [
     // https://opendevelopmentcambodia.net/announcements/public-notice-nbc-warning-on-fraudulent-activities-and-scams-using-the-banks-name-and-image/
     (
         "selling_accounts",
-        "The National Bank warned people not to sell their bank account, even for a lot of money. Scammers use it to receive stolen money, and you can be involved in a crime. The same goes for renting or lending it. Scammers also use the National Bank's name, logo and leaders' photos.",
+        "The National Bank warned people not to sell their bank account, even for a lot of money. Scammers use it to receive stolen money, and you can be involved in a crime. The same goes for renting or lending it. Don't sell or lend your Telegram or Facebook account either: the buyer can cheat people in your name. Scammers also use the National Bank's name, logo and leaders' photos.",
     ),
     // https://www.thestar.com.my/aseanplus/aseanplus-news/2026/12/24/cambodia-warns-public-to-guard-against-cyberattacks
     (

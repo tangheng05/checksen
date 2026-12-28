@@ -105,6 +105,7 @@ mod tests {
     use super::*;
     use crate::bot::{self, Services};
     use crate::guest::tests::{Calls, dispatch, ok, read, telegram};
+    use checksen::analyzers::llm::ScamCategory;
 
     const ME: i64 = 7;
     const GOOD: &str = "An OTP is a code your bank sends you. Never share it with anyone.";
@@ -299,6 +300,45 @@ mod tests {
         ] {
             let reply = asks(&services, text).await;
             assert!(reply.contains(fixed), "{text} gave {reply}");
+        }
+        assert!(paid.asked().is_empty(), "{:?}", paid.asked());
+    }
+
+    fn doubting(writer: &Arc<Writes>) -> Arc<Services> {
+        let mut services = Arc::into_inner(with(Some(writer), None)).unwrap();
+        bot::tests::judging_as(ScamCategory::Mule, &mut services);
+        Arc::new(services)
+    }
+
+    #[tokio::test]
+    async fn a_question_about_oneself_is_answered_when_only_ai_doubts_it() {
+        let why = "Don't sell it. The buyer can cheat people in your name.";
+        for question in [
+            "can i sell my telegram account?",
+            "Should I give my old phone to a shop?",
+        ] {
+            let reply = asks(&doubting(&writes(why)), question).await;
+            assert!(reply.starts_with(why), "{question} gave {reply}");
+            // Without a good answer the warning stays.
+            for writer in [fails(), writes("Yes, that is safe.")] {
+                let reply = asks(&doubting(&writer), question).await;
+                assert!(reply.contains("Suspicious"), "{question} gave {reply}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_offer_that_looks_like_a_question_keeps_its_warning() {
+        let paid = writes(GOOD);
+        for offer in [
+            "Can I rent your bank account for a month?",
+            "Can I borrow some money until Friday?",
+            "Do you want to sell a bank account?",
+            "Should I send $200 for a bank account?",
+            "Can I sell my account? Good price. Contact me on Telegram today",
+        ] {
+            let reply = asks(&doubting(&paid), offer).await;
+            assert!(!reply.starts_with(GOOD), "{offer} gave {reply}");
         }
         assert!(paid.asked().is_empty(), "{:?}", paid.asked());
     }

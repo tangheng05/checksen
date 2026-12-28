@@ -132,6 +132,20 @@ static ABOUT_IT: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
+static ABOUT_ONESELF: LazyLock<Regex> = LazyLock::new(|| {
+    compile(concat!(
+        r"^\W*(?:(?:hi|hello|ok|okay|so|but|and)\W+)?(?:(?:what|how|why|when|where|who)(?: \w+)? )?(?:can|could|should|may|must|do|will|would|am|if) i\b[^.!។]*$",
+        r"|^\W*is it \w+ (?:to|if i|for me)\b[^.!។]*$",
+        r"|^(?:តើ)?\s*ខ្ញុំ[^.!។]*(?:បាន|គួរ|អាច)[^.!។]*$",
+    ))
+});
+/// Scammers ask questions too, but about the reader, a loan or a price.
+static OFFER: LazyLock<Regex> = LazyLock::new(|| {
+    compile(
+        r"\b(?:you|your|yours|u|ur|borrow|lend|buy|pay)\b|[$៛]|\d{2,}|អ្នក|បង|ប្អូន|លោក|ខ្ចី|ទិញ|ជួល|ដុល្លារ",
+    )
+});
+
 /// A message that only makes sense about the result the bot just gave.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FollowUp {
@@ -193,6 +207,14 @@ pub fn detect(text: &str) -> Option<Intent> {
     } else {
         Intent::OtherQuestion
     })
+}
+
+/// A short question about what the writer may or should do, not an offer to the reader.
+pub fn about_oneself(text: &str) -> bool {
+    let normalized = Normalized::new(text.trim());
+    text.chars().count() <= RULES_QUESTION_MAX_CHARS
+        && normalized.matches(&ABOUT_ONESELF)
+        && !normalized.matches(&OFFER)
 }
 
 /// Either side can spot a victim or someone who opened a file; otherwise the model's reading wins.
@@ -403,6 +425,30 @@ mod tests {
             Intent::AlreadyScammed
         );
         assert_eq!(decide(None, None, "x", false), Intent::Check);
+    }
+
+    #[test]
+    fn questions_about_oneself_are_told_from_offers() {
+        for text in [
+            "can i sell my telegram account?",
+            "What should I do with this app?",
+            "is it ok to share my ID card?",
+            "ខ្ញុំលក់ account Telegram បានអត់?",
+            "តើខ្ញុំគួរលក់គណនី Telegram ទេ?",
+        ] {
+            assert!(about_oneself(text), "{text}");
+        }
+        for text in [
+            "can i buy your telegram account?",
+            "Can I borrow some money?",
+            "Do you want to earn money at home?",
+            "ខ្ញុំទិញគណនីធនាគារ លក់បានអត់?",
+            "ខ្ញុំចង់ជួលគណនី បានអត់?",
+            "តើអ្នកចង់លក់គណនីទេ?",
+            "ខ្ញុំអាចឱ្យ 200$ ក្នុងមួយខែ យកអត់?",
+        ] {
+            assert!(!about_oneself(text), "{text}");
+        }
     }
 
     #[test]

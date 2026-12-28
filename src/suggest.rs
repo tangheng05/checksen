@@ -66,9 +66,7 @@ pub async fn command(
     let reply = match (refused, text) {
         (Some(why), _) => bot::answer(bot, to, why.get(lang)),
         (None, None) => {
-            let hint = verdict::SUGGEST_HINT.get(lang).to_owned();
-            bot::answer(bot, to, verdict::SUGGEST_ASK.get(lang))
-                .reply_markup(ForceReply::new().input_field_placeholder(hint))
+            bot::answer(bot, to, verdict::SUGGEST_ASK.get(lang)).reply_markup(ForceReply::new())
         }
         (None, Some(text)) => {
             let id = services.guard.draft((sender, to.id), text);
@@ -379,8 +377,8 @@ mod tests {
         let asked = calls.of("sendMessage").remove(0);
         assert_eq!(asked["text"], verdict::SUGGEST_ASK.get(Lang::Km));
         assert_eq!(asked["reply_markup"]["force_reply"], true);
-        let hint = asked["reply_markup"]["input_field_placeholder"].as_str();
-        assert!(hint.unwrap().chars().count() <= 64);
+        // Telegram keeps showing it long after the suggestion was sent.
+        assert!(asked["reply_markup"]["input_field_placeholder"].is_null());
 
         let question = json!({
             "message_id": 60, "date": 1, "text": asked["text"],
