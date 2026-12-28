@@ -28,6 +28,7 @@ CheckSen is a free, open-source Telegram scam checker for Cambodia that doesn't 
 - **Teaches:** `/scams` explains thirteen common scams, `/quiz` lets you practise and challenge a friend, and "📣 Warn my family" shares a ready-made warning.
 - **Community reports:** what 3 people report is flagged for everyone, then reviewed.
 - **Helps after a scam:** tell it "I already paid" and it says what to do first and how to report.
+- **Listens:** `/suggest` sends an idea or problem to the team without your name.
 - **Private by design:** messages aren't kept, and `/forget` deletes what is.
 - **Tells its team when something breaks,** without any message, name or link.
 
@@ -57,7 +58,8 @@ Numbers, usernames and sites that 3 people report are flagged for everyone, then
 | `/quiz` | "Scam or not?": five messages to judge, and a score to challenge a friend with |
 | `/guard` | How to let the bot watch your private chats (see below) |
 | `/lang` | Switches replies between Khmer and English (`/lang km`, `/lang en`) |
-| `/forget` | Deletes your reports, ratings, shared messages and saved language |
+| `/suggest <text>` | Sends an idea or problem to the team after you confirm it, without your name |
+| `/forget` | Deletes your reports, ratings, suggestions, shared messages and saved language |
 | `/help` | How to use the bot, on one short page |
 | `/privacy` | What the bot keeps and who can see it |
 | `/protect`, `/unprotect` | Group admins: quiet checks for the group (see below) |
@@ -139,11 +141,12 @@ Data, labels and how they were collected are in [`evals/`](evals/README.md). A p
 | Reports | When you tap "No" on a KHQR check or "🚩 Report as a scam", stored against the account, number, username or site, linked to a keyed hash of your Telegram ID, until you send `/forget`. Shown only after 3 people report it |
 | 👍 / 👎 | Saves the level, rules version and signal names under the same hash until you send `/forget`, never the message |
 | Shared messages | Only if you tap Share after 👎. Our team can read it. Deleted from the bot after 30 days or when you send `/forget`. The team may keep a copy to fix the bot, and its text may join the public test messages with personal details removed; `/forget` doesn't delete those |
+| Suggestions | What you send with `/suggest` goes to our team's private Telegram group after you tap Send, without your name or ID. The bot saves only where it is there, under the same hash, and removes it after 30 days or when you send `/forget`. At most 3 a day |
 | Protected groups | `/protect` saves the group's chat ID and whether to delete scams, until `/unprotect` |
 | Counts | Checks per day by type, level and scam kind. No message, no person |
 | Language | The language you choose with `/lang` or write to the bot in privately, saved under a keyed hash of your Telegram ID and deleted 30 days after it last changed. Group members' languages stay in memory only |
 
-`/forget` deletes every report, rating, shared message and saved language linked to you, but not copies the team already made of a shared message.
+`/forget` deletes every report, rating, suggestion, shared message and saved language linked to you, but not copies the team already made of a shared message.
 
 ## Quickstart
 
@@ -182,7 +185,7 @@ For systemd, ClamAV, crash messages and files up to 150 MB, see [docs/self-hosti
 | `HASH_SECRET` | with `DATABASE_URL` | At least 32 random characters, used to hash reporter IDs |
 | `ADMIN_IDS` | | Telegram user IDs who get `/review`, `/export`, `/stats` and the weekly numbers. In a group, `/alerts` gives them its id for `TEAM_GROUP`; in the team group, what is wrong now and how much of each daily limit is used |
 | `ALERT_CHANNEL` | | Channel where reviewers can post the weekly numbers with one tap. If it is public (`@name`), people are invited to it after their first 👍 and after a quiz |
-| `TEAM_GROUP` | | Chat id of the team's private group with the bot in it. It is told when something breaks, a daily limit is nearly used up or someone floods the bot: only what, since when and how often, never a message, name, id or link |
+| `TEAM_GROUP` | | Chat id of the team's private group with the bot in it. It is told when something breaks, a daily limit is nearly used up or someone floods the bot: only what, since when and how often, never a message, name, id or link. With `DATABASE_URL`, what people send with `/suggest` goes there too |
 | `SAFE_BROWSING_API_KEY` | | [Google Safe Browsing](https://developers.google.com/safe-browsing/v4/get-started) for links |
 | `ABUSECH_AUTH_KEY` | | [abuse.ch](https://auth.abuse.ch/) key for URLhaus and MalwareBazaar (at most 5,000 lookups a day) |
 | `CLAMD_ADDRESS` | | ClamAV socket path or `host:port` |

@@ -179,8 +179,8 @@ const GUIDES = [
         bot({ out: '/lang' }, { in: [t('🌐 តើអ្នកចង់ឱ្យខ្ញុំឆ្លើយជាភាសាអ្វី?', '🌐 Which language should I reply in?')], keys: [['ខ្មែរ', 'English']], tap: 0 })],
       [t('ផ្ញើ /privacy ដើម្បីមើលអ្វីដែលបានរក្សាទុក និងអ្វីដែល AI មើលឃើញ។', 'Send /privacy to see what is kept and what AI sees.'),
         bot({ out: '/privacy' }, { in: [t('🗂 អ្វីដែលខ្ញុំរក្សាទុក', '🗂 What I keep'), t('• ខ្ញុំមិនរក្សាទុកសារ រូបភាព ឬសារសំឡេងរបស់អ្នកទេ។', '• Not your messages, images or voice messages.'), t('• ភាសាដែលអ្នកប្រើ៖ ៣០ ថ្ងៃ។', '• The language you use: 30 days.')] })],
-      [t('ផ្ញើ /forget ដើម្បីលុបការរាយការណ៍ សារដែលបានចែករំលែក និងភាសាដែលបានរក្សាទុក។', 'Send /forget to delete your reports, anything you shared and your saved language.'),
-        bot({ out: '/forget' }, { in: [t('ខ្ញុំបានលុបការរាយការណ៍របស់អ្នកចំនួន 2 រួមទាំងសារដែលអ្នកបានចែករំលែក និងភាសាដែលខ្ញុំចងចាំ រួចហើយ។', 'Deleted 2 of your reports, any message you shared, and your saved language.')] })],
+      [t('ផ្ញើ /forget ដើម្បីលុបការរាយការណ៍ យោបល់ សារដែលបានចែករំលែក និងភាសាដែលបានរក្សាទុក។', 'Send /forget to delete your reports, suggestions, anything you shared and your saved language.'),
+        bot({ out: '/forget' }, { in: [t('ខ្ញុំបានលុបការរាយការណ៍របស់អ្នកចំនួន 2 រួមទាំងយោបល់ សារដែលអ្នកបានចែករំលែក និងភាសាដែលខ្ញុំចងចាំ រួចហើយ។', 'Deleted 2 of your reports, any suggestion or message you shared, and your saved language.')] })],
     ],
   },
 ];
@@ -211,6 +211,7 @@ const COMMANDS = [
     ['/quiz', t('សាកល្បង៖ បោក ឬអត់?', 'Scam or not? Test yourself')],
     ['/guard', t('ជួយមើល chat ឯកជនរបស់អ្នក', 'Watch your private chats')],
     ['/lang', t('ប្តូរភាសា (ខ្មែរ ឬ English)', 'Khmer or English')],
+    ['/suggest', t('ប្រាប់យោបល់ ឬបញ្ហាដល់ក្រុមការងារយើង', 'Tell our team an idea or problem')],
     ['/privacy', t('អ្វីដែលរក្សាទុក និងអ្វីដែល AI មើលឃើញ', 'What is kept and what AI sees')],
     ['/forget', t('លុបការរាយការណ៍ និងសារដែលអ្នកបានចែករំលែក', 'Delete your reports and shared messages')],
     ['/help', t('មើលមុខងារទាំងអស់', 'See every feature')],

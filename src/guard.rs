@@ -55,6 +55,10 @@ const PROGRAM_BYTES_PER_DAY: u64 = 5 * 1024 * 1024 * 1024;
 pub const PROGRAM_BYTES: u32 = 60 * 1024 * 1024;
 /// One person gets at most a tenth of a day's budget.
 const SHARES_PER_BUDGET: u32 = 10;
+const SUGGESTIONS_PER_DAY: u32 = 50;
+const SUGGESTIONS_PER_PERSON: u32 = 3;
+/// How long a suggestion waits for its sender to tap Send.
+const DRAFT_TTL: Duration = Duration::from_secs(60 * 60);
 const LANGUAGE_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const REPORT_BUTTON_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const CONTEXT_TTL: Duration = Duration::from_secs(30 * 60);
@@ -196,6 +200,7 @@ pub struct Guard {
     /// How often each person or group was refused, and who wrote lately, only to count them.
     refusals: Cache<u64, Arc<AtomicU32>>,
     seen: Cache<u64, ()>,
+    drafts: Cache<u64, Arc<str>>,
 }
 
 #[derive(Clone)]
@@ -284,6 +289,10 @@ impl Guard {
             seen: Cache::builder()
                 .max_capacity(100_000)
                 .time_to_idle(SEEN_TTL)
+                .build(),
+            drafts: Cache::builder()
+                .max_capacity(10_000)
+                .time_to_live(DRAFT_TTL)
                 .build(),
         }
     }
@@ -662,6 +671,59 @@ impl Guard {
             self.key(("backup ai", today())),
             BACKUP_CALLS_PER_DAY,
         )
+    }
+
+    /// Keeps a suggestion until its sender taps Send or Cancel, and returns the id the buttons carry.
+    pub fn draft(&self, of: impl Hash, text: &str) -> u64 {
+        let id = self.key(("draft", of));
+        self.drafts.insert(id, text.into());
+        id
+    }
+
+    /// Only one tap gets it.
+    pub fn take_draft(&self, id: u64) -> Option<Arc<str>> {
+        self.drafts.remove(&id)
+    }
+
+    pub fn keep_draft(&self, id: u64, text: Arc<str>) {
+        self.drafts.insert(id, text);
+    }
+
+    /// How many suggestions this person sent today, and everyone together.
+    fn suggestions(&self, sender: u64) -> [(Arc<AtomicU32>, u32); 2] {
+        let count = |key| self.shares.get_with(key, Arc::default);
+        [
+            (
+                count(self.key(("suggestions", today(), sender))),
+                SUGGESTIONS_PER_PERSON,
+            ),
+            (
+                count(self.key(("suggestions", today()))),
+                SUGGESTIONS_PER_DAY,
+            ),
+        ]
+    }
+
+    pub fn may_suggest(&self, sender: u64) -> bool {
+        let mut counts = self.suggestions(sender).into_iter();
+        counts.all(|(count, limit)| count.load(Ordering::Relaxed) < limit)
+    }
+
+    pub fn allow_suggestion(&self, sender: u64) -> bool {
+        let allowed = self.may_suggest(sender);
+        if allowed {
+            for (count, _) in self.suggestions(sender) {
+                count.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        allowed
+    }
+
+    /// For one that couldn't be sent.
+    pub fn give_back_suggestion(&self, sender: u64) {
+        for (count, _) in self.suggestions(sender) {
+            count.fetch_sub(1, Ordering::Relaxed);
+        }
     }
 
     /// For a program of at most `most` bytes, all of which count until it is known to be smaller.

@@ -76,8 +76,8 @@ const fn text(km: &'static str, en: &'static str) -> Text {
 
 /// What CheckSen does; `help` adds what it keeps and which AI sees messages.
 const HELP_BODY: Text = text(
-    "🔎 របៀបប្រើ\nផ្ញើ ឬ forward អ្វីដែលអ្នកមិនច្បាស់មកខ្ញុំ៖ សារ link កូដ KHQR, screenshot{voice} ឬ file។\nខ្ញុំនឹងប្រាប់កម្រិតហានិភ័យ និងមូលហេតុ។\n\n👇 ប៊ូតុងក្រោមចម្លើយរបស់ខ្ញុំ\n🚩 រាយការណ៍ បើដឹងថាជាការបោកប្រាស់\n👍 👎 ប្រាប់ថាខ្ញុំត្រូវ ឬខុស\n📣 ប្រាប់គ្រួសារឱ្យប្រយ័ត្ន\n\n👥 ក្នុង group\n/check ឆែកសារមួយ (reply លើសារនោះ)\n/protect ជួយមើលសារបោកប្រាស់ និង file មានមេរោគ (សម្រាប់ admin)\n/protect delete លុបសារបោកប្រាស់ច្បាស់ៗចេញពី group (សម្រាប់ admin)\n/unprotect បិទមុខងារនេះ (សម្រាប់ admin)\n\n👤 សម្រាប់អ្នក\n/guard ជួយមើល chat ឯកជនរបស់អ្នក\n/scams ល្បិចបោកប្រាស់ទូទៅ និងរបៀបសម្គាល់\n/quiz សាកល្បង៖ បោក ឬអត់?\n/lang ប្តូរភាសា (ខ្មែរ ឬ English)\n/forget លុបការរាយការណ៍ និងសារដែលអ្នកបានចែករំលែក\n/privacy អ្វីដែលខ្ញុំរក្សាទុក និងអ្វីដែល AI មើលឃើញ\n\n💬 ក្នុង chat ណាក៏បាន វាយ @CheckSen_bot រួចដាក់សារ ឬ link ដែលចង់ឆែក។\n🆘 បានផ្ញើលុយ ឬបើក file គ្រោះថ្នាក់ហើយ? ប្រាប់ខ្ញុំ ខ្ញុំនឹងប្រាប់ថាត្រូវធ្វើអ្វី។",
-    "🔎 How to use\nSend or forward me anything you're unsure about: a message, link, KHQR code, screenshot{voice} or file.\nI'll tell you the risk level and why.\n\n👇 Buttons under my reply\n🚩 Report it, if you know it's a scam\n👍 👎 Tell me if I was right or wrong\n📣 Warn your family\n\n👥 In a group\n/check Check one message (reply to it)\n/protect Watch for scams and virus files (admins)\n/protect delete Also delete clear scams (admins)\n/unprotect Turn that off (admins)\n\n👤 For you\n/guard Watch your private chats\n/scams Common scams and how to spot them\n/quiz Scam or not? Test yourself\n/lang Khmer or English\n/forget Delete your reports and shared messages\n/privacy What I keep and what AI sees\n\n💬 In any chat, type @CheckSen_bot and then the message or link to check.\n🆘 Already sent money or opened a bad file? Tell me, and I'll show you what to do.",
+    "🔎 របៀបប្រើ\nផ្ញើ ឬ forward អ្វីដែលអ្នកមិនច្បាស់មកខ្ញុំ៖ សារ link កូដ KHQR, screenshot{voice} ឬ file។\nខ្ញុំនឹងប្រាប់កម្រិតហានិភ័យ និងមូលហេតុ។\n\n👇 ប៊ូតុងក្រោមចម្លើយរបស់ខ្ញុំ\n🚩 រាយការណ៍ បើដឹងថាជាការបោកប្រាស់\n👍 👎 ប្រាប់ថាខ្ញុំត្រូវ ឬខុស\n📣 ប្រាប់គ្រួសារឱ្យប្រយ័ត្ន\n\n👥 ក្នុង group\n/check ឆែកសារមួយ (reply លើសារនោះ)\n/protect ជួយមើលសារបោកប្រាស់ និង file មានមេរោគ (សម្រាប់ admin)\n/protect delete លុបសារបោកប្រាស់ច្បាស់ៗចេញពី group (សម្រាប់ admin)\n/unprotect បិទមុខងារនេះ (សម្រាប់ admin)\n\n👤 សម្រាប់អ្នក\n/guard ជួយមើល chat ឯកជនរបស់អ្នក\n/scams ល្បិចបោកប្រាស់ទូទៅ និងរបៀបសម្គាល់\n/quiz សាកល្បង៖ បោក ឬអត់?\n/lang ប្តូរភាសា (ខ្មែរ ឬ English)\n/suggest ប្រាប់យោបល់ ឬបញ្ហាដល់ក្រុមការងារយើង\n/forget លុបការរាយការណ៍ និងសារដែលអ្នកបានចែករំលែក\n/privacy អ្វីដែលខ្ញុំរក្សាទុក និងអ្វីដែល AI មើលឃើញ\n\n💬 ក្នុង chat ណាក៏បាន វាយ @CheckSen_bot រួចដាក់សារ ឬ link ដែលចង់ឆែក។\n🆘 បានផ្ញើលុយ ឬបើក file គ្រោះថ្នាក់ហើយ? ប្រាប់ខ្ញុំ ខ្ញុំនឹងប្រាប់ថាត្រូវធ្វើអ្វី។",
+    "🔎 How to use\nSend or forward me anything you're unsure about: a message, link, KHQR code, screenshot{voice} or file.\nI'll tell you the risk level and why.\n\n👇 Buttons under my reply\n🚩 Report it, if you know it's a scam\n👍 👎 Tell me if I was right or wrong\n📣 Warn your family\n\n👥 In a group\n/check Check one message (reply to it)\n/protect Watch for scams and virus files (admins)\n/protect delete Also delete clear scams (admins)\n/unprotect Turn that off (admins)\n\n👤 For you\n/guard Watch your private chats\n/scams Common scams and how to spot them\n/quiz Scam or not? Test yourself\n/lang Khmer or English\n/suggest Tell our team an idea or problem\n/forget Delete your reports and shared messages\n/privacy What I keep and what AI sees\n\n💬 In any chat, type @CheckSen_bot and then the message or link to check.\n🆘 Already sent money or opened a bad file? Tell me, and I'll show you what to do.",
 );
 /// Only AI can listen, so without it voice messages aren't offered.
 const HELP_VOICE: Text = text(", សារសំឡេង", ", voice message");
@@ -172,12 +172,12 @@ const PRIVACY_AI_CHATS: Text = text(
     "• Only if someone tags @CheckSen_bot there can the tagged message go to AI.\n\n👥 Groups (/protect)\n• Messages and pictures that might be a scam can go to AI. I tell the group when this is on.\n• Admins can turn AI off with /protect noai.",
 );
 const PRIVACY_FORGET: Text = text(
-    "🗑 ចុច /forget ដើម្បីលុបការរាយការណ៍ អ្វីដែលអ្នកបានចែករំលែក និងភាសាដែលបានរក្សាទុក។",
-    "🗑 Tap /forget to delete your reports, anything you shared, and your saved language.",
+    "🗑 ចុច /forget ដើម្បីលុបការរាយការណ៍ យោបល់ អ្វីដែលអ្នកបានចែករំលែក និងភាសាដែលបានរក្សាទុក។",
+    "🗑 Tap /forget to delete your reports, suggestions, anything you shared, and your saved language.",
 );
 const KEEPS: Text = text(
-    "🗂 អ្វីដែលខ្ញុំរក្សាទុក\n• ខ្ញុំមិនរក្សាទុកសារ រូបភាព ឬសារសំឡេងរបស់អ្នកទេ។ បើអ្នកព្រមចែករំលែកក្រោយចុច 👎 ខ្ញុំលុបក្រោយ ៣០ ថ្ងៃ។\n• ភាសាដែលអ្នកប្រើ៖ ៣០ ថ្ងៃ។\n• ការរាយការណ៍ និង 👍/👎៖ រហូតដល់អ្នកផ្ញើ /forget។\n• ពេលរាយការណ៍ការបោកប្រាស់៖ ទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ។\n• លេខ Telegram របស់អ្នកត្រូវប្ដូរជាកូដ (hash)។",
-    "🗂 What I keep\n• Not your messages, images or voice messages. If you choose to share one after tapping 👎, I delete it after 30 days.\n• The language you use: 30 days.\n• Your reports and 👍/👎: until you send /forget.\n• When you report a scam: only that phone number, username, website or QR account.\n• Your Telegram ID is turned into a code (hash).",
+    "🗂 អ្វីដែលខ្ញុំរក្សាទុក\n• ខ្ញុំមិនរក្សាទុកសារ រូបភាព ឬសារសំឡេងរបស់អ្នកទេ។ បើអ្នកព្រមចែករំលែកក្រោយចុច 👎 ខ្ញុំលុបក្រោយ ៣០ ថ្ងៃ។\n• យោបល់ដែលអ្នកផ្ញើតាម /suggest៖ ៣០ ថ្ងៃ។ ក្រុមការងារអានបាន តែមិនឃើញឈ្មោះអ្នកទេ។\n• ភាសាដែលអ្នកប្រើ៖ ៣០ ថ្ងៃ។\n• ការរាយការណ៍ និង 👍/👎៖ រហូតដល់អ្នកផ្ញើ /forget។\n• ពេលរាយការណ៍ការបោកប្រាស់៖ ទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ។\n• លេខ Telegram របស់អ្នកត្រូវប្ដូរជាកូដ (hash)។",
+    "🗂 What I keep\n• Not your messages, images or voice messages. If you choose to share one after tapping 👎, I delete it after 30 days.\n• What you send with /suggest: 30 days. Our team can read it, but doesn't see your name.\n• The language you use: 30 days.\n• Your reports and 👍/👎: until you send /forget.\n• When you report a scam: only that phone number, username, website or QR account.\n• Your Telegram ID is turned into a code (hash).",
 );
 const AI_SHARED: Text = text(
     "🤖 អ្វីដែល AI មើលឃើញ\n• អត្ថបទ រូបភាព (ទាំងរូប QR) សារសំឡេង file សំឡេងខ្លីៗ និងអក្សរលើទំព័រក្នុង link អាចទៅ AI ក្រុមហ៊ុនខាងក្រៅ។\n• គេអាចយកទៅកែលម្អសេវា ហើយមនុស្សនៅក្រុមហ៊ុននោះអាចមើលឃើញ។\n• សូមបាំងលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
@@ -363,6 +363,72 @@ const JOIN_HELP: Text = text(
     "📢 ចង់ដឹងពីល្បិចបោកប្រាស់ថ្មីៗ? ចូល channel របស់យើង៖ @CheckSenAlerts",
     "📢 Want to hear about new scams? Join our channel: @CheckSenAlerts",
 );
+pub const SUGGEST_ASK: Text = text(
+    "💡 តើអ្នកមានយោបល់ ឬបញ្ហាអ្វីចង់ប្រាប់ក្រុមការងារយើង?\nសូម reply លើសារនេះ។ ខ្ញុំនឹងបង្ហាញអ្នកមើលសិន មុនផ្ញើទៅគេ។",
+    "💡 What's your idea or problem?\nReply to this message with it. I'll show it to you before anything is sent.",
+);
+/// Telegram takes 64 characters at most.
+pub const SUGGEST_HINT: Text = text("សរសេរយោបល់របស់អ្នក…", "Your idea or problem…");
+const SUGGEST_CONFIRM: Text = text(
+    "📨 ផ្ញើសារនេះទៅក្រុមការងារ CheckSen ទេ?",
+    "📨 Send this to the CheckSen team?",
+);
+const SUGGEST_NOTE: Text = text(
+    "ក្រុមការងារមិនឃើញឈ្មោះអ្នកទេ ដូច្នេះគេមិនអាចឆ្លើយតបអ្នកបានទេ។ សូមកុំដាក់លេខទូរស័ព្ទ ឬព័ត៌មានផ្ទាល់ខ្លួន។ សារនេះនឹងលុបចោលក្រោយ ៣០ ថ្ងៃ ឬពេលអ្នកផ្ញើ /forget។\n\nចង់ឱ្យខ្ញុំឆែកវាវិញ? ចុច «បោះបង់» រួចផ្ញើវាម្តងទៀត។",
+    "The team won't see your name, so they can't reply to you. Leave out phone numbers and personal details. It's deleted after 30 days, or when you send /forget.\n\nWanted me to check it instead? Tap Cancel, then send it again.",
+);
+pub const SUGGEST_SEND_BUTTON: Text = text("📨 ផ្ញើទៅក្រុមការងារ", "📨 Send to the team");
+pub const SUGGEST_CANCEL_BUTTON: Text = text("បោះបង់", "Cancel");
+pub const SUGGESTED: Text = text(
+    "អរគុណ! ក្រុមការងារបានទទួលយោបល់របស់អ្នកហើយ។",
+    "Thanks! The team has your suggestion.",
+);
+pub const SUGGEST_CANCELLED: Text = text("មិនអីទេ ខ្ញុំមិនបានផ្ញើអ្វីទេ។", "OK, nothing was sent.");
+pub const SUGGEST_FAILED: Text = text(
+    "ពេលនេះផ្ញើមិនបានទេ។ សូមចុចម្តងទៀតនៅពេលបន្តិចទៀត។",
+    "Couldn't send it right now. Please tap again in a moment.",
+);
+pub const SUGGEST_LIMIT: Text = text(
+    "ថ្ងៃនេះខ្ញុំទទួលយោបល់គ្រប់ចំនួនហើយ។ សូមផ្ញើម្តងទៀតនៅថ្ងៃស្អែក។",
+    "I can't take more suggestions today. Please try again tomorrow.",
+);
+pub const SUGGEST_TOO_LONG: Text = text(
+    "យោបល់នេះវែងពេក។ សូមសរសេរឱ្យខ្លីជាង ១០០០ តួអក្សរ។",
+    "That's too long. Please keep it under 1,000 characters.",
+);
+pub const SUGGEST_OFF: Text = text(
+    "ពេលនេះខ្ញុំមិនទាន់អាចទទួលយោបល់បានទេ។ សូមសាកម្តងទៀតពេលក្រោយ។",
+    "I can't take suggestions right now. Please try again later.",
+);
+pub const SUGGEST_IN_GROUP: Text = text(
+    "សូមផ្ញើ /suggest មកខ្ញុំក្នុង chat ផ្ទាល់ (@CheckSen_bot)។",
+    "Send /suggest to me in our own chat (@CheckSen_bot).",
+);
+pub const SUGGEST_BUTTON: Text = text("💡 ផ្ញើយោបល់", "💡 Suggest something");
+pub const SUGGEST_THANKS: Text = text(
+    "អរគុណ! មានយោបល់អ្វីចង់ឱ្យខ្ញុំធ្វើបានល្អជាងនេះទេ?",
+    "Thanks! Any idea that would make me better?",
+);
+/// Takes the place of a suggestion in the team's group that is too old to delete.
+pub const SUGGESTION_REMOVED: &str = "🗑 This suggestion was removed.";
+
+/// Shows what someone wrote without a link, tag or command that works, line by line.
+fn quoted(text: &str) -> String {
+    let lines: Vec<String> = text.lines().map(|line| escape(&inert(line))).collect();
+    format!("<blockquote>{}</blockquote>", lines.join("\n"))
+}
+
+/// What the team's group gets, with nothing about who wrote it.
+pub fn suggestion(text: &str) -> String {
+    format!("💡 <b>Suggestion</b>\n{}", quoted(text))
+}
+
+/// Shows someone what the team would get, before it is sent.
+pub fn suggestion_preview(text: &str, lang: Lang) -> String {
+    let (ask, note) = (SUGGEST_CONFIRM.get(lang), SUGGEST_NOTE.get(lang));
+    format!("{ask}\n{}\n{note}", quoted(text))
+}
+
 pub const FEEDBACK_EXPIRED: Text = text("ប៊ូតុងនេះផុតកំណត់ហើយ។", "This button has expired.");
 pub const FEEDBACK_LIMIT: Text = text(
     "ថ្ងៃនេះអ្នកបានវាយតម្លៃចម្លើយច្រើនដងហើយ។ សូមសាកម្តងទៀតនៅថ្ងៃស្អែក។",
@@ -1126,11 +1192,11 @@ pub fn forgotten(removed: u64, lang: Lang) -> String {
     match lang {
         Lang::Km => {
             format!(
-                "ខ្ញុំបានលុបការរាយការណ៍របស់អ្នកចំនួន {removed} រួមទាំងសារដែលអ្នកបានចែករំលែក និងភាសាដែលខ្ញុំចងចាំ រួចហើយ។"
+                "ខ្ញុំបានលុបការរាយការណ៍របស់អ្នកចំនួន {removed} រួមទាំងយោបល់ សារដែលអ្នកបានចែករំលែក និងភាសាដែលខ្ញុំចងចាំ រួចហើយ។"
             )
         }
         Lang::En => format!(
-            "Deleted {removed} of your reports, any message you shared, and your saved language."
+            "Deleted {removed} of your reports, any suggestion or message you shared, and your saved language."
         ),
     }
 }
@@ -3712,6 +3778,7 @@ mod tests {
                 GUARD_OFF.get(lang),
                 &guard_warning("Sok", "", false, lang),
                 &guard_warning("Sok", "", true, lang),
+                &suggestion_preview("", lang),
                 help(Ai::Shared, lang),
             ] {
                 assert!(!fixed.contains("សុវត្ថិភាព") && !fixed.to_lowercase().contains("safe"));
@@ -4668,6 +4735,7 @@ mod tests {
                     "/scams",
                     "/quiz",
                     "/lang",
+                    "/suggest",
                     "/forget",
                     "/privacy",
                     "@CheckSen_bot",
@@ -4737,6 +4805,7 @@ mod tests {
                     "VirusTotal",
                     "MalwareBazaar",
                     "/guard",
+                    "/suggest",
                     "/forget",
                 ] {
                     assert!(text.contains(fact), "{fact}: {text}");

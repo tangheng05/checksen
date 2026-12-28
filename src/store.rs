@@ -575,19 +575,19 @@ impl Store {
         .await
     }
 
-    /// Whether this 👍 is the first someone gave a reply that wasn't High risk.
-    pub async fn first_thumbs_up(&self, user_id: u64, feedback: i64) -> anyhow::Result<bool> {
+    /// How many 👍 someone gave replies that weren't High risk, up to this one.
+    pub async fn thumbs_up_so_far(&self, user_id: u64, feedback: i64) -> anyhow::Result<i64> {
         self.timed(async {
-            let first = sqlx::query_scalar(
-                "SELECT min(id) IS NOT DISTINCT FROM $2 FROM feedback
-                 WHERE reporter_hash = $1 AND helpful AND level <> $3",
+            let given = sqlx::query_scalar(
+                "SELECT count(*) FROM feedback
+                 WHERE reporter_hash = $1 AND id <= $2 AND helpful AND level <> $3",
             )
             .bind(self.reporter_hash(user_id))
             .bind(feedback)
             .bind(Level::HighRisk.name())
             .fetch_one(&self.pool)
             .await?;
-            Ok(first)
+            Ok(given)
         })
         .await
     }
@@ -957,8 +957,66 @@ impl Store {
         .await
     }
 
+    /// Remembers which of the team's messages is someone's suggestion.
+    pub async fn save_suggestion(
+        &self,
+        user_id: u64,
+        chat: i64,
+        message: i32,
+    ) -> anyhow::Result<()> {
+        self.timed(async {
+            sqlx::query(
+                "INSERT INTO suggestions (user_hash, chat_id, message_id) VALUES ($1, $2, $3)",
+            )
+            .bind(self.reporter_hash(user_id))
+            .bind(chat)
+            .bind(message)
+            .execute(&self.pool)
+            .await?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// The id, chat and message of each suggestion to remove from the team's group.
+    pub async fn due_suggestions(&self) -> anyhow::Result<Vec<(i64, i64, i32)>> {
+        self.timed(async {
+            Ok(sqlx::query_as(
+                "SELECT id, chat_id, message_id FROM suggestions WHERE remove_after <= now()
+             ORDER BY id",
+            )
+            .fetch_all(&self.pool)
+            .await?)
+        })
+        .await
+    }
+
+    #[cfg(test)]
+    /// In how many days each of someone's suggestions is removed.
+    pub async fn suggestions_of(&self, user_id: u64) -> Vec<i32> {
+        sqlx::query_scalar(
+            "SELECT round(extract(epoch FROM remove_after - now()) / 86400)::int
+             FROM suggestions WHERE user_hash = $1",
+        )
+        .bind(self.reporter_hash(user_id))
+        .fetch_all(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    pub async fn drop_suggestion(&self, id: i64) -> anyhow::Result<()> {
+        self.timed(async {
+            sqlx::query("DELETE FROM suggestions WHERE id = $1")
+                .bind(id)
+                .execute(&self.pool)
+                .await?;
+            Ok(())
+        })
+        .await
+    }
+
     /// Deletes a person's reports, ratings, shared messages and saved language, and any
-    /// unreviewed value nobody else reported.
+    /// unreviewed value nobody else reported. Their suggestions become due for removal.
     pub async fn forget(&self, user_id: u64) -> anyhow::Result<u64> {
         self.timed(async {
             let mut tx = self.pool.begin().await?;
@@ -975,6 +1033,13 @@ impl Store {
                 .bind(self.reporter_hash(user_id))
                 .execute(&mut *tx)
                 .await?;
+            sqlx::query(
+                "UPDATE suggestions SET user_hash = NULL, remove_after = now()
+             WHERE user_hash = $1",
+            )
+            .bind(self.reporter_hash(user_id))
+            .execute(&mut *tx)
+            .await?;
             sqlx::query(
                 "DELETE FROM indicators i WHERE i.review = 'unreviewed'
              AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.indicator_id = i.id)",
@@ -1629,7 +1694,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_the_first_calm_thumbs_up_counts_as_first() {
+    async fn only_calm_thumbs_up_are_counted() {
         let Some(store) = database().await else {
             return;
         };
@@ -1638,17 +1703,21 @@ mod tests {
             level: Level::HighRisk.name(),
             ..summary()
         };
-        for (who, helpful, summary, first) in [
-            (user, false, summary(), false),
-            (user, true, high.clone(), false),
-            (user, true, summary(), true),
-            (user, true, high, false),
-            (user, true, summary(), false),
-            (other, true, summary(), true),
+        for (who, helpful, summary, so_far) in [
+            (user, false, summary(), 0),
+            (user, true, high.clone(), 0),
+            (user, true, summary(), 1),
+            (user, true, high, 1),
+            (user, true, summary(), 2),
+            (other, true, summary(), 1),
         ] {
             let rated = store.record_feedback(who, helpful, &summary).await;
             let id = rated.unwrap().unwrap();
-            assert_eq!(store.first_thumbs_up(who, id).await.unwrap(), first, "{id}");
+            assert_eq!(
+                store.thumbs_up_so_far(who, id).await.unwrap(),
+                so_far,
+                "{id}"
+            );
         }
         store.forget(user).await.unwrap();
     }

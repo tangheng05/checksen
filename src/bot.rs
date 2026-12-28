@@ -50,7 +50,7 @@ use crate::reports;
 use crate::share;
 use crate::stats::{self, Stats};
 use crate::store::Store;
-use crate::{devices, errors, guide, language, panics, quiz, welcome};
+use crate::{devices, errors, guide, language, panics, quiz, suggest, welcome};
 
 const MAX_PHOTO_BYTES: u32 = file::BIG_PICTURE_BYTES as u32;
 /// Long enough for any scam call script; longer ones are music or lectures.
@@ -74,7 +74,7 @@ const MAX_FRAGMENT_CHARS: usize = 40;
 const MAX_REMARK_CHARS: usize = 120;
 /// The longest command Telegram knows.
 const MAX_COMMAND_CHARS: usize = 32;
-const COMMANDS: [&str; 14] = [
+const COMMANDS: [&str; 15] = [
     "start",
     "lang",
     "guard",
@@ -82,6 +82,7 @@ const COMMANDS: [&str; 14] = [
     "check",
     "scams",
     "quiz",
+    "suggest",
     "forget",
     "privacy",
     "protect",
@@ -434,6 +435,18 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         _ => {}
     }
 
+    let suggested = match command {
+        Some("suggest") => Some(command_args(&msg)),
+        Some(_) => None,
+        None => suggest::typed(&msg, &me).map(Some),
+    };
+    if let Some(text) = suggested {
+        if may_answer(&bot, &msg, (sender, lang), guard).await? {
+            suggest::command(&bot, &msg, text, (sender, lang), &services).await?;
+        }
+        return Ok(());
+    }
+
     let own = own_answer(target, &me).or_else(|| fixed_reply(target));
     let key = cache_key(guard, target, lang, Care::Asked);
     let checks = own.is_none() && key.is_some();
@@ -444,7 +457,7 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
     let fixed = match command {
         Some("forget") => {
             let user = msg.from.as_ref();
-            let reply = reports::forget_reply(services.store.as_deref(), user, lang).await;
+            let reply = reports::forget_reply(&bot, services.store.as_deref(), user, lang).await;
             guard.forget_language(sender);
             send(answer(&bot, target, reply)).await?;
             return Ok(());
