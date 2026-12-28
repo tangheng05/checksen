@@ -238,6 +238,7 @@ fn in_house_khmer(answer: &str) -> String {
     let spelled = answer
         .replace("ឲ្យ", "ឱ្យ")
         .replace("អោយ", "ឱ្យ")
+        .replace("នរណាឡើយ", "នរណាមួយឡើយ")
         .replace("\u{17D2}\u{178A}", "\u{17D2}\u{178F}");
     FULL_STOP.replace_all(&spelled, "$1។$2").into_owned()
 }
@@ -292,10 +293,10 @@ mod tests {
 
     #[test]
     fn khmer_is_written_the_way_the_bot_writes_it() {
-        let answer = "កុំឲ្យលេខកូដទៅគេ. កុំផ្ដល់អោយគេសោះ.";
+        let answer = "កុំឲ្យលេខកូដទៅនរណាឡើយ. កុំផ្ដល់អោយគេសោះ.";
         assert_eq!(
             draft(answer).checked(Lang::Km).unwrap(),
-            "កុំឱ្យលេខកូដទៅគេ។ កុំផ្តល់ឱ្យគេសោះ។"
+            "កុំឱ្យលេខកូដទៅនរណាមួយឡើយ។ កុំផ្តល់ឱ្យគេសោះ។"
         );
         for scam in crate::verdict::Scam::ALL {
             assert!(WRITER_PROMPT.contains(scam.advice(Lang::Km)));
@@ -473,6 +474,7 @@ mod tests {
             ("online_loan_papers", "ID card"),
             ("fake_qr", "over a shop's real one"),
             ("selling_accounts", "bank account"),
+            ("selling_accounts", "Telegram"),
             ("ai_voices", "voice"),
             ("police_app", "Kapea Scams"),
             ("words", "one-time code"),

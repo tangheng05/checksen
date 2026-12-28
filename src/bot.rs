@@ -374,7 +374,7 @@ impl Outcome {
                     only_app,
                     high_by_model,
                     link_only: None,
-                    asks: false,
+                    asks: self.asks,
                 }
             }
         };
@@ -2649,6 +2649,14 @@ async fn check_text(
         || checks
             .iter()
             .any(|check| verdict::decide(check) != Level::NoKnownSignals);
+    // Then the warning stays only if AI has no answer.
+    let own_question = !has_links
+        && rules.is_some_and(ai_may_answer)
+        && intent::about_oneself(message)
+        && checks
+            .iter()
+            .flat_map(|check| &check.signals)
+            .all(|signal| signal.weight() <= 0.0 || matches!(signal, Signal::Model { .. }));
     let ai_is_down = checks
         .iter()
         .any(|check| check.signals.contains(&Signal::ModelUnavailable));
@@ -2680,7 +2688,10 @@ async fn check_text(
         Some(_) if !flagged => {
             Outcome::answer(intent, lang, services.ai, cacheable).unwrap_or(verdict)
         }
-        _ => verdict,
+        _ => Outcome {
+            asks: own_question,
+            ..verdict
+        },
     };
     (outcome, reading.kind)
 }
