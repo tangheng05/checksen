@@ -14,8 +14,8 @@ pub struct Fact {
 }
 
 const WRITTEN_BY_AI: Text = text(
-    "🤖 AI ជាអ្នកសរសេរចម្លើយនេះ ហើយវាអាចខុស។ បើមិនច្បាស់ កុំទាន់បង់លុយ ឬប្រាប់លេខកូដ។",
-    "🤖 AI wrote this and can be wrong. If you're unsure, don't pay or share a code.",
+    "🤖 AI សរសេរចម្លើយនេះ វាអាចខុស។ មិនច្បាស់ កុំទាន់បង់លុយ។",
+    "🤖 AI wrote this and can be wrong. Not sure? Don't pay yet.",
 );
 const REPORT_ONLINE: Text = text(
     "🚩 រាយការណ៍ទៅប៉ូលិសតាមអនឡាញ៖",

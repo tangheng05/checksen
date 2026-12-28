@@ -175,8 +175,8 @@ const PRIVACY_CHECKS: Text = text(
 );
 /// Only true while AI is on. It belongs to what the bot keeps.
 const KEEPS_QUESTIONS: Text = text(
-    "• សំណួរ ៣ ចុងក្រោយរបស់អ្នក និងចម្លើយរបស់ខ្ញុំ៖ ៣០ នាទី ដើម្បីឱ្យអ្នកសួរបន្តបាន។ មិនរក្សាទុកក្នុង database ទេ។",
-    "• Your last 3 questions and my answers: 30 minutes, so you can ask more. Never saved to a database.",
+    "• សំណួរ ៣ ចុងក្រោយរបស់អ្នក និងចម្លើយរបស់ខ្ញុំ៖ ៣០ នាទី ក្នុង memory ប៉ុណ្ណោះ។",
+    "• Your last 3 questions and my answers: 30 minutes, only in memory.",
 );
 /// Only true while AI is on. Its first line belongs to the private chats section.
 const PRIVACY_AI_CHATS: Text = text(
@@ -197,7 +197,7 @@ const AI_SHARED: Text = text(
 );
 const AI_BACKED: Text = text(
     "🤖 អ្វីដែល AI មើលឃើញ\n• អត្ថបទ រូបភាព (ទាំងរូប QR) សារសំឡេង file សំឡេងខ្លីៗ និងអក្សរលើទំព័រក្នុង link អាចទៅ AI ក្រុមហ៊ុនខាងក្រៅ។\n• គេអាចយកទៅកែលម្អសេវា ហើយមនុស្សនៅក្រុមហ៊ុននោះអាចមើលឃើញ។\n• សំណួរដែលអ្នកវាយសួរខ្ញុំ ជាមួយលទ្ធផល និងចម្លើយចុងក្រោយរបស់ខ្ញុំ ក៏ទៅ AI ក្រុមហ៊ុនខាងក្រៅមួយទៀតដែរ។\n• បើ AI ទីមួយរវល់ អត្ថបទ និងរូបភាពអាចទៅទីនោះដែរ។ គេទុករហូតដល់ ៣០ ថ្ងៃ តែមិនយកទៅបង្វឹកទេ។\n• សូមបាំងលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
-    "🤖 What AI sees\n• Text, images (QR codes too), voice messages, short audio files and the text of a page behind a link may go to an outside company's AI.\n• That company may use them to improve its service, and people there may see them.\n• Questions you type to me, with my last result and answers, also go to a second outside company's AI.\n• If the first one is busy, text and images may go there too. It keeps them for up to 30 days and doesn't train on them.\n• Please hide account numbers and personal details before sending.",
+    "🤖 What AI sees\n• Text, images (QR codes too), voice messages, short audio files and the text of a page behind a link may go to an outside company's AI.\n• That company may use them to improve its service, and people there may see them.\n• Questions you type to me also go to a second outside company's AI, with my last result and answers.\n• If the first one is busy, text and images may go there too. It keeps them for up to 30 days and doesn't train on them.\n• Please hide account numbers and personal details before sending.",
 );
 const AI_PRIVATE: Text = text(
     "🤖 អ្វីដែល AI មើលឃើញ\n• អត្ថបទ រូបភាព (ទាំងរូប QR) សារសំឡេង file សំឡេងខ្លីៗ និងអក្សរលើទំព័រក្នុង link អាចទៅ AI ក្រុមហ៊ុនខាងក្រៅ។\n• គេមិនយកទៅបង្វឹក AI ទេ។\n• តែសូមបាំងលេខគណនីសិន មុនផ្ញើ។",
@@ -390,8 +390,8 @@ const SUGGEST_CONFIRM: Text = text(
     "📨 Send this to the CheckSen team?",
 );
 const SUGGEST_NOTE: Text = text(
-    "ក្រុមការងារមិនឃើញឈ្មោះអ្នកទេ ដូច្នេះគេមិនអាចឆ្លើយតបអ្នកបានទេ។ សូមកុំដាក់លេខទូរស័ព្ទ ឬព័ត៌មានផ្ទាល់ខ្លួន។ សារនេះនឹងលុបចោលក្រោយ ៣០ ថ្ងៃ ឬពេលអ្នកផ្ញើ /forget។\n\nចង់ឱ្យខ្ញុំឆែកវាវិញ? ចុច «បោះបង់» រួចផ្ញើវាម្តងទៀត។",
-    "The team won't see your name, so they can't reply to you. Leave out phone numbers and personal details. It's deleted after 30 days, or when you send /forget.\n\nWanted me to check it instead? Tap Cancel, then send it again.",
+    "គេមិនឃើញឈ្មោះអ្នកទេ ហើយមិនអាចឆ្លើយតបបានទេ។ សូមកុំដាក់លេខទូរស័ព្ទ។ លុបចោលក្រោយ ៣០ ថ្ងៃ ឬតាម /forget។\n\nចង់ឱ្យខ្ញុំឆែកវាវិញ? ចុច «បោះបង់» រួចផ្ញើម្តងទៀត។",
+    "They won't see your name and can't reply. Please leave out phone numbers. Deleted after 30 days, or with /forget.\n\nWant me to check it instead? Tap Cancel and send it again.",
 );
 pub const SUGGEST_SEND_BUTTON: Text = text("📨 ផ្ញើទៅក្រុមការងារ", "📨 Send to the team");
 pub const SUGGEST_CANCEL_BUTTON: Text = text("បោះបង់", "Cancel");

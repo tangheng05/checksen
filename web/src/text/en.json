@@ -503,7 +503,7 @@
       ],
       [
         "Can I suggest an idea or report a problem?",
-        "Yes. Send /suggest to the bot in your own chat with it. It shows you the text first, and sends it to our team without your name only after you tap Send."
+        "Yes. Send /suggest to the bot in your own chat with it. It shows you the text before you send it, and our team doesn't see your name."
       ],
       [
         "Is there a dashboard or scan history?",
