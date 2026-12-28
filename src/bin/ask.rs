@@ -15,12 +15,12 @@ use checksen::analyzers::{contacts, text};
 use checksen::verdict::{self, Lang, escape, talk};
 use chrono::NaiveDate;
 use futures::future::BoxFuture;
-use futures::{StreamExt, stream};
 use serde::Deserialize;
 
 /// The most one run may cost, in millionths of a dollar.
 const LIMIT: i64 = 500_000;
-const AT_ONCE: usize = 4;
+/// Gemini's free tier allows about 15 questions a minute for each of its two models.
+const PAUSE: Duration = Duration::from_millis(2_300);
 
 #[derive(Deserialize)]
 struct Asked {
@@ -73,8 +73,11 @@ async fn main() -> anyhow::Result<()> {
         }
     };
     println!("Asking {name} {} questions...", questions.len());
-    let rows = questions.iter().map(|asked| row(asked, writer.as_ref()));
-    let rows: Vec<String> = stream::iter(rows).buffered(AT_ONCE).collect().await;
+    let rows = questions.iter().zip(0..).map(async |(asked, at)| {
+        tokio::time::sleep(PAUSE * at).await;
+        row(asked, writer.as_ref()).await
+    });
+    let rows = futures::future::join_all(rows).await;
     let spent = purse.0.load(Ordering::Relaxed) as f64 / 1e6;
     let style = "body{font:17px/1.6 system-ui,'Noto Sans Khmer',sans-serif;max-width:720px;margin:32px auto;padding:0 16px;background:#fff;color:#1d1d1f}article{border-top:1px solid #ddd;padding:16px 0}p{white-space:pre-wrap;margin:6px 0}.a{background:#eef6ff;border-radius:12px;padding:12px}.no{background:#fff1e6}small{color:#666}";
     let html = format!(

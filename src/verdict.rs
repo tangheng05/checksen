@@ -82,7 +82,7 @@ const HELP_BODY: Text = text(
 );
 /// Only AI can answer any question.
 const HELP_ASK: Text = text(
-    "\nមានសំណួរអំពីការបោកប្រាស់? វាយសួរខ្ញុំបានតែម្ដង។",
+    "\nមានសំណួរអំពីការបោកប្រាស់? វាយសួរខ្ញុំមក។",
     "\nGot a question about scams? Just type it.",
 );
 /// Only AI can listen, so without it voice messages aren't offered.
@@ -390,7 +390,7 @@ const SUGGEST_CONFIRM: Text = text(
     "📨 Send this to the CheckSen team?",
 );
 const SUGGEST_NOTE: Text = text(
-    "គេមិនឃើញឈ្មោះអ្នកទេ ហើយមិនអាចឆ្លើយតបបានទេ។ សូមកុំដាក់លេខទូរស័ព្ទ។ លុបចោលក្រោយ ៣០ ថ្ងៃ ឬតាម /forget។\n\nចង់ឱ្យខ្ញុំឆែកវាវិញ? ចុច «បោះបង់» រួចផ្ញើម្តងទៀត។",
+    "គេមិនឃើញឈ្មោះអ្នកទេ ហើយឆ្លើយតបវិញមិនបានទេ។ សូមកុំដាក់លេខទូរស័ព្ទ។ លុបក្រោយ ៣០ ថ្ងៃ ឬពេលអ្នកផ្ញើ /forget។\n\nចង់ឱ្យខ្ញុំឆែកវិញទេ? ចុច «បោះបង់» រួចផ្ញើម្តងទៀត។",
     "They won't see your name and can't reply. Please leave out phone numbers. Deleted after 30 days, or with /forget.\n\nWant me to check it instead? Tap Cancel and send it again.",
 );
 pub const SUGGEST_SEND_BUTTON: Text = text("📨 ផ្ញើទៅក្រុមការងារ", "📨 Send to the team");

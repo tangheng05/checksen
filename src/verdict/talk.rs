@@ -55,7 +55,7 @@ const ABOUT_THE_BOT: [(&str, &str); 5] = [
     ),
     (
         "khqr",
-        "CheckSen shows who a KHQR code really pays. Before paying, compare that name and the name in your bank app with who you mean to pay. Paying a KHQR sends money and never brings money in, so nobody needs you to scan one to receive money. Scanning a Telegram login QR lets someone else into your account.",
+        "CheckSen shows who a KHQR code really pays. Before paying, compare that name and the name in your bank app with who you mean to pay. Scanning a KHQR takes nothing by itself; money leaves when you confirm the payment. Paying one never brings money in, so nobody needs you to scan one to receive money. Scanning a Telegram login QR lets someone else into your account.",
     ),
     (
         "groups_and_chats",
