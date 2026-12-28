@@ -24,6 +24,7 @@ mod share;
 mod spending;
 mod stats;
 mod store;
+mod suggest;
 mod updates;
 mod welcome;
 
@@ -240,6 +241,9 @@ async fn main() -> anyhow::Result<()> {
         programs: programs::Programs::default(),
         running: TaskTracker::new(),
     });
+    if let Some(store) = store.clone() {
+        tokio::spawn(suggest::keep_removing(bot.clone(), store));
+    }
     tokio::spawn(downloads::keep_clear(services.clone()));
     tokio::spawn(stats::send_weekly_drafts(bot.clone(), services.clone()));
     if tells {
@@ -406,6 +410,11 @@ fn handlers() -> UpdateHandler<RequestError> {
                 .filter(feedback::is_feedback)
                 .endpoint(feedback::handle_callback),
         )
+        .branch(
+            Update::filter_callback_query()
+                .filter(suggest::is_suggestion)
+                .endpoint(suggest::handle_callback),
+        )
         .branch(Update::filter_callback_query().endpoint(reports::handle_callback))
 }
 
@@ -416,6 +425,7 @@ struct Menu {
     quiz: &'static str,
     lang: &'static str,
     guard: &'static str,
+    suggest: &'static str,
     forget: &'static str,
     privacy: &'static str,
     protect: &'static str,
@@ -431,6 +441,7 @@ const KHMER_MENU: Menu = Menu {
     quiz: "ល្បែង៖ បោក ឬអត់?",
     lang: "ប្តូរភាសា (ខ្មែរ ឬ English)",
     guard: "ជួយមើលការបោកប្រាស់ក្នុង chat ឯកជន",
+    suggest: "ប្រាប់យោបល់ ឬបញ្ហាដល់ក្រុមការងារ",
     forget: "លុបការរាយការណ៍ និងសារដែលខ្ញុំបានចែករំលែក",
     privacy: "អ្វីដែល CheckSen រក្សាទុក និងអ្នកណាអាចមើលឃើញ",
     protect: "ពិនិត្យសារក្នុង group នេះដោយស្ងាត់ៗ",
@@ -446,6 +457,7 @@ const ENGLISH_MENU: Menu = Menu {
     quiz: "Quiz: scam or not?",
     lang: "Change language (Khmer or English)",
     guard: "Watch my private chats for scams",
+    suggest: "Tell the team an idea or problem",
     forget: "Delete my reports and shared messages",
     privacy: "What CheckSen keeps and who can see it",
     protect: "Quietly check this group's messages",
@@ -455,8 +467,8 @@ const ENGLISH_MENU: Menu = Menu {
     stats: "Numbers for the last 7 days",
 };
 
-/// Everyone sees /help, /scams, /quiz, /lang, /guard, /forget and /privacy; group admins see /protect; reviewers also see
-/// their commands, in their own chat.
+/// Everyone sees /help, /scams, /quiz, /lang, /guard, /suggest, /forget and /privacy; group admins
+/// see /protect; reviewers also see their commands, in their own chat.
 async fn register_commands(bot: &Bot, admins: &admin::Admins) {
     let mut requests = Vec::new();
     for (menu, lang) in [(&KHMER_MENU, None), (&ENGLISH_MENU, Some("en"))] {
@@ -466,6 +478,7 @@ async fn register_commands(bot: &Bot, admins: &admin::Admins) {
             BotCommand::new("quiz", menu.quiz),
             BotCommand::new("lang", menu.lang),
             BotCommand::new("guard", menu.guard),
+            BotCommand::new("suggest", menu.suggest),
             BotCommand::new("forget", menu.forget),
             BotCommand::new("privacy", menu.privacy),
         ];

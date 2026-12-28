@@ -11,6 +11,7 @@ use crate::bot::{self, Services};
 use crate::guard::{Guard, Reply};
 use crate::press;
 use crate::store::{REPORT_THRESHOLD, ReportOutcome, Reports, Review, Store};
+use crate::suggest;
 
 /// A KHQR reply asks whether the payee is who they meant to pay; any phone number, username
 /// or unknown site in the message (a QR's caption too) can be reported. Every verdict asks 👍/👎.
@@ -56,12 +57,23 @@ pub fn keyboard(
     (!rows.is_empty()).then(|| InlineKeyboardMarkup::new(rows))
 }
 
-pub async fn forget_reply(store: Option<&Store>, user: Option<&User>, lang: Lang) -> String {
+pub async fn forget_reply(
+    bot: &Bot,
+    store: Option<&Store>,
+    user: Option<&User>,
+    lang: Lang,
+) -> String {
     let (Some(store), Some(user)) = (store, user) else {
         return verdict::FORGET.get(lang).to_owned();
     };
     match store.forget(user.id.0).await {
-        Ok(removed) => verdict::forgotten(removed, lang),
+        Ok(removed) => {
+            // What can't be removed now is tried again every hour.
+            if let Err(error) = suggest::remove_due(bot, store).await {
+                tracing::warn!(%error, "could not look up someone's suggestions");
+            }
+            verdict::forgotten(removed, lang)
+        }
         Err(error) => {
             tracing::warn!(%error, "forget failed");
             verdict::FORGET_FAILED.get(lang).to_owned()

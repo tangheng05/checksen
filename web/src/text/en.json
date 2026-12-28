@@ -95,6 +95,13 @@
       ]
     ],
     [
+      "Suggestions with /suggest",
+      [
+        "We show you the text first. It goes to our team's private Telegram group only after you tap Send, without your name or Telegram ID.",
+        "The bot removes it after 30 days, or when you send <code>/forget</code>."
+      ]
+    ],
+    [
       "Your language",
       [
         "Kept for 30 days, linked only to a scrambled code of your Telegram ID."
@@ -110,7 +117,7 @@
     [
       "Delete your data",
       [
-        "Send <code>/forget</code> to delete your reports, ratings, shared messages and saved language.",
+        "Send <code>/forget</code> to delete your reports, ratings, suggestions, shared messages and saved language.",
         "It can't delete copies our team already made of a message you shared, or what the AI companies keep."
       ]
     ],
@@ -188,7 +195,7 @@
       ],
       [
         "Our team",
-        "Only messages you choose to share, and the numbers, names and sites people report."
+        "Only messages and suggestions you choose to send, and the numbers, names and sites people report."
       ]
     ],
     "more": "Read the privacy details",
@@ -196,7 +203,7 @@
     "pageTitle": "What CheckSen keeps, and who sees it",
     "pageLead": "Every part of the bot, in plain words. You can also send /privacy to the bot.",
     "details": "The details",
-    "updated": "Last updated 27 December 2026.",
+    "updated": "Last updated 28 December 2026.",
     "keepsTitle": "How long things stay",
     "keeps": [
       [
@@ -209,7 +216,7 @@
       ],
       [
         "30 days",
-        "The language you use, and any message you share with our team. The team may keep a copy to fix the bot."
+        "The language you use, and any message or suggestion you send our team. The team may keep a copy of a shared message to fix the bot."
       ],
       [
         "Until you delete it",
@@ -493,6 +500,10 @@
       [
         "Can I report a scammer?",
         "Yes. You can report a phone number, username, website or QR account. Once 3 different people report the same one, others who check it see a warning. Our team reviews the reports."
+      ],
+      [
+        "Can I suggest an idea or report a problem?",
+        "Yes. Send /suggest to the bot in your own chat with it. It shows you the text first, and sends it to our team without your name only after you tap Send."
       ],
       [
         "Is there a dashboard or scan history?",

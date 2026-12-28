@@ -731,6 +731,26 @@ impl Alerts {
         self.group.load(Ordering::Relaxed) == chat.0
     }
 
+    pub fn has_team(&self) -> bool {
+        self.group.load(Ordering::Relaxed) != 0
+    }
+
+    /// The team's group for something other than an alert, if Telegram says now that it's private.
+    pub async fn private_group(&self, bot: &Bot) -> Option<ChatId> {
+        // The first try may only learn the group's new id.
+        for _ in 0..2 {
+            if !self.has_team() {
+                return None;
+            }
+            *self.privacy() = None;
+            if let Ok(is_private) = self.is_private(bot, Utc::now()).await {
+                let group = ChatId(self.group.load(Ordering::Relaxed));
+                return is_private.then_some(group);
+            }
+        }
+        None
+    }
+
     /// A group gets a new id when it becomes a supergroup.
     pub fn migrate(&self, from: ChatId, to: ChatId) {
         let order = Ordering::Relaxed;

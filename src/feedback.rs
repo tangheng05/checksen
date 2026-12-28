@@ -10,6 +10,11 @@ use crate::community;
 use crate::guard::Summary;
 use crate::press;
 use crate::store::Store;
+use crate::suggest;
+
+/// How many 👍 someone has given by then.
+const JOIN_AFTER: i64 = 1;
+const SUGGEST_AFTER: i64 = 3;
 
 pub fn is_feedback(query: CallbackQuery) -> bool {
     query
@@ -76,17 +81,17 @@ async fn rate(
             return Ok(());
         }
     };
-    let join = if helpful {
+    let invited = if helpful {
         invite(query, message, store, services, &summary, feedback, lang).await
     } else {
         None
     };
-    let thanks = match join {
-        Some(_) => &verdict::JOIN_THANKS,
-        None => &verdict::FEEDBACK_THANKS,
+    let (button, thanks) = match invited {
+        Some((button, thanks)) => (Some(button), thanks),
+        None => (None, &verdict::FEEDBACK_THANKS),
     };
     if let Some(data) = &query.data {
-        bot::replace_row(bot, message, data, join).await;
+        bot::replace_row(bot, message, data, button).await;
     }
     // Only the person who sent it can agree to share it, so only in their own chat.
     let original = message
@@ -116,7 +121,8 @@ async fn rate(
     Ok(())
 }
 
-/// The button to join the community, once per person, and never under a red warning.
+/// The button to join the community or, later, to suggest something: each once per person, and
+/// never under a red warning.
 async fn invite(
     query: &CallbackQuery,
     message: &Message,
@@ -125,15 +131,21 @@ async fn invite(
     summary: &Summary,
     feedback: i64,
     lang: Lang,
-) -> Option<InlineKeyboardButton> {
+) -> Option<(InlineKeyboardButton, &'static Text)> {
     // A /guard warning answers no message, and nobody asked for it.
     let asked = message.chat.is_private() && message.reply_to_message().is_some();
     if !asked || summary.level == Level::HighRisk.name() {
         return None;
     }
-    let button = community::button(services.alert_channel.as_ref(), lang)?;
-    match store.first_thumbs_up(query.from.id.0, feedback).await {
-        Ok(first) => first.then_some(button),
+    match store.thumbs_up_so_far(query.from.id.0, feedback).await {
+        Ok(JOIN_AFTER) => {
+            let button = community::button(services.alert_channel.as_ref(), lang)?;
+            Some((button, &verdict::JOIN_THANKS))
+        }
+        Ok(SUGGEST_AFTER) if services.alerts.has_team() => {
+            Some((suggest::button(lang), &verdict::SUGGEST_THANKS))
+        }
+        Ok(_) => None,
         Err(error) => {
             tracing::warn!(%error, "could not look up earlier feedback");
             None
@@ -185,6 +197,8 @@ fn shareable(message: &Message) -> Option<(Option<&str>, Option<&str>)> {
 
 #[cfg(test)]
 mod tests {
+    use checksen::alerts::Alerts;
+    use chrono::Utc;
     use serde_json::{Value, json};
     use teloxide::types::Recipient;
 
@@ -213,6 +227,7 @@ mod tests {
         .await;
         let mut services = bot::tests::services();
         services.alert_channel = Some(Recipient::ChannelUsername("@CheckSenAlerts".to_owned()));
+        services.alerts = Arc::new(Alerts::new(Some(ChatId(-77)), Utc::now()));
         let id = services.guard.feedback_button(&Summary {
             level,
             subject: "text",
@@ -270,6 +285,26 @@ mod tests {
             .unwrap();
         assert_eq!(buttons.as_array().unwrap().len(), 1, "{buttons}");
         assert_eq!(toast, verdict::FEEDBACK_THANKS.get(Lang::En));
+    }
+
+    #[tokio::test]
+    async fn only_the_third_thumbs_up_asks_for_a_suggestion() {
+        let user = someone();
+        for number in 1..=4 {
+            // Neither counts.
+            for (helpful, level) in [(false, "no_known_signals"), (true, Level::HighRisk.name())] {
+                let rated = rated(user, helpful, level, "private", true).await;
+                let Some((buttons, _)) = rated else {
+                    return;
+                };
+                assert!(!buttons.to_string().contains("i:ask"), "{buttons}");
+            }
+            let rated = rated(user, true, "no_known_signals", "private", true).await;
+            let (buttons, toast) = rated.unwrap();
+            let asks = buttons.to_string().contains("i:ask");
+            assert_eq!(asks, number == 3, "{number}: {buttons}");
+            assert_eq!(toast == verdict::SUGGEST_THANKS.get(Lang::En), number == 3);
+        }
     }
 
     #[tokio::test]
