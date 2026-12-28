@@ -57,7 +57,7 @@ const MAX_PHOTO_BYTES: u32 = file::BIG_PICTURE_BYTES as u32;
 /// Long enough for any scam call script; longer ones are music or lectures.
 const MAX_VOICE_SECONDS: u32 = 120;
 const MAX_VOICE_BYTES: u32 = 5 * 1024 * 1024;
-/// Quiet checks fetch bigger files only when they are programs; the rest are judged by name.
+/// Quiet group checks fetch bigger files only when they are or can hold programs.
 const QUIET_MAX_FILE_BYTES: u32 = 20 * 1024 * 1024;
 /// Files over this wait their turn, so a few people sending 150 MB files can't run the server out of memory.
 const BIG_FILE_BYTES: u32 = 20 * 1024 * 1024;
@@ -1455,7 +1455,7 @@ impl<'a> Progress<'a> {
     fn max_file_bytes(&self, name: &str, mime: Option<&str>, services: &Services) -> u32 {
         match self.care {
             Care::Asked => services.max_file_bytes,
-            Care::Group if file::named_program(name, mime) => services.max_file_bytes,
+            Care::Group if file::may_bring_program(name, mime) => services.max_file_bytes,
             Care::Group | Care::Private => services.max_file_bytes.min(QUIET_MAX_FILE_BYTES),
         }
     }
@@ -4732,12 +4732,12 @@ pub mod tests {
         let services = Arc::new(services);
         let mut warned = Vec::new();
         for (id, caption, field, name, mime) in [
-            (1, "Photos from Sunday", "document", "photos.zip", None),
+            (1, "Photos from Sunday", "document", "photos.pdf", None),
             (
                 2,
                 "Please send me the OTP code",
                 "document",
-                "photos.zip",
+                "photos.pdf",
                 None,
             ),
             (3, "Update your app", "document", "ABA Mobile.apk", None),
@@ -4772,6 +4772,48 @@ pub mod tests {
         }
         assert_eq!(warned, [2, 3, 4, 5, 6, 7]);
         assert!(calls.of("getFile").is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_big_archive_is_opened_in_a_group_like_a_small_one() {
+        use crate::guest::tests::{ok, telegram};
+        let folder = crate::downloads::tests::folder("big");
+        let path = folder.join("1");
+        let shown = path.to_str().unwrap().to_owned();
+        let (bot, calls) = telegram(move |method, _| match method {
+            "getFile" => ok(
+                serde_json::json!({"file_id": "f", "file_unique_id": "u", "file_size": 8,
+                                  "file_path": shown}),
+            ),
+            _ => ok(true.into()),
+        })
+        .await;
+        let mut services = services();
+        services.max_file_bytes = 150 * 1024 * 1024;
+        services.downloads = crate::downloads::Downloads::new(true);
+        let services = Arc::new(services);
+        let fake = zipped(&[("បញ្ជីឈ្មោះ.xlsx.exe", b"MZ")]);
+        let photos = zipped(&[("1.jpg", b"\xff\xd8\xff"), ("2.jpg", b"\xff\xd8\xff")]);
+        let mb = 1024 * 1024;
+        for (id, name, size, bytes, warns) in [
+            (1, "បញ្ជីអញ្ជើញ_xlsx.rar", 5 * mb, &fake, true),
+            (2, "បញ្ជីអញ្ជើញ_xlsx.rar", 25 * mb, &fake, true),
+            (3, "list.zip", 140 * mb, &fake, true),
+            (4, "photos.zip", 25 * mb, &photos, false),
+            (5, "list.zip", 151 * mb, &fake, false),
+        ] {
+            std::fs::write(&path, bytes).unwrap();
+            let mut msg = serde_json::to_value(message("group", "hello", None)).unwrap();
+            msg.as_object_mut().unwrap().remove("text");
+            msg["message_id"] = id.into();
+            msg["document"] = serde_json::json!({"file_id": "f",
+                "file_unique_id": id.to_string(), "file_size": size, "file_name": name});
+            let before = calls.of("sendMessage").len();
+            let msg = serde_json::from_value(msg).unwrap();
+            watch(bot.clone(), msg, me(), services.clone()).await;
+            let warned = calls.of("sendMessage").len() > before;
+            assert_eq!(warned, warns, "{id} {name}");
+        }
     }
 
     #[test]
