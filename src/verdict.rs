@@ -1456,7 +1456,7 @@ fn rule_category(signal: Signal) -> Option<ScamCategory> {
         Signal::RecruitmentBait => ScamCategory::Recruitment,
         Signal::ShopBait | Signal::WrongTransfer => ScamCategory::Shop,
         Signal::FakeDocument => ScamCategory::Authority,
-        Signal::RecoveryScam => ScamCategory::OtherScam,
+        Signal::RecoveryScam | Signal::BankNewsBait => ScamCategory::OtherScam,
         _ => return None,
     })
 }
@@ -2516,6 +2516,10 @@ fn reason(signal: Signal, lang: Lang) -> String {
         Signal::WrongTransfer => (
             "សារនេះប្រាប់ថាអ្នកផ្ទេរលុយខុសគណនី ឬគណនីហាងត្រូវបិទ ហើយឱ្យអ្នកបង់ម្តងទៀតដើម្បីដោះស្រាយ។ ហាងពិតមិនឱ្យអ្នកបង់ពីរដងទេ។ សូមតេទៅហាងតាមលេខដែលអ្នកស្គាល់ ឬសួរធនាគាររបស់អ្នក។",
             "This message says your payment went to the wrong account or the shop's account is blocked, and asks you to pay again to fix it. Real shops don't make you pay twice. Call the shop on a number you know, or ask your bank.",
+        ),
+        Signal::BankNewsBait => (
+            "សារនេះថាជួយដោះកម្រិតផ្ទេរលុយ ឬសងលុយវិញក្រោយធនាគារត្រូវគេ hack។ កុំផ្ញើព័ត៌មាន ឬលុយ។ សូមតេទៅធនាគាររបស់អ្នក តាមលេខក្នុង app។",
+            "This message offers to lift your bank's transfer limit, or to pay you back after a bank was hacked. Don't send any details or money. Call your bank on the number in its app.",
         ),
         Signal::ReturnTransfer => (
             "សារនេះប្រាប់ថាគេផ្ទេរលុយច្រឡំមកអ្នក ហើយសុំឱ្យអ្នកផ្ទេរត្រឡប់ទៅវិញ។ លុយនោះអាចជាលុយដែលគេលួចពីអ្នកដទៃ។ កុំផ្ទេរទៅវិញដោយខ្លួនឯង។ សូមតេទៅធនាគារ ហើយឱ្យខាងធនាគារជាអ្នកផ្ទេរទៅវិញ។",
