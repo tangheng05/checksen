@@ -318,6 +318,46 @@ pub fn guard_is_on(label: Label, lang: Lang) -> String {
     }
 }
 
+/// To a helper, once it has been off for a while.
+pub fn guard_is_off(label: Label, lang: Lang) -> String {
+    let who = label.name(lang);
+    match lang {
+        Lang::Km => format!(
+            "⚠️ <b>ការការពារសម្រាប់{}បិទហើយ</b>\nឥឡូវខ្ញុំមិនអាចប្រាប់អ្នកអំពីសារបោកប្រាស់ទៅគាត់ទេ។\n\n👉 សូមតេសួរគាត់ ហើយជួយគាត់បើក /guard ម្តងទៀត។",
+            spaced(who)
+        ),
+        Lang::En => format!(
+            "⚠️ <b>The guard is off for {who}</b>\nI can't tell you about scams sent to them now.\n\n👉 Call them, and help them turn on /guard again."
+        ),
+    }
+}
+
+/// To the protected person, once, a day after they accepted.
+pub fn not_on_yet(helper: &str, lang: Lang) -> String {
+    let name = shown_name(helper, lang);
+    match lang {
+        Lang::Km => format!(
+            "🛡 <b>នៅសល់មួយជំហានទៀត</b>\nការការពាររបស់អ្នកមិនទាន់បើកទេ ដូច្នេះ {name} មិនទាន់អាចជួយអ្នកបានទេ។\n\n👉 ចុច /guard ដើម្បីបើក។"
+        ),
+        Lang::En => format!(
+            "🛡 <b>One step left</b>\nYour guard isn't on yet, so {name} can't help you yet.\n\n👉 Tap /guard to turn it on."
+        ),
+    }
+}
+
+/// To the protected person every month, so nobody is watched without remembering it.
+pub fn reminder(helper: &str, lang: Lang) -> String {
+    let name = shown_name(helper, lang);
+    match lang {
+        Lang::Km => format!(
+            "👨‍👩‍👧 <b>{name} កំពុងជួយការពារអ្នក</b>\nបើមានសារហានិភ័យខ្ពស់ផ្ញើមកអ្នក គាត់ដឹងតែប្រភេទ និងម៉ោង មិនឃើញសារទេ។\n\nបើអ្នកលែងចង់បាន សូមចុច ឈប់។"
+        ),
+        Lang::En => format!(
+            "👨‍👩‍👧 <b>{name} is helping to protect you</b>\nIf you get a High risk message, they learn the kind of scam and the time, never the message.\n\nDon't want this any more? Tap Stop."
+        ),
+    }
+}
+
 /// To a helper when it ended without them.
 pub fn ended_for_helper(label: Label, lang: Lang) -> String {
     let who = label.name(lang);
@@ -592,7 +632,11 @@ mod tests {
             texts.push(accepted("Dara", guard_on, lang));
         }
         texts.push(accept_page("Dara", lang));
-        texts.push(ended_for_protected("Dara", lang));
+        texts.extend([
+            ended_for_protected("Dara", lang),
+            not_on_yet("Dara", lang),
+            reminder("Dara", lang),
+        ]);
         for label in Label::ALL {
             assert_eq!(Label::parse(label.as_str()), Some(label));
             texts.extend([
@@ -604,6 +648,7 @@ mod tests {
                 they_accepted("Sok", label, false, lang),
                 guard_is_on(label, lang),
                 ended_for_helper(label, lang),
+                guard_is_off(label, lang),
                 alert(label, None, DateTime::default(), true, lang),
                 practice_alert(label, DateTime::default(), lang),
                 they_told(label, Told::Got(None), DateTime::default(), lang),
@@ -655,6 +700,8 @@ mod tests {
                 accepted(name, false, lang),
                 they_accepted(name, Label::Mum, false, lang),
                 ended_for_protected(name, lang),
+                not_on_yet(name, lang),
+                reminder(name, lang),
                 home(
                     &[(Label::Mum, name.to_owned(), Guard::On)],
                     &[name.to_owned()],

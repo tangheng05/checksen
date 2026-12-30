@@ -61,6 +61,15 @@ pub enum Accepted {
     TooManyPeople,
 }
 
+pub struct Due {
+    /// Whose guard has been off for ten minutes.
+    pub guard_off: Vec<Link>,
+    /// Who accepted a day ago and never turned the guard on.
+    pub not_on_yet: Vec<Link>,
+    /// Who should hear again who is told about them.
+    pub reminders: Vec<Link>,
+}
+
 #[derive(Clone, Copy)]
 enum Role {
     Helper,
@@ -267,13 +276,50 @@ impl Store {
     }
 
     /// Ends everything someone is part of, like when they block the bot.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub async fn stop_all_with(&self, user: u64) -> anyhow::Result<Vec<Link>> {
         self.timed(async {
             let mut tx = self.pool.begin().await?;
             let links = self.remove_family(&mut tx, user).await?;
             tx.commit().await?;
             Ok(links)
+        })
+        .await
+    }
+
+    /// What families should hear now. Each is returned once, even if telling them fails.
+    pub async fn family_due(&self) -> anyhow::Result<Due> {
+        self.timed(async {
+            let mut tx = self.pool.begin().await?;
+            let guard_off = sqlx::query_as(concat!(
+                "UPDATE family_links SET told_on = false
+                 WHERE told_on AND NOT guard_on AND guard_off_at <= now() - interval '10 minutes'
+                 RETURNING ",
+                columns!()
+            ))
+            .fetch_all(&mut *tx)
+            .await?;
+            let not_on_yet = sqlx::query_as(concat!(
+                "UPDATE family_links SET nudged_at = now()
+                 WHERE nudged_at IS NULL AND last_worked IS NULL
+                     AND since <= now() - interval '1 day'
+                 RETURNING ",
+                columns!()
+            ))
+            .fetch_all(&mut *tx)
+            .await?;
+            let reminders = sqlx::query_as(concat!(
+                "UPDATE family_links SET reminded_at = now()
+                 WHERE reminded_at <= now() - interval '30 days' RETURNING ",
+                columns!()
+            ))
+            .fetch_all(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            Ok(Due {
+                guard_off: self.links(guard_off),
+                not_on_yet: self.links(not_on_yet),
+                reminders: self.links(reminders),
+            })
         })
         .await
     }
@@ -426,6 +472,24 @@ fn lock_key(hash: &[u8]) -> i64 {
     let mut first = [0; 8];
     first.copy_from_slice(&hash[..8]);
     i64::from_be_bytes(first)
+}
+
+#[cfg(test)]
+impl Store {
+    /// Makes someone's links look this much older.
+    pub async fn age_family(&self, protected: u64, by: &str) {
+        sqlx::query(
+            "UPDATE family_links SET since = since - $2::text::interval,
+                 guard_off_at = guard_off_at - $2::text::interval,
+                 reminded_at = reminded_at - $2::text::interval
+             WHERE protected_hash = $1",
+        )
+        .bind(self.family_hash(Role::Protected, protected))
+        .bind(by)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@ use checksen::verdict::{self, Lang};
 
 use crate::bot::{self, Services};
 use crate::errors;
+use crate::family;
 use crate::guard::Guard;
 use crate::store::{self, Store};
 
@@ -155,6 +156,10 @@ pub async fn on_membership(
     let joined = update.new_chat_member.is_present() && !update.old_chat_member.is_present();
     if joined && (update.chat.is_group() || update.chat.is_supergroup()) {
         alerts::note(Problem::NewGroups);
+    }
+    if update.chat.is_private() && update.new_chat_member.is_banned() {
+        family::changes::left(bot, update.from.id.0, services);
+        return Ok(());
     }
     let protected = &services.protected;
     let Some(choice) = protected.choice(chat) else {

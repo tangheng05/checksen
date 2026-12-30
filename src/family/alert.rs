@@ -1,6 +1,8 @@
 //! Tells helpers that someone got a High risk message: who, what kind of scam and when. Never the
 //! message, its sender, or anything in it.
 
+use std::sync::Arc;
+
 use chrono::{DateTime, Utc};
 use futures::future::join_all;
 use teloxide::prelude::*;
@@ -10,7 +12,7 @@ use checksen::analyzers::intent::Intent;
 use checksen::verdict::family as words;
 use checksen::verdict::{self, Lang, Scam};
 
-use super::{PAID, SAY, TALKED, language};
+use super::{PAID, SAY, TALKED, changes, language};
 use crate::bot::{self, Services};
 use crate::errors;
 use crate::guard::FamilyAlert;
@@ -55,7 +57,7 @@ async fn helpers(protected: u64, sender: u64, services: &Services) -> Vec<Link> 
 }
 
 /// Call only once the protected person was warned.
-pub async fn send(bot: &Bot, alert: Alert, services: &Services) {
+pub async fn send(bot: &Bot, alert: Alert, services: &Arc<Services>) {
     // Asked again, since someone may have tapped Stop while the warning waited.
     let links = helpers(alert.protected, alert.sender, services).await;
     let last_today = alert.claim.last_today;
@@ -71,7 +73,7 @@ pub async fn to_all(
     links: &[Link],
     scam: Option<Scam>,
     text: impl Fn(&Link, Lang) -> String,
-    services: &Services,
+    services: &Arc<Services>,
 ) -> bool {
     let told = links.iter().map(async |link| {
         let lang = language(link.helper, services).await;
@@ -89,7 +91,7 @@ async fn tell(
     link: &Link,
     (text, scam): (String, Option<Scam>),
     lang: Lang,
-    services: &Services,
+    services: &Arc<Services>,
 ) -> bool {
     let request = bot
         .send_message(UserId(link.helper), text)
@@ -104,6 +106,9 @@ async fn tell(
     let still_wanted = async { !services.family.is_stopped(link) };
     let sent = bot::send_if(request, still_wanted).await;
     if let Err(error) = &sent {
+        if errors::has_left(error) {
+            changes::left(bot.clone(), link.helper, services.clone());
+        }
         let error = errors::telegram(error);
         tracing::debug!(error, "could not tell a helper about a scam");
     }

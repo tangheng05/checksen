@@ -2,6 +2,7 @@
 //! Both must agree, and either can stop it. Nothing here may log who they are.
 
 pub mod alert;
+pub mod changes;
 pub mod told;
 
 use std::sync::Arc;
@@ -545,7 +546,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::guest::tests::{Calls, dispatch, ok, read, telegram};
 
-    const SECRET: &str = "test-secret-that-is-at-least-32-bytes";
+    pub const SECRET: &str = "test-secret-that-is-at-least-32-bytes";
     pub const HELPER: &str = "Dara Sok";
     const PROTECTED: &str = "Bopha";
 

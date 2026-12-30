@@ -45,6 +45,12 @@ pub fn noted<T>(sent: Result<T, RequestError>) -> Result<T, RequestError> {
     sent
 }
 
+/// Whether nothing can reach this person any more.
+pub fn has_left(error: &RequestError) -> bool {
+    use ApiError::{BotBlocked, UserDeactivated};
+    matches!(error, RequestError::Api(BotBlocked | UserDeactivated))
+}
+
 /// Whether only the chat is why a reply can't be sent, like a person who blocked the bot.
 fn is_the_chats(error: &RequestError) -> bool {
     use ApiError::{

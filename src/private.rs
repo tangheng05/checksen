@@ -260,7 +260,7 @@ async fn warn(
     id: &BusinessConnectionId,
     to: Owner,
     claim: &Claim,
-    services: &Services,
+    services: &Arc<Services>,
 ) -> Option<MessageId> {
     let owners = &services.owners;
     // Turning it off and on again can give the connection a new id.
@@ -271,6 +271,9 @@ async fn warn(
     let still_wanted = async { is_on().await && !services.guard.outranked(claim) };
     let sent = bot::send_if(request, still_wanted).await;
     if let Err(error) = &sent {
+        if errors::has_left(error) {
+            family::changes::left(bot.clone(), to.id.0, services.clone());
+        }
         let error = errors::telegram(error);
         tracing::debug!(error, "could not warn someone about a private chat");
     }

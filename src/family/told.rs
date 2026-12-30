@@ -1,5 +1,7 @@
 //! "Tell my family", which only the person's own tap sends, and the practice alert.
 
+use std::sync::Arc;
+
 use chrono::Utc;
 use teloxide::prelude::*;
 use teloxide::types::{InlineKeyboardButton, InlineKeyboardMarkup, MessageId};
@@ -55,7 +57,7 @@ pub async fn tell_family(
     bot: &Bot,
     (user, reply): (u64, MessageId),
     about: &str,
-    services: &Services,
+    services: &Arc<Services>,
 ) -> &'static Text {
     let Some(store) = services.store.as_deref() else {
         return &words::OFF;
@@ -94,7 +96,7 @@ pub fn try_button(link: &Link, name: Option<&str>, lang: Lang) -> InlineKeyboard
 }
 
 /// Shows both people what a real alert looks like. Returns what to say to the one who tapped.
-pub async fn practice(bot: &Bot, link: i64, user: u64, services: &Services) -> &'static Text {
+pub async fn practice(bot: &Bot, link: i64, user: u64, services: &Arc<Services>) -> &'static Text {
     let Some(store) = services.store.as_deref() else {
         return &words::OFF;
     };
@@ -154,7 +156,8 @@ mod tests {
             .iter()
             .filter(|body| body["chat_id"] == to)
             .flat_map(rows);
-        let mut data = theirs.filter_map(|button| button["callback_data"].as_str().map(str::to_owned));
+        let mut data =
+            theirs.filter_map(|button| button["callback_data"].as_str().map(str::to_owned));
         data.rfind(|data| data.starts_with(starts))
     }
 

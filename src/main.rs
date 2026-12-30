@@ -259,6 +259,7 @@ async fn main() -> anyhow::Result<()> {
     });
     if let Some(store) = store.clone() {
         tokio::spawn(suggest::keep_removing(bot.clone(), store));
+        tokio::spawn(family::changes::keep_telling(bot.clone(), services.clone()));
     }
     tokio::spawn(downloads::keep_clear(services.clone()));
     tokio::spawn(stats::send_weekly_drafts(bot.clone(), services.clone()));
