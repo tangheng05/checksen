@@ -1,0 +1,999 @@
+//! `/family`: someone the protected person trusts is told when `/guard` finds a scam for them.
+//! Both must agree, and either can stop it. Nothing here may log who they are.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::{FixedOffset, NaiveDate, Utc};
+use futures::future::join_all;
+use moka::sync::Cache;
+use teloxide::prelude::*;
+use teloxide::types::{
+    BusinessConnectionId, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Me, ParseMode,
+};
+use url::Url;
+
+use checksen::verdict::family::{self as words, Label};
+use checksen::verdict::{self, Lang, Text};
+
+use crate::bot::{self, Services};
+use crate::store::Store;
+use crate::store::family::{Accepted, Link};
+use crate::{errors, press, private, store};
+
+/// What `/start` gets from an invite, before its code.
+pub const INVITED: &str = "family_";
+const PREFIX: &str = "fam:";
+const HOME: &str = "fam:home";
+const NEW: &str = "fam:new";
+const FOR: &str = "fam:for:";
+const YES: &str = "fam:yes:";
+const NO: &str = "fam:no";
+const STOP: &str = "fam:stop:";
+/// Longer than this without a sign of the guard, and "on" might not be true.
+const QUIET_AFTER_DAYS: i64 = 7;
+const NAME_LIMIT: Duration = Duration::from_secs(5);
+const SEEN_FOR: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// Whose guard was noted as working lately, so that isn't saved for every message.
+pub struct Family {
+    seen: Cache<u64, ()>,
+}
+
+impl Default for Family {
+    fn default() -> Self {
+        Self {
+            seen: Cache::builder()
+                .max_capacity(100_000)
+                .time_to_live(SEEN_FOR)
+                .build(),
+        }
+    }
+}
+
+pub fn is_family(query: CallbackQuery) -> bool {
+    query.data.is_some_and(|data| data.starts_with(PREFIX))
+}
+
+/// Opens `/family`.
+pub fn button(lang: Lang) -> InlineKeyboardButton {
+    InlineKeyboardButton::callback(words::BUTTON.get(lang), HOME)
+}
+
+pub fn today() -> NaiveDate {
+    let cambodia = FixedOffset::east_opt(7 * 60 * 60).expect("a real offset");
+    Utc::now().with_timezone(&cambodia).date_naive()
+}
+
+fn one(button: InlineKeyboardButton) -> InlineKeyboardMarkup {
+    InlineKeyboardMarkup::new([[button]])
+}
+
+fn callback(text: &Text, data: &str, lang: Lang) -> InlineKeyboardButton {
+    InlineKeyboardButton::callback(text.get(lang), data)
+}
+
+/// `/family` and its button.
+pub async fn command(
+    bot: &Bot,
+    to: &Message,
+    (sender, lang): (u64, Lang),
+    services: &Services,
+) -> ResponseResult<()> {
+    let refused = match services.store.as_deref() {
+        _ if !to.chat.is_private() => &words::IN_GROUP,
+        None => &words::OFF,
+        Some(store) => match home(bot, store, sender, lang).await {
+            Ok((text, keyboard)) => {
+                let page = bot::answer(bot, to, text).parse_mode(ParseMode::Html);
+                bot::send(page.reply_markup(keyboard)).await?;
+                return Ok(());
+            }
+            Err(error) => {
+                tracing::warn!(error = errors::any(&error), "could not read family links");
+                &words::FAILED
+            }
+        },
+    };
+    bot::send(bot::answer(bot, to, refused.get(lang))).await?;
+    Ok(())
+}
+
+async fn home(
+    bot: &Bot,
+    store: &Store,
+    user: u64,
+    lang: Lang,
+) -> anyhow::Result<(String, InlineKeyboardMarkup)> {
+    let (people, helpers) = tokio::try_join!(store.people_of(user), store.helpers_of(user))?;
+    let (people_names, helper_names) = tokio::join!(
+        join_all(people.iter().map(|link| name(bot, link.protected))),
+        join_all(helpers.iter().map(|link| name(bot, link.helper))),
+    );
+    let mut rows = vec![vec![callback(&words::PROTECT_BUTTON, NEW, lang)]];
+    let stop = |link: &Link, label, name: &str| {
+        let text = words::stop_button(label, name, lang);
+        vec![InlineKeyboardButton::callback(
+            text,
+            format!("{STOP}{}", link.id),
+        )]
+    };
+    let mut listed = Vec::new();
+    for (link, name) in people.iter().zip(people_names) {
+        rows.push(stop(link, Some(link.label), &name));
+        listed.push((link.label, name, guard_of(link, today())));
+    }
+    for (link, name) in helpers.iter().zip(&helper_names) {
+        rows.push(stop(link, None, name));
+    }
+    let text = words::home(&listed, &helper_names, lang);
+    Ok((text, InlineKeyboardMarkup::new(rows)))
+}
+
+fn guard_of(link: &Link, today: NaiveDate) -> words::Guard {
+    match link.last_worked {
+        None => words::Guard::NotYet,
+        Some(_) if !link.guard_on => words::Guard::Off,
+        Some(day) if (today - day).num_days() > QUIET_AFTER_DAYS => words::Guard::Quiet(day),
+        Some(_) => words::Guard::On,
+    }
+}
+
+/// `/start family_…`: shows who sent the invite. Opening it changes nothing.
+pub async fn open_invite(
+    bot: &Bot,
+    to: &Message,
+    code: &str,
+    (sender, lang): (u64, Lang),
+    services: &Services,
+) -> ResponseResult<()> {
+    let refused = match services.store.as_deref() {
+        _ if !to.chat.is_private() => &words::IN_GROUP,
+        None => &words::OFF,
+        Some(store) => match store.invite(code).await {
+            Ok(Some(invite)) if invite.helper == sender => &words::OWN,
+            Ok(Some(invite)) => {
+                let helper = name(bot, invite.helper).await;
+                let page = bot::answer(bot, to, words::accept_page(&helper, lang))
+                    .parse_mode(ParseMode::Html)
+                    .reply_markup(InlineKeyboardMarkup::new([
+                        [callback(
+                            &words::ACCEPT_BUTTON,
+                            &format!("{YES}{code}"),
+                            lang,
+                        )],
+                        [callback(&words::DECLINE_BUTTON, NO, lang)],
+                    ]));
+                bot::send(page).await?;
+                return Ok(());
+            }
+            Ok(None) => &words::GONE,
+            Err(error) => {
+                tracing::warn!(
+                    error = errors::any(&error),
+                    "could not read a family invite"
+                );
+                &words::FAILED
+            }
+        },
+    };
+    bot::send(bot::answer(bot, to, refused.get(lang))).await?;
+    Ok(())
+}
+
+pub async fn handle_callback(
+    bot: Bot,
+    query: CallbackQuery,
+    me: Me,
+    services: Arc<Services>,
+) -> ResponseResult<()> {
+    let answer = || bot.answer_callback_query(query.id.clone());
+    let (Some(message), Some(data)) = (query.regular_message(), query.data.as_deref()) else {
+        press::answer(answer()).await;
+        return Ok(());
+    };
+    let user = query.from.id.0;
+    let saved = services.store.as_deref();
+    let lang = services.guard.saved_language(user, None, saved).await;
+    if data == HOME {
+        press::answer(answer()).await;
+        return command(&bot, message, (user, lang), &services).await;
+    }
+    let Some(store) = saved.filter(|_| message.chat.is_private()) else {
+        press::answer(answer().text(words::OFF.get(lang))).await;
+        return Ok(());
+    };
+    let edit = |text: String| bot.edit_message_text(message.chat.id, message.id, text);
+    // A pop-up leaves the page as it is, so a second tap never hides what the first one did.
+    let refused = if data == NEW {
+        press::answer(answer()).await;
+        bot::send(edit(words::WHO.get(lang).to_owned()).reply_markup(labels(lang))).await?;
+        return Ok(());
+    } else if data == NO {
+        press::answer(answer()).await;
+        bot::send(edit(words::DECLINED.get(lang).to_owned())).await?;
+        return Ok(());
+    } else if let Some(label) = data.strip_prefix(FOR).and_then(Label::parse) {
+        match store.create_invite(user, label).await {
+            Ok(Some(code)) => {
+                press::answer(answer()).await;
+                let link = format!("https://t.me/{}?start={INVITED}{code}", me.username());
+                let page = edit(words::invite_ready(label, &link, lang));
+                bot::send(page.reply_markup(one(send_on(label, &link, lang)))).await?;
+                return Ok(());
+            }
+            Ok(None) => &words::TOO_MANY_PEOPLE,
+            Err(error) => failed(&error, "could not make a family invite"),
+        }
+    } else if let Some(code) = data.strip_prefix(YES) {
+        match store.accept_invite(code, user).await {
+            Ok(Accepted::Linked(link)) => {
+                press::answer(answer()).await;
+                let person = query.from.full_name();
+                return joined(&bot, message, link, &person, lang, &services).await;
+            }
+            Ok(Accepted::Already) => &words::ALREADY,
+            Ok(Accepted::Own) => &words::OWN,
+            Ok(Accepted::Gone) => &words::GONE,
+            Ok(Accepted::TooManyHelpers) => &words::TOO_MANY_HELPERS,
+            Ok(Accepted::TooManyPeople) => &words::HELPER_IS_FULL,
+            Err(error) => failed(&error, "could not accept a family invite"),
+        }
+    } else if let Some(id) = data.strip_prefix(STOP).and_then(|id| id.parse().ok()) {
+        match store.stop_link(id, user).await {
+            Ok(Some(link)) => {
+                press::answer(answer()).await;
+                let page = edit(words::STOPPED.get(lang).to_owned());
+                let shown = bot::send(page.reply_markup(one(button(lang)))).await;
+                ended(&bot, &link, user, &services).await;
+                return shown.map(drop);
+            }
+            Ok(None) => &words::NOT_ACTIVE,
+            Err(error) => failed(&error, "could not stop a family link"),
+        }
+    } else {
+        &words::NOT_ACTIVE
+    };
+    press::answer(answer().text(refused.get(lang)).show_alert(true)).await;
+    Ok(())
+}
+
+fn failed(error: &anyhow::Error, what: &'static str) -> &'static Text {
+    tracing::warn!(error = errors::any(error), "{what}");
+    &words::FAILED
+}
+
+fn labels(lang: Lang) -> InlineKeyboardMarkup {
+    let button = |label: &Label| {
+        InlineKeyboardButton::callback(label.button(lang), format!("{FOR}{}", label.as_str()))
+    };
+    InlineKeyboardMarkup::new(
+        Label::ALL
+            .chunks(2)
+            .map(|two| two.iter().map(button).collect::<Vec<_>>()),
+    )
+}
+
+/// Opens Telegram's own list of chats, with a message already written.
+fn send_on(label: Label, link: &str, lang: Lang) -> InlineKeyboardButton {
+    let written = [("url", link), ("text", words::SHARED.get(lang))];
+    let url = Url::parse_with_params("https://t.me/share/url", written).expect("a valid link");
+    InlineKeyboardButton::url(words::send_button(label, lang), url)
+}
+
+/// Tells both people that they are connected.
+async fn joined(
+    bot: &Bot,
+    page: &Message,
+    link: Link,
+    person: &str,
+    lang: Lang,
+    services: &Services,
+) -> ResponseResult<()> {
+    services.family.seen.invalidate(&link.protected);
+    let mut guard_on = services.owners.state(UserId(link.protected)) == Some(true);
+    if guard_on {
+        let saved = save_guard(bot, UserId(link.protected), true, Some(link.id), services).await;
+        guard_on = saved.is_ok();
+    }
+    let stop = |lang| {
+        let data = format!("{STOP}{}", link.id);
+        one(callback(&words::STOP_BUTTON, &data, lang))
+    };
+    let helper = name(bot, link.helper).await;
+    let text = words::accepted(&helper, guard_on, lang);
+    let edit = bot
+        .edit_message_text(page.chat.id, page.id, text)
+        .parse_mode(ParseMode::Html);
+    let shown = bot::send(edit.reply_markup(stop(lang))).await.map(drop);
+    if !guard_on {
+        let steps = bot.send_message(page.chat.id, verdict::GUARD_HOW.get(lang));
+        let steps = steps.reply_markup(private::copy_name(lang));
+        if let Err(error) = bot::send(steps).await {
+            let error = errors::telegram(&error);
+            tracing::debug!(error, "could not send the guard steps");
+        }
+    }
+    let theirs = language(link.helper, services).await;
+    let text = words::they_accepted(person, link.label, guard_on, theirs);
+    tell(bot, link.helper, text, Some(stop(theirs))).await;
+    shown
+}
+
+/// Tells the other person that a link ended, but not why.
+pub async fn ended(bot: &Bot, link: &Link, by: u64, services: &Services) {
+    if by == link.helper {
+        let lang = language(link.protected, services).await;
+        let helper = name(bot, link.helper).await;
+        let text = words::ended_for_protected(&helper, lang);
+        tell(bot, link.protected, text, None).await;
+    } else {
+        let lang = language(link.helper, services).await;
+        let text = words::ended_for_helper(link.label, lang);
+        tell(bot, link.helper, text, None).await;
+    }
+}
+
+/// Saves that someone turned their guard on or off, however long it takes, and tells the helpers
+/// who thought it was off.
+pub fn guard_changed(bot: Bot, owner: UserId, services: Arc<Services>) {
+    if services.store.is_none() {
+        return;
+    }
+    let running = services.running.clone();
+    store::keep_saving(&running, "a family guard", move || {
+        let (bot, services) = (bot.clone(), services.clone());
+        async move {
+            let _turn = services.guard.turn(("family guard", owner)).await;
+            match services.owners.state(owner) {
+                Some(on) => save_guard(&bot, owner, on, None, &services).await,
+                None => Ok(()),
+            }
+        }
+    });
+}
+
+/// Notes now and then that someone's guard works, which is also how the bot learns that it was on
+/// before they had a helper.
+pub fn guard_works(
+    bot: &Bot,
+    owner: UserId,
+    connection: &BusinessConnectionId,
+    services: &Arc<Services>,
+) {
+    let Some(store) = &services.store else {
+        return;
+    };
+    if services.family.seen.contains_key(&owner.0) || store.hung_lately() {
+        return;
+    }
+    services.family.seen.insert(owner.0, ());
+    let (bot, connection, services) = (bot.clone(), connection.clone(), services.clone());
+    let running = services.running.clone();
+    running.spawn(async move {
+        let _turn = services.guard.turn(("family guard", owner)).await;
+        if !services.owners.is_watching(&connection) {
+            return;
+        }
+        if let Err(error) = save_guard(&bot, owner, true, None, &services).await {
+            services.family.seen.invalidate(&owner.0);
+            tracing::warn!(error = errors::any(&error), "could not note a family guard");
+        }
+    });
+}
+
+/// `just_linked` is told another way.
+async fn save_guard(
+    bot: &Bot,
+    owner: UserId,
+    on: bool,
+    just_linked: Option<i64>,
+    services: &Services,
+) -> anyhow::Result<()> {
+    let Some(store) = services.store.as_deref() else {
+        return Ok(());
+    };
+    let untold = store.set_family_guard(owner.0, on).await?;
+    for link in untold
+        .into_iter()
+        .filter(|link| Some(link.id) != just_linked)
+    {
+        let lang = language(link.helper, services).await;
+        let text = words::guard_is_on(link.label, lang);
+        tell(bot, link.helper, text, None).await;
+    }
+    Ok(())
+}
+
+async fn language(user: u64, services: &Services) -> Lang {
+    let store = services.store.as_deref();
+    services.guard.saved_language(user, None, store).await
+}
+
+async fn tell(bot: &Bot, user: u64, text: String, keyboard: Option<InlineKeyboardMarkup>) {
+    let mut request = bot
+        .send_message(UserId(user), text)
+        .parse_mode(ParseMode::Html);
+    request.reply_markup = keyboard.map(Into::into);
+    if let Err(error) = bot::send(request).await {
+        let error = errors::telegram(&error);
+        tracing::debug!(error, "could not tell someone about their family");
+    }
+}
+
+/// Their name in Telegram now, which is never saved. Empty when Telegram doesn't say.
+async fn name(bot: &Bot, user: u64) -> String {
+    let asked = tokio::time::timeout(NAME_LIMIT, bot.get_chat(UserId(user))).await;
+    let Ok(Ok(chat)) = asked.map(errors::noted) else {
+        return String::new();
+    };
+    let names = [chat.first_name(), chat.last_name()];
+    names.into_iter().flatten().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::guest::tests::{Calls, dispatch, ok, read, telegram};
+
+    const SECRET: &str = "test-secret-that-is-at-least-32-bytes";
+    const HELPER: &str = "Dara Sok";
+    const PROTECTED: &str = "Bopha";
+
+    /// Two people no other test uses, who read English.
+    struct Two {
+        services: Arc<Services>,
+        helper: u64,
+        protected: u64,
+    }
+
+    impl Two {
+        fn store(&self) -> &Store {
+            self.services.store.as_deref().unwrap()
+        }
+
+        async fn invited(&self) -> String {
+            let invite = self.store().create_invite(self.helper, Label::Mum).await;
+            invite.unwrap().unwrap()
+        }
+
+        async fn linked(&self) -> Link {
+            let code = self.invited().await;
+            match self.store().accept_invite(&code, self.protected).await {
+                Ok(Accepted::Linked(link)) => link,
+                other => panic!("{other:?}"),
+            }
+        }
+
+        async fn telegram(&self) -> (Bot, Calls) {
+            telegram(accepts(self.helper)).await
+        }
+    }
+
+    fn unique() -> u64 {
+        let now = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap();
+        now.as_nanos() as u64 / 1_000
+    }
+
+    /// None without TEST_DATABASE_URL.
+    async fn two() -> Option<Two> {
+        let url = std::env::var("TEST_DATABASE_URL").ok()?;
+        let store = Store::connect(&url, SECRET).await.unwrap();
+        let mut services = bot::tests::services();
+        services.store = Some(Arc::new(store));
+        let helper = unique();
+        for user in [helper, helper + 1] {
+            services.guard.language(user, Some(Lang::En));
+        }
+        Some(Two {
+            services: Arc::new(services),
+            helper,
+            protected: helper + 1,
+        })
+    }
+
+    fn accepts(helper: u64) -> impl Fn(&str, &Value) -> Value + Send + Sync + 'static {
+        move |method, body| match method {
+            "getMe" => ok(serde_json::to_value(bot::tests::me()).unwrap()),
+            "getChat" if body["chat_id"] == helper => ok(json!({
+                "id": helper, "type": "private", "first_name": "Dara", "last_name": "Sok",
+                "accent_color_id": 0, "max_reaction_count": 11,
+                "accepted_gift_types": {"unlimited_gifts": true, "limited_gifts": true,
+                    "unique_gifts": true, "premium_subscription": true},
+            })),
+            "getChat" => ok(json!({
+                "id": body["chat_id"], "type": "private", "first_name": PROTECTED,
+                "accent_color_id": 0, "max_reaction_count": 11,
+                "accepted_gift_types": {"unlimited_gifts": true, "limited_gifts": true,
+                    "unique_gifts": true, "premium_subscription": true},
+            })),
+            "sendMessage" | "editMessageText" => ok(json!({
+                "message_id": 60, "date": 1, "text": body["text"],
+                "chat": {"id": body["chat_id"], "type": "private", "first_name": "x"},
+            })),
+            _ => ok(true.into()),
+        }
+    }
+
+    async fn says(bot: &Bot, two: &Two, user: u64, kind: &str, text: &str) {
+        let chat = if kind == "private" { user as i64 } else { -5 };
+        let update = read(&json!({"update_id": 1, "message": {
+            "message_id": 5, "date": 1, "text": text,
+            "chat": {"id": chat, "type": kind, "title": "Family", "first_name": PROTECTED},
+            "from": {"id": user, "is_bot": false, "first_name": PROTECTED},
+            "entities": [{"type": "bot_command", "offset": 0,
+                "length": text.split(' ').next().unwrap().len()}],
+        }}));
+        dispatch(bot, &two.services, vec![update]).await;
+    }
+
+    async fn taps(bot: &Bot, two: &Two, user: u64, data: &str) {
+        let update = read(&json!({"update_id": 2, "callback_query": {
+            "id": "q", "chat_instance": "i", "data": data,
+            "from": {"id": user, "is_bot": false, "first_name": PROTECTED},
+            "message": {
+                "message_id": 60, "date": 1, "text": "page",
+                "chat": {"id": user, "type": "private", "first_name": PROTECTED},
+                "from": bot::tests::me().user,
+                "reply_markup": {"inline_keyboard": [[{"text": "x", "callback_data": data}]]},
+            },
+        }}));
+        dispatch(bot, &two.services, vec![update]).await;
+    }
+
+    fn texts(calls: &Calls, method: &str, chat: u64) -> Vec<String> {
+        let sent = calls.of(method);
+        let there = sent.iter().filter(|body| body["chat_id"] == chat);
+        there
+            .map(|body| body["text"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn pop_ups(calls: &Calls) -> Vec<Value> {
+        let answers = calls.of("answerCallbackQuery");
+        answers.iter().map(|body| body["text"].clone()).collect()
+    }
+
+    fn buttons(body: &Value) -> Vec<Value> {
+        let rows = body["reply_markup"]["inline_keyboard"].as_array().cloned();
+        rows.unwrap_or_default()
+            .iter()
+            .flat_map(|row| row.as_array().unwrap().clone())
+            .collect()
+    }
+
+    const EN: Lang = Lang::En;
+
+    #[tokio::test]
+    async fn family_in_a_group_points_to_the_private_chat() {
+        let Some(two) = two().await else { return };
+        let (bot, calls) = two.telegram().await;
+        says(&bot, &two, two.helper, "group", "/family").await;
+        assert_eq!(calls.of("sendMessage")[0]["text"], words::IN_GROUP.get(EN));
+    }
+
+    #[tokio::test]
+    async fn an_invite_never_opens_in_a_group() {
+        let Some(two) = two().await else { return };
+        let (bot, calls) = two.telegram().await;
+        let text = format!("/start {INVITED}{}", two.invited().await);
+        says(&bot, &two, two.protected, "group", &text).await;
+        assert_eq!(calls.of("sendMessage")[0]["text"], words::IN_GROUP.get(EN));
+        assert!(calls.of("getChat").is_empty());
+    }
+
+    #[tokio::test]
+    async fn without_a_database_it_says_so() {
+        let mut services = bot::tests::services();
+        services.guard.language(7, Some(EN));
+        services.store = None;
+        let two = Two {
+            services: Arc::new(services),
+            helper: 6,
+            protected: 7,
+        };
+        let (bot, calls) = two.telegram().await;
+        says(&bot, &two, 7, "private", "/family").await;
+        says(&bot, &two, 7, "private", "/start family_x").await;
+        taps(&bot, &two, 7, NEW).await;
+        assert_eq!(texts(&calls, "sendMessage", 7), [words::OFF.get(EN); 2]);
+        assert_eq!(pop_ups(&calls), [words::OFF.get(EN)]);
+    }
+
+    #[tokio::test]
+    async fn a_whole_invite_connects_two_people() {
+        let Some(two) = two().await else { return };
+        let (bot, calls) = two.telegram().await;
+        says(&bot, &two, two.helper, "private", "/family").await;
+        let home = calls.of("sendMessage").remove(0);
+        assert_eq!(home["text"], words::how_it_works(EN));
+        taps(
+            &bot,
+            &two,
+            two.helper,
+            buttons(&home)[0]["callback_data"].as_str().unwrap(),
+        )
+        .await;
+        let who = calls.of("editMessageText").remove(0);
+        let mum = &buttons(&who)[0];
+        assert_eq!(mum["text"], "👩 Mum");
+        taps(
+            &bot,
+            &two,
+            two.helper,
+            mum["callback_data"].as_str().unwrap(),
+        )
+        .await;
+
+        let ready = calls.of("editMessageText").remove(1);
+        let share = Url::parse(buttons(&ready)[0]["url"].as_str().unwrap()).unwrap();
+        let shared: Vec<_> = share.query_pairs().into_owned().collect();
+        assert_eq!(shared[1].1, words::SHARED.get(EN));
+        let link = Url::parse(&shared[0].1).unwrap();
+        assert!(ready["text"].as_str().unwrap().ends_with(link.as_str()));
+        let start = link.query().unwrap().strip_prefix("start=").unwrap();
+        assert!(start.len() <= 64, "Telegram's limit");
+
+        says(
+            &bot,
+            &two,
+            two.protected,
+            "private",
+            &format!("/start {start}"),
+        )
+        .await;
+        let page = calls.of("sendMessage").remove(1);
+        assert_eq!(page["text"], words::accept_page(HELPER, EN));
+        let yes = buttons(&page)[0]["callback_data"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            texts(&calls, "sendMessage", two.helper).len() == 1,
+            "only opened"
+        );
+        taps(&bot, &two, two.protected, &yes).await;
+
+        assert_eq!(
+            texts(&calls, "editMessageText", two.protected),
+            [words::accepted(HELPER, false, EN)]
+        );
+        assert_eq!(
+            texts(&calls, "sendMessage", two.protected)[1],
+            verdict::GUARD_HOW.get(EN)
+        );
+        assert_eq!(
+            texts(&calls, "sendMessage", two.helper)[1],
+            words::they_accepted(PROTECTED, Label::Mum, false, EN)
+        );
+        let told = calls.of("sendMessage");
+        let told = told.iter().rfind(|body| body["chat_id"] == two.helper);
+        assert!(
+            buttons(told.unwrap())[0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Stop")
+        );
+
+        taps(&bot, &two, two.protected, &yes).await;
+        assert_eq!(pop_ups(&calls).last().unwrap(), words::GONE.get(EN));
+        assert_eq!(two.store().people_of(two.helper).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_link_that_expired_or_was_made_up_no_longer_works() {
+        let Some(two) = two().await else { return };
+        let (bot, calls) = two.telegram().await;
+        two.linked().await;
+        for code in ["", "x", "AAAAAAAAAAAAAAAAAAAAAA", "'; DROP TABLE x"] {
+            let text = format!("/start {INVITED}{code}");
+            says(&bot, &two, two.protected, "private", &text).await;
+        }
+        let shown = texts(&calls, "sendMessage", two.protected);
+        assert_eq!(shown, [words::GONE.get(EN); 4]);
+    }
+
+    #[tokio::test]
+    async fn the_helper_opening_their_own_link_keeps_it_usable() {
+        let Some(two) = two().await else { return };
+        let (bot, calls) = two.telegram().await;
+        let code = two.invited().await;
+        let text = format!("/start {INVITED}{code}");
+        says(&bot, &two, two.helper, "private", &text).await;
+        taps(&bot, &two, two.helper, &format!("{YES}{code}")).await;
+        assert_eq!(
+            texts(&calls, "sendMessage", two.helper),
+            [words::OWN.get(EN)]
+        );
+        assert_eq!(pop_ups(&calls), [words::OWN.get(EN)]);
+        assert!(two.store().invite(&code).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn saying_no_connects_nothing_and_tells_nobody() {
+        let Some(two) = two().await else { return };
+        let (bot, calls) = two.telegram().await;
+        two.invited().await;
+        taps(&bot, &two, two.protected, NO).await;
+        assert_eq!(
+            texts(&calls, "editMessageText", two.protected),
+            [words::DECLINED.get(EN)]
+        );
+        assert!(calls.of("sendMessage").is_empty());
+        assert!(two.store().people_of(two.helper).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn being_linked_already_doubles_nothing() {
+        let Some(two) = two().await else { return };
+        let (bot, calls) = two.telegram().await;
+        two.linked().await;
+        let code = two.invited().await;
+        taps(&bot, &two, two.protected, &format!("{YES}{code}")).await;
+        assert_eq!(pop_ups(&calls), [words::ALREADY.get(EN)]);
+        assert_eq!(two.store().people_of(two.helper).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_fourth_helper_and_a_sixth_person_are_refused() {
+        let Some(two) = two().await else { return };
+        let (bot, calls) = two.telegram().await;
+        let link = async |helper: u64, protected: u64| {
+            let code = two.store().create_invite(helper, Label::Other).await;
+            let code = code.unwrap().unwrap();
+            two.store().accept_invite(&code, protected).await.unwrap()
+        };
+        let code = two.invited().await;
+        for n in 2..5 {
+            link(two.helper + n * 1_000_000_000, two.protected).await;
+        }
+        taps(&bot, &two, two.protected, &format!("{YES}{code}")).await;
+        for n in 2..7 {
+            link(two.helper, two.protected + n * 1_000_000_000).await;
+        }
+        let another = two.protected + 9_000_000_000;
+        two.services.guard.language(another, Some(EN));
+        taps(&bot, &two, another, &format!("{YES}{code}")).await;
+        taps(&bot, &two, two.helper, &format!("{FOR}mum")).await;
+        assert_eq!(
+            pop_ups(&calls),
+            [
+                words::TOO_MANY_HELPERS.get(EN),
+                words::HELPER_IS_FULL.get(EN),
+                words::TOO_MANY_PEOPLE.get(EN),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn two_people_can_protect_each_other() {
+        let Some(two) = two().await else { return };
+        let (bot, calls) = two.telegram().await;
+        two.linked().await;
+        let code = two.store().create_invite(two.protected, Label::Child).await;
+        let yes = format!("{YES}{}", code.unwrap().unwrap());
+        taps(&bot, &two, two.helper, &yes).await;
+        says(&bot, &two, two.helper, "private", "/family").await;
+        let shown = texts(&calls, "sendMessage", two.helper);
+        let home = shown.last().unwrap();
+        assert!(home.contains("You help protect:") && home.contains("Who helps you:"));
+    }
+
+    #[tokio::test]
+    async fn stopping_from_either_side_ends_it_and_tells_the_other() {
+        for helper_stops in [true, false] {
+            let Some(two) = two().await else { return };
+            let (bot, calls) = two.telegram().await;
+            let stop = format!("{STOP}{}", two.linked().await.id);
+            let (by, other, told) = match helper_stops {
+                true => (
+                    two.helper,
+                    two.protected,
+                    words::ended_for_protected(HELPER, EN),
+                ),
+                false => (
+                    two.protected,
+                    two.helper,
+                    words::ended_for_helper(Label::Mum, EN),
+                ),
+            };
+            taps(&bot, &two, by, &stop).await;
+            assert_eq!(
+                texts(&calls, "editMessageText", by),
+                [words::STOPPED.get(EN)]
+            );
+            assert_eq!(texts(&calls, "sendMessage", other), [told]);
+            assert!(
+                two.store()
+                    .helpers_of(two.protected)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_old_button_after_the_link_ended_changes_nothing() {
+        let Some(two) = two().await else { return };
+        let (bot, calls) = two.telegram().await;
+        let link = two.linked().await;
+        let stranger = two.protected + 9_000_000_000;
+        two.services.guard.language(stranger, Some(EN));
+        taps(&bot, &two, stranger, &format!("{STOP}{}", link.id)).await;
+        assert_eq!(
+            two.store().helpers_of(two.protected).await.unwrap().len(),
+            1
+        );
+        two.store().stop_link(link.id, two.helper).await.unwrap();
+        for data in [
+            &format!("{STOP}{}", link.id),
+            "fam:stop:x",
+            "fam:for:x",
+            "fam:?",
+        ] {
+            taps(&bot, &two, two.helper, data).await;
+        }
+        assert_eq!(pop_ups(&calls), [words::NOT_ACTIVE.get(EN); 5]);
+        assert!(calls.of("editMessageText").is_empty());
+        assert!(calls.of("sendMessage").is_empty());
+    }
+
+    #[tokio::test]
+    async fn rubbish_after_family_is_a_plain_answer() {
+        let Some(two) = two().await else { return };
+        let (bot, calls) = two.telegram().await;
+        says(&bot, &two, two.helper, "private", "/family <b>@x</b> 🙃").await;
+        let shown = texts(&calls, "sendMessage", two.helper);
+        assert_eq!(shown, [words::how_it_works(EN)]);
+    }
+
+    #[tokio::test]
+    async fn forget_ends_every_link_and_tells_the_others() {
+        let Some(two) = two().await else { return };
+        let (bot, calls) = two.telegram().await;
+        two.linked().await;
+        says(&bot, &two, two.protected, "private", "/forget").await;
+        assert_eq!(
+            texts(&calls, "sendMessage", two.helper),
+            [words::ended_for_helper(Label::Mum, EN)]
+        );
+        assert!(two.store().people_of(two.helper).await.unwrap().is_empty());
+    }
+
+    fn connection(owner: u64, is_enabled: bool) -> teloxide::types::Update {
+        read(&json!({"update_id": 3, "business_connection": {
+            "id": format!("c{owner}"), "user_chat_id": owner, "date": 0, "is_enabled": is_enabled,
+            "user": {"id": owner, "is_bot": false, "first_name": PROTECTED},
+        }}))
+    }
+
+    #[tokio::test]
+    async fn helpers_hear_once_when_the_guard_goes_on() {
+        let Some(two) = two().await else { return };
+        let (bot, calls) = two.telegram().await;
+        two.linked().await;
+        for on in [true, false, true] {
+            dispatch(&bot, &two.services, vec![connection(two.protected, on)]).await;
+        }
+        assert_eq!(
+            texts(&calls, "sendMessage", two.helper),
+            [words::guard_is_on(Label::Mum, EN)]
+        );
+        let link = two
+            .store()
+            .helpers_of(two.protected)
+            .await
+            .unwrap()
+            .remove(0);
+        assert_eq!(guard_of(&link, today()), words::Guard::On);
+    }
+
+    #[tokio::test]
+    async fn a_guard_that_was_already_on_counts_at_once() {
+        let Some(two) = two().await else { return };
+        let (bot, calls) = two.telegram().await;
+        dispatch(&bot, &two.services, vec![connection(two.protected, true)]).await;
+        let code = two.invited().await;
+        taps(&bot, &two, two.protected, &format!("{YES}{code}")).await;
+        assert_eq!(
+            texts(&calls, "editMessageText", two.protected),
+            [words::accepted(HELPER, true, EN)]
+        );
+        assert_eq!(
+            texts(&calls, "sendMessage", two.helper),
+            [words::they_accepted(PROTECTED, Label::Mum, true, EN)]
+        );
+        let link = two
+            .store()
+            .helpers_of(two.protected)
+            .await
+            .unwrap()
+            .remove(0);
+        assert!(link.guard_on);
+    }
+
+    #[tokio::test]
+    async fn a_new_helper_never_takes_the_news_from_an_earlier_one() {
+        let Some(two) = two().await else { return };
+        let (bot, calls) = two.telegram().await;
+        let earlier = two.helper + 9_000_000_000;
+        two.services.guard.language(earlier, Some(EN));
+        let code = two.store().create_invite(earlier, Label::Mum).await;
+        let code = code.unwrap().unwrap();
+        two.store()
+            .accept_invite(&code, two.protected)
+            .await
+            .unwrap();
+        let on = json!({
+            "id": "c", "user_chat_id": two.protected, "date": 0, "is_enabled": true,
+            "user": {"id": two.protected, "is_bot": false, "first_name": PROTECTED},
+        });
+        two.services
+            .owners
+            .update(&serde_json::from_value(on).unwrap());
+        let yes = format!("{YES}{}", two.invited().await);
+        taps(&bot, &two, two.protected, &yes).await;
+        assert_eq!(
+            texts(&calls, "sendMessage", earlier),
+            [words::guard_is_on(Label::Mum, EN)]
+        );
+        assert_eq!(texts(&calls, "sendMessage", two.helper).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_guard_not_seen_since_a_restart_is_noted_from_the_next_message() {
+        let Some(two) = two().await else { return };
+        let (bot, calls) = two.telegram().await;
+        two.linked().await;
+        let known: teloxide::types::BusinessConnection = serde_json::from_value(json!({
+            "id": "c", "user_chat_id": two.protected, "date": 0, "is_enabled": true,
+            "user": {"id": two.protected, "is_bot": false, "first_name": PROTECTED},
+        }))
+        .unwrap();
+        two.services.owners.update(&known);
+        for _ in 0..3 {
+            guard_works(&bot, UserId(two.protected), &known.id, &two.services);
+        }
+        two.services.running.close();
+        two.services.running.wait().await;
+        assert_eq!(
+            texts(&calls, "sendMessage", two.helper),
+            [words::guard_is_on(Label::Mum, EN)]
+        );
+    }
+
+    #[test]
+    fn a_quiet_guard_is_not_called_on() {
+        let day = NaiveDate::from_ymd_opt(2027, 1, 10).unwrap();
+        let link = |guard_on, days: Option<i64>| Link {
+            id: 1,
+            label: Label::Mum,
+            helper: 1,
+            protected: 2,
+            guard_on,
+            last_worked: days.map(|days| day - chrono::Duration::days(days)),
+        };
+        assert_eq!(guard_of(&link(false, None), day), words::Guard::NotYet);
+        assert_eq!(guard_of(&link(true, Some(7)), day), words::Guard::On);
+        assert!(matches!(
+            guard_of(&link(true, Some(8)), day),
+            words::Guard::Quiet(_)
+        ));
+        assert_eq!(guard_of(&link(false, Some(1)), day), words::Guard::Off);
+    }
+
+    #[test]
+    fn every_family_button_fits_64_bytes() {
+        let code = "x".repeat(22);
+        for data in [format!("{YES}{code}"), format!("{STOP}{}", i64::MIN)] {
+            assert!(data.len() <= 64);
+        }
+        for button in labels(Lang::Km).inline_keyboard.concat() {
+            let button = serde_json::to_value(button).unwrap();
+            assert!(button["callback_data"].as_str().unwrap().len() <= 64);
+        }
+    }
+}

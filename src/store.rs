@@ -19,8 +19,6 @@ use tokio_util::task::TaskTracker;
 
 use crate::guard::Summary;
 
-// Until /family uses it.
-#[cfg_attr(not(test), expect(dead_code))]
 pub mod family;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -48,7 +46,6 @@ pub enum Review {
 /// What `/forget` deleted.
 pub struct Forgotten {
     pub reports: u64,
-    #[cfg_attr(not(test), expect(dead_code))]
     pub links: Vec<family::Link>,
 }
 
@@ -1208,7 +1205,7 @@ mod tests {
             Box::pin(store.forget(1).map(|done| done.is_err())),
             Box::pin(
                 store
-                    .create_invite(1, family::Label::Mum)
+                    .create_invite(1, checksen::verdict::family::Label::Mum)
                     .map(|done| done.is_err()),
             ),
             Box::pin(store.invite("x").map(|done| done.is_err())),

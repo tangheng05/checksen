@@ -6,6 +6,7 @@ use std::fmt;
 use anyhow::{Context as _, anyhow, ensure};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
+use checksen::verdict::family::Label;
 use chrono::NaiveDate;
 use hmac::Mac;
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
@@ -18,49 +19,6 @@ pub const MAX_HELPERS: i64 = 3;
 pub const MAX_PEOPLE: i64 = 5;
 const OPEN_INVITES: i64 = 10;
 const CODE_BYTES: usize = 16;
-
-/// Who the protected person is to their helper.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Label {
-    Mum,
-    Dad,
-    Grandma,
-    Grandpa,
-    Partner,
-    Child,
-    Friend,
-    Other,
-}
-
-impl Label {
-    pub const ALL: [Self; 8] = [
-        Self::Mum,
-        Self::Dad,
-        Self::Grandma,
-        Self::Grandpa,
-        Self::Partner,
-        Self::Child,
-        Self::Friend,
-        Self::Other,
-    ];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Mum => "mum",
-            Self::Dad => "dad",
-            Self::Grandma => "grandma",
-            Self::Grandpa => "grandpa",
-            Self::Partner => "partner",
-            Self::Child => "child",
-            Self::Friend => "friend",
-            Self::Other => "other",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|label| label.as_str() == value)
-    }
-}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Link {
@@ -309,6 +267,7 @@ impl Store {
     }
 
     /// Ends everything someone is part of, like when they block the bot.
+    #[cfg_attr(not(test), expect(dead_code))]
     pub async fn stop_all_with(&self, user: u64) -> anyhow::Result<Vec<Link>> {
         self.timed(async {
             let mut tx = self.pool.begin().await?;

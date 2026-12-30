@@ -6,7 +6,7 @@ use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup,
 use checksen::analyzers::intent::Intent;
 use checksen::verdict::{self, Lang};
 
-use crate::{bot, press, quiz};
+use crate::{bot, family, press, quiz};
 
 const PREFIX: &str = "w:";
 const EXAMPLE: &str = "w:example";
@@ -22,6 +22,7 @@ pub fn keyboard(lang: Lang) -> InlineKeyboardMarkup {
         button(&verdict::SCAMMED_BUTTON, SCAMMED),
         button(&verdict::TRY_QUIZ_BUTTON, QUIZ),
         button(&verdict::COMMON_SCAMS_BUTTON, SCAMS),
+        vec![family::button(lang)],
     ])
 }
 
@@ -98,7 +99,8 @@ mod tests {
     #[tokio::test]
     async fn a_tap_answers_below_and_keeps_the_welcome() {
         for lang in [Lang::Km, Lang::En] {
-            let rows = keyboard(lang).inline_keyboard.concat();
+            let mut rows = keyboard(lang).inline_keyboard.concat();
+            assert_eq!(rows.pop(), Some(family::button(lang)));
             assert_eq!(rows.len(), 4);
             let rows = serde_json::to_value(rows).unwrap();
             for (button, starts) in rows

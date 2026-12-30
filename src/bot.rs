@@ -41,9 +41,10 @@ use checksen::verdict::{self, Lang, Level, Step, Text};
 
 use crate::admin::{self, Admins};
 use crate::downloads::Downloads;
+use crate::family::{self, Family};
 use crate::guard::{Admission, GroupCheck, Guard, ModelCall, Reply, Summary};
 use crate::lists::Lists;
-use crate::private::Owners;
+use crate::private::{self, Owners};
 use crate::programs::{Ask, Found, Programs};
 use crate::protect::{self, Protected};
 use crate::reports;
@@ -75,10 +76,11 @@ const MAX_FRAGMENT_CHARS: usize = 40;
 const MAX_REMARK_CHARS: usize = 120;
 /// The longest command Telegram knows.
 const MAX_COMMAND_CHARS: usize = 32;
-const COMMANDS: [&str; 15] = [
+const COMMANDS: [&str; 16] = [
     "start",
     "lang",
     "guard",
+    "family",
     "help",
     "check",
     "scams",
@@ -144,6 +146,7 @@ pub struct Services {
     /// Inline mode is on, so a button can put a message into another chat.
     pub inline: bool,
     pub owners: Owners,
+    pub family: Family,
     pub downloads: Downloads,
     pub programs: Programs,
     /// Checks off the update queue, which are finished before stopping.
@@ -469,7 +472,7 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
     let fixed = match command {
         Some("forget") => {
             let user = msg.from.as_ref();
-            let reply = reports::forget_reply(&bot, services.store.as_deref(), user, lang).await;
+            let reply = reports::forget_reply(&bot, &services, user, lang).await;
             guard.forget_language(sender);
             guard.forget_talk(sender);
             send(answer(&bot, target, reply)).await?;
@@ -486,6 +489,15 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         Some("quiz") => return quiz::send(&bot, target, lang).await,
         Some("start") if command_args(&msg) == Some("quiz") => {
             return quiz::send(&bot, target, lang).await;
+        }
+        Some("family") => {
+            return family::command(&bot, target, (sender, lang), &services).await;
+        }
+        Some("start")
+            if let Some(code) =
+                command_args(&msg).and_then(|args| args.strip_prefix(family::INVITED)) =>
+        {
+            return family::open_invite(&bot, target, code, (sender, lang), &services).await;
         }
         // The steps say "here", which is only right in the person's own chat.
         Some("guard") if msg.chat.is_private() => Some(verdict::GUARD_HOW.get(lang)),
@@ -504,6 +516,8 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         let mut reply = answer(&bot, target, text);
         if msg.chat.is_private() && text == verdict::WELCOME.get(lang) {
             reply = reply.reply_markup(welcome::keyboard(lang));
+        } else if text == verdict::GUARD_HOW.get(lang) {
+            reply = reply.reply_markup(private::copy_name(lang));
         }
         send(reply).await?;
         return Ok(());
@@ -5226,7 +5240,10 @@ pub mod tests {
                 let sent = serde_json::to_value(&msg).unwrap();
                 let (bot, calls) = telegram(move |_, _| ok(sent.clone())).await;
                 handle(bot, msg, me(), Arc::new(services())).await.unwrap();
-                let shown = calls.of("sendMessage").remove(0)["text"].clone();
+                let sent = calls.of("sendMessage").remove(0);
+                let copied = &sent["reply_markup"]["inline_keyboard"][0][0]["copy_text"]["text"];
+                assert_eq!(copied == "CheckSen_bot", steps && chat == "private");
+                let shown = sent["text"].clone();
                 // The steps say "here", which would be wrong in a group.
                 let expected = match (steps, chat) {
                     (true, "private") => verdict::GUARD_HOW.get(Lang::Km),
@@ -5646,6 +5663,7 @@ pub mod tests {
             listener: None,
             inline: false,
             owners: Owners::default(),
+            family: Family::default(),
             downloads: Downloads::default(),
             programs: Programs::default(),
             running: TaskTracker::new(),
@@ -7565,6 +7583,7 @@ pub mod tests {
             ai: _,
             inline: _,
             owners: _,
+            family: _,
             downloads: _,
             running: _,
             writers: _,

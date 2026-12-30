@@ -82,7 +82,7 @@ Tables: `family_links` (id, helper_hash, protected_hash, helper_sealed, protecte
 
 **Files:** Create `src/family.rs`, `src/verdict/family.rs`; modify `src/bot.rs`, `src/main.rs`, `src/verdict.rs`, `src/welcome.rs`, `src/private.rs` (button under `GUARD_ON`).
 
-**Interfaces:** Consumes Task 2. Produces `family::command(bot, to, (sender, lang), services)`, `family::open_invite(bot, to, code, (sender, lang), services)`, `family::is_family(CallbackQuery) -> bool`, `family::handle_callback(bot, query, services)`, `family::button(lang) -> InlineKeyboardButton`, and `Services.family: Family`, whose `helpers(protected: u64, store: &Store) -> Arc<Vec<Link>>` keeps answers for 10 minutes and whose `forget(user: u64)` drops them. Callback data starts with `f:`.
+**Interfaces:** Consumes Task 2. Produces `family::command(bot, to, (sender, lang), services)`, `family::open_invite(bot, to, code, (sender, lang), services)`, `family::is_family(CallbackQuery) -> bool`, `family::handle_callback(bot, query, services)`, `family::button(lang) -> InlineKeyboardButton`, and `Services.family: Family`, whose `helpers(protected: u64, store: &Store) -> Arc<Vec<Link>>` keeps answers for 10 minutes and whose `forget(user: u64)` drops them. Callback data starts with `fam:`.
 
 - [ ] **Step 1: Failing tests**, one for each row of the spec's "Setting up" table, named after the row, plus: `a_helpers_name_cannot_be_a_link_or_markup`, `the_accept_page_always_warns`, `an_old_button_after_the_link_ended_changes_nothing`, `rubbish_after_family_is_a_plain_answer`, `an_invite_never_opens_in_a_group`, `every_family_button_fits_64_bytes`.
 - [ ] **Step 2:** Run them; expect failure.

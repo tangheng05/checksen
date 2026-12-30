@@ -4,6 +4,7 @@ mod community;
 mod devices;
 mod downloads;
 mod errors;
+mod family;
 mod feedback;
 mod guard;
 mod guest;
@@ -250,6 +251,7 @@ async fn main() -> anyhow::Result<()> {
         listener,
         inline,
         owners: private::Owners::default(),
+        family: family::Family::default(),
         downloads: downloads::Downloads::new(local_server),
         programs: programs::Programs::default(),
         running: TaskTracker::new(),
@@ -429,6 +431,11 @@ fn handlers() -> UpdateHandler<RequestError> {
                 .filter(suggest::is_suggestion)
                 .endpoint(suggest::handle_callback),
         )
+        .branch(
+            Update::filter_callback_query()
+                .filter(family::is_family)
+                .endpoint(family::handle_callback),
+        )
         .branch(Update::filter_callback_query().endpoint(reports::handle_callback))
 }
 
@@ -439,6 +446,7 @@ struct Menu {
     quiz: &'static str,
     lang: &'static str,
     guard: &'static str,
+    family: &'static str,
     suggest: &'static str,
     forget: &'static str,
     privacy: &'static str,
@@ -455,6 +463,7 @@ const KHMER_MENU: Menu = Menu {
     quiz: "ល្បែង៖ បោក ឬអត់?",
     lang: "ប្តូរភាសា (ខ្មែរ ឬ English)",
     guard: "ជួយមើលការបោកប្រាស់ក្នុង chat ឯកជន",
+    family: "ដឹងពេលអ្នកបោកប្រាស់ផ្ញើសារទៅគ្រួសារ",
     suggest: "ប្រាប់យោបល់ ឬបញ្ហាដល់ក្រុមការងារ",
     forget: "លុបការរាយការណ៍ និងសារដែលខ្ញុំបានចែករំលែក",
     privacy: "អ្វីដែល CheckSen រក្សាទុក និងអ្នកណាអាចមើលឃើញ",
@@ -471,6 +480,7 @@ const ENGLISH_MENU: Menu = Menu {
     quiz: "Quiz: scam or not?",
     lang: "Change language (Khmer or English)",
     guard: "Watch my private chats for scams",
+    family: "Hear when a scammer writes to my family",
     suggest: "Tell the team an idea or problem",
     forget: "Delete my reports and shared messages",
     privacy: "What CheckSen keeps and who can see it",
@@ -481,8 +491,8 @@ const ENGLISH_MENU: Menu = Menu {
     stats: "Numbers for the last 7 days",
 };
 
-/// Everyone sees /help, /scams, /quiz, /lang, /guard, /suggest, /forget and /privacy; group admins
-/// see /protect; reviewers also see their commands, in their own chat.
+/// Everyone sees /help, /scams, /quiz, /lang, /guard, /family, /suggest, /forget and /privacy; group
+/// admins see /protect; reviewers also see their commands, in their own chat.
 async fn register_commands(bot: &Bot, admins: &admin::Admins) {
     let mut requests = Vec::new();
     for (menu, lang) in [(&KHMER_MENU, None), (&ENGLISH_MENU, Some("en"))] {
@@ -492,6 +502,7 @@ async fn register_commands(bot: &Bot, admins: &admin::Admins) {
             BotCommand::new("quiz", menu.quiz),
             BotCommand::new("lang", menu.lang),
             BotCommand::new("guard", menu.guard),
+            BotCommand::new("family", menu.family),
             BotCommand::new("suggest", menu.suggest),
             BotCommand::new("forget", menu.forget),
             BotCommand::new("privacy", menu.privacy),
@@ -1582,6 +1593,7 @@ mod tests {
         ] {
             admin[right] = true.into();
         }
+        let no_database = Arc::new(self::services());
         for update in [
             json!({"inline_query": {"id": "1", "from": who, "query": "zebra", "offset": ""}}),
             json!({"callback_query": {"id": "1", "from": who, "chat_instance": "1", "data": "x"}}),
@@ -1600,7 +1612,12 @@ mod tests {
             let before = COUNTS.of(Problem::Replies);
             let mut numbered = update.clone();
             numbered["update_id"] = 1.into();
-            dispatch(&bot, &services, vec![read(&numbered)]).await;
+            // Whether a guard is on is saved until it works, which it never does here.
+            let services = match update.get("business_connection") {
+                Some(_) => &no_database,
+                None => &services,
+            };
+            dispatch(&bot, services, vec![read(&numbered)]).await;
             assert!(COUNTS.of(Problem::Replies) > before, "{update}");
         }
         services.protected.set(ChatId(-5), None);

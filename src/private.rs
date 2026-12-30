@@ -12,18 +12,32 @@ use moka::sync::Cache;
 use teloxide::RequestError;
 use teloxide::prelude::*;
 use teloxide::types::{
-    BusinessConnection, BusinessConnectionId, Me, MessageId, MessageKind, ParseMode,
+    BusinessConnection, BusinessConnectionId, CopyTextButton, InlineKeyboardButton,
+    InlineKeyboardMarkup, Me, MessageId, MessageKind, ParseMode,
 };
 use tokio::sync::Mutex;
 
 use checksen::verdict::{self, Lang, Level};
 
 use crate::bot::{self, Services};
-use crate::errors;
 use crate::guard::{Claim, Reply, Warning};
+use crate::{errors, family};
 
+/// Telegram finds a bot only by its whole username.
+const BOT_NAME: &str = "CheckSen_bot";
 const KEPT_FOR: Duration = Duration::from_secs(60 * 60);
 const MAX_KEPT: u64 = 100_000;
+
+/// Goes under the steps, because half a name finds nothing.
+pub fn copy_name(lang: Lang) -> InlineKeyboardMarkup {
+    let text = CopyTextButton {
+        text: BOT_NAME.to_owned(),
+    };
+    InlineKeyboardMarkup::new([[InlineKeyboardButton::copy_text_button(
+        verdict::GUARD_COPY_BUTTON.get(lang),
+        text,
+    )]])
+}
 
 /// Whose chats a connection covers, and where to warn them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,7 +90,7 @@ impl Default for Owners {
 impl Owners {
     /// Takes in what Telegram says about a connection. Returns whether that turned the guard on
     /// or off for its owner; changing which chats it covers doesn't.
-    fn update(&self, connection: &BusinessConnection) -> bool {
+    pub fn update(&self, connection: &BusinessConnection) -> bool {
         let now = Owner::from(connection);
         let before = self.get(&connection.id).map(|owner| owner.is_enabled);
         self.connections.insert(connection.id.clone(), now);
@@ -97,10 +111,19 @@ impl Owners {
             .or_insert(connection.into());
     }
 
-    /// Whether the connection an owner turned on last is still on.
+    /// Whether the connection an owner turned on last is still on, or None when none was seen
+    /// lately.
+    pub fn state(&self, owner: UserId) -> Option<bool> {
+        let latest = self.latest.get(&owner).and_then(|id| self.get(&id))?;
+        Some(latest.is_enabled)
+    }
+
     fn is_on(&self, owner: UserId) -> bool {
-        let latest = self.latest.get(&owner).and_then(|id| self.get(&id));
-        latest.is_some_and(|owner| owner.is_enabled)
+        self.state(owner) == Some(true)
+    }
+
+    pub fn is_watching(&self, id: &BusinessConnectionId) -> bool {
+        self.get(id).is_some_and(|owner| owner.is_enabled)
     }
 
     fn get(&self, id: &BusinessConnectionId) -> Option<Owner> {
@@ -126,6 +149,7 @@ pub async fn on_connection(
         return Ok(());
     }
     let owner = Owner::from(&connection);
+    family::guard_changed(bot.clone(), owner.id, services.clone());
     let lang = language(owner, &services).await;
     let owners = &services.owners;
     // One at a time and from the newest state, so the last word is never the opposite of it.
@@ -140,7 +164,11 @@ pub async fn on_connection(
         false => &verdict::GUARD_OFF,
     };
     let still_so = async { owners.is_on(owner.id) == is_on };
-    match bot::send_if(bot.send_message(owner.chat, text.get(lang)), still_so).await {
+    let mut request = bot.send_message(owner.chat, text.get(lang));
+    if is_on && services.store.is_some() {
+        request = request.reply_markup(InlineKeyboardMarkup::new([[family::button(lang)]]));
+    }
+    match bot::send_if(request, still_so).await {
         Ok(_) => *told = Some(is_on),
         Err(error) => {
             let error = errors::telegram(&error);
@@ -177,6 +205,7 @@ async fn check(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
     if !should_check(&msg, owner.id, me.id) || !guard.admit_private(owner.id.0, from.id.0) {
         return;
     }
+    family::guard_works(&bot, owner.id, id, &services);
     let lang = language(owner, &services).await;
     let Some(reply) = bot::check_private(&bot, &msg, owner.id.0, lang, &services).await else {
         return;

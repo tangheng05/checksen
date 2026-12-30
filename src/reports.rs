@@ -8,6 +8,7 @@ use checksen::analyzers::{Check, Signal, Subject};
 use checksen::verdict::{self, Lang};
 
 use crate::bot::{self, Services};
+use crate::family;
 use crate::guard::{Guard, Reply};
 use crate::press;
 use crate::store::{REPORT_THRESHOLD, ReportOutcome, Reports, Review, Store};
@@ -59,11 +60,11 @@ pub fn keyboard(
 
 pub async fn forget_reply(
     bot: &Bot,
-    store: Option<&Store>,
+    services: &Services,
     user: Option<&User>,
     lang: Lang,
 ) -> String {
-    let (Some(store), Some(user)) = (store, user) else {
+    let (Some(store), Some(user)) = (services.store.as_deref(), user) else {
         return verdict::FORGET.get(lang).to_owned();
     };
     match store.forget(user.id.0).await {
@@ -71,6 +72,9 @@ pub async fn forget_reply(
             // What can't be removed now is tried again every hour.
             if let Err(error) = suggest::remove_due(bot, store).await {
                 tracing::warn!(%error, "could not look up someone's suggestions");
+            }
+            for link in &forgotten.links {
+                family::ended(bot, link, user.id.0, services).await;
             }
             verdict::forgotten(forgotten.reports, lang)
         }
