@@ -123,7 +123,7 @@ Tables: `family_links` (id, helper_hash, protected_hash, helper_sealed, protecte
 
 ### Task 7: Banners for the main commands
 
-**Files:** Create `web/scripts/banners.mjs`, `web/public/bot/<name>-<km|en>-v1.png` (1280×720), `src/banner.rs`; modify `src/bot.rs`, `src/protect.rs`, `src/private.rs`, `src/quiz.rs`, `src/family.rs`.
+**Files:** Create `web/public/bot/<name>-<km|en>-v1.png` (1280×720), `src/banner.rs`; modify `src/bot.rs`, `src/protect.rs`, `src/private.rs`, `src/quiz.rs`, `src/family.rs`.
 
 | Name | Where | Sen | Line |
 |---|---|---|---|
@@ -143,9 +143,40 @@ No banner: check results, alerts, `/check`, `/forget`, `/privacy`, `/lang`, `/su
 
 - [ ] **Step 1: Failing tests:** `each_main_command_has_its_banner_in_its_language`, `results_alerts_and_serious_answers_have_no_banner`, `every_banner_file_exists_in_both_languages` (reads `web/public/bot`), `no_banner_is_over_300_kb`.
 - [ ] **Step 2:** Run them; expect failure.
-- [ ] **Step 3:** Make the pictures from one template, and show each to the owner before use. Then implement `banner.rs` and attach it.
+- [ ] **Step 3:** Make the pictures from one template (`checksen-posts/2026-12-30-family-banners/make.mjs`, outside the repo), and show each to the owner before use. Then implement `banner.rs` and attach it.
 - [ ] **Step 4:** On the test bot, look at every banner on a phone in light and dark mode, with the website reachable and not. The website is released before the bot, so Telegram finds the pictures.
 - [ ] **Step 5:** Tests pass. Commit: `Add Sen banners to the main commands`.
+
+### Task 7b: Short texts under the banners
+
+The banner says what it is, so the text is only what to do. One icon and one idea on each line, at most 6 lines before the buttons, details one tap away.
+
+**Files:** Modify `src/verdict.rs`, `src/verdict/family.rs`, `src/verdict/quiz.rs`, `src/bot.rs`.
+
+| Text | Becomes |
+|---|---|
+| `/guard` | 1️⃣ Settings → Chat Automation (iPhone: Settings → Edit) · 2️⃣ Paste `CheckSen_bot` → Add · 3️⃣ Choose the chats · 🔒 Checked on our server, not saved (/privacy) |
+| The guard goes on | ✅ It's on · 🔔 I'll tell you here if I see scam signs · 🤫 The sender won't know · 🔒 /privacy |
+| `/start`, `/scams`, `/quiz`, `/protect`, `/family`, the invite and connected | The same way, one line for each thing to do |
+
+- Steps are always written as text too: a picture may not load, and a screen reader can't read it.
+- The accept page keeps its warning and what the helper sees, in full.
+- What leaves a short text must still be said in `/privacy` or `/help`. That a tagged message can go to AI stays in `/privacy`.
+- Check results, alerts and "I was scammed" keep their words.
+
+- [ ] **Step 1: Failing tests:** `a_text_under_a_banner_is_at_most_six_short_lines`, `the_guard_steps_make_sense_without_the_picture`, `privacy_still_says_what_the_guard_text_left_out`.
+- [ ] **Step 2:** Run them; expect failure. Shorten the English, get the Khmer from Gemini, show both to the owner.
+- [ ] **Step 3:** Tests pass. Commit: `Shorten the texts under the banners`.
+
+### Task 7c: A video of the guard steps
+
+A silent looping MP4 (Telegram plays it by itself), 10 to 15 seconds, 720×1280 or smaller and under 3 MB, one for each language, drawn from the owner's real screens: Settings, Chat Automation, `@CheckSen_bot`, Add, the chats, "It's on". No real names or chats in it.
+
+**Files:** Create `assets/guard-<km|en>.mp4`; modify `src/private.rs`, `src/bot.rs`.
+
+- [ ] **Step 1: Failing tests:** `the_guard_steps_come_with_the_video_in_their_language`, `without_the_video_the_steps_still_come`, `the_video_is_uploaded_once_and_then_reused`.
+- [ ] **Step 2:** Make the video, show it to the owner, then send it with `send_animation` and the steps as its caption. It takes the place of the `/guard` banner, since a message has room for one of them.
+- [ ] **Step 3:** Tests pass. Commit: `Show the guard steps as a video`.
 
 ### Task 8: Family card with photos
 
