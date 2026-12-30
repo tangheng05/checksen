@@ -81,8 +81,8 @@ pub const DECLINE_BUTTON: Text = text("ទេ", "No");
 pub const STOP_BUTTON: Text = text("✖️ ឈប់", "✖️ Stop");
 
 const HOW_IT_WORKS: Text = text(
-    "👨‍👩‍👧 <b>ការពារមនុស្សដែលអ្នកស្រលាញ់</b>\nបើអ្នកបោកប្រាស់ផ្ញើសារទៅគាត់តាម Telegram ខ្ញុំនឹងប្រាប់អ្នកដែរ ដើម្បីឱ្យអ្នកតេទៅគាត់ទាន់ពេល។\n\n• អ្នកឃើញតែប្រភេទនៃការបោកប្រាស់ និងម៉ោង មិនឃើញសាររបស់គាត់ទេ។\n• គាត់ត្រូវយល់ព្រមសិន ហើយអាចឈប់ពេលណាក៏បាន។",
-    "👨‍👩‍👧 <b>Protect someone you love</b>\nIf a scammer writes to them on Telegram, I'll tell you too, so you can call them in time.\n\n• You only see the kind of scam and the time, never their messages.\n• They have to agree first, and can stop at any time.",
+    "👨‍👩‍👧 <b>ការពារមនុស្សដែលអ្នកស្រលាញ់</b>\n🔔 បើអ្នកបោកប្រាស់ផ្ញើសារទៅគាត់តាម Telegram ខ្ញុំប្រាប់អ្នកដែរ ដើម្បីឱ្យអ្នកតេទៅគាត់ទាន់ពេល\n🙈 អ្នកដឹងតែប្រភេទ និងម៉ោង មិនឃើញសាររបស់គាត់ទេ\n✅ គាត់ត្រូវយល់ព្រមសិន ហើយអាចឈប់ពេលណាក៏បាន",
+    "👨‍👩‍👧 <b>Protect someone you love</b>\n🔔 If a scammer writes to them on Telegram, I'll tell you too, so you can call them in time\n🙈 You only see the kind of scam and the time, never their messages\n✅ They have to agree first, and can stop at any time",
 );
 pub const WHO: Text = text("តើអ្នកចង់ការពារនរណា?", "Who do you want to protect?");
 pub const IN_GROUP: Text = text(
@@ -225,11 +225,11 @@ pub fn invite_ready(label: Label, link: &str, lang: Lang) -> String {
     let who = label.name(lang);
     match lang {
         Lang::Km => format!(
-            "📨 សូមផ្ញើ link នេះទៅ{}\nចុចប៊ូតុងខាងក្រោម រួចជ្រើសរើស chat របស់គាត់។\n\nសូមតេប្រាប់គាត់សិន ដើម្បីឱ្យគាត់ដឹងថាពិតជាអ្នកមែន។ Link នេះប្រើបានតែម្តង ក្នុងរយៈពេល ២៤ ម៉ោង។\n\n{link}",
+            "📨 សូមផ្ញើ link នេះទៅ{}\n📞 តេប្រាប់គាត់សិន ដើម្បីឱ្យគាត់ដឹងថាពិតជាអ្នកមែន\n👇 ចុចប៊ូតុង រួចជ្រើសរើស chat របស់គាត់\n⏳ Link នេះប្រើបានតែម្តង ក្នុងរយៈពេល ២៤ ម៉ោង\n\n{link}",
             spaced(who)
         ),
         Lang::En => format!(
-            "📨 Now send this link to {who}\nTap the button below and choose their chat.\n\nCall them first, so they know it's really you. The link works once, for 24 hours.\n\n{link}"
+            "📨 Now send this link to {who}\n📞 Call them first, so they know it's really you\n👇 Tap the button and choose their chat\n⏳ The link works once, for 24 hours\n\n{link}"
         ),
     }
 }
@@ -289,8 +289,8 @@ pub fn they_accepted(person: &str, label: Label, guard_on: bool, lang: Lang) -> 
             "🛡 Their guard is already on. If they get a High risk message, I'll tell you.",
         ),
         false => lang.pick(
-            "នៅសល់មួយជំហានទៀត៖ គាត់ត្រូវបើកការការពារ។ ខ្ញុំបានផ្ញើរបៀបធ្វើទៅគាត់ហើយ។ អ្នកអាចចុច /guard មើលជំហានដដែល ដើម្បីជួយគាត់តាមទូរស័ព្ទ។ ពេលបើករួច ខ្ញុំនឹងប្រាប់អ្នក។",
-            "One more step: they need to turn on the guard. I've sent them how. Tap /guard to see the same steps and help them on a call. I'll tell you when it's on.",
+            "⏳ នៅសល់មួយជំហានទៀត៖ គាត់ត្រូវបើកការការពារ។ ខ្ញុំបានផ្ញើរបៀបធ្វើទៅគាត់ហើយ\n📞 ជួយគាត់តាមទូរស័ព្ទ៖ /guard បង្ហាញជំហានដដែល\n🔔 ពេលបើករួច ខ្ញុំនឹងប្រាប់អ្នក",
+            "⏳ One more step: they need to turn on the guard. I've sent them how\n📞 Help them on a call: /guard shows the same steps\n🔔 I'll tell you when it's on",
         ),
     };
     match lang {

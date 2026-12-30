@@ -89,8 +89,8 @@ const HELP_ASK: Text = text(
 /// Only AI can listen, so without it voice messages aren't offered.
 const HELP_VOICE: Text = text(", សារសំឡេង", ", voice message");
 pub const WELCOME: Text = text(
-    "សួស្តី! ខ្ញុំជា CheckSen 👋\nមុនចុច link ឬបង់លុយ សូមផ្ញើមកឱ្យខ្ញុំឆែកសិន៖\n• សារដែលអ្នកមិនច្បាស់ (forward មកក៏បាន)\n• link\n• កូដ KHQR ឬ screenshot\n• file ដូចជា .apk\n• លេខទូរស័ព្ទ ឬ @username\n\nតែប៉ុន្មានវិនាទី ខ្ញុំនឹងប្រាប់កម្រិតហានិភ័យ និងមូលហេតុ។ ចុច /help ដើម្បីដឹងបន្ថែម។\n\nI reply in English too: just write to me in English.",
-    "Hi! I'm CheckSen 👋\nBefore you click a link or pay, send it to me first:\n• a message you're unsure about (forwarding works)\n• a link\n• a KHQR code or a screenshot\n• a file, like an .apk\n• a phone number or @username\n\nWithin seconds I'll tell you the risk level and why. Tap /help to learn more.",
+    "👋 សួស្តី! ខ្ញុំជា CheckSen\nមុនចុច link ឬបង់លុយ ផ្ញើមកឱ្យខ្ញុំឆែកសិន៖\n💬 សារដែលអ្នកមិនច្បាស់ (forward មកក៏បាន)\n🔗 link\n📷 កូដ KHQR ឬ screenshot\n📁 file ដូចជា .apk\n📞 លេខទូរស័ព្ទ ឬ @username\n⏱ តែប៉ុន្មានវិនាទី ខ្ញុំប្រាប់កម្រិតហានិភ័យ និងមូលហេតុ។ ដឹងបន្ថែម៖ /help\n\nI reply in English too: just write to me in English.",
+    "👋 Hi! I'm CheckSen\nBefore you click a link or pay, send it to me first:\n💬 a message you're unsure about (forwarding works)\n🔗 a link\n📷 a KHQR code or a screenshot\n📁 a file, like an .apk\n📞 a phone number or @username\n⏱ Within seconds I'll tell you the risk level and why. More: /help",
 );
 pub const EXAMPLE_BUTTON: Text = text("💬 មើលឧទាហរណ៍", "💬 See an example");
 pub const SCAMMED_BUTTON: Text = text("🆘 ខ្ញុំត្រូវគេបោក", "🆘 I was scammed");
@@ -516,24 +516,24 @@ pub const WEEKLY_DRAFT: Text = text(
 );
 pub const STATS_FAILED: Text = text("ទាញយកតួលេខមិនបានទេ។", "Couldn't load the numbers.");
 const PROTECT_ON: Text = text(
-    "🛡 CheckSen កំពុងការពារ group នេះហើយ។ ខ្ញុំនិយាយតែពេលឃើញអ្វីដែលដូចជាការបោកប្រាស់ប៉ុណ្ណោះ។\n\nខ្ញុំមិនរក្សាទុកសារទេ។ AI ឃើញសារ តែពេលមានអ្នក tag ខ្ញុំ ឬផ្ញើ /check ប៉ុណ្ណោះ។\n\n/protect delete – លុបសារបោកប្រាស់ច្បាស់ៗដែរ\n/unprotect – បិទ",
-    "🛡 CheckSen is now protecting this group. I only speak up when something looks like a scam.\n\nI don't save messages. AI only sees one if someone tags me or sends /check.\n\n/protect delete – also delete clear scams\n/unprotect – turn off",
+    "🛡 CheckSen កំពុងមើល group នេះ\n⚠️ ខ្ញុំនិយាយតែពេលឃើញសញ្ញាបោកប្រាស់\n🔒 ខ្ញុំមិនរក្សាទុកសារទេ។ AI ឃើញសារ តែពេលមានអ្នក tag ខ្ញុំ ឬផ្ញើ /check\n🗑 /protect delete – លុបសារបោកប្រាស់ច្បាស់ៗដែរ\n✖️ /unprotect – បិទ",
+    "🛡 CheckSen is watching this group\n⚠️ I only speak up when I see scam signs\n🔒 I don't save messages. AI only sees one if someone tags me or sends /check\n🗑 /protect delete – also delete clear scams\n✖️ /unprotect – turn off",
 );
 const PROTECT_ON_DELETE: Text = text(
-    "🛡 CheckSen កំពុងការពារ group នេះហើយ។ ខ្ញុំលុបសារដែលមានហានិភ័យខ្ពស់ ហើយគ្រាន់តែព្រមានពីសារគួរឱ្យសង្ស័យ។\n\nខ្ញុំមិនរក្សាទុកសារទេ។ AI ឃើញសារ តែពេលមានអ្នក tag ខ្ញុំ ឬផ្ញើ /check ប៉ុណ្ណោះ។\n\n/protect warn – គ្រាន់តែព្រមាន មិនលុប\n/unprotect – បិទ",
-    "🛡 CheckSen is now protecting this group. I delete High risk messages, and only warn about Suspicious ones.\n\nI don't save messages. AI only sees one if someone tags me or sends /check.\n\n/protect warn – only warn, don't delete\n/unprotect – turn off",
+    "🛡 CheckSen កំពុងមើល group នេះ\n🗑 ខ្ញុំលុបសារហានិភ័យខ្ពស់ ហើយព្រមានពីសារគួរឱ្យសង្ស័យ\n🔒 ខ្ញុំមិនរក្សាទុកសារទេ។ AI ឃើញសារ តែពេលមានអ្នក tag ខ្ញុំ ឬផ្ញើ /check\n⚠️ /protect warn – គ្រាន់តែព្រមាន មិនលុប\n✖️ /unprotect – បិទ",
+    "🛡 CheckSen is watching this group\n🗑 I delete High risk messages, and only warn about Suspicious ones\n🔒 I don't save messages. AI only sees one if someone tags me or sends /check\n⚠️ /protect warn – only warn, don't delete\n✖️ /unprotect – turn off",
 );
 pub const PROTECT_NEEDS_DELETE: Text = text(
     "🛡 ការការពារបានបើកហើយ។ ដើម្បីឱ្យខ្ញុំលុបសារបោកប្រាស់បាន សូមដាក់ខ្ញុំជា admin ដែលមានសិទ្ធិ «Delete messages»។ ទម្រាំដល់ពេលនោះ ខ្ញុំគ្រាន់តែព្រមានប៉ុណ្ណោះ។",
     "🛡 Protection is on. To let me delete scams, make me an admin with the \"Delete messages\" right. Until then, I'll only warn.",
 );
 const PROTECT_WARNS: Text = text(
-    "🛡 CheckSen កំពុងការពារ group នេះហើយ។ ខ្ញុំនិយាយតែពេលឃើញអ្វីដែលដូចជាការបោកប្រាស់ប៉ុណ្ណោះ។\n\n/protect delete – លុបសារបោកប្រាស់ច្បាស់ៗដែរ\n/unprotect – បិទ",
-    "🛡 CheckSen is now protecting this group. I only speak up when something looks like a scam.\n\n/protect delete – also delete clear scams\n/unprotect – turn off",
+    "🛡 CheckSen កំពុងមើល group នេះ\n⚠️ ខ្ញុំនិយាយតែពេលឃើញសញ្ញាបោកប្រាស់\n🗑 /protect delete – លុបសារបោកប្រាស់ច្បាស់ៗដែរ\n✖️ /unprotect – បិទ",
+    "🛡 CheckSen is watching this group\n⚠️ I only speak up when I see scam signs\n🗑 /protect delete – also delete clear scams\n✖️ /unprotect – turn off",
 );
 const PROTECT_DELETES: Text = text(
-    "🛡 CheckSen កំពុងការពារ group នេះហើយ។ ខ្ញុំលុបសារបោកប្រាស់ច្បាស់ៗ ហើយគ្រាន់តែព្រមានពីសារដែលមិនសូវច្បាស់។\n\n/protect warn – គ្រាន់តែព្រមាន មិនលុប\n/unprotect – បិទ",
-    "🛡 CheckSen is now protecting this group. I delete clear scams, and only warn about less certain ones.\n\n/protect warn – only warn, don't delete\n/unprotect – turn off",
+    "🛡 CheckSen កំពុងមើល group នេះ\n🗑 ខ្ញុំលុបសារបោកប្រាស់ច្បាស់ៗ ហើយព្រមានពីសារដែលមិនសូវច្បាស់\n⚠️ /protect warn – គ្រាន់តែព្រមាន មិនលុប\n✖️ /unprotect – បិទ",
+    "🛡 CheckSen is watching this group\n🗑 I delete clear scams, and only warn about less certain ones\n⚠️ /protect warn – only warn, don't delete\n✖️ /unprotect – turn off",
 );
 /// For everyone in a group whose quiet checks use AI.
 const GROUP_USES_AI: Text = text(
@@ -588,8 +588,8 @@ pub const PROTECT_FAILED: Text = text(
     "Couldn't change that right now. Please try again.",
 );
 pub const GUARD_HOW: Text = text(
-    "🛡 ឱ្យ CheckSen ជួយមើល chat ឯកជនរបស់អ្នក\n\n1. ក្នុង Telegram ចូល Settings → Chat Automation (លើ iPhone៖ Settings → Edit → Chat Automation)។ បើរកមិនឃើញ សូម update Telegram សិន។\n2. វាយឈ្មោះពេញ CheckSen_bot រួចចុច Add។ ចុចប៊ូតុងខាងក្រោម ដើម្បី copy ឈ្មោះនេះ។\n3. ជ្រើសរើស chat ដែលឱ្យខ្ញុំឆែក។ ខ្ញុំមិនត្រូវការសិទ្ធិអ្វីទេ អ្នកអាចបិទសិទ្ធិទាំងអស់បាន។\n\nពេលមានគេផ្ញើសារ link QR ឬ file ដែលមានសញ្ញាបោកប្រាស់ច្បាស់ៗមកអ្នក ខ្ញុំនឹងប្រាប់អ្នកនៅទីនេះ។ អ្នកផ្ញើមើលមិនឃើញអ្វីទេ ហើយខ្ញុំមិនដែលឆ្លើយជំនួសអ្នកទេ។\n\nសារទាំងនេះត្រូវឆែកតែលើ server ផ្ទាល់របស់ CheckSen ប៉ុណ្ណោះ។ ខ្ញុំមិនផ្ញើវាទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកវាដែរ។ ទាល់តែមានអ្នក tag @CheckSen_bot ក្នុង chat នោះ ទើបសារដែលគេ tag នោះអាចនឹងត្រូវផ្ញើទៅ AI។ បើចង់ឈប់ សូមដកខ្ញុំចេញនៅកន្លែងដដែល។",
-    "🛡 Let CheckSen watch your private chats\n\n1. In Telegram, open Settings → Chat Automation (on iPhone: Settings → Edit → Chat Automation). Can't find it? Update Telegram first.\n2. Type the whole name, CheckSen_bot, and tap Add. The button below copies it for you.\n3. Choose which chats I may check. I don't need any permissions, so you can turn them all off.\n\nWhen someone sends you a message, link, QR code or file with clear scam signs, I'll tell you here. The other person sees nothing, and I never reply for you.\n\nThese messages are checked only on CheckSen's own server. They never go to AI or any outside service, and I don't save them. Only if someone tags @CheckSen_bot in that chat can the tagged message go to AI. To stop, remove me in the same place.",
+    "🛡 ឱ្យ CheckSen ជួយមើល chat ឯកជនរបស់អ្នក\n1️⃣ ចូល Settings → Chat Automation (iPhone៖ Settings → Edit → Chat Automation)\n2️⃣ វាយឈ្មោះ CheckSen_bot រួចចុច Add\n3️⃣ ជ្រើសរើស chat។ ខ្ញុំមិនត្រូវការសិទ្ធិអ្វីទេ បិទទាំងអស់ក៏បាន\n🔄 រកមិនឃើញ? សូម update Telegram សិន\n🔔 បើមានសារបោកប្រាស់ច្បាស់ៗ ខ្ញុំប្រាប់អ្នកនៅទីនេះ។ អ្នកផ្ញើមិនដឹងទេ\n🔒 ខ្ញុំឆែកតែលើ server របស់ CheckSen ហើយមិនរក្សាទុកទេ៖ /privacy",
+    "🛡 Let CheckSen watch your private chats\n1️⃣ Open Settings → Chat Automation (iPhone: Settings → Edit → Chat Automation)\n2️⃣ Type CheckSen_bot and tap Add\n3️⃣ Choose the chats. I need no permissions, so you can turn them all off\n🔄 Can't find it? Update Telegram first\n🔔 If a clear scam comes, I'll tell you here. The sender won't know\n🔒 My checks stay on CheckSen's own server and save nothing: /privacy",
 );
 pub const GUARD_COPY_BUTTON: Text = text("📋 Copy ឈ្មោះ CheckSen_bot", "📋 Copy CheckSen_bot");
 pub const GUARD_IN_GROUP: Text = text(
@@ -597,8 +597,8 @@ pub const GUARD_IN_GROUP: Text = text(
     "Send me /guard in our own chat (@CheckSen_bot) and I'll show you how to turn it on.",
 );
 pub const GUARD_ON: Text = text(
-    "🛡 បើករួចហើយ! ខ្ញុំកំពុងជួយមើល chat ដែលអ្នកបានជ្រើសរើស។ បើឃើញសញ្ញាបោកប្រាស់ ខ្ញុំនឹងប្រាប់អ្នកនៅទីនេះ ហើយអ្នកផ្ញើមិនដឹងទេ។ ខ្ញុំមិនផ្ញើសារទាំងនោះទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកដែរ។ ទាល់តែមានអ្នក tag @CheckSen_bot ក្នុង chat នោះ ទើបសារដែលគេ tag នោះអាចនឹងត្រូវផ្ញើទៅ AI។",
-    "🛡 It's on. I'm watching the chats you chose. If I see scam signs, I'll tell you here, and the sender won't know. Those messages never go to AI or outside services, and I don't save them. Only if someone tags @CheckSen_bot in that chat can the tagged message go to AI.",
+    "✅ បើករួចហើយ! ខ្ញុំកំពុងជួយមើល chat ដែលអ្នកបានជ្រើសរើស\n🔔 បើឃើញសញ្ញាបោកប្រាស់ ខ្ញុំប្រាប់អ្នកនៅទីនេះ\n🤫 អ្នកផ្ញើមិនដឹងទេ ហើយខ្ញុំមិនដែលឆ្លើយជំនួសអ្នកទេ\n🔒 ខ្ញុំឆែកតែលើ server របស់ CheckSen ហើយមិនរក្សាទុកទេ៖ /privacy\n✖️ ចង់ឈប់? ដកខ្ញុំចេញនៅកន្លែងដដែល",
+    "✅ It's on! I'm watching the chats you chose\n🔔 If I see scam signs, I'll tell you here\n🤫 The sender won't know, and I never reply for you\n🔒 My checks stay on CheckSen's own server and save nothing: /privacy\n✖️ Want to stop? Remove me in the same place",
 );
 pub const GUARD_OFF: Text = text(
     "ខ្ញុំឈប់មើល chat ឯកជនរបស់អ្នកហើយ។ ចុច /guard បើចង់បើកម្តងទៀត។",
@@ -775,18 +775,15 @@ struct Card {
 }
 
 const SCAMS_INTRO: Text = text(
-    "📚 ល្បិចបោកប្រាស់ដែលគេប្រើញឹកញាប់នៅកម្ពុជា។ ចុចលើចំណុចណាមួយ ដើម្បីមើលរបៀបគេបោក សញ្ញាសម្គាល់ និងអ្វីដែលត្រូវធ្វើ។",
-    "📚 Scams common in Cambodia. Tap one to see how it goes, how to spot it and what to do.",
+    "📚 ល្បិចបោកប្រាស់ដែលគេប្រើញឹកញាប់នៅកម្ពុជា\n👇 ចុចមួយ ដើម្បីមើលរបៀបសម្គាល់ និងអ្វីដែលត្រូវធ្វើ",
+    "📚 Scams common in Cambodia\n👇 Tap one to see how to spot it and what to do",
 );
 // The National Police's Kapea Scams app, launched in August 2026.
 const SCAMS_REPORT: Text = text(
-    "🚩 ដើម្បីរាយការណ៍ការបោកប្រាស់៖ តេទៅធនាគាររបស់អ្នកតាមលេខផ្លូវការក្នុង app ឬនៅលើកាត ហើយរាយការណ៍ទៅនគរបាលជាតិតាម app Kapea Scams។",
-    "🚩 To report a scam: call your bank on the official number in its app or on your card, and report it to the National Police in the Kapea Scams app.",
+    "🚩 រាយការណ៍៖ តេទៅធនាគារតាមលេខក្នុង app ឬនៅលើកាត រួចប្រើ app Kapea Scams របស់នគរបាលជាតិ",
+    "🚩 Report one: call your bank on the number in its app or on your card, then use the National Police's Kapea Scams app",
 );
-const SCAMS_QUIZ: Text = text(
-    "🎮 ចង់សាកល្បងមើលទេ? ផ្ញើ /quiz",
-    "🎮 Want to test yourself? Send /quiz",
-);
+const SCAMS_QUIZ: Text = text("🎮 សាកល្បងខ្លួនឯង៖ /quiz", "🎮 Test yourself: /quiz");
 const SCAMS_POINTER: Text = text(
     "📚 ល្បិចបោកប្រាស់ដែលជួបញឹកញាប់ និងរបៀបសម្គាល់៖ /scams",
     "📚 Common scams and how to spot them: /scams",
@@ -1263,7 +1260,7 @@ pub fn is_own_page(text: &str) -> bool {
 /// The /scams list, as plain text; its buttons open each card.
 pub fn scams_guide(lang: Lang) -> String {
     format!(
-        "{}\n\n{}\n\n{}",
+        "{}\n{}\n{}",
         SCAMS_INTRO.get(lang),
         SCAMS_QUIZ.get(lang),
         SCAMS_REPORT.get(lang)
@@ -4931,6 +4928,79 @@ mod tests {
                 let help = help(ai, lang);
                 assert_eq!(help.contains(voice), ai != Ai::Off, "only AI can listen");
                 assert!(help.ends_with(JOIN_HELP.get(lang)));
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_under_a_banner_is_at_most_six_short_lines() {
+        for lang in [Lang::Km, Lang::En] {
+            let group = |delete, ai| protected(delete, ai, Ai::Shared, None, lang);
+            let notice = format!("\n\n{}", GROUP_USES_AI.get(lang));
+            let texts = [
+                WELCOME.get(lang).to_owned(),
+                scams_guide(lang),
+                GUARD_HOW.get(lang).to_owned(),
+                GUARD_ON.get(lang).to_owned(),
+                family::how_it_works(lang).to_owned(),
+                group(false, false),
+                group(true, false),
+                group(false, true).replace(&notice, ""),
+                group(true, true).replace(&notice, ""),
+            ];
+            for text in texts {
+                let text = text.split("\n\n").next().unwrap();
+                let lines: Vec<&str> = text.lines().skip(1).collect();
+                let icons = lines
+                    .iter()
+                    .filter(|line| !line.starts_with(char::is_alphabetic));
+                assert!((1..=6).contains(&icons.count()), "{text}");
+                for line in lines {
+                    assert!(line.chars().count() <= 125, "{line}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_guard_steps_make_sense_without_the_picture() {
+        for lang in [Lang::Km, Lang::En] {
+            let steps = GUARD_HOW.get(lang);
+            let mut rest = steps;
+            for word in [
+                "1️⃣",
+                "Settings",
+                "Chat Automation",
+                "iPhone",
+                "2️⃣",
+                "CheckSen_bot",
+                "Add",
+                "3️⃣",
+            ] {
+                rest = rest
+                    .split_once(word)
+                    .unwrap_or_else(|| panic!("{word}: {steps}"))
+                    .1;
+            }
+        }
+    }
+
+    #[test]
+    fn privacy_still_says_what_the_guard_text_left_out() {
+        for lang in [Lang::Km, Lang::En] {
+            for short in [GUARD_HOW, GUARD_ON] {
+                assert!(short.get(lang).contains("/privacy"));
+            }
+            for ai in [Ai::Shared, Ai::Backed, Ai::Private] {
+                let privacy = PRIVACY.get(ai, lang);
+                let chats = privacy
+                    .split("\n\n")
+                    .find(|part| part.contains("/guard"))
+                    .unwrap();
+                let outside = lang.pick("សេវាខាងក្រៅ", "outside services");
+                for fact in ["server", "AI", outside, "tag"] {
+                    assert!(chats.contains(fact), "{fact}: {chats}");
+                }
             }
         }
     }
