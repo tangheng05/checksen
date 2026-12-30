@@ -1213,7 +1213,45 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_big_file_is_judged_by_its_name_and_type_without_fetching_it() {
+    async fn a_big_archive_is_opened_like_a_small_one() {
+        let folder = crate::downloads::tests::folder("private-big");
+        let path = folder.join("1");
+        let shown = path.to_str().unwrap().to_owned();
+        let (bot, calls) = telegram(move |method, body| match method {
+            "getFile" => ok(
+                json!({"file_id": "f", "file_unique_id": "u", "file_size": 8,
+                                   "file_path": shown}),
+            ),
+            _ => answers(method, body),
+        })
+        .await;
+        let mut services = services();
+        services.max_file_bytes = 150 * 1024 * 1024;
+        services.downloads = crate::downloads::Downloads::new(true);
+        services.guard.language(OWNER, Some(Lang::En));
+        services.owners.update(&connected("c1", true));
+        let services = Arc::new(services);
+        let fake = zipped(&[("បញ្ជីឈ្មោះ.xlsx.exe", b"MZ")]);
+        let photos = zipped(&[("1.jpg", b"\xff\xd8\xff")]);
+        let mb = 1024 * 1024;
+        let caption = "២០២៦ - កំណែសម្រាប់កុំព្យូទ័រ\n\nបើកនៅលើកុំព្យូទ័រ\n\nមើលបញ្ជីអ្នកចូលរួមព្រឹត្តិការណ៍";
+        for (id, name, size, bytes, warns) in [
+            (1, "បញ្ជីអញ្ជើញសប្បុរសធម៌_xlsx.rar", 26 * mb, &fake, true),
+            (2, "photos.zip", 26 * mb, &photos, false),
+            (3, "list.zip", 151 * mb, &fake, false),
+        ] {
+            std::fs::write(&path, bytes).unwrap();
+            let msg = message(json!({"message_id": id, "from": person(200 + id, "Dara"),
+                "caption": caption, "document": {"file_id": "f",
+                "file_unique_id": id.to_string(), "file_size": size, "file_name": name}}));
+            let before = warnings(&calls).len();
+            check(bot.clone(), msg, me(), services.clone()).await;
+            assert_eq!(warnings(&calls).len() > before, warns, "{id} {name}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_over_the_limit_is_judged_by_its_name_and_type_without_fetching_it() {
         let (bot, calls) = telegram(answers).await;
         let mut services = services();
         services.max_file_bytes = 150 * 1024 * 1024;
@@ -1221,17 +1259,25 @@ mod tests {
         services.owners.update(&connected("c1", true));
         let services = Arc::new(services);
         let android = "application/vnd.android.package-archive";
-        for (id, field, name, mime, caption, warned) in [
-            (1, "document", "Wedding invitation.apk", None, None, 1),
-            (2, "document", "", Some(android), None, 2),
-            (3, "video", "", Some("video/mp4"), None, 2),
-            (4, "document", "Wedding.mp4", Some("video/mp4"), None, 2),
-            (5, "document", "Menu.pdf", Some("application/pdf"), None, 2),
-            (6, "document", "Menu.pdf", None, Some("See you at 6"), 2),
-            (7, "video", "Party.apk", Some("video/mp4"), None, 3),
+        for (id, size, field, name, mime, caption, warned) in [
+            (1, 151, "document", "Wedding invitation.apk", None, None, 1),
+            (2, 151, "document", "", Some(android), None, 2),
+            (3, 60, "video", "", Some("video/mp4"), None, 2),
+            (4, 60, "document", "Wedding.mp4", Some("video/mp4"), None, 2),
+            (
+                5,
+                60,
+                "document",
+                "Menu.pdf",
+                Some("application/pdf"),
+                None,
+                2,
+            ),
+            (6, 60, "document", "Menu.pdf", None, Some("See you at 6"), 2),
+            (7, 151, "video", "Party.apk", Some("video/mp4"), None, 3),
         ] {
             let mut file = json!({"file_id": "f", "file_unique_id": id.to_string(),
-                "file_size": 60 * 1024 * 1024, "file_name": name,
+                "file_size": size * 1024 * 1024, "file_name": name,
                 "width": 1, "height": 1, "duration": 3});
             if let Some(mime) = mime {
                 file["mime_type"] = mime.into();
