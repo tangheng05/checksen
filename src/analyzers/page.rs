@@ -77,6 +77,18 @@ static ORDINARY_FIELD: LazyLock<Regex> = LazyLock::new(|| {
 static SEARCH_OR_NEWS: LazyLock<Regex> = LazyLock::new(|| {
     compile(r"\b(?:e ?mails?|newsletter|subscribe|search|query|q|s)\b|អ៊ីមែល|ស្វែងរក")
 });
+/// What opens someone's bank account, unlike a password that every site asks for.
+static SECRET_FIELD: LazyLock<Regex> = LazyLock::new(|| {
+    compile(concat!(
+        r"\b(?:pin(?: ?(?:code|number|no))?|otp\w*|one time (?:code|password)|passcode|cvv2?|cvc2?",
+        r"|(?:sms|verif\w*|security|login|confirm\w*) ?codes?|cards? ?(?:number|num|no|nr))\b",
+        r"|(?m:^ ?code ?$)|លេខកាត|លេខកូដ|កូដសម្ងាត់",
+    ))
+});
+static PASSWORD_FIELD: LazyLock<Regex> =
+    LazyLock::new(|| compile(r"\b(?:password|passwd|pwd)\b|លេខសម្ងាត់"));
+/// Boxes for one letter each are for a code.
+const CODE_BOXES: usize = 4;
 const SENDS_KM: &str = "ផ្ទេរ|វេរ|ដាក់|ផ្ញើ|បង់|កក់";
 const PAY_KM: &str =
     r"(?:(?:ផ្ទេរ|វេរ|ដាក់|ផ្ញើ|បង់|កក់)\s?(?:ទឹក)?(?:ប្រាក់|លុយ)|(?:បង់|ផ្ញើ|ផ្ទេរ|វេរ)\s?ថ្លៃ|បង់\s?ពិន័យ)";
@@ -424,6 +436,69 @@ struct Fields {
     asking: bool,
     /// One that isn't for a search or a newsletter.
     any: bool,
+    secret: bool,
+    password: bool,
+    letter_boxes: usize,
+}
+
+/// Who a page says it is and what it wants typed in, for a page whose title doesn't tell.
+#[derive(Default)]
+pub(super) struct Form {
+    /// The first headings, the main ones first in each pair.
+    pub headings: Vec<(bool, String)>,
+    /// What its pictures show, and their file names.
+    pub pictures: Vec<String>,
+    pub files: Vec<String>,
+    pub secret: bool,
+    pub password: bool,
+    /// Whether it has a script and nothing to type in.
+    pub only_script: bool,
+}
+
+impl Form {
+    pub fn of(html: &str) -> Self {
+        const MOST: usize = 20;
+        const LONGEST: usize = 200;
+        let mut form = Self::default();
+        let mut fields = Fields::default();
+        let mut inputs = false;
+        let mut script = false;
+        let mut heading: Option<(bool, String)> = None;
+        for part in parts(html) {
+            let tag = match part {
+                Part::Text(words) => {
+                    if let Some((_, text)) = heading.as_mut().filter(|(_, t)| t.len() < LONGEST) {
+                        text.extend(words.chars().take(LONGEST));
+                    }
+                    continue;
+                }
+                Part::Title(_) => continue,
+                Part::Tag(tag) => tag,
+            };
+            if is_tag(tag, "input") || is_tag(tag, "textarea") {
+                inputs = true;
+                fields.add(tag);
+            } else if is_tag(tag, "h1") || is_tag(tag, "h2") {
+                heading = Some((is_tag(tag, "h1"), String::new()));
+            } else if is_tag(tag, "/h1") || is_tag(tag, "/h2") {
+                let ended = heading.take().filter(|_| form.headings.len() < MOST);
+                form.headings
+                    .extend(ended.map(|(main, text)| (main, decoded(&text).into_owned())));
+            } else if is_tag(tag, "img") && form.files.len().max(form.pictures.len()) < MOST {
+                let kept = |name: &&str| name.len() < LONGEST;
+                let read = |name: &str| decoded(name).into_owned();
+                let file = attribute(tag, "src").and_then(|src| src.rsplit('/').next());
+                form.files.extend(file.filter(kept).map(read));
+                form.pictures
+                    .extend(attribute(tag, "alt").filter(kept).map(read));
+            }
+            script |= is_tag(tag, "script");
+        }
+        form.secret = fields.secret || fields.letter_boxes >= CODE_BOXES;
+        form.password = fields.password;
+        form.only_script = script && !inputs;
+        form
+    }
 }
 
 impl Fields {
@@ -447,6 +522,7 @@ impl Fields {
         ];
         let mut kind = None;
         let mut names = String::new();
+        let mut one_letter = false;
         for found in ATTRIBUTE.captures_iter(tag) {
             let is = |name: &&str| found[1].eq_ignore_ascii_case(name);
             let Some(value) = found.iter().skip(2).flatten().next() else {
@@ -454,6 +530,8 @@ impl Fields {
             };
             if is(&"type") {
                 kind.get_or_insert(value.as_str());
+            } else if is(&"maxlength") {
+                one_letter = value.as_str().trim() == "1";
             } else if TELLING.iter().any(is) {
                 names.push('\n');
                 add_words(&decoded(value.as_str()), &mut names);
@@ -466,6 +544,9 @@ impl Fields {
         }
         let names = ORDINARY_FIELD.replace_all(&names, " ");
         self.asking |= is(&["password", "file"]) || ASKING_FIELD.is_match(&names);
+        self.secret |= SECRET_FIELD.is_match(&names);
+        self.password |= is(&["password"]) || PASSWORD_FIELD.is_match(&names);
+        self.letter_boxes += usize::from(one_letter);
         self.any |= !is(&["email"]) && !SEARCH_OR_NEWS.is_match(&names);
     }
 }

@@ -1,26 +1,27 @@
 //! The buttons under the welcome, for someone with nothing to check yet.
 
 use teloxide::prelude::*;
-use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup};
+use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, ParseMode};
 
+use checksen::analyzers::intent::Intent;
 use checksen::verdict::{self, Lang};
 
 use crate::{bot, press, quiz};
 
 const PREFIX: &str = "w:";
+const EXAMPLE: &str = "w:example";
+const SCAMMED: &str = "w:scammed";
 const QUIZ: &str = "w:quiz";
 const SCAMS: &str = "w:scams";
 
 pub fn keyboard(lang: Lang) -> InlineKeyboardMarkup {
+    let button =
+        |text: &verdict::Text, data| vec![InlineKeyboardButton::callback(text.get(lang), data)];
     InlineKeyboardMarkup::new([
-        [InlineKeyboardButton::callback(
-            verdict::TRY_QUIZ_BUTTON.get(lang),
-            QUIZ,
-        )],
-        [InlineKeyboardButton::callback(
-            verdict::COMMON_SCAMS_BUTTON.get(lang),
-            SCAMS,
-        )],
+        button(&verdict::EXAMPLE_BUTTON, EXAMPLE),
+        button(&verdict::SCAMMED_BUTTON, SCAMMED),
+        button(&verdict::TRY_QUIZ_BUTTON, QUIZ),
+        button(&verdict::COMMON_SCAMS_BUTTON, SCAMS),
     ])
 }
 
@@ -36,6 +37,17 @@ pub async fn handle_callback(bot: Bot, query: CallbackQuery) -> ResponseResult<(
     };
     let lang = message.text().and_then(Lang::of).unwrap_or(Lang::Km);
     match query.data.as_deref() {
+        Some(EXAMPLE) => {
+            let example = bot::answer(&bot, message, verdict::example(lang));
+            bot::send(example.parse_mode(ParseMode::Html))
+                .await
+                .map(drop)
+        }
+        Some(SCAMMED) => {
+            let steps = verdict::answer(Intent::AlreadyScammed, lang, verdict::Ai::Off);
+            let steps = bot::answer(&bot, message, steps.unwrap_or_default());
+            bot::send(steps).await.map(drop)
+        }
         Some(QUIZ) => quiz::send(&bot, message, lang).await,
         Some(SCAMS) => bot::send_guide(&bot, message, lang).await,
         _ => Ok(()),
@@ -87,9 +99,14 @@ mod tests {
     async fn a_tap_answers_below_and_keeps_the_welcome() {
         for lang in [Lang::Km, Lang::En] {
             let rows = keyboard(lang).inline_keyboard.concat();
-            assert_eq!(rows.len(), 2);
+            assert_eq!(rows.len(), 4);
             let rows = serde_json::to_value(rows).unwrap();
-            for (button, starts) in [(&rows[0], "❓"), (&rows[1], "📚")] {
+            for (button, starts) in rows
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(["💬", "🆘", "❓", "📚"])
+            {
                 let mut message = sent(verdict::WELCOME.get(lang), "private");
                 message["reply_markup"] = json!({"inline_keyboard": [[button]]});
                 let query: CallbackQuery = serde_json::from_value(json!({
@@ -107,7 +124,12 @@ mod tests {
                 assert_eq!(calls.methods(), ["answerCallbackQuery", "sendMessage"]);
                 let shown = calls.of("sendMessage").remove(0);
                 let text = shown["text"].as_str().unwrap();
-                assert!(text.starts_with(starts), "{text}");
+                assert!(text.starts_with(starts) || starts == "🆘", "{text}");
+                assert_eq!(
+                    shown["parse_mode"] == "HTML",
+                    text.contains("<b>"),
+                    "{text}"
+                );
                 assert_eq!(Lang::of(text), Some(lang), "{text}");
             }
         }

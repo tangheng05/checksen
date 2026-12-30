@@ -133,6 +133,22 @@ pub fn in_text(message: &str) -> Vec<Indicator> {
     found
 }
 
+/// The phone number or Telegram username that is all a message holds.
+pub fn alone(message: &str) -> Option<Indicator> {
+    static ONLY: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?:\+?[\d\s().-]+|@\w+)$").expect("valid regex"));
+    let message = message.trim();
+    if !ONLY.is_match(message) {
+        return None;
+    }
+    let mut found = in_text(&message.replace(['(', ')'], ""));
+    match found.len() {
+        0 if message.starts_with('+') => phone(message),
+        1 => Some(found.remove(0)),
+        _ => None,
+    }
+}
+
 /// Whether a message gives an account at a bank, like "ABA 000 111 222".
 pub fn names_bank_account(message: &str) -> bool {
     static ACCOUNT: LazyLock<Regex> = LazyLock::new(|| {
@@ -165,6 +181,32 @@ mod tests {
         assert!(values("Order #2024 costs 15,000 riel").is_empty());
         assert_eq!(values("តេ012345678ឥឡូវ"), ["85512345678"]);
         assert!(values("ref 1012345678 or 0123456789012").is_empty());
+    }
+
+    #[test]
+    fn a_number_or_username_is_alone_only_without_other_words() {
+        for (message, value) in [
+            (" 012 345 678 ", "85512345678"),
+            ("០១២៣៤៥៦៧៨", "85512345678"),
+            ("(012) 345-678", "85512345678"),
+            ("+66 81 234 5678", "66812345678"),
+            ("@Sok_Dara99", "sok_dara99"),
+        ] {
+            let found = alone(message).map(|found| found.value.to_ascii_lowercase());
+            assert_eq!(found.as_deref(), Some(value), "{message}");
+        }
+        for message in [
+            "",
+            "call 012 345 678",
+            "012 345 678 012 345 679",
+            "000 123 456",
+            "1234567890123",
+            "12.50",
+            "@telegram",
+            "@sok",
+        ] {
+            assert_eq!(alone(message), None, "{message}");
+        }
     }
 
     #[test]
