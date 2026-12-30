@@ -61,13 +61,19 @@ pub enum Accepted {
     TooManyPeople,
 }
 
-pub struct Due {
-    /// Whose guard has been off for ten minutes.
-    pub guard_off: Vec<Link>,
-    /// Who accepted a day ago and never turned the guard on.
-    pub not_on_yet: Vec<Link>,
-    /// Who should hear again who is told about them.
-    pub reminders: Vec<Link>,
+/// What someone in a link should hear.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum News {
+    /// The guard has been off for ten minutes.
+    GuardOff,
+    /// They accepted a day ago and never turned the guard on.
+    NotOnYet,
+    /// Once a month, who is told about them.
+    Reminder,
+}
+
+impl News {
+    pub const ALL: [Self; 3] = [Self::GuardOff, Self::NotOnYet, Self::Reminder];
 }
 
 #[derive(Clone, Copy)]
@@ -286,42 +292,74 @@ impl Store {
         .await
     }
 
-    /// What families should hear now. Each is returned once, even if telling them fails.
-    pub async fn family_due(&self) -> anyhow::Result<Due> {
-        self.timed(async {
-            let mut tx = self.pool.begin().await?;
-            let guard_off = sqlx::query_as(concat!(
-                "UPDATE family_links SET told_on = false
-                 WHERE told_on AND NOT guard_on AND guard_off_at <= now() - interval '10 minutes'
-                 RETURNING ",
-                columns!()
-            ))
-            .fetch_all(&mut *tx)
-            .await?;
-            let not_on_yet = sqlx::query_as(concat!(
-                "UPDATE family_links SET nudged_at = now()
-                 WHERE nudged_at IS NULL AND last_worked IS NULL
+    /// The next link after `after` with this news, and its number even if it can't be read. Asked
+    /// for one at a time, so what changed while the others were told counts.
+    pub async fn next_news(
+        &self,
+        news: News,
+        after: i64,
+    ) -> anyhow::Result<Option<(i64, Option<Link>)>> {
+        let query = match news {
+            News::GuardOff => concat!(
+                "SELECT ",
+                columns!(),
+                " FROM family_links WHERE id > $1 AND told_on AND NOT guard_on
+                     AND guard_off_at <= now() - interval '10 minutes'
+                 ORDER BY id LIMIT 1"
+            ),
+            News::NotOnYet => concat!(
+                "SELECT ",
+                columns!(),
+                " FROM family_links WHERE id > $1 AND nudged_at IS NULL AND last_worked IS NULL
                      AND since <= now() - interval '1 day'
-                 RETURNING ",
-                columns!()
-            ))
-            .fetch_all(&mut *tx)
-            .await?;
-            let reminders = sqlx::query_as(concat!(
-                "UPDATE family_links SET reminded_at = now()
-                 WHERE reminded_at <= now() - interval '30 days' RETURNING ",
-                columns!()
-            ))
-            .fetch_all(&mut *tx)
-            .await?;
-            tx.commit().await?;
-            Ok(Due {
-                guard_off: self.links(guard_off),
-                not_on_yet: self.links(not_on_yet),
-                reminders: self.links(reminders),
-            })
+                 ORDER BY id LIMIT 1"
+            ),
+            News::Reminder => concat!(
+                "SELECT ",
+                columns!(),
+                " FROM family_links WHERE id > $1 AND reminded_at <= now() - interval '30 days'
+                 ORDER BY id LIMIT 1"
+            ),
+        };
+        self.timed(async {
+            let row: Option<Row> = sqlx::query_as(query)
+                .bind(after)
+                .fetch_optional(&self.pool)
+                .await?;
+            Ok(row.map(|row| (row.0, self.link(row))))
         })
         .await
+    }
+
+    /// Notes that this news was told, so it isn't told again.
+    pub async fn told_news(&self, news: News, link: i64) -> anyhow::Result<()> {
+        let query = match news {
+            News::GuardOff => {
+                "UPDATE family_links SET told_on = false WHERE id = $1 AND NOT guard_on"
+            }
+            News::NotOnYet => "UPDATE family_links SET nudged_at = now() WHERE id = $1",
+            News::Reminder => "UPDATE family_links SET reminded_at = now() WHERE id = $1",
+        };
+        self.timed(async {
+            sqlx::query(query).bind(link).execute(&self.pool).await?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Everyone in a link, whose language is kept for as long as they are.
+    pub(super) async fn everyone_in_families(&self) -> anyhow::Result<Vec<u64>> {
+        let rows: Vec<(Vec<u8>, Vec<u8>)> =
+            sqlx::query_as("SELECT helper_sealed, protected_sealed FROM family_links")
+                .fetch_all(&self.pool)
+                .await?;
+        let both = rows.iter().flat_map(|(helper, protected)| {
+            [
+                self.open(Role::Helper, helper),
+                self.open(Role::Protected, protected),
+            ]
+        });
+        Ok(both.flatten().collect())
     }
 
     /// Notes that someone's guard is on and worked today, or is off. Returns the links whose

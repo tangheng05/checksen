@@ -200,7 +200,7 @@ pub async fn on_connection(
         return Ok(());
     }
     let owner = Owner::from(&connection);
-    family::guard_changed(bot.clone(), owner.id, services.clone());
+    family::guard_changed(bot.clone(), owner.id, owner.is_enabled, services.clone());
     let lang = language(owner, &services).await;
     let owners = &services.owners;
     // One at a time and from the newest state, so the last word is never the opposite of it.

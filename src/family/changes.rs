@@ -4,16 +4,18 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use teloxide::RequestError;
 use teloxide::prelude::*;
 use teloxide::types::InlineKeyboardMarkup;
 use tokio::time::MissedTickBehavior;
 
 use checksen::verdict::family as words;
 
-use super::{STOP, callback, ended, language, name, one, tell};
+use super::{STOP, callback, ended_all, language, name, one, try_tell};
 use crate::bot::Services;
 use crate::errors;
-use crate::store::{self, Store, family::Link};
+use crate::store::family::{Link, News};
+use crate::store::{self, Store};
 
 const EVERY: Duration = Duration::from_secs(60);
 
@@ -28,28 +30,56 @@ pub async fn keep_telling(bot: Bot, services: Arc<Services>) {
     }
 }
 
-async fn tell_due(bot: &Bot, store: &Store, services: &Services) {
-    let due = match store.family_due().await {
-        Ok(due) => due,
-        Err(error) => {
-            tracing::warn!(error = errors::any(&error), "could not look up family news");
-            return;
+async fn tell_due(bot: &Bot, store: &Store, services: &Arc<Services>) {
+    for news in News::ALL {
+        let mut after = 0;
+        loop {
+            let link = match store.next_news(news, after).await {
+                Ok(Some((id, link))) => {
+                    after = id;
+                    link
+                }
+                Ok(None) => break,
+                Err(error) => {
+                    tracing::warn!(error = errors::any(&error), "could not look up family news");
+                    return;
+                }
+            };
+            let Some(link) = link else { continue };
+            if !tell_news(bot, news, &link, services).await {
+                continue;
+            }
+            if let Err(error) = store.told_news(news, link.id).await {
+                tracing::warn!(error = errors::any(&error), "could not note family news");
+                return;
+            }
+        }
+    }
+}
+
+/// Returns false when it should be tried again in a minute.
+async fn tell_news(bot: &Bot, news: News, link: &Link, services: &Arc<Services>) -> bool {
+    let to = match news {
+        News::GuardOff => link.helper,
+        News::NotOnYet | News::Reminder => link.protected,
+    };
+    let lang = language(to, services).await;
+    let (text, keyboard) = match news {
+        News::GuardOff => (words::guard_is_off(link.label, lang), None),
+        News::NotOnYet => (words::not_on_yet(&name(bot, link.helper).await, lang), None),
+        News::Reminder => {
+            let text = words::reminder(&name(bot, link.helper).await, lang);
+            (text, Some(stop(link, lang)))
         }
     };
-    for link in due.guard_off {
-        let lang = language(link.helper, services).await;
-        let text = words::guard_is_off(link.label, lang);
-        tell(bot, link.helper, text, None).await;
-    }
-    for link in due.not_on_yet {
-        let lang = language(link.protected, services).await;
-        let text = words::not_on_yet(&name(bot, link.helper).await, lang);
-        tell(bot, link.protected, text, None).await;
-    }
-    for link in due.reminders {
-        let lang = language(link.protected, services).await;
-        let text = words::reminder(&name(bot, link.helper).await, lang);
-        tell(bot, link.protected, text, Some(stop(&link, lang))).await;
+    match try_tell(bot, to, text, keyboard).await {
+        Err(error) if errors::has_left(&error) => {
+            left(bot.clone(), to, services.clone());
+            true
+        }
+        // Telegram's own no would be the same every minute.
+        Err(error) => matches!(error, RequestError::Api(_)),
+        Ok(()) => true,
     }
 }
 
@@ -71,9 +101,8 @@ pub fn left(bot: Bot, user: u64, services: Arc<Services>) {
             let Some(store) = services.store.as_deref() else {
                 return Ok(());
             };
-            for link in store.stop_all_with(user).await? {
-                ended(&bot, &link, user, &services).await;
-            }
+            let links = store.stop_all_with(user).await?;
+            ended_all(&bot, &links, user, &services).await;
             Ok(())
         }
     });
@@ -143,6 +172,41 @@ mod tests {
         guard(&two, &bot, true).await;
         let on = words::guard_is_on(Label::Mum, EN);
         assert_eq!(texts(&calls, "sendMessage", two.helper).pop(), Some(on));
+    }
+
+    #[tokio::test]
+    async fn guard_off_is_told_long_after_it_went_on() {
+        let _turn = DUE.lock().await;
+        let Some((mut two, bot, calls)) = linked().await else {
+            return;
+        };
+        guard(&two, &bot, true).await;
+        // An hour later or after a restart, nothing about the connection is remembered.
+        let store = two.services.store.clone();
+        let services = crate::bot::tests::services();
+        services.guard.language(two.helper, Some(EN));
+        two.services = Arc::new(Services { store, ..services });
+        guard(&two, &bot, false).await;
+        two.store().age_family(two.protected, "11 minutes").await;
+        tell_due(&bot, two.store(), &two.services).await;
+        let told = texts(&calls, "sendMessage", two.helper).pop();
+        assert_eq!(told, Some(words::guard_is_off(Label::Mum, EN)));
+    }
+
+    #[tokio::test]
+    async fn news_that_could_not_be_sent_is_tried_again() {
+        let _turn = DUE.lock().await;
+        let Some((two, bot, calls)) = linked().await else {
+            return;
+        };
+        guard(&two, &bot, true).await;
+        guard(&two, &bot, false).await;
+        two.store().age_family(two.protected, "11 minutes").await;
+        let nowhere = Bot::new("0:test").set_api_url("http://127.0.0.1:9".parse().unwrap());
+        tell_due(&nowhere, two.store(), &two.services).await;
+        tell_due(&bot, two.store(), &two.services).await;
+        let told = texts(&calls, "sendMessage", two.helper).pop();
+        assert_eq!(told, Some(words::guard_is_off(Label::Mum, EN)));
     }
 
     #[tokio::test]

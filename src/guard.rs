@@ -580,8 +580,8 @@ impl Guard {
         self.under_day(("family tells", protected), FAMILY_TELLS_PER_DAY)
     }
 
-    pub fn allow_practice(&self, user: u64) -> bool {
-        self.under_day(("family practice", user), PRACTICE_ALERTS_PER_DAY)
+    pub fn allow_practice(&self, link: i64) -> bool {
+        self.under_day(("family practice", link), PRACTICE_ALERTS_PER_DAY)
     }
 
     pub fn give_back_family_alert(&self, alert: FamilyAlert) {

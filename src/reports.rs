@@ -69,12 +69,10 @@ pub async fn forget_reply(
     };
     match store.forget(user.id.0).await {
         Ok(forgotten) => {
+            family::ended_all(bot, &forgotten.links, user.id.0, services).await;
             // What can't be removed now is tried again every hour.
             if let Err(error) = suggest::remove_due(bot, store).await {
                 tracing::warn!(%error, "could not look up someone's suggestions");
-            }
-            for link in &forgotten.links {
-                family::ended(bot, link, user.id.0, services).await;
             }
             verdict::forgotten(forgotten.reports, lang)
         }

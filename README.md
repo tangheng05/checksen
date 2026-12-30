@@ -23,7 +23,7 @@ CheckSen is a free, open-source Telegram scam checker for Cambodia that doesn't 
 - **Khmer and English:** replies follow the language you write in, or the one you pick with `/lang`.
 - **Looks inside apps and files:** what an Android app can do, programs hidden in archives and documents, and apps behind links, with antivirus lookups. Files up to 150 MB with a local Bot API server.
 - **Guards groups:** `/protect` quietly watches a group with rules, AI and a virus scan, and warns about scams or deletes them.
-- **Guards private chats:** `/guard` tells only you when someone sends you a scam, using nothing outside CheckSen's server.
+- **Guards private chats:** `/guard` tells you when someone sends you a scam, using nothing outside CheckSen's server.
 - **Guards your family:** with `/family`, a relative who agreed gets a helper who is told the kind of scam and the time, never the message.
 - **Works in any chat:** type `@CheckSen_bot` and a message or link to get a short verdict you can send there.
 - **Teaches:** `/scams` explains thirteen common scams, `/quiz` lets you practise and challenge a friend, and "📣 Warn my family" shares a ready-made warning.
@@ -96,7 +96,7 @@ The other person never agreed to be checked, so these checks use nothing outside
 
 Send `/family`, choose who you want to protect and send them the link. They see who asks, and nothing happens until they accept. Once their `/guard` is on and finds a High risk message, you get an alert with the kind of scam and the time, plus what to say when you call. You never see the message or who sent it.
 
-One person can have 3 helpers and one helper can protect 5 people. An alert comes at most once in 6 hours for the same sender and 5 times a day. Helpers are told when the guard goes off, either person can stop at any time, and the protected person is reminded every month who their helpers are.
+One person can have 3 helpers and one helper can protect 5 people. An alert comes at most once in 6 hours for the same sender and 5 times a day. Helpers are told when the guard goes on or off, either person can stop at any time, and the protected person is reminded every month who their helpers are.
 
 ### In any chat
 
@@ -155,7 +155,7 @@ Data, labels and how they were collected are in [`evals/`](evals/README.md). A p
 | Suggestions | What you send with `/suggest` goes to our team's private Telegram group after you tap Send, without your name or ID. The bot saves only where it is there, under the same hash, and removes it after 30 days or when you send `/forget`. At most 3 a day |
 | Protected groups | `/protect` saves the group's chat ID and whether to delete scams, until `/unprotect` |
 | Counts | Checks per day by type, level and scam kind. No message, no person |
-| Language | The language you choose with `/lang` or write to the bot in privately, saved under a keyed hash of your Telegram ID and deleted 30 days after it last changed. Group members' languages stay in memory only |
+| Language | The language you choose with `/lang` or write to the bot in privately, saved under a keyed hash of your Telegram ID and deleted 30 days after it last changed, or once you have no family link if that is later. Group members' languages stay in memory only |
 
 `/forget` deletes every report, rating, suggestion, shared message, family link and saved language linked to you, but not copies the team already made of a shared message.
 

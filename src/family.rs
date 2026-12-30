@@ -85,6 +85,12 @@ impl Default for Family {
 impl Family {
     /// Who is told about this person now.
     async fn helpers(&self, protected: u64, store: &Store) -> Vec<Link> {
+        let known = self.known_helpers(protected, store).await;
+        known.unwrap_or_default()
+    }
+
+    /// None when the database doesn't answer and they weren't read lately.
+    async fn known_helpers(&self, protected: u64, store: &Store) -> Option<Vec<Link>> {
         let read = match store.hung_lately() {
             true => None,
             false => match store.helpers_of(protected).await {
@@ -101,10 +107,10 @@ impl Family {
                 self.links.insert(protected, links.clone());
                 links
             }
-            None => self.links.get(&protected).unwrap_or_default(),
+            None => self.links.get(&protected)?,
         };
         let wanted = links.iter().filter(|link| !self.is_stopped(link));
-        wanted.cloned().collect()
+        Some(wanted.cloned().collect())
     }
 
     fn stopped(&self, link: i64, by: u64) {
@@ -231,6 +237,11 @@ pub async fn open_invite(
             Ok(Some(invite)) if invite.helper == sender => &words::OWN,
             Ok(Some(invite)) => {
                 let helper = name(bot, invite.helper).await;
+                if helper.trim().is_empty() {
+                    // Nobody should accept without seeing who asks.
+                    bot::send(bot::answer(bot, to, words::FAILED.get(lang))).await?;
+                    return Ok(());
+                }
                 let page = bot::answer(bot, to, words::accept_page(&helper, lang))
                     .parse_mode(ParseMode::Html)
                     .reply_markup(InlineKeyboardMarkup::new([
@@ -265,13 +276,40 @@ pub async fn handle_callback(
     services: Arc<Services>,
 ) -> ResponseResult<()> {
     let answer = || bot.answer_callback_query(query.id.clone());
-    let (Some(message), Some(data)) = (query.regular_message(), query.data.as_deref()) else {
-        press::answer(answer()).await;
-        return Ok(());
-    };
     let user = query.from.id.0;
     let saved = services.store.as_deref();
     let lang = services.guard.saved_language(user, None, saved).await;
+    let data = query.data.as_deref();
+    let stops = data.and_then(|data| data.strip_prefix(STOP)?.parse().ok());
+    if let (Some(id), Some(store)) = (stops, saved) {
+        // Telegram may leave out an old message, and Stop must work all the same.
+        let page = query.regular_message();
+        let refused = match stop(store, id, user, &services).await {
+            Ok(Some(link)) => {
+                let shown = match page {
+                    Some(page) => {
+                        press::answer(answer()).await;
+                        show_stopped(&bot, page, lang).await
+                    }
+                    None => {
+                        let said = answer().text(words::STOPPED.get(lang));
+                        press::answer(said.show_alert(true)).await;
+                        Ok(())
+                    }
+                };
+                ended(&bot, &link, user, &services).await;
+                return shown;
+            }
+            Ok(None) => &words::NOT_ACTIVE,
+            Err(error) => failed(&error, "could not stop a family link"),
+        };
+        press::answer(answer().text(refused.get(lang)).show_alert(true)).await;
+        return Ok(());
+    }
+    let (Some(message), Some(data)) = (query.regular_message(), data) else {
+        press::answer(answer()).await;
+        return Ok(());
+    };
     if data == HOME {
         press::answer(answer()).await;
         return command(&bot, message, (user, lang), &services).await;
@@ -306,6 +344,7 @@ pub async fn handle_callback(
         match store.accept_invite(code, user).await {
             Ok(Accepted::Linked(link)) => {
                 press::answer(answer()).await;
+                hide_buttons(&bot, message).await;
                 let person = query.from.full_name();
                 return joined(&bot, message, link, &person, lang, &services).await;
             }
@@ -336,24 +375,31 @@ pub async fn handle_callback(
     } else if let Some(scam) = data.strip_prefix(CARD) {
         press::answer(answer()).await;
         return alert::card(&bot, message, scam, lang).await;
-    } else if let Some(id) = data.strip_prefix(STOP).and_then(|id| id.parse().ok()) {
-        // Before it's saved, so nobody is told anything more even if that fails.
-        services.family.stopped(id, user);
-        match store.stop_link(id, user).await {
-            Ok(Some(link)) => {
-                press::answer(answer()).await;
-                let shown = show_stopped(&bot, message, lang).await;
-                ended(&bot, &link, user, &services).await;
-                return shown;
-            }
-            Ok(None) => &words::NOT_ACTIVE,
-            Err(error) => failed(&error, "could not stop a family link"),
-        }
     } else {
         &words::NOT_ACTIVE
     };
     press::answer(answer().text(refused.get(lang)).show_alert(true)).await;
     Ok(())
+}
+
+async fn stop(
+    store: &Store,
+    id: i64,
+    user: u64,
+    services: &Services,
+) -> anyhow::Result<Option<Link>> {
+    // Before it's saved, so nobody is told anything more even if that fails.
+    services.family.stopped(id, user);
+    store.stop_link(id, user).await
+}
+
+/// At once, so nobody taps Accept again while the card is made.
+async fn hide_buttons(bot: &Bot, page: &Message) {
+    let hidden = bot::send(bot.edit_message_reply_markup(page.chat.id, page.id)).await;
+    if let Err(error) = hidden {
+        let error = errors::telegram(&error);
+        tracing::debug!(error, "could not hide the invite's buttons");
+    }
 }
 
 fn failed(error: &anyhow::Error, what: &'static str) -> &'static Text {
@@ -387,7 +433,18 @@ async fn joined(
     services: &Services,
 ) -> ResponseResult<()> {
     services.family.seen.invalidate(&link.protected);
-    let mut guard_on = services.owners.state(UserId(link.protected)) == Some(true);
+    let mut guard_on = match services.owners.state(UserId(link.protected)) {
+        Some(on) => on,
+        // Not heard of lately, but another helper's link may know.
+        None => match services.store.as_deref() {
+            Some(store) => {
+                let links = services.family.helpers(link.protected, store).await;
+                let mut guards = links.iter().map(|link| guard_of(link, today()));
+                guards.any(|guard| guard == words::Guard::On)
+            }
+            None => false,
+        },
+    };
     if guard_on {
         let saved = save_guard(bot, UserId(link.protected), true, Some(link.id), services).await;
         guard_on = saved.is_ok();
@@ -487,11 +544,32 @@ async fn show_stopped(bot: &Bot, page: &Message, lang: Lang) -> ResponseResult<(
         return bot::send(edit.reply_markup(keyboard)).await.map(drop);
     }
     bot::send(bot.send_message(page.chat.id, text).reply_markup(keyboard)).await?;
-    if let Err(error) = bot::send(bot.delete_message(page.chat.id, page.id)).await {
-        let error = errors::telegram(&error);
-        tracing::debug!(error, "could not delete a family card");
+    if bot::send(bot.delete_message(page.chat.id, page.id))
+        .await
+        .is_ok()
+    {
+        return Ok(());
+    }
+    // Older than two days, so it can only be changed: to a card without the photos.
+    let Some(empty) = card::Photos::default().card(lang).await else {
+        return Ok(());
+    };
+    let empty = InputMediaPhoto::new(InputFile::memory(empty).file_name("family.jpg"));
+    let edit = bot.edit_message_media(page.chat.id, page.id, InputMedia::Photo(empty));
+    if let Err(error) = bot::send(edit).await {
+        no_card(&error);
     }
     Ok(())
+}
+
+/// `ended` for all of someone's links, with nothing more sent about any of them from now on.
+pub async fn ended_all(bot: &Bot, links: &[Link], by: u64, services: &Services) {
+    for link in links {
+        services.family.stopped(link.id, by);
+    }
+    for link in links {
+        ended(bot, link, by, services).await;
+    }
 }
 
 /// Tells the other person that a link ended, but not why.
@@ -511,7 +589,7 @@ pub async fn ended(bot: &Bot, link: &Link, by: u64, services: &Services) {
 
 /// Saves that someone turned their guard on or off, however long it takes, and tells the helpers
 /// who thought it was off.
-pub fn guard_changed(bot: Bot, owner: UserId, services: Arc<Services>) {
+pub fn guard_changed(bot: Bot, owner: UserId, is_on: bool, services: Arc<Services>) {
     if services.store.is_none() {
         return;
     }
@@ -520,10 +598,9 @@ pub fn guard_changed(bot: Bot, owner: UserId, services: Arc<Services>) {
         let (bot, services) = (bot.clone(), services.clone());
         async move {
             let _turn = services.guard.turn(("family guard", owner)).await;
-            match services.owners.state(owner) {
-                Some(on) => save_guard(&bot, owner, on, None, &services).await,
-                None => Ok(()),
-            }
+            // The newest state, or this one when nothing is remembered any more.
+            let on = services.owners.state(owner).unwrap_or(is_on);
+            save_guard(&bot, owner, on, None, &services).await
         }
     });
 }
@@ -587,6 +664,15 @@ async fn language(user: u64, services: &Services) -> Lang {
 }
 
 async fn tell(bot: &Bot, user: u64, text: String, keyboard: Option<InlineKeyboardMarkup>) -> bool {
+    try_tell(bot, user, text, keyboard).await.is_ok()
+}
+
+async fn try_tell(
+    bot: &Bot,
+    user: u64,
+    text: String,
+    keyboard: Option<InlineKeyboardMarkup>,
+) -> ResponseResult<()> {
     let mut request = bot
         .send_message(UserId(user), text)
         .parse_mode(ParseMode::Html);
@@ -596,7 +682,7 @@ async fn tell(bot: &Bot, user: u64, text: String, keyboard: Option<InlineKeyboar
         let error = errors::telegram(error);
         tracing::debug!(error, "could not tell someone about their family");
     }
-    sent.is_ok()
+    sent.map(drop)
 }
 
 /// Their name in Telegram now, which is never saved. Empty when Telegram doesn't say.
@@ -878,6 +964,55 @@ pub(crate) mod tests {
             "chat": {"id": chat, "type": "private", "first_name": "x"},
             "photo": [{"file_id": "p", "file_unique_id": "p", "file_size": 9,
                 "width": 1280, "height": 720}]}))
+    }
+
+    #[tokio::test]
+    async fn a_guard_another_helper_knows_of_is_not_asked_for_again() {
+        let Some(two) = two().await else { return };
+        let (bot, calls) = two.telegram().await;
+        two.link(two.helper + 9_000_000_000, two.protected).await;
+        let on = two.store().set_family_guard(two.protected, true).await;
+        on.unwrap();
+        let code = two.invited().await;
+        taps(&bot, &two, two.protected, &format!("{YES}{code}")).await;
+        let shown = texts(&calls, "editMessageText", two.protected);
+        assert_eq!(shown, [words::accepted(HELPER, true, EN)]);
+        assert!(calls.of("sendAnimation").is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_invite_without_a_name_cannot_be_accepted() {
+        let Some(two) = two().await else { return };
+        let others = accepts(two.helper);
+        let (bot, calls) = telegram(move |method, body| match method {
+            "getChat" => {
+                json!({"ok": false, "error_code": 400, "description": "Bad Request"})
+            }
+            _ => others(method, body),
+        })
+        .await;
+        let text = format!("/start {INVITED}{}", two.invited().await);
+        says(&bot, &two, two.protected, "private", &text).await;
+        let page = calls.of("sendMessage").remove(0);
+        assert_eq!(page["text"], words::FAILED.get(EN));
+        assert!(buttons(&page).is_empty());
+    }
+
+    #[tokio::test]
+    async fn stop_works_when_telegram_leaves_the_message_out() {
+        let Some(two) = two().await else { return };
+        let (bot, calls) = two.telegram().await;
+        let data = format!("{STOP}{}", two.linked().await.id);
+        let update = read(&json!({"update_id": 2, "callback_query": {
+            "id": "q", "chat_instance": "i", "data": data,
+            "from": {"id": two.protected, "is_bot": false, "first_name": PROTECTED},
+            "message": {"message_id": 60, "date": 0,
+                "chat": {"id": two.protected, "type": "private", "first_name": PROTECTED}},
+        }}));
+        dispatch(&bot, &two.services, vec![update]).await;
+        assert_eq!(pop_ups(&calls), [words::STOPPED.get(EN)]);
+        assert!(two.store().people_of(two.helper).await.unwrap().is_empty());
+        assert_eq!(texts(&calls, "sendMessage", two.helper).len(), 1);
     }
 
     #[tokio::test]

@@ -251,10 +251,10 @@ pub fn accept_page(helper: &str, lang: Lang) -> String {
     let name = shown_name(helper, lang);
     match lang {
         Lang::Km => format!(
-            "👨‍👩‍👧 <b>{name} ចង់ជួយការពារអ្នកពីការបោកប្រាស់</b>\n\nបើមានអ្នកផ្ញើសារហានិភ័យខ្ពស់មកអ្នក ខ្ញុំនឹងប្រាប់អ្នក ហើយប្រាប់ {name} ដែរ អំពីប្រភេទនៃការបោកប្រាស់ និងម៉ោង។\n\n• {name} មិនឃើញសាររបស់អ្នក ឬអ្នកផ្ញើទេ។\n• អ្នកទាំងពីរនឹងឃើញឈ្មោះ និងរូប Telegram របស់គ្នា។\n• អ្នកអាចឈប់ពេលណាក៏បាន។\n\n⚠️ <b>យល់ព្រមតែពេលអ្នកស្គាល់គាត់ ហើយបាននិយាយគ្នារឿងនេះរួច។</b> ធនាគារ ប៉ូលិស និង CheckSen មិនផ្ញើ link បែបនេះទេ។"
+            "👨‍👩‍👧 <b>{name} ចង់ជួយការពារអ្នកពីការបោកប្រាស់</b>\n\nបើមានអ្នកផ្ញើសារហានិភ័យខ្ពស់មកអ្នក ខ្ញុំនឹងប្រាប់អ្នក ហើយប្រាប់ {name} ដែរ អំពីប្រភេទនៃការបោកប្រាស់ និងម៉ោង។\n\n• {name} មិនឃើញសាររបស់អ្នក ឬអ្នកផ្ញើទេ។\n• {name} ដឹងដែរ ពេលអ្នកបើក ឬបិទ /guard។\n• អ្នកទាំងពីរនឹងឃើញឈ្មោះ និងរូប Telegram របស់គ្នា។\n• អ្នកអាចឈប់ពេលណាក៏បាន។\n\n⚠️ <b>យល់ព្រមតែពេលអ្នកស្គាល់គាត់ ហើយបាននិយាយគ្នារឿងនេះរួច។</b> ធនាគារ ប៉ូលិស និង CheckSen មិនផ្ញើ link បែបនេះទេ។"
         ),
         Lang::En => format!(
-            "👨‍👩‍👧 <b>{name} wants to help protect you from scams</b>\n\nIf someone sends you a High risk message, I'll warn you, and also tell {name} the kind of scam and the time.\n\n• {name} never sees your messages or who sent them.\n• You'll see each other's Telegram name and photo.\n• You can stop at any time.\n\n⚠️ <b>Only accept if you know this person and have talked to them about it.</b> Banks, the police and CheckSen never send links like this."
+            "👨‍👩‍👧 <b>{name} wants to help protect you from scams</b>\n\nIf someone sends you a High risk message, I'll warn you, and also tell {name} the kind of scam and the time.\n\n• {name} never sees your messages or who sent them.\n• {name} also learns when your guard goes on or off.\n• You'll see each other's Telegram name and photo.\n• You can stop at any time.\n\n⚠️ <b>Only accept if you know this person and have talked to them about it.</b> Banks, the police and CheckSen never send links like this."
         ),
     }
 }
@@ -272,8 +272,8 @@ pub fn accepted(helper: &str, guard_on: bool, lang: Lang) -> String {
             "🛡 Your guard is already on, so there's nothing more to do.",
         ),
         false => lang.pick(
-            "នៅសល់មួយជំហានទៀត៖ បើកការការពារ។ សូមធ្វើតាមសារខាងក្រោម 👇",
-            "One more step: turn on the guard. Follow the message below 👇",
+            "នៅសល់មួយជំហានទៀត៖ បើកការការពារ។ សូមធ្វើតាមសារខាងក្រោម 👇\nបើអ្នកបើករួចហើយ មិនបាច់ធ្វើអ្វីទេ។",
+            "One more step: turn on the guard. Follow the message below 👇\nAlready on? Then there's nothing to do.",
         ),
     };
     format!("{connected}\n\n{next}")

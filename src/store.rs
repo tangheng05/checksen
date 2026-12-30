@@ -970,12 +970,20 @@ impl Store {
         .await
     }
 
-    /// A saved language is kept 30 days after it was last set.
+    /// A saved language is kept 30 days after it was last set, and longer for people in a family
+    /// link, so an alert never comes in the wrong one.
     pub async fn purge_languages(&self) -> anyhow::Result<u64> {
         self.timed(async {
+            let families = self.everyone_in_families().await?;
+            let kept: Vec<_> = families
+                .into_iter()
+                .map(|user| self.reporter_hash(user))
+                .collect();
             Ok(sqlx::query(
-                "DELETE FROM user_languages WHERE updated_at < now() - interval '30 days'",
+                "DELETE FROM user_languages WHERE updated_at < now() - interval '30 days'
+                     AND NOT user_hash = ANY($1)",
             )
+            .bind(kept)
             .execute(&self.pool)
             .await?
             .rows_affected())
@@ -1153,7 +1161,7 @@ mod tests {
             subject: "text",
             signals: Vec::new(),
         };
-        let calls: [BoxFuture<bool>; 37] = [
+        let calls: [BoxFuture<bool>; 39] = [
             Box::pin(store.ask().map(|done| done.is_err())),
             Box::pin(store.reporters_of(&site).map(|done| done.is_err())),
             Box::pin(store.next_to_review(0).map(|done| done.is_err())),
@@ -1215,6 +1223,16 @@ mod tests {
             Box::pin(store.stop_link(1, 1).map(|done| done.is_err())),
             Box::pin(store.stop_all_with(1).map(|done| done.is_err())),
             Box::pin(store.set_family_guard(1, true).map(|done| done.is_err())),
+            Box::pin(
+                store
+                    .next_news(family::News::GuardOff, 0)
+                    .map(|done| done.is_err()),
+            ),
+            Box::pin(
+                store
+                    .told_news(family::News::GuardOff, 1)
+                    .map(|done| done.is_err()),
+            ),
         ];
         let start = Instant::now();
         assert!(join_all(calls).await.into_iter().all(|failed| failed));
@@ -1716,8 +1734,26 @@ mod tests {
         .execute(&store.pool)
         .await
         .unwrap();
+        let (helper, protected) = (old + 1, old + 2);
+        let label = checksen::verdict::family::Label::Mum;
+        let code = store.create_invite(helper, label).await.unwrap().unwrap();
+        store.accept_invite(&code, protected).await.unwrap();
+        for user in [helper, protected] {
+            store.save_language(user, Lang::En).await.unwrap();
+            sqlx::query("UPDATE user_languages SET updated_at = now() - interval '90 days' WHERE user_hash = $1")
+                .bind(store.reporter_hash(user))
+                .execute(&store.pool)
+                .await
+                .unwrap();
+        }
         assert!(store.purge_languages().await.unwrap() >= 1);
         assert_eq!(store.language(old).await.unwrap(), None);
+        for user in [helper, protected] {
+            assert_eq!(store.language(user).await.unwrap(), Some(Lang::En));
+        }
+        store.stop_all_with(helper).await.unwrap();
+        store.purge_languages().await.unwrap();
+        assert_eq!(store.language(helper).await.unwrap(), None);
     }
 
     #[tokio::test]

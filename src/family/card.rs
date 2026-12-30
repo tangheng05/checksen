@@ -24,7 +24,7 @@ const HELPER_AT: (u32, u32) = (270, 440);
 const PROTECTED_AT: (u32, u32) = (1010, 440);
 const QUALITY: u8 = 90;
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Photos {
     helper: Option<Vec<u8>>,
     protected: Option<Vec<u8>>,

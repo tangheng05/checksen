@@ -80,8 +80,8 @@
     [
       "Family Guard with /family",
       [
-        "You and a relative both agree first. When a High risk message arrives, the helper learns only the kind of scam and the time, never the message or who sent it.",
-        "We save both people's Telegram IDs, encrypted, because the bot has to write to you. We also save who you protect, such as “Mum”, the day you connected, and whether /guard is on.",
+        "You and a relative both agree first. When a High risk message arrives, the helper learns only the kind of scam and the time, never the message or who sent it. They also learn when /guard goes on or off.",
+        "We save both people's Telegram IDs, encrypted, because the bot has to write to you. We also save who you protect, such as “Mum”, the day you connected, whether /guard is on, and the last day it worked.",
         "Your Telegram photos and names are shown only to the two of you. We don't save them.",
         "Kept until one of you taps Stop or sends <code>/forget</code>. An invite link works for 24 hours."
       ]
@@ -113,7 +113,7 @@
     [
       "Your language",
       [
-        "Kept for 30 days, linked only to a scrambled code of your Telegram ID."
+        "Kept for 30 days, or for as long as you use /family, linked only to a scrambled code of your Telegram ID."
       ]
     ],
     [

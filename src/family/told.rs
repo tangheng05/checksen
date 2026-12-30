@@ -62,7 +62,9 @@ pub async fn tell_family(
     let Some(store) = services.store.as_deref() else {
         return &words::OFF;
     };
-    let links = services.family.helpers(user, store).await;
+    let Some(links) = services.family.known_helpers(user, store).await else {
+        return &words::TELL_FAILED;
+    };
     if links.is_empty() {
         return &words::NO_HELPER;
     }
@@ -72,6 +74,7 @@ pub async fn tell_family(
         return &words::ALREADY_TOLD;
     }
     if !services.guard.allow_family_tell(user) {
+        told.invalidate(&(user, reply));
         return &words::TELL_FAILED;
     }
     let scam = alert::scam(about);
@@ -111,7 +114,7 @@ pub async fn practice(bot: &Bot, link: i64, user: u64, services: &Arc<Services>)
     if guard_of(&link, today()) != words::Guard::On {
         return &words::PRACTICE_NEEDS_GUARD;
     }
-    if !services.guard.allow_practice(user) {
+    if !services.guard.allow_practice(link.id) {
         return &words::ENOUGH_PRACTICE;
     }
     let at = Utc::now();
@@ -119,11 +122,10 @@ pub async fn practice(bot: &Bot, link: i64, user: u64, services: &Arc<Services>)
     let theirs = language(link.protected, services).await;
     let warning = words::PRACTICE_WARNING.get(theirs).to_owned();
     let links = [link];
-    let (helper, protected) = tokio::join!(
-        alert::to_all(bot, &links, Some(Scam::Codes), text, services),
-        super::tell(bot, links[0].protected, warning, None),
-    );
-    match helper && protected {
+    // The helper first, because the other message says they got theirs.
+    let sent = alert::to_all(bot, &links, Some(Scam::Codes), text, services).await
+        && super::tell(bot, links[0].protected, warning, None).await;
+    match sent {
         true => &words::PRACTICE_SENT,
         false => &words::PRACTICE_FAILED,
     }
@@ -198,8 +200,8 @@ mod tests {
         };
         dispatch(&bot, &two.services, vec![two.connection(true)]).await;
         let data = offered(&calls, two.helper, TRY).unwrap();
-        for _ in 0..4 {
-            taps(&bot, &two, two.helper, &data).await;
+        for user in [two.helper, two.protected, two.helper, two.protected] {
+            taps(&bot, &two, user, &data).await;
         }
         assert_eq!(pop_up(&calls), words::ENOUGH_PRACTICE.get(EN));
         let sent = texts(&calls, "sendMessage", two.protected);
@@ -275,6 +277,31 @@ mod tests {
             told.starts_with("🆘 <b>Mum says they were scammed"),
             "{told}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_tell_never_claims_what_did_not_happen() {
+        let Some((two, bot, _)) = linked().await else {
+            return;
+        };
+        let tell = async |services: &Arc<Services>, reply| {
+            tell_family(&bot, (two.protected, MessageId(reply)), "Codes", services).await
+        };
+        for reply in 0..10 {
+            assert_eq!(
+                tell(&two.services, reply).await.get(EN),
+                words::TOLD.get(EN)
+            );
+        }
+        for _ in 0..2 {
+            let over = tell(&two.services, 10).await;
+            assert_eq!(over.get(EN), words::TELL_FAILED.get(EN));
+        }
+        let down = Arc::new(Services {
+            store: Some(Arc::new(crate::store::Store::down())),
+            ..crate::bot::tests::services()
+        });
+        assert_eq!(tell(&down, 1).await.get(EN), words::TELL_FAILED.get(EN));
     }
 
     #[tokio::test]
