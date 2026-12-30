@@ -13,8 +13,9 @@ use jobs::{
 mod codes;
 mod installs;
 mod jobs;
+mod tricks;
 
-pub const RULES_VERSION: u32 = 39;
+pub const RULES_VERSION: u32 = 40;
 
 // Bare otp/pin only as whole Latin words, so "pink" or "shipping" don't count.
 const SECRET_CODE_KM: &str = r"(?:លេខកូដ(?:otp|pin|ផ្ទៀងផ្ទាត់|សម្ងាត់|\d+ខ្ទង់|ដែល(?:ទើបតែ)?(?:ទទួល|ផ្ញើ))|លេខសម្ងាត់|(?:^|[^a-z0-9])(?:otp|pin)(?:$|[^a-z0-9]))";
@@ -485,7 +486,7 @@ fn compile(pattern: &str) -> Regex {
 }
 
 static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
-    vec![
+    let mut rules = vec![
         Rule::new(
             Signal::OtpRequest,
             &[&format!(
@@ -1320,7 +1321,9 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             )],
             None,
         ),
-    ]
+    ];
+    rules.extend(tricks::rules());
+    rules
 });
 
 const HELD_AT_CUSTOMS: &str = r"(?:ជាប់|ឃាត់).{0,15}គយ|គយ.{0,15}ឃាត់";

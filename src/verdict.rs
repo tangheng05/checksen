@@ -1470,23 +1470,28 @@ fn is_only_the_tax(check: &Check, signal: Signal) -> bool {
 
 fn rule_category(signal: Signal) -> Option<ScamCategory> {
     Some(match signal {
-        Signal::OtpRequest | Signal::EverydayCode => ScamCategory::Otp,
+        Signal::OtpRequest | Signal::EverydayCode | Signal::ForwardsCalls => ScamCategory::Otp,
         Signal::LoanBait => ScamCategory::Loan,
         Signal::JobBait | Signal::PayToVerifyForWork | Signal::FakeHiring | Signal::HiringFee => {
             ScamCategory::Job
         }
-        Signal::PrizeBait => ScamCategory::Prize,
+        Signal::PrizeBait | Signal::FakeAid => ScamCategory::Prize,
         Signal::AccountThreat => ScamCategory::Account,
-        Signal::AuthorityThreat => ScamCategory::Authority,
+        Signal::AuthorityThreat | Signal::HandOverCash => ScamCategory::Authority,
         Signal::InvestmentBait => ScamCategory::Investment,
         Signal::AccountRental | Signal::MoveMoneyOut | Signal::ReturnTransfer => ScamCategory::Mule,
         Signal::FamilyImpersonation => ScamCategory::Family,
         Signal::TelegramTakeover
         | Signal::TelegramLogin
         | Signal::VoteLure
-        | Signal::GroupMovedBait => ScamCategory::Telegram,
+        | Signal::GroupMovedBait
+        | Signal::BotAccess => ScamCategory::Telegram,
         Signal::IdPhotoRequest => ScamCategory::Loan,
-        Signal::RemoteAccess | Signal::PayToVerify | Signal::CardOnPhone => ScamCategory::Account,
+        Signal::RemoteAccess
+        | Signal::PayToVerify
+        | Signal::CardOnPhone
+        | Signal::PaidProtection
+        | Signal::LinksDevice => ScamCategory::Account,
         Signal::MalwareFile
         | Signal::PasteCommand
         | Signal::InstallFromLink
@@ -1496,9 +1501,12 @@ fn rule_category(signal: Signal) -> Option<ScamCategory> {
         Signal::GamblingBait => ScamCategory::Gambling,
         Signal::Extortion => ScamCategory::Extortion,
         Signal::RecruitmentBait => ScamCategory::Recruitment,
-        Signal::ShopBait | Signal::WrongTransfer => ScamCategory::Shop,
+        Signal::ShopBait | Signal::WrongTransfer | Signal::SupplierOrder => ScamCategory::Shop,
         Signal::FakeDocument => ScamCategory::Authority,
-        Signal::RecoveryScam | Signal::BankNewsBait => ScamCategory::OtherScam,
+        Signal::RecoveryScam
+        | Signal::BankNewsBait
+        | Signal::ScanToReceive
+        | Signal::RomanceBait => ScamCategory::OtherScam,
         _ => return None,
     })
 }
@@ -2577,6 +2585,42 @@ fn reason(signal: Signal, lang: Lang) -> String {
         Signal::FakeTelegramUpdate => (
             "សារនេះប្រាប់ឱ្យអ្នក update Telegram តាម link ឬ file។ វាអាចជា app គ្រោះថ្នាក់។ សូម update តែតាម Google Play, App Store ឬ telegram.org ប៉ុណ្ណោះ។",
             "This message tells you to update Telegram from a link or file. It could be a harmful app. Update only from Google Play, the App Store or telegram.org.",
+        ),
+        Signal::FakeAid => (
+            "សារនេះថាអ្នកអាចទទួលបានជំនួយពីរដ្ឋ រួចសុំព័ត៌មានផ្ទាល់ខ្លួនរបស់អ្នក។ កុំបំពេញ ហើយកុំផ្ញើលេខកូដ។ សូមសួរសាលាឃុំ ឬសង្កាត់របស់អ្នកសិន។",
+            "This message says you can get government aid, then asks for your personal details. Don't fill anything in, and don't send a code. Ask your commune office first.",
+        ),
+        Signal::PaidProtection => (
+            "សារនេះលក់សេវាការពារគណនី ឬយកគណនីដែលត្រូវគេ hack មកវិញ។ គ្មានអ្នកណាក្រៅពី Facebook ឬ Telegram អាចធានារឿងនេះបានទេ។ កុំផ្ញើលុយ ឬ password។",
+            "This message sells protection for your account, or offers to get a hacked one back. Nobody outside Facebook or Telegram can promise that. Don't send money or your password.",
+        ),
+        Signal::HandOverCash => (
+            "សារនេះឱ្យអ្នកប្រគល់លុយសុទ្ធ ឬមាសទៅមន្ត្រី។ ប៉ូលិស និងធនាគារពិត មិនធ្វើបែបនេះទេ។ កុំឱ្យអ្វីទាំងអស់ ហើយសូមប្រាប់គ្រួសារអ្នកភ្លាម។",
+            "This message asks you to hand cash or gold to an officer. Real police and banks don't do this. Don't give them anything, and tell your family right away.",
+        ),
+        Signal::ForwardsCalls => (
+            "លេខដែលគេឱ្យចុចនេះ បង្វែរការហៅចូលរបស់អ្នកទៅលេខរបស់គេ។ គេអាចទទួលលេខកូដធនាគារជំនួសអ្នក។ កុំចុច។ បើចុចហើយ សូមចុច ##002# រួចចុចហៅ។",
+            "Dialling this number sends your calls to someone else's phone. They could get your bank codes instead of you. Don't dial it. If you already did, dial ##002# to stop it.",
+        ),
+        Signal::BotAccess => (
+            "សារនេះឱ្យអ្នកភ្ជាប់ bot ទៅគណនី Telegram របស់អ្នក ដើម្បីបានកាដូ។ Bot នោះអាចអានសាររបស់អ្នកបាន។ កុំភ្ជាប់ bot ដែលអ្នកមិនស្គាល់។",
+            "This message asks you to connect a bot to your Telegram account for a gift. That bot could read your messages. Don't connect a bot you don't know.",
+        ),
+        Signal::SupplierOrder => (
+            "សារនេះកម្មង់ទំនិញពីអ្នក រួចឱ្យអ្នកបង់លុយឱ្យអ្នកផ្គត់ផ្គង់របស់គេសិន។ អ្នកបោកប្រាស់បាត់ខ្លួនក្រោយអ្នកបង់លុយ។ កុំបង់លុយជំនួសអ្នកទិញ។",
+            "This message places an order with you, then asks you to pay their supplier first. Scammers disappear once you've paid. Don't pay for a buyer.",
+        ),
+        Signal::LinksDevice => (
+            "សារនេះឱ្យអ្នកវាយលេខកូដក្នុង WhatsApp ដើម្បីភ្ជាប់ទូរស័ព្ទ ឬកុំព្យូទ័ររបស់គេ។ គេអាចអានសារ និងផ្ញើសារជំនួសអ្នក។ កុំវាយលេខកូដនោះ។",
+            "This message asks you to type a code in WhatsApp that connects someone else's phone or computer. They could read your messages and write as you. Don't type that code.",
+        ),
+        Signal::ScanToReceive => (
+            "សារនេះឱ្យអ្នកស្កេន QR ដើម្បីទទួលលុយ។ ស្កេន QR គឺសម្រាប់បង់លុយ មិនមែនទទួលលុយទេ។ កុំស្កេន ហើយកុំបញ្ចូល PIN។",
+            "This message asks you to scan a QR code to receive money. Scanning a QR code is for paying, not for receiving. Don't scan it, and don't enter your PIN.",
+        ),
+        Signal::RomanceBait => (
+            "អ្នកផ្ញើថាខ្លួនធ្វើការនៅឆ្ងាយ ហើយសុំលុយពីអ្នក។ អ្នកបោកប្រាស់តែងធ្វើជាស្រឡាញ់ ឬរាប់អាន ដើម្បីយកលុយ។ កុំផ្ញើលុយទៅមនុស្សដែលអ្នកមិនធ្លាប់ជួប។",
+            "The sender says they work far away and asks you for money. Scammers often pretend to be in love or a friend to get money. Don't send money to someone you've never met.",
         ),
         Signal::CardOnPhone => (
             "សារនេះឱ្យអ្នកដាក់កាតធនាគារជាប់នឹងទូរស័ព្ទ។ អ្នកបោកប្រាស់អាចប្រើវិធីនេះដើម្បីយកលុយរបស់អ្នក។ កុំធ្វើតាម ហើយកុំបញ្ចូល PIN។ សូមតេទៅធនាគាររបស់អ្នក។",

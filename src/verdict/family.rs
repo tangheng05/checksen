@@ -81,16 +81,16 @@ pub const DECLINE_BUTTON: Text = text("ទេ", "No");
 pub const STOP_BUTTON: Text = text("✖️ ឈប់", "✖️ Stop");
 
 const HOW_IT_WORKS: Text = text(
-    "👨‍👩‍👧 <b>ការពារមនុស្សដែលអ្នកស្រលាញ់</b>\n🔔 បើអ្នកបោកប្រាស់ផ្ញើសារទៅគាត់តាម Telegram ខ្ញុំប្រាប់អ្នកដែរ ដើម្បីឱ្យអ្នកតេទៅគាត់ទាន់ពេល\n🙈 អ្នកដឹងតែប្រភេទ និងម៉ោង មិនឃើញសាររបស់គាត់ទេ\n✅ គាត់ត្រូវយល់ព្រមសិន ហើយអាចឈប់ពេលណាក៏បាន",
+    "👨‍👩‍👧 <b>ការពារមនុស្សដែលអ្នកស្រលាញ់</b>\n🔔 បើមានអ្នកបោកប្រាស់ផ្ញើសារទៅគាត់តាម Telegram ខ្ញុំប្រាប់អ្នកដែរ ឱ្យតេទៅគាត់ទាន់ពេល\n🙈 អ្នកឃើញតែប្រភេទបោកប្រាស់ និងម៉ោង មិនឃើញសារគាត់ទេ\n✅ គាត់ត្រូវយល់ព្រមសិន ហើយអាចឈប់ពេលណាក៏បាន",
     "👨‍👩‍👧 <b>Protect someone you love</b>\n🔔 If a scammer writes to them on Telegram, I'll tell you too, so you can call them in time\n🙈 You only see the kind of scam and the time, never their messages\n✅ They have to agree first, and can stop at any time",
 );
-pub const WHO: Text = text("តើអ្នកចង់ការពារនរណា?", "Who do you want to protect?");
+pub const WHO: Text = text("អ្នកចង់ការពារអ្នកណា?", "Who do you want to protect?");
 pub const IN_GROUP: Text = text(
     "សូមផ្ញើ /family មកខ្ញុំក្នុង chat ផ្ទាល់ (@CheckSen_bot)។",
     "Send me /family in our own chat (@CheckSen_bot).",
 );
 pub const OFF: Text = text(
-    "ពេលនេះមុខងារការពារគ្រួសារមិនទាន់ប្រើបានទេ។",
+    "ពេលនេះមិនអាចប្រើការពារគ្រួសារបានទេ។",
     "Family Guard isn't available right now.",
 );
 pub const FAILED: Text = text(

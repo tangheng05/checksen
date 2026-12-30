@@ -113,6 +113,15 @@ pub enum Signal {
     GroupMovedBait,
     FakeTelegramUpdate,
     CardOnPhone,
+    FakeAid,
+    PaidProtection,
+    HandOverCash,
+    ForwardsCalls,
+    BotAccess,
+    SupplierOrder,
+    LinksDevice,
+    ScanToReceive,
+    RomanceBait,
     FakeDocument,
     RecoveryScam,
     IdPhotoRequest,
@@ -250,6 +259,11 @@ impl Signal {
             | Self::GroupMovedBait
             | Self::FakeTelegramUpdate
             | Self::CardOnPhone
+            | Self::FakeAid
+            | Self::PaidProtection
+            | Self::SupplierOrder
+            | Self::ScanToReceive
+            | Self::RomanceBait
             | Self::Model { .. } => 0.5,
             Self::Lookalike(_)
             | Self::DisguisedLink
@@ -270,6 +284,10 @@ impl Signal {
             | Self::PayBeforeMeeting
             | Self::WrongTransfer
             | Self::RecoveryScam
+            | Self::HandOverCash
+            | Self::ForwardsCalls
+            | Self::BotAccess
+            | Self::LinksDevice
             | Self::PasteCommand
             | Self::RemoteAccess
             | Self::MalwareFile
@@ -300,7 +318,7 @@ impl Signal {
     }
 }
 
-const TEXT_RULE_SIGNALS: [(Signal, &str); 41] = [
+const TEXT_RULE_SIGNALS: [(Signal, &str); 50] = [
     (Signal::OtpRequest, "otp_request"),
     (Signal::EverydayCode, "everyday_code_request"),
     (Signal::UpfrontFee, "upfront_fee"),
@@ -330,6 +348,15 @@ const TEXT_RULE_SIGNALS: [(Signal, &str); 41] = [
     (Signal::GroupMovedBait, "group_moved_bait"),
     (Signal::FakeTelegramUpdate, "fake_telegram_update"),
     (Signal::CardOnPhone, "card_on_phone"),
+    (Signal::FakeAid, "fake_aid"),
+    (Signal::PaidProtection, "paid_protection"),
+    (Signal::HandOverCash, "hand_over_cash"),
+    (Signal::ForwardsCalls, "forwards_calls"),
+    (Signal::BotAccess, "bot_access"),
+    (Signal::SupplierOrder, "supplier_order"),
+    (Signal::LinksDevice, "links_device"),
+    (Signal::ScanToReceive, "scan_to_receive"),
+    (Signal::RomanceBait, "romance_bait"),
     (Signal::FakeDocument, "fake_document"),
     (Signal::RecoveryScam, "recovery_scam"),
     (Signal::IdPhotoRequest, "id_photo_request"),
