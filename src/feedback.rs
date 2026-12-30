@@ -90,7 +90,8 @@ async fn rate(
         Some((button, thanks)) => (Some(button), thanks),
         None => (None, &verdict::FEEDBACK_THANKS),
     };
-    if let Some(data) = &query.data {
+    // In a group the buttons stay, so one tap can't take them from everyone.
+    if let Some(data) = query.data.as_ref().filter(|_| message.chat.is_private()) {
         bot::replace_row(bot, message, data, button).await;
     }
     // Only the person who sent it can agree to share it, so only in their own chat.
@@ -248,6 +249,7 @@ mod tests {
             message["reply_to_message"] =
                 json!({"message_id": 1, "date": 1, "chat": message["chat"], "text": "hello"});
         }
+        let shown = message.clone();
         let query = serde_json::from_value(json!({
             "id": "q", "chat_instance": "i", "data": data, "message": message,
             "from": {"id": user, "is_bot": false, "first_name": "Sok"},
@@ -255,7 +257,8 @@ mod tests {
         handle_callback(bot, query.unwrap(), Arc::new(services))
             .await
             .unwrap();
-        let left = calls.of("editMessageReplyMarkup").remove(0);
+        let edits = calls.of("editMessageReplyMarkup");
+        let left = edits.into_iter().next().unwrap_or(shown);
         let toast = calls.of("answerCallbackQuery").remove(0);
         Some((
             left["reply_markup"]["inline_keyboard"].clone(),
@@ -324,6 +327,9 @@ mod tests {
                 return;
             };
             assert!(!buttons.to_string().contains("t.me"), "{n}: {buttons}");
+            // One tap in a group doesn't take the buttons from everyone.
+            let left = buttons.as_array().unwrap().len();
+            assert_eq!(left, if chat == "group" { 2 } else { 1 }, "{n}: {buttons}");
         }
     }
 }

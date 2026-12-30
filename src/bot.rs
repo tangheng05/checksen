@@ -40,10 +40,12 @@ use checksen::analyzers::{self, Check, Signal, Subject, khqr, text};
 use checksen::verdict::{self, Lang, Level, Step, Text};
 
 use crate::admin::{self, Admins};
+use crate::banner::{self, Banner};
 use crate::downloads::Downloads;
+use crate::family::{self, Family, told};
 use crate::guard::{Admission, GroupCheck, Guard, ModelCall, Reply, Summary};
 use crate::lists::Lists;
-use crate::private::Owners;
+use crate::private::{self, Owners};
 use crate::programs::{Ask, Found, Programs};
 use crate::protect::{self, Protected};
 use crate::reports;
@@ -75,10 +77,11 @@ const MAX_FRAGMENT_CHARS: usize = 40;
 const MAX_REMARK_CHARS: usize = 120;
 /// The longest command Telegram knows.
 const MAX_COMMAND_CHARS: usize = 32;
-const COMMANDS: [&str; 15] = [
+const COMMANDS: [&str; 16] = [
     "start",
     "lang",
     "guard",
+    "family",
     "help",
     "check",
     "scams",
@@ -141,9 +144,8 @@ pub struct Services {
     pub ai: verdict::Ai,
     /// The transcriber for voice, with a longer timeout than screenshots need.
     pub listener: Option<Arc<dyn Transcriber>>,
-    /// Inline mode is on, so a button can put a message into another chat.
-    pub inline: bool,
     pub owners: Owners,
+    pub family: Family,
     pub downloads: Downloads,
     pub programs: Programs,
     /// Checks off the update queue, which are finished before stopping.
@@ -189,6 +191,9 @@ struct Outcome {
     presses: bool,
     /// A question that AI may answer better.
     asks: bool,
+    was_scammed: bool,
+    /// Why the person sent it, as AI read their words.
+    intent: Option<Intent>,
 }
 
 impl Outcome {
@@ -207,6 +212,8 @@ impl Outcome {
             donation: None,
             presses: false,
             asks: false,
+            was_scammed: false,
+            intent: None,
         }
     }
 
@@ -226,6 +233,8 @@ impl Outcome {
             donation: None,
             presses: false,
             asks: false,
+            was_scammed: false,
+            intent: None,
         }
     }
 
@@ -239,9 +248,61 @@ impl Outcome {
             },
             _ => Self {
                 asks: ai_may_answer(intent),
+                was_scammed: intent == Intent::AlreadyScammed,
                 ..Self::text(text, cacheable)
             },
         })
+    }
+
+    /// Puts the steps first for someone whose own words say they already paid, sent a code or
+    /// opened something.
+    fn help_first(&mut self, msg: &Message, lang: Lang, ai: verdict::Ai) {
+        if self.preface.is_some() || msg.forward_origin().is_some() {
+            return;
+        }
+        let caption = msg
+            .caption()
+            .map(|caption| own_words(msg).unwrap_or(caption));
+        let said = self.heard.as_deref().filter(|_| msg.voice().is_some());
+        let links = msg.text().filter(|_| !urls_in(msg).is_empty());
+        let links = links.map(|text| own_words(msg).unwrap_or(text));
+        let told = |intent| {
+            self.intent == Some(intent)
+                || [caption, said, links].into_iter().flatten().any(|words| {
+                    intent::decide(intent::detect(words), None, words, false) == intent
+                })
+        };
+        let Some(intent) = [Intent::AlreadyScammed, Intent::OpenedFile]
+            .into_iter()
+            .find(|&intent| told(intent))
+        else {
+            return;
+        };
+        let checks = match &self.body {
+            Body::Checks(checks) => checks.as_slice(),
+            _ => &[],
+        };
+        let is_link = |check: &Check| matches!(check.subject, Subject::Link(_));
+        let has_thing =
+            |check: &Check| !matches!(check.subject, Subject::Text) || is_flagged(check);
+        if !checks.iter().any(has_thing) {
+            if let Some(answer) = Self::answer(intent, lang, ai, self.cacheable) {
+                *self = answer;
+            }
+            return;
+        }
+        // A warning about a file already ends with these steps.
+        let has_steps =
+            |check: &Check| matches!(check.subject, Subject::File(_)) && is_flagged(check);
+        self.preface = match intent {
+            Intent::OpenedFile if checks.iter().any(has_steps) => None,
+            Intent::OpenedFile if checks.iter().any(is_link) => {
+                Some(verdict::OPENED_PAGE.get(lang))
+            }
+            Intent::OpenedFile => Some(verdict::OPENED_FILE.get(lang)),
+            _ => verdict::answer(intent, lang, ai),
+        };
+        self.was_scammed = intent == Intent::AlreadyScammed;
     }
 
     /// Pagodas and churches ask for donations with a QR too, so that alone gets a reminder
@@ -292,6 +353,7 @@ impl Outcome {
             Body::Text(text) => Reply {
                 text,
                 asks: self.asks,
+                was_scammed: self.was_scammed,
                 ..Reply::default()
             },
             Body::AskDevice => Reply {
@@ -375,6 +437,7 @@ impl Outcome {
                     high_by_model,
                     link_only: None,
                     asks: self.asks,
+                    was_scammed: self.was_scammed,
                 }
             }
         };
@@ -469,7 +532,7 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
     let fixed = match command {
         Some("forget") => {
             let user = msg.from.as_ref();
-            let reply = reports::forget_reply(&bot, services.store.as_deref(), user, lang).await;
+            let reply = reports::forget_reply(&bot, &services, user, lang).await;
             guard.forget_language(sender);
             guard.forget_talk(sender);
             send(answer(&bot, target, reply)).await?;
@@ -487,6 +550,15 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         Some("start") if command_args(&msg) == Some("quiz") => {
             return quiz::send(&bot, target, lang).await;
         }
+        Some("family") => {
+            return family::command(&bot, target, (sender, lang), &services).await;
+        }
+        Some("start")
+            if let Some(code) =
+                command_args(&msg).and_then(|args| args.strip_prefix(family::INVITED)) =>
+        {
+            return family::open_invite(&bot, target, code, (sender, lang), &services).await;
+        }
         // The steps say "here", which is only right in the person's own chat.
         Some("guard") if msg.chat.is_private() => Some(verdict::GUARD_HOW.get(lang)),
         Some("guard") => Some(verdict::GUARD_IN_GROUP.get(lang)),
@@ -501,9 +573,15 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         _ => own.map(|text| text.get(lang)),
     };
     if let Some(text) = fixed {
+        if text == verdict::GUARD_HOW.get(lang) {
+            let (chat, owners) = (target.chat.id, &services.owners);
+            return private::send_steps(&bot, chat, Some(target.id), lang, owners).await;
+        }
         let mut reply = answer(&bot, target, text);
         if msg.chat.is_private() && text == verdict::WELCOME.get(lang) {
-            reply = reply.reply_markup(welcome::keyboard(lang));
+            reply = reply
+                .reply_markup(welcome::keyboard(lang))
+                .link_preview_options(Banner::Welcome.above(lang));
         }
         send(reply).await?;
         return Ok(());
@@ -623,7 +701,8 @@ fn unchecked(msg: &Message, ai: verdict::Ai, lang: Lang) -> &'static str {
 }
 
 pub async fn send_guide(bot: &Bot, to: &Message, lang: Lang) -> ResponseResult<()> {
-    let guide = answer(bot, to, verdict::scams_guide(lang));
+    let guide =
+        answer(bot, to, verdict::scams_guide(lang)).link_preview_options(Banner::Scams.above(lang));
     send(guide.reply_markup(guide::keyboard(lang))).await?;
     Ok(())
 }
@@ -777,7 +856,15 @@ async fn respond(
             ..Reply::default()
         });
     }
-    let keyboard = |reply: &Reply| buttons(services, reply, target.chat.is_private(), lang);
+    let tells = private && told::is_offered(&reply, sender, services).await;
+    let keyboard = |reply: &Reply| match tells {
+        // Instead of "Warn my family", since two such buttons would only confuse.
+        true => {
+            let keyboard = buttons(services, reply, false, lang);
+            Some(told::add_tell_button(keyboard, reply, lang))
+        }
+        false => buttons(services, reply, private, lang),
+    };
     let Some((sent, context)) = progress.finish(&reply, keyboard).await? else {
         return Ok(());
     };
@@ -862,7 +949,7 @@ pub fn buttons(
         return Some(devices::keyboard());
     }
     let keyboard = reports::keyboard(services.store.as_deref(), &services.guard, reply, lang);
-    if private && services.inline {
+    if private {
         share::add_button(keyboard, reply, lang)
     } else {
         keyboard
@@ -960,7 +1047,8 @@ async fn group_check(
 ) -> (Option<Arc<Reply>>, Option<Arc<Reply>>) {
     let quiet = quiet_check(bot, msg, me, services, opened).await;
     let warning = quiet.clone().filter(|reply| {
-        worth_warning(reply) && services.guard.first_warning(msg.chat.id.0, msg.id.0)
+        let high = severity(reply) == 2;
+        worth_warning(reply) && services.guard.first_warning(msg.chat.id.0, msg.id.0, high)
     });
     (quiet, warning)
 }
@@ -1892,7 +1980,7 @@ pub fn own_page(msg: &Message) -> bool {
         .and_then(|options| options.url.as_deref());
     msg.text().is_some_and(verdict::is_own_page)
         && buttons_hide_nothing
-        && previewed.is_none_or(links_to_this_bot)
+        && previewed.is_none_or(|url| links_to_this_bot(url) || banner::is_ours(url))
         && !entities(msg).iter().any(|entity| hides(entity.kind()))
 }
 
@@ -2001,6 +2089,11 @@ fn typed_words(msg: &Message, me: &Me) -> Option<Added> {
 /// Other questions have fixed answers with contacts, or promises that must be exact.
 fn ai_may_answer(intent: Intent) -> bool {
     matches!(intent, Intent::OtherQuestion | Intent::AsksAboutCodes)
+}
+
+/// What AI read, unless the words may be someone else's.
+fn own_intent(msg: &Message, reading: &Reading) -> Option<Intent> {
+    reading.intent.filter(|_| own_words(msg).is_none())
 }
 
 fn needs_help(intent: Intent) -> bool {
@@ -2154,6 +2247,7 @@ fn cache_key(guard: &Guard, msg: &Message, lang: Lang, care: Care) -> Option<u64
         msg.caption().unwrap_or_default(),
         sender(msg),
         from_telegram(msg),
+        msg.forward_origin().is_some(),
     );
     if let Some(photo) = largest_photo(msg) {
         return Some(guard.key((
@@ -2261,6 +2355,9 @@ async fn check(
     };
     if let Body::Checks(checks) = &mut outcome.body {
         flag_disguised_links(checks, msg, progress.care);
+    }
+    if progress.care == Care::Asked && progress.added.is_none() {
+        outcome.help_first(msg, lang, services.ai);
     }
     let sender = sender(msg);
     if let Some(sender) = &sender {
@@ -2717,6 +2814,7 @@ async fn check_text(
         };
         let outcome = Outcome {
             asks: added.plain && ai_may_answer(intent),
+            was_scammed: added.plain && intent == Intent::AlreadyScammed,
             ..Outcome::text(text, cacheable)
         };
         return (outcome, None);
@@ -2724,6 +2822,7 @@ async fn check_text(
     let outcome = match verdict::answer(intent, lang, services.ai) {
         Some(answer) if intent == Intent::AlreadyScammed && flagged => Outcome {
             preface: Some(answer),
+            was_scammed: true,
             ..verdict
         },
         Some(_) if !flagged => {
@@ -3030,16 +3129,20 @@ async fn with_caption(
     services: &Services,
     progress: &Progress<'_>,
 ) -> Outcome {
-    let mut reportable = Vec::new();
+    let (mut reportable, mut intent) = (Vec::new(), None);
     if let Some(caption) = msg.caption() {
         let turn = progress.model(CLASSIFIER_BUDGET);
-        let (mut caption_checks, _, found) =
+        let (mut caption_checks, reading, found) =
             text_checks(caption, urls, false, services, progress, turn).await;
         join_install(&mut caption_checks, &mut checks);
         checks.extend(caption_checks);
         reportable = found;
+        intent = own_intent(msg, &reading);
     }
-    Outcome::of(checks).reporting(reportable)
+    Outcome {
+        intent,
+        ..Outcome::of(checks).reporting(reportable)
+    }
 }
 
 /// Scans a file and looks inside it, sent to the bot or behind a link. Gives up its `turn` once it
@@ -3295,11 +3398,19 @@ async fn fetch(
     services: &Services,
     progress: &Progress<'_>,
 ) -> anyhow::Result<Vec<u8>> {
-    // Asking for a file can save it to the disk, where a private one must not stay.
-    anyhow::ensure!(
-        progress.care != Care::Private || services.downloads.deletes().await,
-        "files can't be deleted"
-    );
+    match progress.care {
+        Care::Private => fetch_private(bot, id, services).await,
+        _ => fetch_any(bot, id, services).await,
+    }
+}
+
+/// Asking for a file can save it to the disk, where a private one must not stay.
+pub async fn fetch_private(bot: &Bot, id: &FileId, services: &Services) -> anyhow::Result<Vec<u8>> {
+    anyhow::ensure!(services.downloads.deletes().await, "files can't be deleted");
+    fetch_any(bot, id, services).await
+}
+
+async fn fetch_any(bot: &Bot, id: &FileId, services: &Services) -> anyhow::Result<Vec<u8>> {
     let file = bot.get_file(id.clone()).await?;
     // A local Bot API server saves the file itself and returns its absolute path.
     if file.path.starts_with('/') {
@@ -3630,6 +3741,7 @@ async fn check_voice(
         text_checks(&message, urls_in(msg), true, services, progress, budget).await;
     let outcome = Outcome {
         heard: Some(transcript),
+        intent: own_intent(msg, &reading).filter(|_| msg.voice().is_some()),
         ..Outcome::of(checks).reporting(reportable)
     };
     (outcome, reading.kind)
@@ -3673,6 +3785,7 @@ async fn caption_or(
     (
         Outcome {
             cacheable,
+            intent: own_intent(msg, &reading),
             ..outcome
         },
         reading.kind,
@@ -3707,28 +3820,20 @@ fn urls_in(msg: &Message) -> Vec<Url> {
     let preview = msg
         .link_preview_options()
         .filter(|options| !options.is_disabled)
-        .and_then(|options| url_from_entity_text(options.url.as_deref()?));
+        .and_then(|options| options.url.as_deref())
+        .filter(|url| !banner::is_ours(url))
+        .and_then(url_from_entity_text);
     let first = usize::from(preview.is_some());
     for url in preview.into_iter().chain(linked).chain(buttons) {
-        // One link per site, so a different site further down still gets checked.
-        let repeats = |seen: &Url| {
-            bare_host(seen) == bare_host(&url)
-                && (link::stands_out(seen) || !link::stands_out(&url))
-        };
-        if !urls.iter().any(repeats) {
+        if !urls.iter().any(|seen| link::repeats(&url, seen)) {
             urls.push(url);
         }
     }
     if urls.len() > MAX_LINKS_PER_MESSAGE {
-        urls[first..].sort_by_key(|url| !link::stands_out(url));
+        link::most_telling_first(&mut urls[first..]);
     }
     urls.truncate(MAX_LINKS_PER_MESSAGE);
     urls
-}
-
-fn bare_host(url: &Url) -> Option<&str> {
-    url.host_str()
-        .map(|host| host.strip_prefix("www.").unwrap_or(host))
 }
 
 /// The message without its links, which are Latin letters whatever language the sender speaks.
@@ -4842,7 +4947,7 @@ pub mod tests {
     }
 
     #[test]
-    fn only_a_private_chat_with_inline_mode_on_offers_to_warn_family() {
+    fn only_a_private_chat_offers_to_warn_family() {
         let reply = Reply {
             html: true,
             scam: Some(verdict::Scam::Codes),
@@ -4854,9 +4959,7 @@ pub mod tests {
             }),
             ..Reply::default()
         };
-        let mut services = services();
-        assert_eq!(buttons(&services, &reply, true, Lang::En), None);
-        services.inline = true;
+        let services = services();
         assert_eq!(buttons(&services, &reply, false, Lang::En), None);
         // No database here, so the warning is the only button.
         let keyboard = buttons(&services, &reply, true, Lang::En).unwrap();
@@ -4997,6 +5100,8 @@ pub mod tests {
         ] {
             assert!(own_page(&previewing(options.clone())), "{options}");
         }
+        let banner = previewing(serde_json::json!(Banner::Quiz.above(Lang::En)));
+        assert!(own_page(&banner) && urls_in(&banner).is_empty());
         for url in [
             "https://aba-verify.top",
             "https://t.me/CheckSen_bot_help",
@@ -5226,7 +5331,18 @@ pub mod tests {
                 let sent = serde_json::to_value(&msg).unwrap();
                 let (bot, calls) = telegram(move |_, _| ok(sent.clone())).await;
                 handle(bot, msg, me(), Arc::new(services())).await.unwrap();
-                let shown = calls.of("sendMessage").remove(0)["text"].clone();
+                let video = calls.of("sendAnimation").pop();
+                assert_eq!(video.is_some(), steps && chat == "private");
+                let sent = video.unwrap_or_else(|| calls.of("sendMessage").remove(0));
+                // An upload carries its buttons as text.
+                let markup = match sent["reply_markup"].as_str() {
+                    Some(markup) => serde_json::from_str(markup).unwrap(),
+                    None => sent["reply_markup"].clone(),
+                };
+                let copied = &markup["inline_keyboard"][0][0]["copy_text"]["text"];
+                assert_eq!(copied == "CheckSen_bot", steps && chat == "private");
+                let shown = [&sent["caption"], &sent["text"]];
+                let shown = shown.into_iter().find(|text| !text.is_null()).unwrap();
                 // The steps say "here", which would be wrong in a group.
                 let expected = match (steps, chat) {
                     (true, "private") => verdict::GUARD_HOW.get(Lang::Km),
@@ -5292,15 +5408,10 @@ pub mod tests {
             signals: vec![Signal::FakeBankApp("ABA")],
         };
         let (reply, _) = Outcome::of(vec![file]).finish(verdict::About::default(), Lang::En);
-        let mut services = services();
-        services.inline = true;
-        let rows = buttons(&services, &reply, true, Lang::En)
+        let rows = buttons(&services(), &reply, true, Lang::En)
             .unwrap()
             .inline_keyboard;
-        assert_eq!(
-            rows[0][0].kind,
-            InlineKeyboardButtonKind::SwitchInlineQuery("warn:Apps:en".to_owned())
-        );
+        assert_eq!(rows[0][0].text, verdict::WARN_BUTTON.get(Lang::En));
     }
 
     #[test]
@@ -5644,8 +5755,8 @@ pub mod tests {
             protected: Protected::default(),
             ai: verdict::Ai::Off,
             listener: None,
-            inline: false,
             owners: Owners::default(),
+            family: Family::default(),
             downloads: Downloads::default(),
             programs: Programs::default(),
             running: TaskTracker::new(),
@@ -7563,8 +7674,8 @@ pub mod tests {
             alert_channel: _,
             protected: _,
             ai: _,
-            inline: _,
             owners: _,
+            family: _,
             downloads: _,
             running: _,
             writers: _,
@@ -7866,6 +7977,74 @@ pub mod tests {
             json["caption"] = caption.into();
         }
         serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn someone_already_scammed_gets_the_steps_first_however_they_say_it() {
+        let voice = |forwarded: bool| {
+            let mut json = serde_json::json!({
+                "message_id": 8, "date": 0,
+                "chat": {"id": 7, "type": "private", "first_name": "Sok"},
+                "from": {"id": 7, "is_bot": false, "first_name": "Sok"},
+                "voice": {"file_id": "v", "file_unique_id": "v1", "duration": 5,
+                          "mime_type": "audio/ogg", "file_size": 8},
+            });
+            if forwarded {
+                json["forward_origin"] = serde_json::json!({
+                    "type": "hidden_user", "sender_user_name": "Dara", "date": 0});
+            }
+            serde_json::from_value::<Message>(json).unwrap()
+        };
+        let helped = |msg: &Message, heard: Option<&str>, checks: Vec<Check>| {
+            let mut outcome = Outcome {
+                heard: heard.map(str::to_owned),
+                ..Outcome::of(checks)
+            };
+            outcome.help_first(msg, Lang::En, verdict::Ai::Off);
+            outcome.finish(verdict::About::default(), Lang::En).0
+        };
+        let steps = verdict::answer(Intent::AlreadyScammed, Lang::En, verdict::Ai::Off).unwrap();
+        let first = verdict::escape(steps.lines().next().unwrap());
+        for paid in [
+            "I already gave them my OTP, what do I do?",
+            "ខ្ញុំបានផ្ទេរលុយទៅគេហើយ ធ្វើម៉េចទៅ?",
+        ] {
+            let plain = text::check(paid);
+            let reply = helped(&voice(false), Some(paid), vec![plain.clone()]);
+            assert!(reply.was_scammed && reply.text == steps, "{}", reply.text);
+            let theirs = helped(&voice(true), Some(paid), vec![plain]);
+            assert!(!theirs.was_scammed, "{}", theirs.text);
+
+            let receipt = picture(Some(paid));
+            let qr = khqr::check(KHQR);
+            let reply = helped(&receipt, None, vec![qr]);
+            assert!(reply.was_scammed && reply.text.starts_with(&first));
+            assert!(reply.text.contains("Recipient") || reply.text.contains("QR"));
+        }
+
+        let opened = "I already clicked and opened this, what should I do?";
+        let link = Check {
+            subject: Subject::Link(link::LinkInfo {
+                host: "evil.example".to_owned(),
+                redirected_to: None,
+                age_days: None,
+                site: None,
+                title: None,
+                in_file: false,
+                unread: false,
+            }),
+            signals: Vec::new(),
+        };
+        let reply = helped(&picture(Some(opened)), None, vec![link]);
+        assert!(reply.text.contains("Typed a password?"), "{}", reply.text);
+        let reply = helped(&picture(Some(opened)), None, Vec::new());
+        assert!(reply.devices);
+        let reply = helped(
+            &picture(Some("is this real?")),
+            None,
+            vec![text::check("hi")],
+        );
+        assert!(!reply.was_scammed && !reply.devices);
     }
 
     #[tokio::test]

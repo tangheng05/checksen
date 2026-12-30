@@ -4,6 +4,8 @@
 use ring::digest::{self, Context, SHA256, SHA512};
 use ring::signature::{self, UnparsedPublicKey, VerificationAlgorithm};
 
+const MAX_KEY_BYTES: usize = 4 * 1024;
+const MAX_CERTIFICATE_BYTES: usize = 64 * 1024;
 const MAGIC: &[u8] = b"APK Sig Block 42";
 /// v3.1, v3 and v2, which begin alike.
 const SCHEMES: [u32; 3] = [0x1b93_ad61, 0xf053_68c0, 0x7109_871a];
@@ -54,6 +56,10 @@ fn verified(
     let mut parts_signed = signed;
     let mut listed = parts_signed.part()?;
     let certificate = parts_signed.part()?.part()?.0;
+    // Looking for a huge key in a huge certificate would take hours.
+    if key.len() > MAX_KEY_BYTES || certificate.len() > MAX_CERTIFICATE_BYTES {
+        return None;
+    }
     let holds = |words: &[u8]| certificate.windows(words.len()).any(|part| part == words);
     if key.is_empty() || !holds(key) || PUBLIC_KEYS.iter().any(|words| holds(words)) {
         return None;
@@ -376,6 +382,18 @@ pub(crate) mod tests {
             assert!(makers(&with_block(&app, SCHEMES[2], &signer)).is_empty());
         }
         assert!(makers(b"").is_empty() && makers(b"PK\x05\x06").is_empty());
+    }
+
+    #[test]
+    fn a_huge_made_up_key_takes_no_time() {
+        let (certificate, mut key) = (vec![0; 3 << 20], vec![0; 1 << 20]);
+        *key.last_mut().unwrap() = 1;
+        let data = [part(&[]), part(&part(&certificate))].concat();
+        let signer = part(&[part(&data), part(&[]), part(&key)].concat());
+        let app = with_block(&unsigned(b"content"), SCHEMES[2], &signer);
+        let start = std::time::Instant::now();
+        assert!(makers(&app).is_empty());
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
     }
 
     #[test]

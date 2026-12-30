@@ -1,22 +1,31 @@
-//! What people pass on through inline mode: "Warn my family", built from the guide's card
-//! alone so nothing from the checked message goes along, and a quiz score.
+//! What people pass on: "Warn my family", built from the guide's card alone so nothing from the
+//! checked message goes along, and a quiz score.
 
 use teloxide::types::{
     InlineKeyboardButton, InlineKeyboardMarkup, InlineQueryResult, InlineQueryResultArticle,
     InputMessageContent, InputMessageContentText,
 };
+use url::Url;
 
-use checksen::verdict::quiz::{CHALLENGE_BUTTON, shared_score};
-use checksen::verdict::{self, Lang, Level, Scam};
+use checksen::verdict::quiz::{self, CHALLENGE_BUTTON, shared_score};
+use checksen::verdict::{self, Lang, Scam};
 
 use crate::guard::Reply;
 
 const WARN: &str = "warn:";
 const QUIZ: &str = "quiz:";
 
-/// The inline query behind "Challenge a friend", in the language the quiz was played in.
-pub fn quiz_query(score: usize, lang: Lang) -> String {
-    format!("{QUIZ}{score}:{}", lang.code())
+/// Opens the list of chats with a message already written, so all that's left is Send.
+pub fn send_on(label: &str, link: &str, words: &str) -> InlineKeyboardButton {
+    let written = [("url", link), ("text", words)];
+    let url = Url::parse_with_params("https://t.me/share/url", written).expect("a valid link");
+    InlineKeyboardButton::url(label, url)
+}
+
+/// "Challenge a friend", with a quiz score.
+pub fn challenge(score: usize, lang: Lang) -> InlineKeyboardButton {
+    let words = quiz::challenge(score, lang);
+    send_on(CHALLENGE_BUTTON.get(lang), quiz::LINK, &words)
 }
 
 /// Adds the button under a High risk reply about a scam the guide covers.
@@ -25,17 +34,11 @@ pub fn add_button(
     reply: &Reply,
     lang: Lang,
 ) -> Option<InlineKeyboardMarkup> {
-    let high_risk = reply
-        .summary
-        .as_ref()
-        .is_some_and(|summary| summary.level == Level::HighRisk.name());
-    let Some(scam) = reply.scam.filter(|_| high_risk) else {
+    let Some(scam) = reply.scam.filter(|_| reply.is_high_risk()) else {
         return keyboard;
     };
-    let button = InlineKeyboardButton::switch_inline_query(
-        verdict::WARN_BUTTON.get(lang),
-        format!("{WARN}{scam:?}:{}", lang.code()),
-    );
+    let label = verdict::WARN_BUTTON.get(lang);
+    let button = send_on(label, verdict::BOT_LINK, &scam.alert(lang));
     Some(keyboard.unwrap_or_default().append_row([button]))
 }
 
@@ -53,7 +56,7 @@ fn quiz_score(query: &str, saved: Lang) -> Option<(usize, Lang)> {
     Some((score, lang))
 }
 
-/// The warning or quiz score an inline query from one of those buttons asks for.
+/// The quiz score or the warning from a button sent before these opened a link.
 pub fn result(query: &str, lang: Lang) -> Option<InlineQueryResult> {
     if let Some((score, lang)) = quiz_score(query, lang) {
         let text = InputMessageContentText::new(shared_score(score, lang));
@@ -77,6 +80,7 @@ pub fn result(query: &str, lang: Lang) -> Option<InlineQueryResult> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use checksen::verdict::Level;
     use teloxide::types::InlineKeyboardButtonKind;
 
     use crate::guard::Summary;
@@ -109,12 +113,49 @@ mod tests {
             assert_eq!(rows.len(), 2);
             assert_eq!(rows[0], rated.inline_keyboard[0]);
             assert_eq!(rows[1][0].text, label);
-            let query = format!("warn:Codes:{}", lang.code());
-            assert_eq!(
-                rows[1][0].kind,
-                InlineKeyboardButtonKind::SwitchInlineQuery(query)
-            );
+            assert_eq!(passed_on(&rows[1][0]), Scam::Codes.alert(lang));
             assert!(add_button(None, &high, lang).is_some());
+        }
+    }
+
+    /// The words a button writes in the chat someone picks.
+    fn passed_on(button: &InlineKeyboardButton) -> String {
+        let InlineKeyboardButtonKind::Url(url) = &button.kind else {
+            panic!("{button:?}");
+        };
+        assert!(url.as_str().starts_with("https://t.me/share/url?"));
+        let written: Vec<_> = url.query_pairs().into_owned().collect();
+        assert!(written[0].1.starts_with(verdict::BOT_LINK));
+        assert_eq!(written[0].0, "url");
+        written[1].1.clone()
+    }
+
+    #[test]
+    fn a_challenge_is_written_and_opens_the_quiz() {
+        for lang in [Lang::Km, Lang::En] {
+            for score in 0..=5 {
+                let button = challenge(score, lang);
+                assert_eq!(button.text, CHALLENGE_BUTTON.get(lang));
+                let words = passed_on(&button);
+                assert!(words.contains(&format!("{score}/5")) && !words.contains("t.me"));
+                let link = serde_json::to_string(&button).unwrap();
+                assert!(link.contains("CheckSen_bot%3Fstart%3Dquiz"), "{link}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_warning_is_words_to_send_and_a_link_of_a_fair_length() {
+        for lang in [Lang::Km, Lang::En] {
+            for scam in Scam::ALL {
+                let rows = add_button(None, &reply(Level::HighRisk, Some(scam)), lang);
+                let button = rows.unwrap().inline_keyboard.remove(0).remove(0);
+                let words = passed_on(&button);
+                assert!(!words.contains("warn:") && !words.contains('@'), "{words}");
+                assert_eq!(Lang::of(&words), Some(lang));
+                let link = serde_json::to_string(&button).unwrap().len();
+                assert!(link < 3000, "{scam:?} {lang:?}: {link}");
+            }
         }
     }
 
@@ -142,7 +183,7 @@ mod tests {
             };
             let queries = (0..=5).flat_map(|score| {
                 [
-                    (score, quiz_query(score, lang), other),
+                    (score, format!("quiz:{score}:{}", lang.code()), other),
                     (score, format!("quiz:{score}"), lang),
                 ]
             });

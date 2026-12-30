@@ -9,8 +9,10 @@ use teloxide::types::{ChatMemberUpdated, Me, ReplyParameters};
 use checksen::alerts::{self, Problem};
 use checksen::verdict::{self, Lang};
 
+use crate::banner::Banner;
 use crate::bot::{self, Services};
 use crate::errors;
+use crate::family;
 use crate::guard::Guard;
 use crate::store::{self, Store};
 
@@ -129,7 +131,15 @@ pub async fn command(
         None
     };
     let text = verdict::protected(choice.delete, choice.ai, services.ai, missing, lang);
-    let told = say(bot, msg, &text).await;
+    let told = match missing {
+        // Until it works, only what is still to do.
+        Some(_) => say(bot, msg, &text).await,
+        None => {
+            let reply =
+                bot::answer(bot, msg, text).link_preview_options(Banner::Protect.above(lang));
+            bot::send(reply).await.map(drop)
+        }
+    };
     if told.is_err() && choice.ai {
         // Nobody in the group was told that AI is used.
         let _saving = services.guard.turn(("protection", chat)).await;
@@ -155,6 +165,10 @@ pub async fn on_membership(
     let joined = update.new_chat_member.is_present() && !update.old_chat_member.is_present();
     if joined && (update.chat.is_group() || update.chat.is_supergroup()) {
         alerts::note(Problem::NewGroups);
+    }
+    if update.chat.is_private() && update.new_chat_member.is_banned() {
+        family::changes::left(bot, update.from.id.0, services);
+        return Ok(());
     }
     let protected = &services.protected;
     let Some(choice) = protected.choice(chat) else {

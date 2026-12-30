@@ -59,7 +59,7 @@ const ABOUT_THE_BOT: [(&str, &str); 6] = [
     ),
     (
         "groups_and_chats",
-        "Group admins can send /protect so CheckSen watches the group for scams. /guard shows how to let it watch your private chats; it then warns only you.",
+        "Group admins can send /protect so CheckSen watches the group for scams. /guard shows how to let it watch your private chats; it then warns you when someone sends you a scam. /family lets a relative who agrees have a helper, who is told the kind of scam and the time when that relative gets a High risk message, never the message itself.",
     ),
     (
         "privacy",

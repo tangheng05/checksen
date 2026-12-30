@@ -106,7 +106,7 @@ const GUIDES = [
   },
   {
     id: 'private', name: t('ជួយមើល chat ឯកជន', 'Watch your private chats'),
-    lead: t('ពេលមានគេផ្ញើការបោកប្រាស់មកអ្នក CheckSen ប្រាប់តែអ្នកម្នាក់ឯង។', 'When someone sends you a scam, CheckSen tells you, and only you.'),
+    lead: t('ពេលមានគេផ្ញើសារបោកប្រាស់មកអ្នក CheckSen ប្រាប់អ្នកភ្លាម។', 'When someone sends you a scam, CheckSen tells you right away.'),
     steps: [
       [t('ក្នុង Telegram ចូល Settings → Chat Automation (លើ iPhone៖ Settings → Edit → Chat Automation)។', 'In Telegram, open Settings → Chat Automation (on iPhone: Settings → Edit → Chat Automation).'),
         list('Settings', [['row', 'Privacy and Security'], ['row', 'Chat Automation'], ['row', 'Language']], 1)],
@@ -118,6 +118,21 @@ const GUIDES = [
         bot({ in: [t('🛡 ប្រយ័ត្នជាមួយ Dara', '🛡 Careful with Dara'), t('គេទើបផ្ញើសារដែលមានសញ្ញាបោកប្រាស់មកអ្នក។ បើជាមិត្តភក្តិ ឬសាច់ញាតិ សូមតេសួរគេសិន ព្រោះគណនីគេអាចត្រូវគេលួច។', "They just sent you a message with scam signs. If it's a friend or relative, call them first: their account may be stolen."), HIGH], level: 'high' })],
     ],
     tip: t('អ្នកផ្ញើមើលមិនឃើញអ្វីទេ។ សារទាំងនេះឆែកតែលើ server របស់ CheckSen មិនប្រើ AI ទេ ដូច្នេះវាចាប់បានតិចជាងពេលអ្នក forward មកផ្ទាល់។', "The other person sees nothing. These messages are checked only on CheckSen's own server, without AI, so it catches less than when you forward a message yourself."),
+  },
+  {
+    id: 'family', name: t('ការពារគ្រួសារ', "Protect your family"),
+    lead: t('បើមានគេផ្ញើសារបោកប្រាស់ទៅម៉ាក់ អ្នកដឹងភ្លាម ហើយតេទៅគាត់ទាន់។', "If a scammer writes to your mum, you know right away and can call her in time."),
+    steps: [
+      [t('ផ្ញើ /family ចុច «ការពារនរណាម្នាក់» រួចរើសថាជានរណា។', "Send /family, tap “Protect someone” and choose who it is."),
+        bot({ out: '/family' }, { in: [t('អ្នកចង់ការពារអ្នកណា?', 'Who do you want to protect?')], keys: [[t('👩 ម៉ាក់', '👩 Mum'), t('👨 ប៉ា', '👨 Dad')], [t('👵 យាយ', '👵 Grandma'), t('👴 តា', '👴 Grandpa')]], tap: 0 })],
+      [t('តេប្រាប់គាត់សិន រួចផ្ញើ link ទៅ។ គាត់បើកមើល ហើយចុច យល់ព្រម។', "Call them first, then send them the link. They open it and tap Accept."),
+        bot({ in: [t('👨‍👩‍👧 Dara ចង់ជួយការពារអ្នកពីការបោកប្រាស់', '👨‍👩‍👧 Dara wants to help protect you from scams')], keys: [[t('✅ យល់ព្រម', '✅ Accept')], [t('ទេ', 'No')]], tap: 0 })],
+      [t('ជួយគាត់បើក /guard។ CheckSen ផ្ញើវីដេអូរបៀបធ្វើឱ្យគាត់។', "Help them turn on /guard. CheckSen sends them a video of the steps."),
+        { ...list('Chat Automation', [['sen', 'CheckSen', 'Add']], 0), field: 'CheckSen_bot' }],
+      [t('ពេលមានសារហានិភ័យខ្ពស់ អ្នកដឹងភ្លាម។ ចុច «គួរនិយាយអ្វី?» រួចតេទៅគាត់។', "When a High risk message arrives, you are told. Tap “What to say”, then call them."),
+        bot({ in: [t('🔴 ម៉ាក់ អាចកំពុងត្រូវគេបោក', '🔴 Mum may be talking to a scammer'), t('👉 សូមតេទៅគាត់ឥឡូវនេះ មុនគាត់បង់លុយ ឬប្រាប់លេខកូដ។', '👉 Call them now, before they pay or share a code.')], level: 'high', keys: [[t('📞 គួរនិយាយអ្វី?', '📞 What to say')]], tap: 0 })],
+    ],
+    tip: t('អ្នកមិនឃើញសារ ឬអ្នកផ្ញើទេ ដឹងតែប្រភេទបោកប្រាស់ និងម៉ោង។ អ្នក ឬគាត់អាចចុច ឈប់ ពេលណាក៏បាន។', "You never see their messages or who sent them, only the kind of scam and the time. Either of you can stop at any time."),
   },
   {
     id: 'anywhere', name: t('ឆែកពី chat ណាក៏បាន', 'Check from any chat'),
@@ -179,7 +194,7 @@ const GUIDES = [
         bot({ out: '/lang' }, { in: [t('🌐 តើអ្នកចង់ឱ្យខ្ញុំឆ្លើយជាភាសាអ្វី?', '🌐 Which language should I reply in?')], keys: [['ខ្មែរ', 'English']], tap: 0 })],
       [t('ផ្ញើ /privacy ដើម្បីមើលអ្វីដែលបានរក្សាទុក និងអ្វីដែល AI មើលឃើញ។', 'Send /privacy to see what is kept and what AI sees.'),
         bot({ out: '/privacy' }, { in: [t('🗂 អ្វីដែលខ្ញុំរក្សាទុក', '🗂 What I keep'), t('• ខ្ញុំមិនរក្សាទុកសារ រូបភាព ឬសារសំឡេងរបស់អ្នកទេ។', '• Not your messages, images or voice messages.'), t('• ភាសាដែលអ្នកប្រើ៖ ៣០ ថ្ងៃ។', '• The language you use: 30 days.')] })],
-      [t('ផ្ញើ /forget ដើម្បីលុបការរាយការណ៍ យោបល់ សារដែលបានចែករំលែក និងភាសាដែលបានរក្សាទុក។', 'Send /forget to delete your reports, suggestions, anything you shared and your saved language.'),
+      [t('ផ្ញើ /forget ដើម្បីលុបការរាយការណ៍ យោបល់ សារដែលបានចែករំលែក ការភ្ជាប់គ្រួសារ និងភាសាដែលបានរក្សាទុក។', 'Send /forget to delete your reports, suggestions, anything you shared, family connections and your saved language.'),
         bot({ out: '/forget' }, { in: [t('ខ្ញុំបានលុបការរាយការណ៍របស់អ្នកចំនួន 2 រួមទាំងយោបល់ សារដែលអ្នកបានចែករំលែក និងភាសាដែលខ្ញុំចងចាំ រួចហើយ។', 'Deleted 2 of your reports, any suggestion or message you shared, and your saved language.')] })],
     ],
   },
@@ -210,6 +225,7 @@ const COMMANDS = [
     ['/scams', t('ល្បិចបោកប្រាស់ទូទៅ និងរបៀបសម្គាល់', 'Common scams and how to spot them')],
     ['/quiz', t('សាកល្បង៖ បោក ឬអត់?', 'Scam or not? Test yourself')],
     ['/guard', t('ជួយមើល chat ឯកជនរបស់អ្នក', 'Watch your private chats')],
+    ['/family', t('ការពារគ្រួសារ៖ ដឹងពេលអ្នកបោកប្រាស់ផ្ញើសារទៅគាត់', 'Protect your family: know when a scammer writes to them')],
     ['/lang', t('ប្តូរភាសា (ខ្មែរ ឬ English)', 'Khmer or English')],
     ['/suggest', t('ប្រាប់យោបល់ ឬបញ្ហាដល់ក្រុមការងារយើង', 'Tell our team an idea or problem')],
     ['/privacy', t('អ្វីដែលរក្សាទុក និងអ្វីដែល AI មើលឃើញ', 'What is kept and what AI sees')],

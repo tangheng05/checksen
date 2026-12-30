@@ -1,20 +1,17 @@
 use std::io::Cursor;
 use std::sync::LazyLock;
-use std::time::Instant;
 
 use regex::bytes::Regex;
 use url::Url;
 
 use super::inside::{self, OLE, Power};
-use super::pictures::{self, Pictures};
-use super::{Check, Signal, Subject, khqr, maker, packed, rar, scan};
+use super::pictures::Pictures;
+use super::{Check, Signal, Subject, khqr, nested, packed, rar};
 
 pub(super) const RTF: &[u8] = br"{\rt";
 /// Pictures up to this size get the full photo check instead.
 pub const BIG_PICTURE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES: usize = 2_000;
-/// Programs bigger than this inside an archive aren't unpacked to be looked up.
-const MAX_PACKED_BYTES: u64 = 150 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FileKind {
@@ -145,33 +142,14 @@ pub struct Packed {
     pub malwarebazaar: Option<bool>,
 }
 
-/// The name, fingerprint and makers of the first program packed in a zip or 7z: archives are repacked all
+/// The name, fingerprint and makers of a program packed in an archive: archives are repacked all
 /// the time, but the program inside is often already known.
 pub fn packed_fingerprint(bytes: &[u8]) -> Option<(String, String, Vec<String>)> {
-    let is_7z = bytes.starts_with(packed::SEVEN_Z);
-    if !is_7z && !(bytes.starts_with(b"PK\x03\x04") && zip_kind(bytes) == FileKind::Archive) {
+    if kind_from_bytes(bytes) != Some(FileKind::Archive) {
         return None;
     }
-    let names = archive_entries(bytes)?.names.into_iter();
-    let mut started = Instant::now();
-    let programs = names.filter(|name| kind_from_name(name).is_some_and(is_program));
-    for name in programs.take(3) {
-        if started.elapsed() > inside::ARCHIVE_BUDGET {
-            break;
-        }
-        let (_room, program) = if is_7z {
-            let room = pictures::room(packed::MAX_7Z_COST, &mut started);
-            (room, packed::sevenz_entry(bytes, &name, MAX_PACKED_BYTES))
-        } else {
-            let most = pictures::unpacked(bytes, MAX_PACKED_BYTES);
-            let room = pictures::room(most, &mut started);
-            (room, inside::zip_entry(bytes, &name, MAX_PACKED_BYTES))
-        };
-        if let Some(program) = program {
-            return Some((name, scan::fingerprint(&program), maker::makers(&program)));
-        }
-    }
-    None
+    let program = nested::program(bytes)?;
+    Some((program.name, program.fingerprint, program.makers))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,8 +177,21 @@ impl VirusTotal {
 }
 
 pub fn kind_from_name(name: &str) -> Option<FileKind> {
-    let extension = name.rsplit_once('.')?.1.trim().to_ascii_lowercase();
-    kind_from_extension(&extension)
+    let extension = saved_name(name).rsplit_once('.')?.1.trim();
+    kind_from_extension(&extension.to_ascii_lowercase())
+}
+
+/// Windows drops dots and spaces at the end, so "photo.exe." is saved as a program.
+fn saved_name(name: &str) -> &str {
+    name.trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+}
+
+/// An email saved as a file, with whatever is attached to it.
+fn is_email(name: &str) -> bool {
+    let name = saved_name(name).to_ascii_lowercase();
+    [".eml", ".msg", ".emlx", ".mbox", ".oft"]
+        .iter()
+        .any(|end| name.ends_with(end))
 }
 
 fn kind_from_extension(extension: &str) -> Option<FileKind> {
@@ -214,33 +205,42 @@ fn kind_from_extension(extension: &str) -> Option<FileKind> {
         "mp3" | "m4a" | "wav" | "ogg" | "opus" | "aac" | "flac" | "wma" | "amr" => FileKind::Audio,
         "txt" | "csv" | "log" => FileKind::Text,
         "doc" | "docx" | "dot" | "dotx" | "xls" | "xlsx" | "xlsb" | "ppt" | "pptx" | "pps"
-        | "ppsx" | "rtf" | "odt" | "ods" | "odp" | "epub" => FileKind::Document,
+        | "ppsx" | "xlt" | "xltx" | "pot" | "potx" | "wbk" | "pub" | "xps" | "oxps" | "rtf"
+        | "odt" | "ods" | "odp" | "epub" => FileKind::Document,
         "docm" | "xlsm" | "pptm" | "dotm" | "xltm" | "potm" | "ppsm" | "xlam" | "ppam" | "iqy"
-        | "slk" | "one" | "onepkg" => FileKind::Script,
+        | "slk" | "one" | "onepkg" | "xla" | "xlm" | "ppa" | "sldm" | "odc" | "dqy" | "oqy"
+        | "rqy" => FileKind::Script,
         "zip" | "zipx" | "rar" | "7z" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "cab" | "arj"
         | "lzh" | "lha" | "ace" | "lz" | "zst" | "txz" | "tbz" | "tbz2" | "tzst" | "wim"
-        | "001" | "r00" | "z01" => FileKind::Archive,
+        | "001" | "r00" | "z01" | "egg" | "alz" | "uue" => FileKind::Archive,
         "exe" | "scr" | "msi" | "msp" | "com" | "pif" | "cpl" | "dll" | "xll" | "msix" | "appx"
         | "msixbundle" | "appxbundle" | "appinstaller" | "application" | "appref-ms" | "msc"
         | "msu" | "mst" | "diagcab" | "wll" | "accde" | "hlp" | "chm" | "reg" | "inf" | "scf"
         | "wsh" | "ade" | "adp" | "mde" | "xbap" | "xnk" | "shb" | "shs" | "theme"
         | "themepack" | "deskthemepack" | "ppkg" | "ocx" | "sys" | "drv" | "search-ms"
         | "appcontent-ms" | "gadget" | "library-ms" | "searchconnector-ms"
-        | "settingcontent-ms" => FileKind::WindowsProgram,
+        | "settingcontent-ms" | "fxp" | "prg" | "grp" | "ins" | "isp" | "its" | "pcd" | "vsw"
+        | "webpnp" | "mda" | "mdz" | "hpj" | "job" | "printerexport" | "vsmacros" => {
+            FileKind::WindowsProgram
+        }
         "apk" | "xapk" | "apks" | "apkm" | "aab" => FileKind::AndroidApp,
         "jar" | "jnlp" | "dmg" | "pkg" | "app" | "ipa" | "deb" | "rpm" | "appimage" | "elf"
         | "command" | "scpt" | "crx" | "xpi" | "vsix" | "run" | "mpkg" | "hap" | "flatpakref"
-        | "snap" | "action" => FileKind::OtherProgram,
+        | "snap" | "action" | "swf" => FileKind::OtherProgram,
         "bat" | "cmd" | "vbs" | "vbe" | "js" | "jse" | "wsf" | "ps1" | "psm1" | "ps1xml" | "sh"
         | "hta" | "ws" | "sct" | "au3" | "a3x" | "ahk" | "py" | "pyw" | "pyz" | "pyzw" | "vb"
         | "bas" | "wsc" | "csh" | "ksh" | "bash" | "zsh" | "pyc" | "pl" | "psd1" | "psc1"
-        | "cdxml" | "xsl" | "xslt" | "applescript" | "terminal" | "workflow" => FileKind::Script,
-        "html" | "htm" | "shtml" | "xhtml" | "xht" | "mht" | "mhtml" | "svg" => FileKind::WebPage,
+        | "cdxml" | "msh" | "mshxml" | "mof" | "lua" | "xsl" | "xslt" | "applescript"
+        | "terminal" | "workflow" => FileKind::Script,
+        "html" | "htm" | "shtm" | "stm" | "svgz" | "shtml" | "xhtml" | "xht" | "mht" | "mhtml"
+        | "svg" => FileKind::WebPage,
         "lnk" | "url" | "webloc" | "website" | "inetloc" | "fileloc" | "shortcut" | "desktop" => {
             FileKind::Shortcut
         }
         "rdp" => FileKind::RemoteDesktop,
-        "iso" | "img" | "udf" | "vhd" | "vhdx" | "vmdk" | "vdi" | "nrg" => FileKind::DiskImage,
+        "iso" | "img" | "udf" | "vhd" | "vhdx" | "vmdk" | "vdi" | "nrg" | "daa" | "isz" => {
+            FileKind::DiskImage
+        }
         "mobileconfig" => FileKind::IosProfile,
         _ => return None,
     })
@@ -497,7 +497,7 @@ pub fn may_bring_program(name: &str, mime: Option<&str>) -> bool {
 }
 
 /// What a program in an archive pretends to be. Code projects are full of names like "app.log.py".
-fn disguise_inside(name: &str) -> Option<Signal> {
+pub(super) fn disguise_inside(name: &str) -> Option<Signal> {
     let real = kind_from_name(name).filter(|&kind| is_program(kind))?;
     let shown = decoy_extension(name).or_else(|| named_like_media(name, real))?;
     (real != FileKind::Script || shown != FileKind::Text)
@@ -564,55 +564,6 @@ pub fn inspect(name: &str, mime: Option<&str>, content: Content, scans: Scans) -
         _ => {}
     }
 
-    let mut programs = Vec::new();
-    if real == Some(FileKind::Archive)
-        && let Some(bytes) = bytes
-    {
-        let entries = archive_entries(bytes).unwrap_or_else(|| Entries {
-            cut: true,
-            ..Entries::default()
-        });
-        let names = &entries.names;
-        let kinds: Vec<FileKind> = names
-            .iter()
-            .filter_map(|name| kind_from_name(name))
-            .chain(entries.kinds)
-            .collect();
-        for &kind in &kinds {
-            if is_program(kind) && !programs.contains(&kind) {
-                programs.push(kind);
-            }
-        }
-        if let Some(disguised) = names.iter().find_map(|name| disguise_inside(name)) {
-            signals.push(disguised);
-        } else if !programs.is_empty() {
-            signals.push(Signal::ProgramInArchive);
-        }
-        let program_named = |trick: fn(&str) -> bool| {
-            names
-                .iter()
-                .any(|name| trick(name) && kind_from_name(name).is_some_and(is_program))
-        };
-        if program_named(flips_text) {
-            signals.push(Signal::HiddenFileName);
-        }
-        if entries.escapes || program_named(climbs_out) {
-            signals.push(Signal::EscapingArchive);
-        }
-        if entries.encrypted {
-            signals.push(Signal::LockedArchive);
-        }
-        unread = if entries.encrypted {
-            Some(Unread::Locked)
-        } else if entries.cut && kinds.is_empty() && entries.names.is_empty() {
-            Some(Unread::Archive)
-        } else if entries.cut || kinds.contains(&FileKind::Archive) {
-            Some(Unread::Part)
-        } else {
-            None
-        };
-    }
-
     let inside = match (real, bytes) {
         (Some(FileKind::Image), Some(bytes)) if bytes.len() > BIG_PICTURE_BYTES => {
             let qrs = khqr::payloads_from_image(bytes);
@@ -628,13 +579,71 @@ pub fn inspect(name: &str, mime: Option<&str>, content: Content, scans: Scans) -
         (Some(real), Some(bytes)) => inside::look(real, bytes),
         _ => inside::Inside::default(),
     };
+    let mut programs = Vec::new();
+    if real == Some(FileKind::Archive)
+        && let Some(bytes) = bytes
+    {
+        let entries = archive_entries(bytes).unwrap_or_else(|| Entries {
+            cut: true,
+            ..Entries::default()
+        });
+        let within = &inside.nested.entries;
+        let names: Vec<&String> = entries.names.iter().chain(&within.names).collect();
+        let renamed = &inside.nested.programs;
+        let kinds: Vec<FileKind> = names
+            .iter()
+            .filter_map(|name| kind_from_name(name))
+            .chain(entries.kinds)
+            .chain(renamed.iter().map(|&(_, kind)| kind))
+            .collect();
+        for &kind in &kinds {
+            if is_program(kind) && !programs.contains(&kind) {
+                programs.push(kind);
+            }
+        }
+        let dressed_up = |(name, real): &(String, FileKind)| {
+            let shown = kind_from_name(name).filter(|kind| kind.is_harmless_looking())?;
+            Some(Signal::DisguisedInArchive { shown, real: *real })
+        };
+        let disguised = names.iter().find_map(|name| disguise_inside(name));
+        if let Some(disguised) = disguised.or_else(|| renamed.iter().find_map(dressed_up)) {
+            signals.push(disguised);
+        } else if !programs.is_empty() {
+            signals.push(Signal::ProgramInArchive);
+        }
+        let program_named = |trick: fn(&str) -> bool| {
+            names
+                .iter()
+                .any(|name| trick(name) && kind_from_name(name).is_some_and(is_program))
+        };
+        if program_named(flips_text) {
+            signals.push(Signal::HiddenFileName);
+        }
+        if entries.escapes || within.escapes || program_named(climbs_out) {
+            signals.push(Signal::EscapingArchive);
+        }
+        let encrypted = entries.encrypted || within.encrypted;
+        if encrypted {
+            signals.push(Signal::LockedArchive);
+        }
+        unread = if encrypted {
+            Some(Unread::Locked)
+        } else if entries.cut && kinds.is_empty() && entries.names.is_empty() {
+            Some(Unread::Archive)
+        } else if entries.cut || within.cut {
+            Some(Unread::Part)
+        } else {
+            None
+        };
+    }
+
     signals.extend(inside.signals);
     if inside.locked {
         signals.push(Signal::LockedDocument);
         unread = Some(Unread::Locked);
     } else if inside.cut {
         unread = unread.or(Some(Unread::Part));
-    } else if real.is_none() && bytes.is_some_and(|bytes| !is_plain_text(bytes)) {
+    } else if bytes.is_some_and(|bytes| is_email(name) || real.is_none() && !is_plain_text(bytes)) {
         unread = Some(Unread::UnknownType);
     }
 
@@ -713,7 +722,7 @@ fn lookup_signals(virustotal: Option<VirusTotal>, bazaar: Option<bool>, signals:
 
 /// The harmless-looking extension in front of the real one, as in "photo.jpg.exe".
 fn decoy_extension(name: &str) -> Option<FileKind> {
-    let mut parts = name.rsplit('.');
+    let mut parts = saved_name(name).rsplit('.');
     let last = parts.next()?;
     let before = parts.next()?;
     parts.next()?;
@@ -761,7 +770,10 @@ fn named_like_media(name: &str, real: FileKind) -> Option<FileKind> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::time::Instant;
+
+    use super::super::{pictures, scan};
     use super::*;
     use crate::analyzers::inside::tests::zipped;
 
@@ -781,7 +793,7 @@ mod tests {
         info.unread
     }
 
-    fn sevenz_with(files: &[(&str, &[u8])]) -> Vec<u8> {
+    pub(crate) fn sevenz_with(files: &[(&str, &[u8])]) -> Vec<u8> {
         use sevenz_rust2::{ArchiveEntry, ArchiveWriter};
         let mut writer = ArchiveWriter::new(Cursor::new(Vec::new())).unwrap();
         for (name, contents) in files {
@@ -792,7 +804,7 @@ mod tests {
         writer.finish().unwrap().into_inner()
     }
 
-    fn tar_with(files: &[(&str, &[u8])]) -> Vec<u8> {
+    pub(crate) fn tar_with(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut builder = tar::Builder::new(Vec::new());
         for (name, contents) in files {
             let mut header = tar::Header::new_gnu();
@@ -803,7 +815,7 @@ mod tests {
         builder.into_inner().unwrap()
     }
 
-    fn gzipped(name: Option<&str>, contents: &[u8]) -> Vec<u8> {
+    pub(crate) fn gzipped(name: Option<&str>, contents: &[u8]) -> Vec<u8> {
         use std::io::Write;
         let mut builder = flate2::GzBuilder::new();
         if let Some(name) = name {
@@ -914,6 +926,15 @@ mod tests {
         ] {
             assert_eq!(kind_from_bytes(bytes), Some(kind), "{bytes:?}");
         }
+    }
+
+    #[test]
+    fn a_dot_at_the_end_hides_no_disguise() {
+        let disguise = Signal::DisguisedFile {
+            shown: FileKind::Pdf,
+            real: FileKind::WindowsProgram,
+        };
+        assert_eq!(signals("invoice.pdf.exe.", b"MZ"), [disguise]);
     }
 
     #[test]
@@ -1045,7 +1066,8 @@ mod tests {
     #[test]
     fn an_unread_file_cannot_hide_a_dangerous_name_behind_its_type() {
         let unread = Content::Unread(Unread::TooBig(20));
-        let zip = zip_with(&[("AndroidManifest.xml", false)]);
+        let manifest = crate::analyzers::inside::tests::manifest("org.example.app", &[]);
+        let zip = zipped(&[("AndroidManifest.xml", &manifest)]);
         for (name, warns) in [
             ("ABA Mobile.apk", true),
             ("movie.mp4.apk", true),
@@ -1297,6 +1319,14 @@ mod tests {
             assert_eq!(signals(name, bytes), [Signal::LockedDocument], "{name}");
         }
         assert_eq!(unread("a.pdf", b"%PDF-1.7\n(/Encryption guide)"), None);
+    }
+
+    #[test]
+    fn saved_emails_are_never_called_checked() {
+        let email = b"From: a@example.com\r\nSubject: Bill\r\n\r\nSee the attached file";
+        assert_eq!(unread("bill.eml", email), Some(Unread::UnknownType));
+        assert_eq!(unread("bill.msg", OLE), Some(Unread::UnknownType));
+        assert_eq!(unread("email.txt", email), None);
     }
 
     #[test]
@@ -1640,6 +1670,26 @@ mod tests {
             "a.xsl",
             "a.xslt",
             "a.inetloc",
+            "a.xla",
+            "a.xlm",
+            "a.ppa",
+            "a.sldm",
+            "a.odc",
+            "a.dqy",
+            "a.fxp",
+            "a.prg",
+            "a.ins",
+            "a.isp",
+            "a.mda",
+            "a.job",
+            "a.webpnp",
+            "a.msh",
+            "a.mof",
+            "a.lua",
+            "a.swf",
+            "a.daa",
+            "photo.exe.",
+            "photo.exe . ",
             "a.fileloc",
             "a.action",
         ] {
@@ -1649,6 +1699,9 @@ mod tests {
             "a.zst", "a.lz", "a.txz", "a.tbz2", "a.wim", "a.001", "a.r00", "a.z01",
         ] {
             assert_eq!(kind_from_name(name), Some(FileKind::Archive), "{name}");
+        }
+        for name in ["a.shtm", "a.svgz"] {
+            assert_eq!(kind_from_name(name), Some(FileKind::WebPage), "{name}");
         }
         // Access databases are ordinary work files.
         assert_eq!(kind_from_name("stock.mdb"), None);

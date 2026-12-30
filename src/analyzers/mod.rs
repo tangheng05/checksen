@@ -8,6 +8,7 @@ pub mod khqr;
 pub mod link;
 pub mod llm;
 pub mod maker;
+mod nested;
 mod packed;
 pub mod page;
 pub mod pictures;
@@ -108,6 +109,19 @@ pub enum Signal {
     ReturnTransfer,
     /// Offers to lift a transfer limit or pay back money after banks were attacked.
     BankNewsBait,
+    /// A group that "moved", and wants a login or a visit to a website.
+    GroupMovedBait,
+    FakeTelegramUpdate,
+    CardOnPhone,
+    FakeAid,
+    PaidProtection,
+    HandOverCash,
+    ForwardsCalls,
+    BotAccess,
+    SupplierOrder,
+    LinksDevice,
+    ScanToReceive,
+    RomanceBait,
     FakeDocument,
     RecoveryScam,
     IdPhotoRequest,
@@ -242,6 +256,14 @@ impl Signal {
             | Self::VoteLure
             | Self::ReturnTransfer
             | Self::BankNewsBait
+            | Self::GroupMovedBait
+            | Self::FakeTelegramUpdate
+            | Self::CardOnPhone
+            | Self::FakeAid
+            | Self::PaidProtection
+            | Self::SupplierOrder
+            | Self::ScanToReceive
+            | Self::RomanceBait
             | Self::Model { .. } => 0.5,
             Self::Lookalike(_)
             | Self::DisguisedLink
@@ -262,6 +284,10 @@ impl Signal {
             | Self::PayBeforeMeeting
             | Self::WrongTransfer
             | Self::RecoveryScam
+            | Self::HandOverCash
+            | Self::ForwardsCalls
+            | Self::BotAccess
+            | Self::LinksDevice
             | Self::PasteCommand
             | Self::RemoteAccess
             | Self::MalwareFile
@@ -292,7 +318,7 @@ impl Signal {
     }
 }
 
-const TEXT_RULE_SIGNALS: [(Signal, &str); 38] = [
+const TEXT_RULE_SIGNALS: [(Signal, &str); 50] = [
     (Signal::OtpRequest, "otp_request"),
     (Signal::EverydayCode, "everyday_code_request"),
     (Signal::UpfrontFee, "upfront_fee"),
@@ -319,6 +345,18 @@ const TEXT_RULE_SIGNALS: [(Signal, &str); 38] = [
     (Signal::WrongTransfer, "wrong_transfer"),
     (Signal::ReturnTransfer, "return_transfer"),
     (Signal::BankNewsBait, "bank_news_bait"),
+    (Signal::GroupMovedBait, "group_moved_bait"),
+    (Signal::FakeTelegramUpdate, "fake_telegram_update"),
+    (Signal::CardOnPhone, "card_on_phone"),
+    (Signal::FakeAid, "fake_aid"),
+    (Signal::PaidProtection, "paid_protection"),
+    (Signal::HandOverCash, "hand_over_cash"),
+    (Signal::ForwardsCalls, "forwards_calls"),
+    (Signal::BotAccess, "bot_access"),
+    (Signal::SupplierOrder, "supplier_order"),
+    (Signal::LinksDevice, "links_device"),
+    (Signal::ScanToReceive, "scan_to_receive"),
+    (Signal::RomanceBait, "romance_bait"),
     (Signal::FakeDocument, "fake_document"),
     (Signal::RecoveryScam, "recovery_scam"),
     (Signal::IdPhotoRequest, "id_photo_request"),

@@ -78,6 +78,15 @@
       ]
     ],
     [
+      "Family Guard with /family",
+      [
+        "You and a relative both agree first. When a High risk message arrives, the helper learns only the kind of scam and the time, never the message or who sent it. They also learn when /guard goes on or off.",
+        "We save both people's Telegram IDs, encrypted, because the bot has to write to you. We also save who you protect, such as “Mum”, the day you connected, whether /guard is on, and the last day it worked.",
+        "Your Telegram photos and names are shown only to the two of you. We don't save them.",
+        "Kept until one of you taps Stop or sends <code>/forget</code>. An invite link works for 24 hours."
+      ]
+    ],
+    [
       "Reports",
       [
         "Before you tap 🚩, the number, name or site it would report stays in memory only, for up to a day.",
@@ -104,7 +113,7 @@
     [
       "Your language",
       [
-        "Kept for 30 days, linked only to a scrambled code of your Telegram ID."
+        "Kept for 30 days, or for as long as you use /family, linked only to a scrambled code of your Telegram ID."
       ]
     ],
     [
@@ -117,7 +126,7 @@
     [
       "Delete your data",
       [
-        "Send <code>/forget</code> to delete your reports, ratings, suggestions, shared messages and saved language.",
+        "Send <code>/forget</code> to delete your reports, ratings, suggestions, shared messages, family connections and saved language.",
         "It can't delete copies our team already made of a message you shared, or what the AI companies keep."
       ]
     ],
@@ -220,7 +229,7 @@
       ],
       [
         "Until you delete it",
-        "Your reports, 👍 and 👎. Send /forget to delete them."
+        "Your reports, 👍 and 👎, and family connections. Send /forget to delete them."
       ]
     ],
     "whoTitle": "Who else sees it",
@@ -271,7 +280,7 @@
       [
         "private",
         "In your private chats",
-        "If someone sends you a scam, only you get a warning.",
+        "If someone sends you a scam, you get a warning. Want your family to know too? Use /family.",
         "Send /guard to the bot"
       ],
       [
@@ -327,6 +336,7 @@
         [
           "group",
           "private",
+          "family",
           "anywhere"
         ]
       ],
@@ -398,7 +408,11 @@
     ],
     "private": [
       "Get scam warnings in your Telegram chats",
-      "Connect CheckSen to your private Telegram chats with /guard. When someone sends you a scam, it warns you, and only you."
+      "Connect CheckSen to your private Telegram chats with /guard. When someone sends you a scam, it warns you, and your family too if you want."
+    ],
+    "family": [
+      "Protect your family from Telegram scams",
+      "Choose a relative you want to protect. When a scammer writes to them on Telegram, you are told, so you can call them in time."
     ],
     "anywhere": [
       "Check a message in any Telegram chat",
@@ -455,7 +469,7 @@
       ],
       [
         "Does CheckSen keep my messages?",
-        "No. Your message is checked and then deleted, unless you choose to share it with our team. There is no sign-up, and this website has no cookies or trackers. The bot saves only small things, such as your language, reports and ratings, under a scrambled code instead of your Telegram ID. Send /forget to delete them. The AI companies that help with checks may keep what they receive, so hide account numbers first."
+        "No. Your message is checked and then deleted, unless you choose to share it with our team. There is no sign-up, and this website has no cookies or trackers. The bot saves only small things, such as your language, reports and ratings, under a scrambled code instead of your Telegram ID. Only /family needs your real ID, so it is encrypted. Send /forget to delete them. The AI companies that help with checks may keep what they receive, so hide account numbers first."
       ],
       [
         "Is CheckSen open source?",
@@ -475,7 +489,7 @@
       ],
       [
         "Can it watch my private chats?",
-        "Yes. Send /guard to the bot and connect it in Telegram under Settings → Chat Automation. You don't need Telegram Premium. When someone sends you a scam, it tells only you. It catches less there than when you forward a message, because nothing leaves our server."
+        "Yes. Send /guard to the bot and connect it in Telegram under Settings → Chat Automation. You don't need Telegram Premium. When someone sends you a scam, it tells you, and a relative too if you chose one with /family. It catches less there than when you forward a message, because nothing leaves our server."
       ],
       [
         "Do I have to forward every message?",

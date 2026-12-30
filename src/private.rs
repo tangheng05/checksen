@@ -12,18 +12,80 @@ use moka::sync::Cache;
 use teloxide::RequestError;
 use teloxide::prelude::*;
 use teloxide::types::{
-    BusinessConnection, BusinessConnectionId, Me, MessageId, MessageKind, ParseMode,
+    BusinessConnection, BusinessConnectionId, CopyTextButton, FileId, InlineKeyboardButton,
+    InlineKeyboardMarkup, InputFile, Me, MessageId, MessageKind, ParseMode, ReplyParameters,
 };
 use tokio::sync::Mutex;
 
-use checksen::verdict::{self, Lang, Level};
+use checksen::verdict::family as words;
+use checksen::verdict::{self, Lang};
 
+use crate::banner::Banner;
 use crate::bot::{self, Services};
-use crate::errors;
 use crate::guard::{Claim, Reply, Warning};
+use crate::{errors, family};
 
+/// Telegram finds a bot only by its whole username.
+const BOT_NAME: &str = "CheckSen_bot";
 const KEPT_FOR: Duration = Duration::from_secs(60 * 60);
 const MAX_KEPT: u64 = 100_000;
+
+/// Goes under the steps, because half a name finds nothing.
+fn guide(lang: Lang) -> &'static [u8] {
+    match lang {
+        Lang::Km => include_bytes!("../assets/guard-km.mp4"),
+        Lang::En => include_bytes!("../assets/guard-en.mp4"),
+    }
+}
+
+/// How to turn the guard on, as a silent video with the steps below it, or the steps alone when
+/// the video can't be sent.
+pub async fn send_steps(
+    bot: &Bot,
+    chat: ChatId,
+    reply_to: Option<MessageId>,
+    lang: Lang,
+    owners: &Owners,
+) -> ResponseResult<()> {
+    let steps = verdict::GUARD_HOW.get(lang);
+    let reply = reply_to.map(|id| ReplyParameters::new(id).allow_sending_without_reply());
+    let video = match owners.videos.get(lang.code()) {
+        Some(known) => InputFile::file_id(known),
+        None => InputFile::memory(guide(lang)).file_name("guard.mp4"),
+    };
+    let mut shown = bot
+        .send_animation(chat, video)
+        .caption(steps)
+        .reply_markup(copy_name(lang));
+    shown.reply_parameters = reply.clone();
+    match bot::send(shown).await {
+        Ok(sent) => {
+            if let Some(video) = sent.animation() {
+                owners.videos.insert(lang.code(), video.file.id.clone());
+            }
+            return Ok(());
+        }
+        Err(error) => {
+            owners.videos.invalidate(lang.code());
+            let error = errors::telegram(&error);
+            tracing::debug!(error, "could not send the guard video");
+        }
+    }
+    let mut plain = bot.send_message(chat, steps).reply_markup(copy_name(lang));
+    plain.reply_parameters = reply;
+    bot::send(plain).await?;
+    Ok(())
+}
+
+fn copy_name(lang: Lang) -> InlineKeyboardMarkup {
+    let text = CopyTextButton {
+        text: BOT_NAME.to_owned(),
+    };
+    InlineKeyboardMarkup::new([[InlineKeyboardButton::copy_text_button(
+        verdict::GUARD_COPY_BUTTON.get(lang),
+        text,
+    )]])
+}
 
 /// Whose chats a connection covers, and where to warn them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +115,8 @@ pub struct Owners {
     asking: Cache<BusinessConnectionId, Shared<BoxFuture<'static, ()>>>,
     /// Whether each owner was last told that it's on, held while telling them.
     told: Cache<UserId, Arc<Mutex<Option<bool>>>>,
+    /// The guide video in each language, once Telegram has it.
+    videos: Cache<&'static str, FileId>,
 }
 
 impl Default for Owners {
@@ -69,6 +133,7 @@ impl Default for Owners {
             latest: cache(),
             asking: cache(),
             told: cache(),
+            videos: cache(),
         }
     }
 }
@@ -76,7 +141,7 @@ impl Default for Owners {
 impl Owners {
     /// Takes in what Telegram says about a connection. Returns whether that turned the guard on
     /// or off for its owner; changing which chats it covers doesn't.
-    fn update(&self, connection: &BusinessConnection) -> bool {
+    pub fn update(&self, connection: &BusinessConnection) -> bool {
         let now = Owner::from(connection);
         let before = self.get(&connection.id).map(|owner| owner.is_enabled);
         self.connections.insert(connection.id.clone(), now);
@@ -97,10 +162,19 @@ impl Owners {
             .or_insert(connection.into());
     }
 
-    /// Whether the connection an owner turned on last is still on.
+    /// Whether the connection an owner turned on last is still on, or None when none was seen
+    /// lately.
+    pub fn state(&self, owner: UserId) -> Option<bool> {
+        let latest = self.latest.get(&owner).and_then(|id| self.get(&id))?;
+        Some(latest.is_enabled)
+    }
+
     fn is_on(&self, owner: UserId) -> bool {
-        let latest = self.latest.get(&owner).and_then(|id| self.get(&id));
-        latest.is_some_and(|owner| owner.is_enabled)
+        self.state(owner) == Some(true)
+    }
+
+    pub fn is_watching(&self, id: &BusinessConnectionId) -> bool {
+        self.get(id).is_some_and(|owner| owner.is_enabled)
     }
 
     fn get(&self, id: &BusinessConnectionId) -> Option<Owner> {
@@ -126,6 +200,7 @@ pub async fn on_connection(
         return Ok(());
     }
     let owner = Owner::from(&connection);
+    family::guard_changed(bot.clone(), owner.id, owner.is_enabled, services.clone());
     let lang = language(owner, &services).await;
     let owners = &services.owners;
     // One at a time and from the newest state, so the last word is never the opposite of it.
@@ -140,7 +215,14 @@ pub async fn on_connection(
         false => &verdict::GUARD_OFF,
     };
     let still_so = async { owners.is_on(owner.id) == is_on };
-    match bot::send_if(bot.send_message(owner.chat, text.get(lang)), still_so).await {
+    let mut request = bot.send_message(owner.chat, text.get(lang));
+    if is_on {
+        request = request.link_preview_options(Banner::Guard.above(lang));
+    }
+    if is_on && services.store.is_some() {
+        request = request.reply_markup(InlineKeyboardMarkup::new([[family::button(lang)]]));
+    }
+    match bot::send_if(request, still_so).await {
         Ok(_) => *told = Some(is_on),
         Err(error) => {
             let error = errors::telegram(&error);
@@ -177,14 +259,14 @@ async fn check(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
     if !should_check(&msg, owner.id, me.id) || !guard.admit_private(owner.id.0, from.id.0) {
         return;
     }
+    family::guard_works(&bot, owner.id, id, &services);
     let lang = language(owner, &services).await;
     let Some(reply) = bot::check_private(&bot, &msg, owner.id.0, lang, &services).await else {
         return;
     };
     // An album arrives as separate messages.
     let about = bot::sent_as(&msg);
-    let level = reply.summary.as_ref().map(|summary| summary.level);
-    let kind = match level == Some(Level::HighRisk.name()) {
+    let kind = match reply.is_high_risk() {
         true => Warning::HighRisk,
         false if reply.program => Warning::App,
         false => Warning::Suspicious,
@@ -193,14 +275,22 @@ async fn check(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
     let Some(claim) = guard.claim_warning(to, by, about, kind, reply.only_name) else {
         return;
     };
+    let alert = match kind {
+        Warning::HighRisk => family::alert::claim(to, by, reply.scam, &services).await,
+        _ => None,
+    };
+    let text = warning(&from.full_name(), &reply, alert.is_some(), lang);
     let mut request = bot
-        .send_message(owner.chat, warning(&from.full_name(), &reply, lang))
+        .send_message(owner.chat, text)
         .parse_mode(ParseMode::Html);
     if let Some(keyboard) = bot::buttons(&services, &reply, true, lang) {
         request = request.reply_markup(keyboard);
     }
     let Some(sent) = warn(&bot, request, id, owner, &claim, &services).await else {
         guard.give_back(claim);
+        if let Some(alert) = alert {
+            family::alert::give_back(alert, &services);
+        }
         return;
     };
     if let Some(summary) = &reply.summary {
@@ -209,6 +299,9 @@ async fn check(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
     if let Some(context) = &reply.context {
         guard.remember(owner.id.0, context.clone());
         guard.remember_answer(owner.id.0, sent, context.clone());
+    }
+    if let Some(alert) = alert {
+        family::alert::send(&bot, alert, &services).await;
     }
 }
 
@@ -220,7 +313,7 @@ async fn warn(
     id: &BusinessConnectionId,
     to: Owner,
     claim: &Claim,
-    services: &Services,
+    services: &Arc<Services>,
 ) -> Option<MessageId> {
     let owners = &services.owners;
     // Turning it off and on again can give the connection a new id.
@@ -231,6 +324,9 @@ async fn warn(
     let still_wanted = async { is_on().await && !services.guard.outranked(claim) };
     let sent = bot::send_if(request, still_wanted).await;
     if let Err(error) = &sent {
+        if errors::has_left(error) {
+            family::changes::left(bot.clone(), to.id.0, services.clone());
+        }
         let error = errors::telegram(error);
         tracing::debug!(error, "could not warn someone about a private chat");
     }
@@ -291,11 +387,17 @@ fn should_check(msg: &Message, owner: UserId, me: UserId) -> bool {
     other && msg.sender_business_bot.is_none() && msg.chat.id != ChatId::from(me)
 }
 
-fn warning(name: &str, reply: &Reply, lang: Lang) -> String {
-    let whole = verdict::guard_warning(name, &reply.text, reply.only_app, lang);
-    verdict::fit(&whole).unwrap_or_else(|| {
+fn warning(name: &str, reply: &Reply, helper_told: bool, lang: Lang) -> String {
+    let around = |verdict: &str| {
+        let verdict = match helper_told {
+            true => format!("{}\n\n{verdict}", words::HELPER_TOLD.get(lang)),
+            false => verdict.to_owned(),
+        };
+        verdict::guard_warning(name, &verdict, reply.only_app, lang)
+    };
+    verdict::fit(&around(&reply.text)).unwrap_or_else(|| {
         let failed = verdict::escape(verdict::REPLY_FAILED.get(lang));
-        verdict::guard_warning(name, &failed, reply.only_app, lang)
+        around(&failed)
     })
 }
 
@@ -451,6 +553,62 @@ mod tests {
         assert_eq!((on("c2"), on("c3")), (Some(false), Some(true)));
         assert!(!owners.update(&connected("c2", false)), "c3 is still on");
         assert_eq!(on("c3"), Some(true));
+    }
+
+    fn sent_video(body: &Value) -> Value {
+        json!({"message_id": 1, "date": 1, "chat": {"id": body["chat_id"].as_str().and_then(|id| id.parse::<i64>().ok()).or(body["chat_id"].as_i64()),
+                "type": "private", "first_name": "Sok"},
+            "animation": {"file_id": "known", "file_unique_id": "u", "file_size": 9, "mime_type": "video/mp4",
+                "width": 720, "height": 960, "duration": 14}})
+    }
+
+    #[tokio::test]
+    async fn the_guard_steps_come_with_the_video_uploaded_once() {
+        let (bot, calls) = telegram(|_, body| ok(sent_video(body))).await;
+        let owners = Owners::default();
+        for lang in [Lang::Km, Lang::En, Lang::Km] {
+            send_steps(&bot, ChatId(7), None, lang, &owners)
+                .await
+                .unwrap();
+        }
+        let sent = calls.of("sendAnimation");
+        let videos: Vec<_> = sent.iter().map(|body| body["animation"].clone()).collect();
+        assert_eq!(videos[2], "known", "{videos:?}");
+        assert!(videos[..2].iter().all(|video| *video != "known"));
+        assert_eq!(sent[2]["caption"], verdict::GUARD_HOW.get(Lang::Km));
+        assert!(
+            sent[1]["caption"]
+                .as_str()
+                .unwrap()
+                .contains("Type CheckSen_bot")
+        );
+        assert!(calls.of("sendMessage").is_empty());
+    }
+
+    #[tokio::test]
+    async fn without_the_video_the_steps_still_come() {
+        let (bot, calls) = telegram(|method, body| match method {
+            "sendAnimation" => {
+                json!({"ok": false, "error_code": 400, "description": "Bad Request"})
+            }
+            _ => answers(method, body),
+        })
+        .await;
+        let owners = Owners::default();
+        send_steps(&bot, ChatId(7), None, Lang::En, &owners)
+            .await
+            .unwrap();
+        let sent = calls.of("sendMessage").remove(0);
+        assert_eq!(sent["text"], verdict::GUARD_HOW.get(Lang::En));
+        assert!(sent["reply_markup"].to_string().contains("CheckSen_bot"));
+    }
+
+    #[test]
+    fn the_videos_and_their_caption_fit() {
+        for lang in [Lang::Km, Lang::En] {
+            assert!(guide(lang).len() < 3 * 1024 * 1024);
+            assert!(verdict::GUARD_HOW.get(lang).encode_utf16().count() <= 1024);
+        }
     }
 
     #[tokio::test]
@@ -1469,16 +1627,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_with_inline_mode_on_does_a_warning_offer_to_warn_family() {
-        for inline in [true, false] {
-            let (bot, calls) = telegram(answers).await;
-            let mut services = services();
-            services.inline = inline;
-            let services = Arc::new(services);
-            check(bot, message(json!({"text": SCAM})), me(), services).await;
-            let warning = calls.of("sendMessage").remove(0);
-            assert_eq!(warning.get("reply_markup").is_some(), inline, "{warning}");
-        }
+    async fn a_warning_offers_to_warn_family() {
+        let (bot, calls) = telegram(answers).await;
+        check(
+            bot,
+            message(json!({"text": SCAM})),
+            me(),
+            Arc::new(services()),
+        )
+        .await;
+        let warning = calls.of("sendMessage").remove(0);
+        let button = &warning["reply_markup"]["inline_keyboard"][0][0];
+        assert_eq!(button["text"], verdict::WARN_BUTTON.get(Lang::Km));
     }
 
     #[tokio::test]
@@ -1536,7 +1696,8 @@ mod tests {
         let rows = warning["reply_markup"]["inline_keyboard"]
             .as_array()
             .unwrap();
-        let wrong = rows.last().unwrap()[1]["callback_data"].clone();
+        // The last row warns family.
+        let wrong = rows[rows.len() - 2][1]["callback_data"].clone();
         // Telegram's date 0 means the message can't be read any more.
         let shown = json!({
             "message_id": 1, "date": 1, "text": warning["text"],

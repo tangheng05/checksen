@@ -1,3 +1,4 @@
+pub mod family;
 pub mod quiz;
 pub mod talk;
 
@@ -77,8 +78,8 @@ const fn text(km: &'static str, en: &'static str) -> Text {
 
 /// What CheckSen does; `help` adds what it keeps and which AI sees messages.
 const HELP_BODY: Text = text(
-    "🔎 របៀបប្រើ\nផ្ញើ ឬ forward អ្វីដែលអ្នកមិនច្បាស់មកខ្ញុំ៖ សារ link កូដ KHQR, screenshot{voice} ឬ file។\nខ្ញុំនឹងប្រាប់កម្រិតហានិភ័យ និងមូលហេតុ។{ask}\n\n👇 ប៊ូតុងក្រោមចម្លើយរបស់ខ្ញុំ\n🚩 រាយការណ៍ បើដឹងថាជាការបោកប្រាស់\n👍 👎 ប្រាប់ថាខ្ញុំត្រូវ ឬខុស\n📣 ប្រាប់គ្រួសារឱ្យប្រយ័ត្ន\n\n👥 ក្នុង group\n/check ឆែកសារមួយ (reply លើសារនោះ)\n/protect ជួយមើលសារបោកប្រាស់ និង file មានមេរោគ (សម្រាប់ admin)\n/protect delete លុបសារបោកប្រាស់ច្បាស់ៗចេញពី group (សម្រាប់ admin)\n/unprotect បិទមុខងារនេះ (សម្រាប់ admin)\n\n👤 សម្រាប់អ្នក\n/guard ជួយមើល chat ឯកជនរបស់អ្នក\n/scams ល្បិចបោកប្រាស់ទូទៅ និងរបៀបសម្គាល់\n/quiz សាកល្បង៖ បោក ឬអត់?\n/lang ប្តូរភាសា (ខ្មែរ ឬ English)\n/suggest ប្រាប់យោបល់ ឬបញ្ហាដល់ក្រុមការងារយើង\n/forget លុបការរាយការណ៍ និងសារដែលអ្នកបានចែករំលែក\n/privacy អ្វីដែលខ្ញុំរក្សាទុក និងអ្វីដែល AI មើលឃើញ\n\n💬 ក្នុង chat ណាក៏បាន វាយ @CheckSen_bot រួចដាក់សារ ឬ link ដែលចង់ឆែក។\n🆘 បានផ្ញើលុយ ឬបើក file គ្រោះថ្នាក់ហើយ? ប្រាប់ខ្ញុំ ខ្ញុំនឹងប្រាប់ថាត្រូវធ្វើអ្វី។",
-    "🔎 How to use\nSend or forward me anything you're unsure about: a message, link, KHQR code, screenshot{voice} or file.\nI'll tell you the risk level and why.{ask}\n\n👇 Buttons under my reply\n🚩 Report it, if you know it's a scam\n👍 👎 Tell me if I was right or wrong\n📣 Warn your family\n\n👥 In a group\n/check Check one message (reply to it)\n/protect Watch for scams and virus files (admins)\n/protect delete Also delete clear scams (admins)\n/unprotect Turn that off (admins)\n\n👤 For you\n/guard Watch your private chats\n/scams Common scams and how to spot them\n/quiz Scam or not? Test yourself\n/lang Khmer or English\n/suggest Tell our team an idea or problem\n/forget Delete your reports and shared messages\n/privacy What I keep and what AI sees\n\n💬 In any chat, type @CheckSen_bot and then the message or link to check.\n🆘 Already sent money or opened a bad file? Tell me, and I'll show you what to do.",
+    "🔎 របៀបប្រើ\nផ្ញើ ឬ forward អ្វីដែលអ្នកមិនច្បាស់មកខ្ញុំ៖ សារ link កូដ KHQR, screenshot{voice} ឬ file។\nខ្ញុំនឹងប្រាប់កម្រិតហានិភ័យ និងមូលហេតុ។{ask}\n\n👇 ប៊ូតុងក្រោមចម្លើយរបស់ខ្ញុំ\n🚩 រាយការណ៍ បើដឹងថាជាការបោកប្រាស់\n👍 👎 ប្រាប់ថាខ្ញុំត្រូវ ឬខុស\n📣 ប្រាប់គ្រួសារឱ្យប្រយ័ត្ន\n\n👥 ក្នុង group\n/check ឆែកសារមួយ (reply លើសារនោះ)\n/protect ជួយមើលសារបោកប្រាស់ និង file មានមេរោគ (សម្រាប់ admin)\n/protect delete លុបសារបោកច្បាស់ៗដែរ (សម្រាប់ admin)\n/unprotect បិទមុខងារនេះ (សម្រាប់ admin)\n\n👤 សម្រាប់អ្នក\n/guard ជួយមើល chat ឯកជនរបស់អ្នក\n/family ដឹងពេលអ្នកបោកផ្ញើសារទៅគ្រួសារអ្នក\n/scams ល្បិចបោកប្រាស់ទូទៅ និងរបៀបសម្គាល់\n/quiz សាកល្បង៖ បោក ឬអត់?\n/lang ប្តូរភាសា (ខ្មែរ ឬ English)\n/suggest ផ្ញើមតិ ឬប្រាប់បញ្ហាដល់ក្រុមការងារ\n/forget លុបការរាយការណ៍ និងសារដែលបានចែករំលែក\n/privacy អ្វីដែលខ្ញុំរក្សាទុក និងអ្វីដែល AI ឃើញ\n\n💬 ក្នុង chat ណាក៏បាន វាយ @CheckSen_bot រួចដាក់សារ ឬ link ដែលចង់ឆែក។\n🆘 ផ្ញើលុយ ឬបើក file គ្រោះថ្នាក់ហើយ? ប្រាប់ខ្ញុំ ខ្ញុំនឹងប្រាប់ថាត្រូវធ្វើអ្វី។",
+    "🔎 How to use\nSend or forward me anything you're unsure about: a message, link, KHQR code, screenshot{voice} or file.\nI'll tell you the risk level and why.{ask}\n\n👇 Buttons under my reply\n🚩 Report it, if you know it's a scam\n👍 👎 Tell me if I was right or wrong\n📣 Warn your family\n\n👥 In a group\n/check Check one message (reply to it)\n/protect Watch for scams and virus files (admins)\n/protect delete Also delete clear scams (admins)\n/unprotect Turn that off (admins)\n\n👤 For you\n/guard Watch your private chats\n/family Hear when a scammer writes to your family\n/scams Common scams and how to spot them\n/quiz Scam or not? Test yourself\n/lang Khmer or English\n/suggest Tell our team an idea or problem\n/forget Delete your reports and shared messages\n/privacy What I keep and what AI sees\n\n💬 In any chat, type @CheckSen_bot and then the message or link to check.\n🆘 Already sent money or opened a bad file? Tell me, and I'll show you what to do.",
 );
 /// Only AI can answer any question.
 const HELP_ASK: Text = text(
@@ -88,8 +89,8 @@ const HELP_ASK: Text = text(
 /// Only AI can listen, so without it voice messages aren't offered.
 const HELP_VOICE: Text = text(", សារសំឡេង", ", voice message");
 pub const WELCOME: Text = text(
-    "សួស្តី! ខ្ញុំជា CheckSen 👋\nមុនចុច link ឬបង់លុយ សូមផ្ញើមកឱ្យខ្ញុំឆែកសិន៖\n• សារដែលអ្នកមិនច្បាស់ (forward មកក៏បាន)\n• link\n• កូដ KHQR ឬ screenshot\n• file ដូចជា .apk\n• លេខទូរស័ព្ទ ឬ @username\n\nតែប៉ុន្មានវិនាទី ខ្ញុំនឹងប្រាប់កម្រិតហានិភ័យ និងមូលហេតុ។ ចុច /help ដើម្បីដឹងបន្ថែម។\n\nI reply in English too: just write to me in English.",
-    "Hi! I'm CheckSen 👋\nBefore you click a link or pay, send it to me first:\n• a message you're unsure about (forwarding works)\n• a link\n• a KHQR code or a screenshot\n• a file, like an .apk\n• a phone number or @username\n\nWithin seconds I'll tell you the risk level and why. Tap /help to learn more.",
+    "👋 សួស្តី! ខ្ញុំជា CheckSen\nមុនចុច link ឬបង់លុយ ផ្ញើមកឱ្យខ្ញុំឆែកសិន៖\n💬 សារដែលអ្នកមិនច្បាស់ (forward មកក៏បាន)\n🔗 link\n📷 កូដ KHQR ឬ screenshot\n📁 file ដូចជា .apk\n📞 លេខទូរស័ព្ទ ឬ @username\n⏱ តែប៉ុន្មានវិនាទី ខ្ញុំប្រាប់កម្រិតហានិភ័យ និងមូលហេតុ។ មើលបន្ថែម៖ /help\n\nI reply in English too: just write to me in English.",
+    "👋 Hi! I'm CheckSen\nBefore you click a link or pay, send it to me first:\n💬 a message you're unsure about (forwarding works)\n🔗 a link\n📷 a KHQR code or a screenshot\n📁 a file, like an .apk\n📞 a phone number or @username\n⏱ Within seconds I'll tell you the risk level and why. More: /help",
 );
 pub const EXAMPLE_BUTTON: Text = text("💬 មើលឧទាហរណ៍", "💬 See an example");
 pub const SCAMMED_BUTTON: Text = text("🆘 ខ្ញុំត្រូវគេបោក", "🆘 I was scammed");
@@ -195,12 +196,12 @@ const PRIVACY_AI_CHATS: Text = text(
     "• Only if someone tags @CheckSen_bot there can the tagged message go to AI.\n\n👥 Groups (/protect)\n• Messages and pictures that might be a scam can go to AI. I tell the group when this is on.\n• Admins can turn AI off with /protect noai.",
 );
 const PRIVACY_FORGET: Text = text(
-    "🗑 ចុច /forget ដើម្បីលុបការរាយការណ៍ យោបល់ អ្វីដែលអ្នកបានចែករំលែក និងភាសាដែលបានរក្សាទុក។",
-    "🗑 Tap /forget to delete your reports, suggestions, anything you shared, and your saved language.",
+    "🗑 ចុច /forget ដើម្បីលុបការរាយការណ៍ យោបល់ អ្វីដែលអ្នកបានចែករំលែក ការភ្ជាប់គ្រួសារ និងភាសាដែលបានរក្សាទុក។",
+    "🗑 Tap /forget to delete your reports, suggestions, anything you shared, family connections, and your saved language.",
 );
 const KEEPS: Text = text(
-    "🗂 អ្វីដែលខ្ញុំរក្សាទុក\n• ខ្ញុំមិនរក្សាទុកសារ រូបភាព ឬសារសំឡេងរបស់អ្នកទេ។ បើអ្នកព្រមចែករំលែកក្រោយចុច 👎 ខ្ញុំលុបក្រោយ ៣០ ថ្ងៃ។\n• យោបល់ដែលអ្នកផ្ញើតាម /suggest៖ ៣០ ថ្ងៃ។ ក្រុមការងារអានបាន តែមិនឃើញឈ្មោះអ្នកទេ។\n• ភាសាដែលអ្នកប្រើ៖ ៣០ ថ្ងៃ។\n• ការរាយការណ៍ និង 👍/👎៖ រហូតដល់អ្នកផ្ញើ /forget។\n• ពេលរាយការណ៍ការបោកប្រាស់៖ ទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ។\n• លេខ Telegram របស់អ្នកត្រូវប្ដូរជាកូដ (hash)។",
-    "🗂 What I keep\n• Not your messages, images or voice messages. If you choose to share one after tapping 👎, I delete it after 30 days.\n• What you send with /suggest: 30 days. Our team can read it, but doesn't see your name.\n• The language you use: 30 days.\n• Your reports and 👍/👎: until you send /forget.\n• When you report a scam: only that phone number, username, website or QR account.\n• Your Telegram ID is turned into a code (hash).",
+    "🗂 អ្វីដែលខ្ញុំរក្សាទុក\n• ខ្ញុំមិនទុកសារ រូបភាព ឬសំឡេងអ្នកទេ។ បើអ្នកព្រមចែករំលែកក្រោយចុច 👎 ខ្ញុំលុបក្រោយ ៣០ ថ្ងៃ។\n• អ្វីដែលផ្ញើតាម /suggest៖ ៣០ ថ្ងៃ។ ក្រុមការងារអានបាន តែមិនឃើញឈ្មោះអ្នកទេ។\n• ភាសាដែលប្រើ៖ ៣០ ថ្ងៃ ឬយូរជាងនេះពេលប្រើ /family។\n• ការរាយការណ៍ និង 👍/👎៖ រហូតដល់អ្នកផ្ញើ /forget។\n• ពេលរាយការណ៍ការបោកប្រាស់៖ ទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ។\n• បើប្រើ /family៖ លេខ Telegram អ្នកទាំងពីរ (ចាក់សោ encrypt) អ្នកដែលអ្នកការពារ (ដូចជា ម៉ាក់) ថ្ងៃចាប់ផ្ដើម និងថ្ងៃ /guard ដំណើរការចុងក្រោយ រហូតដល់ម្នាក់ណាចុចឈប់ ឬផ្ញើ /forget។\n• ក្រៅពីនោះ ខ្ញុំប្ដូរលេខ Telegram អ្នកជាកូដ (hash)។",
+    "🗂 What I keep\n• Not your messages, images or voice messages. If you choose to share one after tapping 👎, I delete it after 30 days.\n• What you send with /suggest: 30 days. Our team can read it, but doesn't see your name.\n• The language you use: 30 days, or longer while you use /family.\n• Your reports and 👍/👎: until you send /forget.\n• When you report a scam: only that phone number, username, website or QR account.\n• If you use /family: both people's Telegram IDs, encrypted, who you protect (like Mum), the start date and when the guard last worked, until one of you taps Stop or sends /forget.\n• Otherwise your Telegram ID is turned into a code (hash).",
 );
 const AI_SHARED: Text = text(
     "🤖 អ្វីដែល AI មើលឃើញ\n• អត្ថបទ រូបភាព (ទាំងរូប QR) សារសំឡេង file សំឡេងខ្លីៗ និងអក្សរលើទំព័រក្នុង link អាចទៅ AI ក្រុមហ៊ុនខាងក្រៅ។\n• គេអាចយកទៅកែលម្អសេវា ហើយមនុស្សនៅក្រុមហ៊ុននោះអាចមើលឃើញ។\n• សូមបាំងលេខគណនី និងព័ត៌មានផ្ទាល់ខ្លួនសិន មុនផ្ញើ។",
@@ -515,24 +516,24 @@ pub const WEEKLY_DRAFT: Text = text(
 );
 pub const STATS_FAILED: Text = text("ទាញយកតួលេខមិនបានទេ។", "Couldn't load the numbers.");
 const PROTECT_ON: Text = text(
-    "🛡 CheckSen កំពុងការពារ group នេះហើយ។ ខ្ញុំនិយាយតែពេលឃើញអ្វីដែលដូចជាការបោកប្រាស់ប៉ុណ្ណោះ។\n\nខ្ញុំមិនរក្សាទុកសារទេ។ AI ឃើញសារ តែពេលមានអ្នក tag ខ្ញុំ ឬផ្ញើ /check ប៉ុណ្ណោះ។\n\n/protect delete – លុបសារបោកប្រាស់ច្បាស់ៗដែរ\n/unprotect – បិទ",
-    "🛡 CheckSen is now protecting this group. I only speak up when something looks like a scam.\n\nI don't save messages. AI only sees one if someone tags me or sends /check.\n\n/protect delete – also delete clear scams\n/unprotect – turn off",
+    "🛡 CheckSen ជួយមើល group នេះ\n⚠️ ខ្ញុំប្រាប់តែពេលឃើញសញ្ញាបោកប្រាស់\n🔒 ខ្ញុំមិនរក្សាទុកសារទេ។ AI ឃើញតែសារណាគេ tag ខ្ញុំ ឬផ្ញើ /check\n🗑 /protect delete – លុបសារបោកប្រាស់ច្បាស់ៗផង\n✖️ /unprotect – បិទ",
+    "🛡 CheckSen is watching this group\n⚠️ I only speak up when I see scam signs\n🔒 I don't save messages. AI only sees one if someone tags me or sends /check\n🗑 /protect delete – also delete clear scams\n✖️ /unprotect – turn off",
 );
 const PROTECT_ON_DELETE: Text = text(
-    "🛡 CheckSen កំពុងការពារ group នេះហើយ។ ខ្ញុំលុបសារដែលមានហានិភ័យខ្ពស់ ហើយគ្រាន់តែព្រមានពីសារគួរឱ្យសង្ស័យ។\n\nខ្ញុំមិនរក្សាទុកសារទេ។ AI ឃើញសារ តែពេលមានអ្នក tag ខ្ញុំ ឬផ្ញើ /check ប៉ុណ្ណោះ។\n\n/protect warn – គ្រាន់តែព្រមាន មិនលុប\n/unprotect – បិទ",
-    "🛡 CheckSen is now protecting this group. I delete High risk messages, and only warn about Suspicious ones.\n\nI don't save messages. AI only sees one if someone tags me or sends /check.\n\n/protect warn – only warn, don't delete\n/unprotect – turn off",
+    "🛡 CheckSen ជួយមើល group នេះ\n🗑 ខ្ញុំលុបសារហានិភ័យខ្ពស់ ឯសារគួរឱ្យសង្ស័យ គ្រាន់តែព្រមាន\n🔒 ខ្ញុំមិនរក្សាទុកសារទេ។ AI ឃើញតែសារណាគេ tag ខ្ញុំ ឬផ្ញើ /check\n⚠️ /protect warn – គ្រាន់តែព្រមាន មិនលុប\n✖️ /unprotect – បិទ",
+    "🛡 CheckSen is watching this group\n🗑 I delete High risk messages, and only warn about Suspicious ones\n🔒 I don't save messages. AI only sees one if someone tags me or sends /check\n⚠️ /protect warn – only warn, don't delete\n✖️ /unprotect – turn off",
 );
 pub const PROTECT_NEEDS_DELETE: Text = text(
     "🛡 ការការពារបានបើកហើយ។ ដើម្បីឱ្យខ្ញុំលុបសារបោកប្រាស់បាន សូមដាក់ខ្ញុំជា admin ដែលមានសិទ្ធិ «Delete messages»។ ទម្រាំដល់ពេលនោះ ខ្ញុំគ្រាន់តែព្រមានប៉ុណ្ណោះ។",
     "🛡 Protection is on. To let me delete scams, make me an admin with the \"Delete messages\" right. Until then, I'll only warn.",
 );
 const PROTECT_WARNS: Text = text(
-    "🛡 CheckSen កំពុងការពារ group នេះហើយ។ ខ្ញុំនិយាយតែពេលឃើញអ្វីដែលដូចជាការបោកប្រាស់ប៉ុណ្ណោះ។\n\n/protect delete – លុបសារបោកប្រាស់ច្បាស់ៗដែរ\n/unprotect – បិទ",
-    "🛡 CheckSen is now protecting this group. I only speak up when something looks like a scam.\n\n/protect delete – also delete clear scams\n/unprotect – turn off",
+    "🛡 CheckSen ជួយមើល group នេះ\n⚠️ ខ្ញុំប្រាប់តែពេលឃើញសញ្ញាបោកប្រាស់\n🗑 /protect delete – លុបសារបោកប្រាស់ច្បាស់ៗផង\n✖️ /unprotect – បិទ",
+    "🛡 CheckSen is watching this group\n⚠️ I only speak up when I see scam signs\n🗑 /protect delete – also delete clear scams\n✖️ /unprotect – turn off",
 );
 const PROTECT_DELETES: Text = text(
-    "🛡 CheckSen កំពុងការពារ group នេះហើយ។ ខ្ញុំលុបសារបោកប្រាស់ច្បាស់ៗ ហើយគ្រាន់តែព្រមានពីសារដែលមិនសូវច្បាស់។\n\n/protect warn – គ្រាន់តែព្រមាន មិនលុប\n/unprotect – បិទ",
-    "🛡 CheckSen is now protecting this group. I delete clear scams, and only warn about less certain ones.\n\n/protect warn – only warn, don't delete\n/unprotect – turn off",
+    "🛡 CheckSen ជួយមើល group នេះ\n🗑 ខ្ញុំលុបសារបោកប្រាស់ច្បាស់ៗ ឯសារមិនសូវច្បាស់ គ្រាន់តែព្រមាន\n⚠️ /protect warn – គ្រាន់តែព្រមាន មិនលុប\n✖️ /unprotect – បិទ",
+    "🛡 CheckSen is watching this group\n🗑 I delete clear scams, and only warn about less certain ones\n⚠️ /protect warn – only warn, don't delete\n✖️ /unprotect – turn off",
 );
 /// For everyone in a group whose quiet checks use AI.
 const GROUP_USES_AI: Text = text(
@@ -587,16 +588,17 @@ pub const PROTECT_FAILED: Text = text(
     "Couldn't change that right now. Please try again.",
 );
 pub const GUARD_HOW: Text = text(
-    "🛡 ឱ្យ CheckSen ជួយមើល chat ឯកជនរបស់អ្នក\n\n1. ក្នុង Telegram ចូល Settings → Chat Automation (លើ iPhone៖ Settings → Edit → Chat Automation)។\n2. វាយ @CheckSen_bot រួចចុច Add។\n3. ជ្រើសរើស chat ដែលឱ្យខ្ញុំឆែក។ ខ្ញុំមិនត្រូវការសិទ្ធិអ្វីទេ អ្នកអាចបិទសិទ្ធិទាំងអស់បាន។\n\nពេលមានគេផ្ញើសារ link QR ឬ file ដែលមានសញ្ញាបោកប្រាស់ច្បាស់ៗមកអ្នក ខ្ញុំនឹងប្រាប់អ្នកនៅទីនេះ។ អ្នកផ្ញើមើលមិនឃើញអ្វីទេ ហើយខ្ញុំមិនដែលឆ្លើយជំនួសអ្នកទេ។\n\nសារទាំងនេះត្រូវឆែកតែលើ server ផ្ទាល់របស់ CheckSen ប៉ុណ្ណោះ។ ខ្ញុំមិនផ្ញើវាទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកវាដែរ។ ទាល់តែមានអ្នក tag @CheckSen_bot ក្នុង chat នោះ ទើបសារដែលគេ tag នោះអាចនឹងត្រូវផ្ញើទៅ AI។ បើចង់ឈប់ សូមដកខ្ញុំចេញនៅកន្លែងដដែល។",
-    "🛡 Let CheckSen watch your private chats\n\n1. In Telegram, open Settings → Chat Automation (on iPhone: Settings → Edit → Chat Automation).\n2. Type @CheckSen_bot and tap Add.\n3. Choose which chats I may check. I don't need any permissions, so you can turn them all off.\n\nWhen someone sends you a message, link, QR code or file with clear scam signs, I'll tell you here. The other person sees nothing, and I never reply for you.\n\nThese messages are checked only on CheckSen's own server. They never go to AI or any outside service, and I don't save them. Only if someone tags @CheckSen_bot in that chat can the tagged message go to AI. To stop, remove me in the same place.",
+    "🛡 ឱ្យ CheckSen ជួយមើល chat ផ្ទាល់ខ្លួនអ្នក\n1️⃣ ចូល Settings → Chat Automation (iPhone៖ Settings → Edit → Chat Automation)\n2️⃣ វាយ CheckSen_bot រួចចុច Add\n3️⃣ រើស chat។ ខ្ញុំមិនត្រូវការសិទ្ធិអ្វីទេ បិទទាំងអស់ក៏បាន\n🔄 រកមិនឃើញ? សូម update Telegram សិន\n🔔 បើមានសារបោកប្រាស់ច្បាស់ៗ ខ្ញុំប្រាប់អ្នកនៅទីនេះ។ អ្នកផ្ញើមិនដឹងទេ\n🔒 ខ្ញុំឆែកតែលើ server CheckSen ផ្ទាល់ ហើយមិនរក្សាទុកអ្វីទេ៖ /privacy",
+    "🛡 Let CheckSen watch your private chats\n1️⃣ Open Settings → Chat Automation (iPhone: Settings → Edit → Chat Automation)\n2️⃣ Type CheckSen_bot and tap Add\n3️⃣ Choose the chats. I need no permissions, so you can turn them all off\n🔄 Can't find it? Update Telegram first\n🔔 If a clear scam comes, I'll tell you here. The sender won't know\n🔒 My checks stay on CheckSen's own server and save nothing: /privacy",
 );
+pub const GUARD_COPY_BUTTON: Text = text("📋 Copy ឈ្មោះ CheckSen_bot", "📋 Copy CheckSen_bot");
 pub const GUARD_IN_GROUP: Text = text(
     "សូមផ្ញើ /guard មកខ្ញុំក្នុង chat ផ្ទាល់ (@CheckSen_bot) ខ្ញុំនឹងប្រាប់របៀបបើក។",
     "Send me /guard in our own chat (@CheckSen_bot) and I'll show you how to turn it on.",
 );
 pub const GUARD_ON: Text = text(
-    "🛡 បើករួចហើយ! ខ្ញុំកំពុងជួយមើល chat ដែលអ្នកបានជ្រើសរើស។ បើឃើញសញ្ញាបោកប្រាស់ ខ្ញុំនឹងប្រាប់អ្នកនៅទីនេះ ហើយអ្នកផ្ញើមិនដឹងទេ។ ខ្ញុំមិនផ្ញើសារទាំងនោះទៅ AI ឬសេវាខាងក្រៅ ហើយក៏មិនរក្សាទុកដែរ។ ទាល់តែមានអ្នក tag @CheckSen_bot ក្នុង chat នោះ ទើបសារដែលគេ tag នោះអាចនឹងត្រូវផ្ញើទៅ AI។",
-    "🛡 It's on. I'm watching the chats you chose. If I see scam signs, I'll tell you here, and the sender won't know. Those messages never go to AI or outside services, and I don't save them. Only if someone tags @CheckSen_bot in that chat can the tagged message go to AI.",
+    "✅ បើករួចហើយ! ខ្ញុំកំពុងជួយមើល chat ដែលអ្នករើស\n🔔 បើឃើញសញ្ញាបោកប្រាស់ ខ្ញុំប្រាប់អ្នកនៅទីនេះ\n🤫 អ្នកផ្ញើមិនដឹងទេ ហើយខ្ញុំមិនដែលឆ្លើយជំនួសអ្នកទេ\n🔒 ខ្ញុំឆែកតែលើ server CheckSen ផ្ទាល់ ហើយមិនរក្សាទុកអ្វីទេ៖ /privacy\n✖️ ចង់ឈប់? ដកខ្ញុំចេញនៅកន្លែងដដែល",
+    "✅ It's on! I'm watching the chats you chose\n🔔 If I see scam signs, I'll tell you here\n🤫 The sender won't know, and I never reply for you\n🔒 My checks stay on CheckSen's own server and save nothing: /privacy\n✖️ Want to stop? Remove me in the same place",
 );
 pub const GUARD_OFF: Text = text(
     "ខ្ញុំឈប់មើល chat ឯកជនរបស់អ្នកហើយ។ ចុច /guard បើចង់បើកម្តងទៀត។",
@@ -606,11 +608,7 @@ pub const GUARD_OFF: Text = text(
 /// Tells someone about a scam in one of their private chats, or about an app that may be one.
 /// `verdict` is a rendered reply.
 pub fn guard_warning(name: &str, verdict: &str, only_app: bool, lang: Lang) -> String {
-    let name = inert(&without_number(name));
-    let name = match is_blank(&name) {
-        true => lang.pick("អ្នកម្នាក់", "someone"),
-        false => &escape(name.trim()),
-    };
+    let name = shown_name(name, lang);
     let title = match lang {
         Lang::Km => format!("ប្រយ័ត្នជាមួយ {name}"),
         Lang::En => format!("Careful with {name}"),
@@ -726,7 +724,7 @@ const APP_MISSING: Text = text(
     "ខ្ញុំមិនអាចឆែក app នោះផ្ទាល់បានទេ។ បើអ្នកមាន file នោះរួចហើយ សូមផ្ញើមកខ្ញុំដោយកុំបើកវា។",
     "I couldn't check the app itself. If you already have the file, send it to me without opening it.",
 );
-const OPENED_PAGE: Text = text(
+pub const OPENED_PAGE: Text = text(
     "🆘 បើអ្នកបានបើកវារួចហើយ៖\nសំខាន់គឺអ្វីដែលអ្នកបានវាយចូល។\n• បើបានវាយលេខសម្ងាត់ សូមប្តូរវាភ្លាម។\n• បើបានវាយលេខកូដធនាគារ ឬលេខកាត សូមតេទៅធនាគារ។",
     "🆘 If you already opened it:\nOnly what you typed into it matters.\n• Typed a password? Change it now.\n• Typed a bank code or card number? Call your bank.",
 );
@@ -777,18 +775,15 @@ struct Card {
 }
 
 const SCAMS_INTRO: Text = text(
-    "📚 ល្បិចបោកប្រាស់ដែលគេប្រើញឹកញាប់នៅកម្ពុជា។ ចុចលើចំណុចណាមួយ ដើម្បីមើលរបៀបគេបោក សញ្ញាសម្គាល់ និងអ្វីដែលត្រូវធ្វើ។",
-    "📚 Scams common in Cambodia. Tap one to see how it goes, how to spot it and what to do.",
+    "📚 ល្បិចបោកប្រាស់ដែលជួបញឹកញាប់នៅកម្ពុជា\n👇 ចុចរើសមួយ ដើម្បីដឹងរបៀបសម្គាល់ និងត្រូវធ្វើបែបណា",
+    "📚 Scams common in Cambodia\n👇 Tap one to see how to spot it and what to do",
 );
 // The National Police's Kapea Scams app, launched in August 2026.
 const SCAMS_REPORT: Text = text(
-    "🚩 ដើម្បីរាយការណ៍ការបោកប្រាស់៖ តេទៅធនាគាររបស់អ្នកតាមលេខផ្លូវការក្នុង app ឬនៅលើកាត ហើយរាយការណ៍ទៅនគរបាលជាតិតាម app Kapea Scams។",
-    "🚩 To report a scam: call your bank on the official number in its app or on your card, and report it to the National Police in the Kapea Scams app.",
+    "🚩 រាយការណ៍៖ តេទៅធនាគារតាមលេខក្នុង app ឬនៅលើកាត រួចប្រើ app Kapea Scams របស់នគរបាលជាតិ",
+    "🚩 Report one: call your bank on the number in its app or on your card, then use the National Police's Kapea Scams app",
 );
-const SCAMS_QUIZ: Text = text(
-    "🎮 ចង់សាកល្បងមើលទេ? ផ្ញើ /quiz",
-    "🎮 Want to test yourself? Send /quiz",
-);
+const SCAMS_QUIZ: Text = text("🎮 សាកល្បងខ្លួនឯង៖ /quiz", "🎮 Test yourself: /quiz");
 const SCAMS_POINTER: Text = text(
     "📚 ល្បិចបោកប្រាស់ដែលជួបញឹកញាប់ និងរបៀបសម្គាល់៖ /scams",
     "📚 Common scams and how to spot them: /scams",
@@ -800,6 +795,7 @@ const HOW_IT_USUALLY_GOES: Text = text(
     "📖 If it's a scam, this is how it usually goes:",
 );
 pub const SCAMS_BACK_BUTTON: Text = text("◀️ ល្បិចទាំងអស់", "◀️ All scams");
+pub const BOT_LINK: &str = "https://t.me/CheckSen_bot";
 pub const WARN_BUTTON: Text = text("📣 ប្រាប់គ្រួសារឱ្យប្រយ័ត្ន", "📣 Warn my family");
 const WARNING_CHECK: Text = text(
     "🔎 សង្ស័យសារណា ផ្ញើទៅឆែកសិន៖ t.me/CheckSen_bot",
@@ -1167,6 +1163,17 @@ impl Scam {
         self.page(&WARNING_CHECK, lang)
     }
 
+    /// What "Warn my family" writes for someone to send in their own name.
+    pub fn alert(self, lang: Lang) -> String {
+        let card = self.card();
+        let careful = lang.pick("⚠️ ប្រយ័ត្នល្បិចបោកនេះ៖", "⚠️ Watch out for this scam:");
+        format!(
+            "{careful} {}\n\n👉 {}",
+            card.title.get(lang),
+            card.act.get(lang)
+        )
+    }
+
     fn page(self, last: &Text, lang: Lang) -> String {
         let card = self.card();
         let (how, spot, act) = match lang {
@@ -1232,7 +1239,12 @@ fn own_pages() -> impl Iterator<Item = String> {
     [Lang::Km, Lang::En].into_iter().flat_map(|lang| {
         Scam::ALL
             .into_iter()
-            .flat_map(move |scam| [scam.warning(lang), scam.steps(lang)])
+            .flat_map(move |scam| {
+                let alert = scam.alert(lang);
+                // Telegram puts the link above the words.
+                let sent = format!("{BOT_LINK}\n{alert}");
+                [scam.warning(lang), scam.steps(lang), alert, sent]
+            })
             .chain(quiz::pages(lang))
     })
 }
@@ -1248,7 +1260,7 @@ pub fn is_own_page(text: &str) -> bool {
 /// The /scams list, as plain text; its buttons open each card.
 pub fn scams_guide(lang: Lang) -> String {
     format!(
-        "{}\n\n{}\n\n{}",
+        "{}\n{}\n{}",
         SCAMS_INTRO.get(lang),
         SCAMS_QUIZ.get(lang),
         SCAMS_REPORT.get(lang)
@@ -1259,11 +1271,11 @@ pub fn forgotten(removed: u64, lang: Lang) -> String {
     match lang {
         Lang::Km => {
             format!(
-                "ខ្ញុំបានលុបការរាយការណ៍របស់អ្នកចំនួន {removed} រួមទាំងយោបល់ សារដែលអ្នកបានចែករំលែក និងភាសាដែលខ្ញុំចងចាំ រួចហើយ។"
+                "ខ្ញុំបានលុបរបាយការណ៍របស់អ្នកចំនួន {removed} យោបល់ ឬសារដែលអ្នកបានចែករំលែក ការភ្ជាប់គ្រួសារ និងភាសាដែលរក្សាទុកហើយ។"
             )
         }
         Lang::En => format!(
-            "Deleted {removed} of your reports, any suggestion or message you shared, and your saved language."
+            "Deleted {removed} of your reports, any suggestion or message you shared, your family links, and your saved language."
         ),
     }
 }
@@ -1458,33 +1470,43 @@ fn is_only_the_tax(check: &Check, signal: Signal) -> bool {
 
 fn rule_category(signal: Signal) -> Option<ScamCategory> {
     Some(match signal {
-        Signal::OtpRequest | Signal::EverydayCode => ScamCategory::Otp,
+        Signal::OtpRequest | Signal::EverydayCode | Signal::ForwardsCalls => ScamCategory::Otp,
         Signal::LoanBait => ScamCategory::Loan,
         Signal::JobBait | Signal::PayToVerifyForWork | Signal::FakeHiring | Signal::HiringFee => {
             ScamCategory::Job
         }
-        Signal::PrizeBait => ScamCategory::Prize,
+        Signal::PrizeBait | Signal::FakeAid => ScamCategory::Prize,
         Signal::AccountThreat => ScamCategory::Account,
-        Signal::AuthorityThreat => ScamCategory::Authority,
+        Signal::AuthorityThreat | Signal::HandOverCash => ScamCategory::Authority,
         Signal::InvestmentBait => ScamCategory::Investment,
         Signal::AccountRental | Signal::MoveMoneyOut | Signal::ReturnTransfer => ScamCategory::Mule,
         Signal::FamilyImpersonation => ScamCategory::Family,
-        Signal::TelegramTakeover | Signal::TelegramLogin | Signal::VoteLure => {
-            ScamCategory::Telegram
-        }
+        Signal::TelegramTakeover
+        | Signal::TelegramLogin
+        | Signal::VoteLure
+        | Signal::GroupMovedBait
+        | Signal::BotAccess => ScamCategory::Telegram,
         Signal::IdPhotoRequest => ScamCategory::Loan,
-        Signal::RemoteAccess | Signal::PayToVerify => ScamCategory::Account,
+        Signal::RemoteAccess
+        | Signal::PayToVerify
+        | Signal::CardOnPhone
+        | Signal::PaidProtection
+        | Signal::LinksDevice => ScamCategory::Account,
         Signal::MalwareFile
         | Signal::PasteCommand
         | Signal::InstallFromLink
-        | Signal::PastTheWarning => ScamCategory::Malware,
+        | Signal::PastTheWarning
+        | Signal::FakeTelegramUpdate => ScamCategory::Malware,
         Signal::DonationRequest => ScamCategory::Charity,
         Signal::GamblingBait => ScamCategory::Gambling,
         Signal::Extortion => ScamCategory::Extortion,
         Signal::RecruitmentBait => ScamCategory::Recruitment,
-        Signal::ShopBait | Signal::WrongTransfer => ScamCategory::Shop,
+        Signal::ShopBait | Signal::WrongTransfer | Signal::SupplierOrder => ScamCategory::Shop,
         Signal::FakeDocument => ScamCategory::Authority,
-        Signal::RecoveryScam | Signal::BankNewsBait => ScamCategory::OtherScam,
+        Signal::RecoveryScam
+        | Signal::BankNewsBait
+        | Signal::ScanToReceive
+        | Signal::RomanceBait => ScamCategory::OtherScam,
         _ => return None,
     })
 }
@@ -2473,8 +2495,8 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "This message tells you to move money out of your account into another one.",
         ),
         Signal::AccountRental => (
-            "សារនេះសុំជួល ទិញ ឬខ្ចីគណនីធនាគាររបស់អ្នក។ គណនីបែបនេះតែងត្រូវគេប្រើលាងលុយ ហើយអ្នកអាចជាប់ទោសតាមច្បាប់។",
-            "This message wants to rent, buy or borrow your bank account. Accounts like this are used to launder money, and you could be charged by law.",
+            "សារនេះសុំជួល ទិញ ឬខ្ចីគណនីធនាគារ ឬ KHQR របស់អ្នក។ គណនីបែបនេះគេយកទៅលាងលុយ ហើយអ្នកអាចជាប់ទោសតាមច្បាប់។",
+            "This message wants to rent, buy or borrow your bank account or KHQR. Accounts like this are used to launder money, and you could be charged by law.",
         ),
         Signal::AuthorityThreat => (
             "សារនេះអះអាងថាមកពីប៉ូលិស តុលាការ ឬស្ថាប័នរដ្ឋ ហើយគំរាម ឬសុំលុយ។ ស្ថាប័នពិតមិនសុំឱ្យផ្ទេរលុយតាមសារទេ។",
@@ -2555,6 +2577,54 @@ fn reason(signal: Signal, lang: Lang) -> String {
         Signal::BankNewsBait => (
             "សារនេះថាជួយដោះកម្រិតផ្ទេរលុយ ឬសងលុយវិញក្រោយធនាគារត្រូវគេ hack។ កុំផ្ញើព័ត៌មាន ឬលុយ។ សូមតេទៅធនាគាររបស់អ្នក តាមលេខក្នុង app។",
             "This message offers to lift your bank's transfer limit, or to pay you back after a bank was hacked. Don't send any details or money. Call your bank on the number in its app.",
+        ),
+        Signal::GroupMovedBait => (
+            "សារនេះថា group ប្តូរទៅកន្លែងថ្មី រួចឱ្យអ្នកចូលគេហទំព័រ ឬ login។ វាអាចលួចគណនី Telegram របស់អ្នក។ សូមសួរ admin តាមវិធីផ្សេងសិន។",
+            "This message says a group has moved, then sends you to a website or asks you to log in. This can steal your Telegram account. Ask the admin another way first.",
+        ),
+        Signal::FakeTelegramUpdate => (
+            "សារនេះប្រាប់ឱ្យអ្នក update Telegram តាម link ឬ file។ វាអាចជា app គ្រោះថ្នាក់។ សូម update តែតាម Google Play, App Store ឬ telegram.org ប៉ុណ្ណោះ។",
+            "This message tells you to update Telegram from a link or file. It could be a harmful app. Update only from Google Play, the App Store or telegram.org.",
+        ),
+        Signal::FakeAid => (
+            "សារនេះប្រាប់ថាអ្នកអាចបានជំនួយពីរដ្ឋ រួចសុំព័ត៌មានផ្ទាល់ខ្លួន ឬឱ្យចុច link។ កុំបំពេញអ្វី ហើយកុំផ្ញើលេខកូដ។ សូមសួរសាលាឃុំ ឬសង្កាត់សិន។",
+            "This message says you can get government aid, then asks for your details or sends you to a link. Don't fill anything in, and don't send a code. Ask your commune office first.",
+        ),
+        Signal::PaidProtection => (
+            "សារនេះលក់សេវាការពារគណនី ឬថាជួយយកគណនីដែលគេ hack មកវិញ។ ក្រៅពី Facebook ឬ Telegram គ្មានអ្នកណាធានាបានទេ។ កុំផ្ញើលុយ ឬ password។",
+            "This message sells protection for your account, or offers to get a hacked one back. Nobody outside Facebook or Telegram can promise that. Don't send money or your password.",
+        ),
+        Signal::HandOverCash => (
+            "សារនេះឱ្យអ្នកយកលុយសុទ្ធ ឬមាសទៅឱ្យមន្ត្រី។ ប៉ូលិស និងធនាគារពិតប្រាកដ មិនធ្វើបែបនេះទេ។ កុំឱ្យអ្វីទាំងអស់ ហើយប្រាប់គ្រួសារភ្លាម។",
+            "This message asks you to hand cash or gold to an officer. Real police and banks don't do this. Don't give them anything, and tell your family right away.",
+        ),
+        Signal::ForwardsCalls => (
+            "បើចុចលេខនេះ ការហៅចូលនឹងទៅទូរស័ព្ទអ្នកផ្សេង។ គេអាចបានលេខកូដធនាគារជំនួសអ្នក។ កុំចុច។ បើចុចហើយ ចុច ##002# រួចហៅដើម្បីបិទ។",
+            "Dialling this number sends your calls to someone else's phone. They could get your bank codes instead of you. Don't dial it. If you already did, dial ##002# to stop it.",
+        ),
+        Signal::BotAccess => (
+            "សារនេះឱ្យអ្នកភ្ជាប់ bot ជាមួយគណនី Telegram ដើម្បីបានកាដូ។ Bot នោះអាចអានសារអ្នកបាន។ កុំភ្ជាប់ bot ដែលអ្នកមិនស្គាល់។",
+            "This message asks you to connect a bot to your Telegram account for a gift. That bot could read your messages. Don't connect a bot you don't know.",
+        ),
+        Signal::SupplierOrder => (
+            "ក្នុងសារនេះ គេកម្មង់ទំនិញ រួចឱ្យអ្នកបង់លុយឱ្យអ្នកផ្គត់ផ្គង់គេសិន។ បង់លុយហើយ អ្នកបោកប្រាស់នឹងបាត់ខ្លួន។ កុំបង់ជំនួសអ្នកទិញ។",
+            "This message places an order with you, then asks you to pay their supplier first. Scammers disappear once you've paid. Don't pay for a buyer.",
+        ),
+        Signal::LinksDevice => (
+            "សារនេះឱ្យអ្នកវាយលេខកូដក្នុង WhatsApp ដើម្បីភ្ជាប់ទូរស័ព្ទ ឬកុំព្យូទ័រអ្នកផ្សេង។ គេអាចអាន និងផ្ញើសារជំនួសអ្នក។ កុំវាយលេខកូដនោះ។",
+            "This message asks you to type a code in WhatsApp that connects someone else's phone or computer. They could read your messages and write as you. Don't type that code.",
+        ),
+        Signal::ScanToReceive => (
+            "សារនេះឱ្យអ្នកស្កេន QR ដើម្បីទទួលលុយ។ ស្កេន QR គឺសម្រាប់បង់លុយ មិនមែនទទួលលុយទេ។ កុំស្កេន ហើយកុំបញ្ចូល PIN។",
+            "This message asks you to scan a QR code to receive money. Scanning a QR code is for paying, not for receiving. Don't scan it, and don't enter your PIN.",
+        ),
+        Signal::RomanceBait => (
+            "អ្នកផ្ញើសារប្រាប់ថាធ្វើការនៅឆ្ងាយ ហើយសុំលុយអ្នក។ អ្នកបោកប្រាស់ច្រើនធ្វើជាស្រឡាញ់ ឬរាប់អាន ដើម្បីយកលុយ។ កុំផ្ញើលុយឱ្យមនុស្សមិនធ្លាប់ជួប។",
+            "The sender says they work far away and asks you for money. Scammers often pretend to be in love or a friend to get money. Don't send money to someone you've never met.",
+        ),
+        Signal::CardOnPhone => (
+            "សារនេះឱ្យអ្នកដាក់កាតធនាគារជាប់នឹងទូរស័ព្ទ។ អ្នកបោកប្រាស់អាចប្រើវិធីនេះដើម្បីយកលុយរបស់អ្នក។ កុំធ្វើតាម ហើយកុំបញ្ចូល PIN។ សូមតេទៅធនាគាររបស់អ្នក។",
+            "This message asks you to hold your bank card against a phone. Scammers can use this to take your money. Don't do it, and don't enter your PIN. Call your bank.",
         ),
         Signal::ReturnTransfer => (
             "សារនេះប្រាប់ថាគេផ្ទេរលុយច្រឡំមកអ្នក ហើយសុំឱ្យអ្នកផ្ទេរត្រឡប់ទៅវិញ។ លុយនោះអាចជាលុយដែលគេលួចពីអ្នកដទៃ។ កុំផ្ទេរទៅវិញដោយខ្លួនឯង។ សូមតេទៅធនាគារ ហើយឱ្យខាងធនាគារជាអ្នកផ្ទេរទៅវិញ។",
@@ -2874,7 +2944,13 @@ fn amount(payee: &DecodedKhqr) -> Option<String> {
         Some(Currency::Usd) => "USD",
         _ => payee.transaction_currency.as_str(),
     };
-    Some(format!("{} {}", visible(amount), visible(currency)))
+    // The QR's maker can write anything there, like a link.
+    let is_number = |text: &str| text.chars().all(|c| c.is_ascii_digit() || c == '.');
+    let amount = match is_number(amount) {
+        true => visible(amount),
+        false => inert(amount),
+    };
+    Some(format!("{amount} {}", inert(currency)))
 }
 
 fn render_payee(payee: &DecodedKhqr, lang: Lang) -> String {
@@ -3500,6 +3576,15 @@ fn without_number(name: &str) -> String {
         .collect()
 }
 
+/// Someone's name as Telegram HTML, which can't act as a link, a tag or a command.
+fn shown_name(name: &str, lang: Lang) -> String {
+    let name = inert(&without_number(name));
+    match is_blank(&name) {
+        true => lang.pick("អ្នកម្នាក់", "someone").to_owned(),
+        false => escape(name.trim()),
+    }
+}
+
 fn inert(value: &str) -> String {
     let value = visible(value);
     let mut out = String::with_capacity(value.len());
@@ -3563,6 +3648,24 @@ mod tests {
                 unread: false,
             }),
             signals,
+        }
+    }
+
+    #[test]
+    fn a_qrs_amount_cant_become_a_link() {
+        for (written, shown) in [
+            ("5 https://evil.example", "5 https[:]//evil[.]example"),
+            ("@evil_shop", "＠evil_shop"),
+            ("10.50", "10.50 KHR"),
+        ] {
+            let mut payee = khqr_core::decode(INDIVIDUAL_KHR_500).unwrap();
+            payee.transaction_amount = Some(written.to_owned());
+            let check = Check {
+                subject: Subject::Khqr(Box::new(payee)),
+                signals: Vec::new(),
+            };
+            let reply = render_km(&[check]);
+            assert!(reply.contains(shown), "{reply}");
         }
     }
 
@@ -4184,7 +4287,8 @@ mod tests {
     fn own_pages_are_recognised_only_when_unchanged() {
         for lang in [Lang::Km, Lang::En] {
             for scam in Scam::ALL {
-                for page in [scam.warning(lang), scam.steps(lang)] {
+                let sent = format!("{BOT_LINK}\n{}", scam.alert(lang));
+                for page in [scam.warning(lang), scam.steps(lang), sent] {
                     assert!(is_own_page(&page), "{page}");
                     assert!(is_own_page(&format!("\n {page} \n")), "{page}");
                     for changed in [
@@ -4834,6 +4938,7 @@ mod tests {
                     "/protect delete",
                     "/unprotect",
                     "/guard",
+                    "/family",
                     "/scams",
                     "/quiz",
                     "/lang",
@@ -4896,6 +5001,98 @@ mod tests {
     }
 
     #[test]
+    fn a_text_under_a_banner_is_at_most_six_short_lines() {
+        for lang in [Lang::Km, Lang::En] {
+            let group = |delete, ai| protected(delete, ai, Ai::Shared, None, lang);
+            let notice = format!("\n\n{}", GROUP_USES_AI.get(lang));
+            let texts = [
+                WELCOME.get(lang).to_owned(),
+                scams_guide(lang),
+                GUARD_HOW.get(lang).to_owned(),
+                GUARD_ON.get(lang).to_owned(),
+                family::how_it_works(lang).to_owned(),
+                group(false, false),
+                group(true, false),
+                group(false, true).replace(&notice, ""),
+                group(true, true).replace(&notice, ""),
+            ];
+            for text in texts {
+                let text = text.split("\n\n").next().unwrap();
+                let lines: Vec<&str> = text.lines().skip(1).collect();
+                let icons = lines
+                    .iter()
+                    .filter(|line| !line.starts_with(char::is_alphabetic));
+                assert!((1..=6).contains(&icons.count()), "{text}");
+                for line in lines {
+                    assert!(line.chars().count() <= 125, "{line}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_guard_steps_make_sense_without_the_picture() {
+        for lang in [Lang::Km, Lang::En] {
+            let steps = GUARD_HOW.get(lang);
+            let mut rest = steps;
+            for word in [
+                "1️⃣",
+                "Settings",
+                "Chat Automation",
+                "iPhone",
+                "2️⃣",
+                "CheckSen_bot",
+                "Add",
+                "3️⃣",
+            ] {
+                rest = rest
+                    .split_once(word)
+                    .unwrap_or_else(|| panic!("{word}: {steps}"))
+                    .1;
+            }
+        }
+    }
+
+    #[test]
+    fn privacy_still_says_what_the_guard_text_left_out() {
+        for lang in [Lang::Km, Lang::En] {
+            for short in [GUARD_HOW, GUARD_ON] {
+                assert!(short.get(lang).contains("/privacy"));
+            }
+            for ai in [Ai::Shared, Ai::Backed, Ai::Private] {
+                let privacy = PRIVACY.get(ai, lang);
+                let chats = privacy
+                    .split("\n\n")
+                    .find(|part| part.contains("/guard") && !part.contains("/family"))
+                    .unwrap();
+                let outside = lang.pick("សេវាខាងក្រៅ", "outside services");
+                for fact in ["server", "AI", outside, "tag"] {
+                    assert!(chats.contains(fact), "{fact}: {chats}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn privacy_mentions_family_links() {
+        for (lang, saved, deleted) in [
+            (Lang::Km, "លេខ Telegram អ្នកទាំងពីរ", "ការភ្ជាប់គ្រួសារ"),
+            (
+                Lang::En,
+                "both people's Telegram IDs, encrypted",
+                "family connections",
+            ),
+        ] {
+            for ai in Ai::ALL {
+                let privacy = PRIVACY.get(ai, lang);
+                assert!(privacy.contains(saved), "{privacy}");
+                let forget = privacy.lines().rfind(|line| line.contains("/forget"));
+                assert!(forget.unwrap().contains(deleted), "{privacy}");
+            }
+        }
+    }
+
+    #[test]
     fn privacy_is_short_lines_under_headings() {
         for ai in Ai::ALL {
             for lang in [Lang::Km, Lang::En] {
@@ -4918,6 +5115,7 @@ mod tests {
                     "VirusTotal",
                     "MalwareBazaar",
                     "/guard",
+                    "/family",
                     "/suggest",
                     "/forget",
                 ] {

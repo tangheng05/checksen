@@ -571,7 +571,7 @@ pub mod tests {
                             .filter_map(|line| line.split_once(": "))
                             .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
                             .map_or(0, |(_, length)| length.parse().unwrap());
-                        if body.len() >= length {
+                        if request.len() >= head.len() + 4 + length {
                             break (head.to_owned(), body.to_owned());
                         }
                     };
@@ -581,7 +581,7 @@ pub mod tests {
                     } else {
                         let method = path.strip_prefix(&format!("/custom/bot{TOKEN}/")).unwrap();
                         let method = method[..1].to_lowercase() + &method[1..];
-                        let body = serde_json::from_str(&body).unwrap_or(Value::Null);
+                        let body = serde_json::from_str(&body).unwrap_or_else(|_| form(&body));
                         let answer = answer(&method, &body);
                         seen.0.lock().unwrap().push((method.clone(), body));
                         if method == "getUpdates" && answer["result"] == json!([]) {
@@ -598,6 +598,23 @@ pub mod tests {
             }
         });
         (bot, calls)
+    }
+
+    /// The fields of a request that uploads something, with "a file" for each file.
+    fn form(body: &str) -> Value {
+        let fields = body.split("name=\"").skip(1).filter_map(|part| {
+            let (name, rest) = part.split_once('"')?;
+            let (head, value) = rest.split_once("\r\n\r\n")?;
+            let value = value.split("\r\n--").next()?;
+            Some(match head.contains("filename") {
+                true => (name.to_owned(), json!("a file")),
+                false => (name.to_owned(), json!(value)),
+            })
+        });
+        match fields.collect::<serde_json::Map<_, _>>() {
+            fields if fields.is_empty() => Value::Null,
+            fields => fields.into(),
+        }
     }
 
     pub fn ok(result: Value) -> Value {
@@ -1135,7 +1152,10 @@ pub mod tests {
         in_group["guest_query_id"] = "q3".into();
         answer_to(in_group, &services).await;
         assert!(services.guard.admit_group(-5));
-        assert!(services.guard.first_warning(-5, 39) && services.guard.first_warning(-5, 40));
+        assert!(
+            services.guard.first_warning(-5, 39, false)
+                && services.guard.first_warning(-5, 40, false)
+        );
         assert!(!services.protected.contains(ChatId(-5)));
     }
 

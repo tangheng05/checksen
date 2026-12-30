@@ -136,6 +136,7 @@ async fn send_draft(
     let Some(post) = post(store, week, &me).await? else {
         return Ok(());
     };
+    let (mut sent, mut failed) = (false, None);
     for admin in services.admins.ids() {
         let lang = services.guard.language(admin.0, None);
         let mut draft = bot.send_message(
@@ -150,9 +151,22 @@ async fn send_draft(
                 ),
             ]]));
         }
-        bot::send(draft).await?;
+        match bot::send(draft).await {
+            Ok(_) => sent = true,
+            Err(error) => {
+                tracing::warn!(
+                    error = errors::telegram(&error),
+                    "could not send a weekly draft"
+                );
+                failed = Some(error);
+            }
+        }
     }
-    Ok(())
+    // Tried again only when nobody got it, or the others would get it every hour.
+    match failed.filter(|_| !sent) {
+        Some(error) => Err(error.into()),
+        None => Ok(()),
+    }
 }
 
 /// A week's post in Khmer, then English; None for a week with no checks.

@@ -14,11 +14,11 @@ use zip::read::ZipFile;
 
 use super::Signal;
 use super::file::{self, FileKind};
+use super::nested::{self, Found};
 use super::pictures::{self, Pictures};
 use super::{link, sites};
 
 const MAX_ENTRY_BYTES: u64 = 4 * 1024 * 1024;
-const MAX_NESTED_APP_BYTES: u64 = 150 * 1024 * 1024;
 /// For one such entry and what is made of it.
 const ENTRY_ROOM: u64 = 5 * MAX_ENTRY_BYTES;
 const MAX_HTML_BYTES: usize = 20 * 1024 * 1024;
@@ -95,7 +95,7 @@ const POWERS: &[(Power, &[&str])] = &[
     ),
 ];
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Inside {
     pub signals: Vec<Signal>,
     pub package: Option<String>,
@@ -106,6 +106,25 @@ pub struct Inside {
     pub pictures: Pictures,
     /// Some of it was too big to read.
     pub cut: bool,
+    pub(super) nested: Found,
+}
+
+impl Inside {
+    /// Adds what another app in the same file can do.
+    fn add(&mut self, app: Self) {
+        for signal in app.signals {
+            if !self.signals.contains(&signal) {
+                self.signals.push(signal);
+            }
+        }
+        for power in app.powers {
+            if !self.powers.contains(&power) {
+                self.powers.push(power);
+            }
+        }
+        self.package = self.package.take().or(app.package);
+        self.cut |= app.cut;
+    }
 }
 
 pub fn look(kind: FileKind, bytes: &[u8]) -> Inside {
@@ -114,18 +133,7 @@ pub fn look(kind: FileKind, bytes: &[u8]) -> Inside {
         FileKind::Archive => archive(bytes),
         FileKind::Document => {
             let _room = pictures::room(ENTRY_ROOM, &mut Instant::now());
-            Inside {
-                signals: [
-                    (has_macros(bytes), Signal::MacroDocument),
-                    (loads_on_open(bytes), Signal::LoadsOnOpen),
-                    (holds_program(bytes), Signal::ProgramInArchive),
-                ]
-                .into_iter()
-                .filter_map(|(found, signal)| found.then_some(signal))
-                .collect(),
-                locked: is_locked_office(bytes),
-                ..Inside::default()
-            }
+            document(bytes)
         }
         FileKind::Pdf => pdf(bytes),
         FileKind::WebPage => {
@@ -137,17 +145,44 @@ pub fn look(kind: FileKind, bytes: &[u8]) -> Inside {
     }
 }
 
-/// An .xapk or .apks is a zip around the app itself.
-fn app(bytes: &[u8]) -> Inside {
-    if file::open_zip(bytes).is_some_and(|zip| zip.index_for_name("AndroidManifest.xml").is_none())
-    {
-        return nested_app(bytes, &mut Instant::now()).unwrap_or_default();
+pub(super) fn document(bytes: &[u8]) -> Inside {
+    let signals = [
+        (has_macros(bytes), Signal::MacroDocument),
+        (loads_on_open(bytes), Signal::LoadsOnOpen),
+        (holds_program(bytes), Signal::ProgramInArchive),
+    ];
+    let found = signals.into_iter().filter(|(found, _)| *found);
+    Inside {
+        signals: found.map(|(_, signal)| signal).collect(),
+        locked: is_locked_office(bytes),
+        ..Inside::default()
     }
-    let _room = pictures::room(ENTRY_ROOM, &mut Instant::now());
-    single_app(bytes)
 }
 
-fn single_app(bytes: &[u8]) -> Inside {
+/// An .xapk or .apks is a zip around the app itself.
+fn app(bytes: &[u8]) -> Inside {
+    let is_bundle = file::open_zip(bytes)
+        .is_some_and(|zip| zip.index_for_name("AndroidManifest.xml").is_none());
+    let mut app = Inside::default();
+    if !is_bundle {
+        let _room = pictures::room(ENTRY_ROOM, &mut Instant::now());
+        app = single_app(bytes);
+    }
+    let found = nested::apps(bytes);
+    let is_risky = |app: &Inside| !app.powers.is_empty();
+    // Some honest apps carry a small helper app.
+    if !is_bundle
+        && (found.apps.iter().any(is_risky)
+            || !found.apps.is_empty() && app.powers.contains(&Power::InstallsApps))
+    {
+        app.signals.push(Signal::ProgramInArchive);
+    }
+    app.cut |= found.entries.cut;
+    found.apps.into_iter().for_each(|inner| app.add(inner));
+    app
+}
+
+pub(super) fn single_app(bytes: &[u8]) -> Inside {
     let Some(manifest) = zip_entry(bytes, "AndroidManifest.xml", MAX_ENTRY_BYTES) else {
         return Inside {
             signals: dodges_scanners(bytes)
@@ -171,7 +206,12 @@ fn single_app(bytes: &[u8]) -> Inside {
         })
         .map(|(power, _)| *power)
         .collect();
+    let package = package_name(&manifest, &strings);
     let mut signals: Vec<Signal> = powers.iter().copied().map(Signal::AppPower).collect();
+    // Android doesn't mind the wrong type here, but many scanners give up.
+    if package.is_some() && u16_at(&manifest, 0) != Some(XML) {
+        signals.push(Signal::TamperedApp);
+    }
     if powers.contains(&Power::ReadsSms)
         && (powers.contains(&Power::ControlsScreen) || powers.contains(&Power::DrawsOverApps))
     {
@@ -179,8 +219,8 @@ fn single_app(bytes: &[u8]) -> Inside {
     }
     Inside {
         signals,
-        package: package_name(&manifest, &strings)
-            .map(|name| name.chars().take(MAX_PACKAGE_CHARS).collect()),
+        cut: package.is_none(),
+        package: package.map(|name| name.chars().take(MAX_PACKAGE_CHARS).collect()),
         powers,
         ..Inside::default()
     }
@@ -205,8 +245,17 @@ fn dodges_scanners(bytes: &[u8]) -> bool {
 
 /// Zipped web pages are only flagged by what they do, since site and blog exports are full of them.
 fn archive(bytes: &[u8]) -> Inside {
+    let mut nested = nested::look(bytes);
+    let mut inside = Inside::default();
+    for app in std::mem::take(&mut nested.apps) {
+        inside.add(app);
+    }
+    inside.add(Inside {
+        signals: std::mem::take(&mut nested.signals),
+        ..Inside::default()
+    });
+    inside.nested = nested;
     let mut started = Instant::now();
-    let mut inside = nested_app(bytes, &mut started).unwrap_or_default();
     // Opened once, since finding each page by name in a new copy takes minutes in a zip of thousands.
     let Some(mut archive) = file::open_zip(bytes) else {
         return inside;
@@ -248,25 +297,6 @@ fn archive(bytes: &[u8]) -> Inside {
     inside
 }
 
-/// Apps are often sent zipped, so the first one inside a zip is opened too.
-fn nested_app(bytes: &[u8], started: &mut Instant) -> Option<Inside> {
-    let archive = file::open_zip(bytes)?;
-    let name = archive
-        .file_names()
-        .filter_map(Result::ok)
-        .filter(|name| !name.starts_with("config.") && !name.starts_with("split_"))
-        .find(|name| file::kind_from_name(name) == Some(FileKind::AndroidApp))?
-        .into_owned();
-    let _room = pictures::room(pictures::unpacked(bytes, MAX_NESTED_APP_BYTES), started);
-    Some(match zip_entry(bytes, &name, MAX_NESTED_APP_BYTES) {
-        Some(inner) => single_app(&inner),
-        None => Inside {
-            cut: true,
-            ..Inside::default()
-        },
-    })
-}
-
 /// An entry declared bigger than `cap` is skipped rather than read, so a padded manifest goes unread;
 /// the app is still flagged as an app.
 pub(super) fn zip_entry(bytes: &[u8], name: &str, cap: u64) -> Option<Vec<u8>> {
@@ -306,9 +336,6 @@ fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
 
 fn chunks(xml: &[u8]) -> Vec<(u16, &[u8])> {
     let mut out = Vec::new();
-    if u16_at(xml, 0) != Some(XML) {
-        return out;
-    }
     let mut at = u16_at(xml, 2).map_or(8, usize::from);
     while let (Some(kind), Some(size)) = (u16_at(xml, at), u32_at(xml, at + 4)) {
         let size = size as usize;
@@ -401,7 +428,9 @@ fn package_name(xml: &[u8], strings: &[String]) -> Option<String> {
         if string(u32_at(element, attribute + 4)?)? != "package" {
             return None;
         }
-        string(u32_at(element, attribute + 8)?).cloned()
+        let raw = string(u32_at(element, attribute + 8)?);
+        raw.or_else(|| string(u32_at(element, attribute + 16)?))
+            .cloned()
     })
 }
 
@@ -633,7 +662,7 @@ static PAGE_LINK: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid regex")
 });
 
-fn web_page(bytes: &[u8]) -> Inside {
+pub(super) fn web_page(bytes: &[u8]) -> Inside {
     let html = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_HTML_BYTES)]);
     let mut signals = link::html_signals(&html);
     // A saved login page that posts to a website is how phishing kits send what's typed;
@@ -940,6 +969,15 @@ pub(crate) mod tests {
             look(FileKind::AndroidApp, &odd).signals,
             [Signal::TamperedApp]
         );
+        let mut odd = manifest("org.example.app", &["android.permission.READ_SMS"]);
+        odd[0] = 0;
+        let inside = look(
+            FileKind::AndroidApp,
+            &zipped(&[("AndroidManifest.xml", &odd)]),
+        );
+        assert_eq!(inside.package.as_deref(), Some("org.example.app"));
+        let reads_sms = Signal::AppPower(Power::ReadsSms);
+        assert_eq!(inside.signals, [reads_sms, Signal::TamperedApp]);
     }
 
     #[test]

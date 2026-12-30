@@ -13,8 +13,9 @@ use jobs::{
 mod codes;
 mod installs;
 mod jobs;
+mod tricks;
 
-pub const RULES_VERSION: u32 = 38;
+pub const RULES_VERSION: u32 = 42;
 
 // Bare otp/pin only as whole Latin words, so "pink" or "shipping" don't count.
 const SECRET_CODE_KM: &str = r"(?:លេខកូដ(?:otp|pin|ផ្ទៀងផ្ទាត់|សម្ងាត់|\d+ខ្ទង់|ដែល(?:ទើបតែ)?(?:ទទួល|ផ្ញើ))|លេខសម្ងាត់|(?:^|[^a-z0-9])(?:otp|pin)(?:$|[^a-z0-9]))";
@@ -163,6 +164,43 @@ pub fn names_money(message: &str) -> bool {
 const BANK: &str =
     r"(?:bank|aba|acleda|wing|bakong|canadia|sathapana|prasac|true ?money|pi ?pay|wallet)\b";
 const BANK_KM: &str = r"(?:គណនី|កុង|aba|acleda|wing|អេស៊ីលីដា|វីង)";
+const MOVED_GROUP: &str = concat!(
+    r"\b(?:(?:group|channel)(?: chat)?|(?:this|our) chat) (?:(?:has|have|is|was|will be|just|now) )*(?:moving|moved|migrat\w+)\b",
+    r"|\bmov(?:e|ed|ing) (?:to|into) (?:a |our |the )?new (?:group|channel|chat)\b",
+    r"|\b(?:old|previous) (?:group|channel)\b|\b(?:changed|replaced) (?:the |our |this )?(?:group|channel)\b",
+    r"|(?:group|channel|ក្រុម|គ្រុប|ឆានែល)[^។!?\n]{0,30}(?:ប្តូរ|រើ|ផ្លាស់)\s?(?:ទៅ|ប្តូរ|ទីតាំង|មក)|(?:ប្តូរ|រើ|ផ្លាស់)\s?ទៅ\s?(?:group|channel|ក្រុម|គ្រុប|ឆានែល)\s?ថ្មី",
+    r"|(?:group|channel|ក្រុម|គ្រុប|ឆានែល)\s?ចាស់",
+);
+/// Telegram's own links, and words that only look like a group or a move.
+static NOT_A_MOVED_GROUP: LazyLock<Regex> = LazyLock::new(|| {
+    compile(
+        r"(?:https?://)?(?:www\.)?(?-u:\b)(?:t|telegram)\.me/[a-z0-9_+/?=&-]*|ក្រុម\s?(?:ហ៊ុន|ការងារ|គ្រួសារ|បាល់|កីឡា|តន្ត្រី)|\b(?:group|channel) (?:name|photo|picture|icon|rules)\b",
+    )
+});
+/// Where Telegram really comes from, and a news site's own link.
+static TELEGRAM_STORES: LazyLock<Regex> = LazyLock::new(|| {
+    compile(concat!(
+        r"(?:https?://)?(?:(?:www|desktop|macos)\.)?(?-u:\b)(?:telegram\.org|play\.google\.com|apps\.apple\.com)(?:/[a-z0-9_.+/?=&%-]*|(?P<end>[^a-z0-9.-])|\.?$)",
+        r"|\bread more\b[\s:]*(?:https?://\S+)?|អាន(?:បន្ត|បន្ថែម|លម្អិត)[\s:៖]*(?:https?://\S+)?",
+    ))
+});
+/// Things a shop sells or prints, and other things people rent.
+static NOT_A_KHQR_RENTAL: LazyLock<Regex> = LazyLock::new(|| {
+    compile(concat!(
+        r"khqr (?:code )?(?:stands?|stickers?|signs?|holders?|frames?|speakers?)\b|(?:ស្តង់|ស្ទីគ័រ|ផ្លាក|ជើងទម្រ)\s?(?:ដាក់\s?)?khqr|khqr\s?(?:ស្តង់|ស្ទីគ័រ|ផ្លាក)",
+        r"|ជួល\s?(?:ផ្ទះ|បន្ទប់|ឡាន|ម៉ូតូ|តូប|ដី|កន្លែង)",
+    ))
+});
+static NO_COMMISSION: LazyLock<Regex> = LazyLock::new(|| {
+    compile(
+        r"\b(?:no|without|zero|free of|0 ?%) (?:any )?commission\b|(?:គ្មាន|ឥត|មិនគិត|មិន(?:ចាំ)?បាច់(?:បង់|គិត)?)\s?(?:ថ្លៃ)?\s?(?:កម្រៃ|ជើងសារ)(?:ជើងសារ)?",
+    )
+});
+static OTHER_CARDS: LazyLock<Regex> = LazyLock::new(|| {
+    compile(
+        r"\b(?:sim|library|student|member(?:ship)?|id|memory|sd|business|name|gift|staff|employee|school|work|bus|key|access|door|loyalty) ?cards?\b|\bphone (?:case|cover)\b|ស្រោម\s?ទូរស័ព្ទ|កាត\s?(?:ស៊ីម|មេម៉ូរី|សិស្ស|និស្សិត|សមាជិក|បុគ្គលិក|ទូរស័ព្ទ)|ស៊ីមកាត",
+    )
+});
 const HACKED: &str = r"\bhack(?:ed|ers?|ing)?\b|\bcyber-?\s?attack|ហេក|វាយប្រហារ|សាយប័រ";
 const LIFTS_LIMIT: &str = concat!(
     r"\b(?:remove|lift|increase|raise|unlock|bypass|cancel)\b[^.!?\n]{0,40}\blimits?\b",
@@ -448,7 +486,7 @@ fn compile(pattern: &str) -> Regex {
 }
 
 static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
-    vec![
+    let mut rules = vec![
         Rule::new(
             Signal::OtpRequest,
             &[&format!(
@@ -539,6 +577,29 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Some(NEWS_OR_WARNING),
         ),
         Rule::new(
+            Signal::AccountRental,
+            &[concat!(
+                r"\b(?:rent|buy|sell|lease)(?:ing)? (?:me |us |out )?(?:your |their |a |an |my )?(?:(?:personal|aba|acleda|wing|bakong) )*(?:bank accounts?|khqrs?)\b",
+                r"|\bkhqr\b[^\n]{0,30}\b(?:we|i)(?: will| can|[\x27’]ll)? (?:rent|buy|lease) (?:them|it|yours?|monthly|weekly|daily|by the)\b|(?:ជួល|ទិញ)\s?(?:យក)?\s?(?:កូដ|កុង)?\s?khqr|khqr\s?(?:ទំនេរ|(?:សម្រាប់)?\s?ជួល)|(?:ជួល|ទិញ|លក់)\s?កុង\s?(?:aba|acleda|wing|ធនាគារ|អេស៊ីលីដា|វីង)",
+            )],
+            Some(NEWS_OR_WARNING),
+        )
+        .unless_about(TELLS)
+        .ignoring(&NOT_A_KHQR_RENTAL),
+        Rule::new(
+            Signal::AccountRental,
+            &[
+                concat!(
+                    r"\b(?:use|borrow|lend(?: me| us)?|through|into|in|on|with) your (?:(?:personal|own|aba|acleda|wing|bakong) )*(?:bank account|khqr)\b",
+                    r"|(?:ខ្ចី|ប្រើ|យក|ចូល|តាម)\s?(?:គណនី|កុង|khqr)[^។!?\n]{0,15}របស់\s?(?:អ្នក|បង|អូន)",
+                ),
+                r"\bcommission\b|\bwe(?:['’]ll| will)? pay you\b|\bi(?:['’]ll| will)? pay you\b|\b(?:you )?keep \d+ ?%|កម្រៃ|ជើងសារ|ឱ្យថ្លៃ(?:ជួល|ខ្ចី)",
+            ],
+            Some(NEWS_OR_WARNING),
+        )
+        .unless_about(TELLS)
+        .ignoring(&NO_COMMISSION),
+        Rule::new(
             Signal::AuthorityThreat,
             &[
                 r"ប៉ូលិស|នគរបាល|តុលាការ|ពន្ធដារ|លាងលុយ|\b(?:police|court|customs|tax|money laundering|warrant)\b",
@@ -546,7 +607,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             ],
             Some(NEWS_OR_WARNING),
         )
-        .unless_about(r"សាខា|\bbranch\b"),
+        .unless_about(r"សាខា|\bbranch\b|\bi (?:have |already )*paid\b|ខ្ញុំ(?:បាន)?បង់(?:រួច|ហើយ)"),
         Rule::new(
             Signal::AccountThreat,
             &[
@@ -904,6 +965,67 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             ],
             Some(NEWS_OR_WARNING),
         ),
+        Rule::new(
+            Signal::GroupMovedBait,
+            &[
+                MOVED_GROUP,
+                &format!(
+                    concat!(
+                        r"\b(?:join|click|tap|open|enter|go to|continue|new (?:group|channel))\b[^.!?\n]{{0,50}}(?:{LINK})",
+                        r"|(?:ចូល|ចុច|បើក)[^។!?\n]{{0,50}}(?:{LINK})",
+                        r"|\b(?:log|sign)(?:ging|ing)? ?in\b|\bverify your\b|\benter your (?:phone )?number\b|\blog-?in code\b",
+                        r"|\blog ?in|ផ្ទៀងផ្ទាត់|(?:បញ្ចូល|វាយ)\s?លេខ\s?(?:ទូរស័ព្ទ|កូដ)",
+                    ),
+                    LINK = LINK,
+                ),
+            ],
+            Some(NEWS_OR_WARNING),
+        )
+        .unless_about(&format!(
+            r"{TELLS}|\b(?:slack|teams|discord|zoom|google (?:meet|classroom))\b"
+        ))
+        .ignoring(&NOT_A_MOVED_GROUP),
+        Rule::new(
+            Signal::FakeTelegramUpdate,
+            &[
+                concat!(
+                    r"(?:^|[.!?\n,:]\s*|\b(?:please|must|need to|have to|now|and|to) )(?:update|upgrade|re-?install) (?:your |the )?(?:old )?telegram\b",
+                    r"|\btelegram\b[^.!?\n]{0,40}\b(?:out ?-?of ?-?date|outdated|expired|old version|(?:must|needs? to|has to) be updated|needs? (?:an )?updat\w+|stop working)\b",
+                    r"|\btelegram (?:account |app |version )?(?:expires?|will expire|has expired)\b|\bnew (?:telegram version|version of telegram)\b",
+                    r"|(?:telegram|តេឡេក្រាម)\s?(?:version|ជំនាន់)?\s?ថ្មី[^។!?\n]{0,30}(?:ទាញយក|ដំឡើង|install|download)",
+                    r"|(?:update|អាប់ដេត|ដំឡើងកំណែ)\s?(?:telegram|តេឡេក្រាម)|(?:telegram|តេឡេក្រាម)[^។!?\n]{0,40}(?:ហួសសម័យ|ហួសកំណត់|ជំនាន់ចាស់|version ចាស់|ឈប់ដំណើរការ|ត្រូវ\s?(?:update|អាប់ដេត))",
+                ),
+                &format!(
+                    r"{LINK}|\.apk\b|\bapk\b|\b(?:click|tap) here\b|\b(?:the |this )?(?:attached )?file (?:below|attached|here)\b|\bthis (?:file|link)\b|ចុច\s?(?:លើ)?\s?(?:ទីនេះ|link|តំណ)|file\s?(?:ខាងក្រោម|នេះ)"
+                ),
+            ],
+            Some(NEWS_OR_WARNING),
+        )
+        .unless_about(TELLS)
+        .ignoring(&TELEGRAM_STORES),
+        Rule::new(
+            Signal::CardOnPhone,
+            &[
+                concat!(
+                    r"\b(?:hold|tap|place|put|press|touch|keep|scan)\b[^.!?\n]{0,25}\bcard\b[^.!?\n]{0,40}\b(?:phone|nfc|device|mobile)\b",
+                    r"|(?:ដាក់|ប៉ះ|ផ្អឹប|ផ្តិត|tap)\s?(?:លើ)?\s?(?:កាត|card|atm)[^។!?\n]{0,40}(?:ទូរស័ព្ទ|nfc)",
+                    r"|កាត[^។!?\n]{0,20}(?:ដាក់|ប៉ះ|ផ្អឹប|ស្កេន)[^។!?\n]{0,25}(?:ទូរស័ព្ទ|nfc)",
+                ),
+                concat!(
+                    r"\b(?:verif\w+|cancel\w*|refund\w*|unblock\w*|unlock\w*|reactivat\w+|pin|protect\w*)\b|\bconfirm your\b",
+                    r"|ផ្ទៀងផ្ទាត់|បញ្ជាក់|បោះបង់|លុបចោល|សង(?:លុយ|ប្រាក់)|ដោះ(?:សោ|ប្លុក)|លេខសម្ងាត់|ការពារ",
+                ),
+            ],
+            Some(NEWS_OR_WARNING),
+        )
+        .unless_about(&format!(
+            concat!(
+                r"{TELLS}|\bto pay\b|\bcheckout\b|\b(?:at|in) (?:the|our|any) (?:shop|store|counter|cashier)\b|\b(?:apple|google|samsung) (?:pay|wallet)\b",
+                r"|ដើម្បី(?:បង់|ទូទាត់)|នៅ(?:ហាង|បេឡា|បញ្ជរ)",
+            ),
+            TELLS = TELLS,
+        ))
+        .ignoring(&OTHER_CARDS),
         // Mules are recruited by asking them to return money "sent by mistake".
         Rule::new(
             Signal::BankNewsBait,
@@ -1199,7 +1321,9 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             )],
             None,
         ),
-    ]
+    ];
+    rules.extend(tricks::rules());
+    rules
 });
 
 const HELD_AT_CUSTOMS: &str = r"(?:ជាប់|ឃាត់).{0,15}គយ|គយ.{0,15}ឃាត់";
@@ -5069,6 +5193,160 @@ mod tests {
             assert_ne!(decide(&check(text)), Level::HighRisk, "{text}");
             assert!(!signals(text).contains(&Signal::MoveMoneyOut), "{text}");
         }
+    }
+
+    fn without(signal: Signal, texts: &[&'static str]) -> Vec<&'static str> {
+        use crate::verdict::{Level, decide};
+        let missed = |text: &&str| {
+            let check = check(text);
+            !check.signals.contains(&signal) || decide(&check) == Level::NoKnownSignals
+        };
+        texts.iter().copied().filter(missed).collect()
+    }
+
+    #[test]
+    fn renting_a_khqr_is_an_account_rental() {
+        let scams = [
+            "Rent me your KHQR code, I pay you $50 per day commission, just receive transfers for me.",
+            "Rent me your bank account, I pay you $50 per day, just receive transfers for me.",
+            "We buy ABA KHQR, good price, contact @khqr_buy_kh",
+            "Want to rent out your KHQR? $100 a week, no work needed",
+            "Let us use your bank account to receive money and we pay you 5% each time",
+            "Customers pay into your KHQR, you keep 3% and send us the rest",
+            "ខ្ញុំជួល KHQR របស់អ្នក ឱ្យកម្រៃជើងសារ ៥០ ដុល្លារក្នុងមួយថ្ងៃ គ្រាន់តែទទួលលុយជំនួសខ្ញុំ",
+            "ត្រូវការជួល KHQR ABA មួយថ្ងៃ $30 ឆាតមក",
+            "ទិញ KHQR គ្រប់ធនាគារ តម្លៃល្អ",
+            "ជួលកុង ABA ឬ Wing ឱ្យ $100 ក្នុងមួយអាទិត្យ",
+            "ខ្ចីគណនី ABA របស់បងទទួលលុយ ខ្ញុំឱ្យកម្រៃ 5%",
+            "ប្រើ KHQR របស់អ្នកទទួលលុយពីភ្ញៀវ ទទួលបានជើងសារ 3%",
+            "Bro, lend your KHQR for 1 day, I give 20$ commission",
+            "Looking for KHQR owners. We rent monthly, $200",
+            "រក KHQR ជួល ថ្លៃ 50$ ក្នុងមួយថ្ងៃ",
+            "បងមាន KHQR ទំនេរទេ? ខ្ញុំជួល",
+            "I need 5 people with KHQR, I will rent it for 1 month, 100$ each",
+        ];
+        assert_eq!(without(Signal::AccountRental, &scams), [""; 0]);
+    }
+
+    #[test]
+    fn a_moved_group_that_wants_a_login_is_suspicious() {
+        let scams = [
+            "This group is moving. Join the new one here: https://tele-group.example/join",
+            "Our channel has moved! Click telegram-kh.example.com/new to stay with us",
+            "The group moved to a new server. Log in again to keep your membership",
+            "We are moving to a new group. Enter your phone number to join",
+            "Group moved. Open https://t-me.example/invite before midnight",
+            "This chat has moved, please verify your account to rejoin",
+            "គ្រុបនេះប្តូរទៅគ្រុបថ្មី សូមចុច https://tele-group.example/join",
+            "Group នេះបានប្តូរទៅទីតាំងថ្មី សូម login ម្តងទៀត",
+            "ក្រុមយើងរើទៅកន្លែងថ្មី ចូលតាម tele-kh.example.com",
+            "យើងប្តូរទៅ group ថ្មី សូមបញ្ចូលលេខទូរស័ព្ទដើម្បីចូល",
+            "Channel ប្តូរទៅ link ថ្មី ចុចបើក https://new-channel.example",
+            "គ្រុបផ្លាស់ប្តូរហើយ សូមផ្ទៀងផ្ទាត់គណនីដើម្បីចូលគ្រុបថ្មី",
+            "Admin changed the group. New group: https://kh-chat.example/invite click to enter",
+            "The old group will be deleted tonight, move to the new one by logging in here kh-chat.example.com",
+            "group ចាស់នឹងលុប សូមចូល group ថ្មី https://kh-chat.example",
+        ];
+        assert_eq!(without(Signal::GroupMovedBait, &scams), [""; 0]);
+    }
+
+    #[test]
+    fn a_telegram_update_from_a_link_is_suspicious() {
+        let scams = [
+            "Your Telegram version is out of date and will stop working today. Update here: telegram-update.example.com",
+            "Please update your Telegram: https://tele-new.example/app",
+            "Telegram must be updated before tomorrow, click here",
+            "Update Telegram now with this file",
+            "Your Telegram is outdated. Install the file below",
+            "Telegram will stop working on old phones, get it from https://telegram.org.update-kh.example",
+            "Telegram របស់អ្នកហួសសម័យ នឹងឈប់ដំណើរការថ្ងៃនេះ សូម update នៅទីនេះ telegram-update.example.com",
+            "សូម update Telegram តាម link នេះ https://tele-new.example",
+            "Telegram ជំនាន់ចាស់ប្រើលែងបាន ចុចទីនេះដើម្បីដំឡើង",
+            "Telegram ត្រូវ update ឥឡូវនេះ ចុចលើ link",
+            "អាប់ដេតតេឡេក្រាម តាម file ខាងក្រោម",
+            "តេឡេក្រាមរបស់បងនឹងឈប់ដំណើរការ ទាញយក telegram-new.apk",
+            "New Telegram version available! Install: https://tg-kh.example/new",
+            "Telegram ថ្មី 2027 ទាញយកនៅទីនេះ https://tg-kh.example",
+            "Your Telegram expires in 24 hours. Renew it at tg-renew.example.com",
+        ];
+        assert_eq!(without(Signal::FakeTelegramUpdate, &scams), [""; 0]);
+    }
+
+    #[test]
+    fn a_card_held_to_a_phone_is_suspicious() {
+        let scams = [
+            "To verify your bank card, open the app and hold your card against the back of your phone, then enter your PIN.",
+            "To cancel the charge, open the app and hold your bank card against the back of your phone.",
+            "Tap your ATM card on your phone to get your refund",
+            "Place the card near the phone's NFC to unblock it",
+            "Put your card on your mobile and type your PIN",
+            "Please hold the card to your phone to protect your account",
+            "ដើម្បីផ្ទៀងផ្ទាត់កាតធនាគារ សូមបើក app ហើយដាក់កាតជាប់ខ្នងទូរស័ព្ទ",
+            "ដាក់កាត ATM លើទូរស័ព្ទ រួចបញ្ចូល PIN",
+            "ប៉ះកាតនឹងទូរស័ព្ទ ដើម្បីបោះបង់ការកាត់លុយ",
+            "សូមដាក់កាតជិតទូរស័ព្ទ ដើម្បីទទួលប្រាក់សងប្រាក់វិញ",
+            "ដាក់ card លើទូរស័ព្ទ ដើម្បីដោះសោគណនី",
+            "បើក NFC ហើយប៉ះកាតលើទូរស័ព្ទ ដើម្បីការពារកាតរបស់អ្នក",
+            "Scan your bank card with your phone to confirm your identity and stop the payment",
+            "សូមយកកាត ABA មកដាក់ពីក្រោយទូរស័ព្ទ ដើម្បីបញ្ជាក់អត្តសញ្ញាណ",
+        ];
+        assert_eq!(without(Signal::CardOnPhone, &scams), [""; 0]);
+    }
+
+    #[test]
+    fn real_messages_like_the_new_rules_stay_silent() {
+        let new = [
+            Signal::AccountRental,
+            Signal::GroupMovedBait,
+            Signal::FakeTelegramUpdate,
+            Signal::CardOnPhone,
+        ];
+        let flagged: Vec<_> = [
+            "Hi parents, the class 5A group is moving to a new group. Join here: https://t.me/+AbCd_12-x",
+            "This group is moving. Please join our new group here t.me/newgroup_kh",
+            "គ្រុបនេះនឹងប្តូរទៅគ្រុបថ្មី សូមចូលគ្រុបថ្មីតាម link នេះ t.me/newgroup_kh",
+            "Our team chat has moved to Slack, sign in with your work email",
+            "We moved to a new house, the group dinner is at 7",
+            "ក្រុមការងារប្តូរទៅការិយាល័យថ្មីនៅទួលគោក",
+            "Scammers say the group has moved and ask you to log in. Don't do it.",
+            "ប្រយ័ត្ន! ជនខិលខូចប្រាប់ថា group ប្តូរទៅកន្លែងថ្មី រួចឱ្យ login",
+            "Here is our shop's KHQR, please pay $5 and send the receipt",
+            "House for rent $200, pay with KHQR every month",
+            "ផ្ទះជួល $200 បង់តាម KHQR បាន",
+            "ហាងយើងលក់ស្តង់ KHQR និងស្ទីគ័រ KHQR តម្លៃ 5$",
+            "We sell KHQR stands and stickers for shops",
+            "Pay with your ABA KHQR and get 10% off today",
+            "ម៉ាក់ ខ្ញុំសុំប្រើ KHQR របស់ម៉ាក់សិន អតិថិជនចាំបង់លុយ",
+            "Police warned people not to rent out their KHQR or bank account",
+            "Update Telegram in Google Play, then try calling me again",
+            "Please update your Telegram: https://play.google.com/store/apps/details?id=org.telegram.messenger",
+            "Please update your Telegram from https://telegram.org.",
+            "សូម update Telegram តាម https://telegram.org/android ណា",
+            "The new Telegram update adds gifts and stories. Read more: https://news.example/telegram",
+            "Telegram never sends update files. If someone sends you one, delete it.",
+            "បើមានគេផ្ញើ file ឱ្យ update Telegram កុំបើក",
+            "You can now tap your card on our phone to pay at the shop.",
+            "Tap your card on the phone and enter your PIN to pay",
+            "Hold your card near the phone to add it to Apple Pay, then verify with your bank",
+            "ប៉ះកាតលើទូរស័ព្ទអ្នកលក់ ដើម្បីបង់លុយ រួចវាយ PIN",
+            "ABA warns customers: never hold your card to a phone to cancel a payment",
+            "I put my card next to my phone and now it's scratched",
+            "Can someone take money if they put my card near a phone?",
+            "Chat history moved to the new phone. How do I log in to Telegram again?",
+            "ក្រុមហ៊ុនយើងប្តូរទៅទីតាំងថ្មី សូមចូលមើល https://shop.example/map",
+            "បងប្រើ KHQR របស់បងទទួលលុយបាន មិនបាច់បង់កម្រៃទេ",
+            "ABA: Merchants use your KHQR with no commission fee",
+            "Put your SIM card in the phone and enter the PIN",
+            "Please place your library card near the device to unlock the door",
+            "Hold your student card to the phone to verify attendance",
+            "I changed the group name, please sign in to the attendance sheet",
+            "ក្រុមបាល់ទាត់ប្តូរទៅលេងនៅទីលានថ្មី ចូលមើល https://map.example",
+            "ខ្ញុំដាក់កាតក្នុងស្រោមទូរស័ព្ទ ហើយបាត់ PIN ធ្វើម៉េច?",
+        ]
+        .into_iter()
+        .filter(|text| signals(text).iter().any(|signal| new.contains(signal)))
+        .collect();
+        assert_eq!(flagged, [""; 0]);
     }
 
     #[test]

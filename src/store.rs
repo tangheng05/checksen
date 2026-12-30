@@ -19,6 +19,8 @@ use tokio_util::task::TaskTracker;
 
 use crate::guard::Summary;
 
+pub mod family;
+
 type HmacSha256 = Hmac<Sha256>;
 
 pub const REPORT_THRESHOLD: i64 = 3;
@@ -39,6 +41,12 @@ pub enum Review {
     Unreviewed,
     Confirmed,
     Cleared,
+}
+
+/// What `/forget` deleted.
+pub struct Forgotten {
+    pub reports: u64,
+    pub links: Vec<family::Link>,
 }
 
 impl Review {
@@ -962,12 +970,20 @@ impl Store {
         .await
     }
 
-    /// A saved language is kept 30 days after it was last set.
+    /// A saved language is kept 30 days after it was last set, and longer for people in a family
+    /// link, so an alert never comes in the wrong one.
     pub async fn purge_languages(&self) -> anyhow::Result<u64> {
         self.timed(async {
+            let families = self.everyone_in_families().await?;
+            let kept: Vec<_> = families
+                .into_iter()
+                .map(|user| self.reporter_hash(user))
+                .collect();
             Ok(sqlx::query(
-                "DELETE FROM user_languages WHERE updated_at < now() - interval '30 days'",
+                "DELETE FROM user_languages WHERE updated_at < now() - interval '30 days'
+                     AND NOT user_hash = ANY($1)",
             )
+            .bind(kept)
             .execute(&self.pool)
             .await?
             .rows_affected())
@@ -1034,10 +1050,12 @@ impl Store {
     }
 
     /// Deletes a person's reports, ratings, shared messages and saved language, and any
-    /// unreviewed value nobody else reported. Their suggestions become due for removal.
-    pub async fn forget(&self, user_id: u64) -> anyhow::Result<u64> {
+    /// unreviewed value nobody else reported, and their family links on both sides. Their
+    /// suggestions become due for removal.
+    pub async fn forget(&self, user_id: u64) -> anyhow::Result<Forgotten> {
         self.timed(async {
             let mut tx = self.pool.begin().await?;
+            let links = self.remove_family(&mut tx, user_id).await?;
             let removed = sqlx::query("DELETE FROM reports WHERE reporter_hash = $1")
                 .bind(self.reporter_hash(user_id))
                 .execute(&mut *tx)
@@ -1065,7 +1083,10 @@ impl Store {
             .execute(&mut *tx)
             .await?;
             tx.commit().await?;
-            Ok(removed)
+            Ok(Forgotten {
+                reports: removed,
+                links,
+            })
         })
         .await
     }
@@ -1108,7 +1129,7 @@ mod tests {
 
     const SECRET: &str = "test-secret-that-is-at-least-32-bytes";
 
-    fn offline() -> Store {
+    pub(super) fn offline() -> Store {
         let pool = PgPoolOptions::new()
             .connect_lazy("postgres://unused@localhost/unused")
             .unwrap();
@@ -1140,7 +1161,7 @@ mod tests {
             subject: "text",
             signals: Vec::new(),
         };
-        let calls: [BoxFuture<bool>; 29] = [
+        let calls: [BoxFuture<bool>; 39] = [
             Box::pin(store.ask().map(|done| done.is_err())),
             Box::pin(store.reporters_of(&site).map(|done| done.is_err())),
             Box::pin(store.next_to_review(0).map(|done| done.is_err())),
@@ -1190,6 +1211,28 @@ mod tests {
             Box::pin(store.language(1).map(|done| done.is_err())),
             Box::pin(store.purge_languages().map(|done| done.is_err())),
             Box::pin(store.forget(1).map(|done| done.is_err())),
+            Box::pin(
+                store
+                    .create_invite(1, checksen::verdict::family::Label::Mum)
+                    .map(|done| done.is_err()),
+            ),
+            Box::pin(store.invite("x").map(|done| done.is_err())),
+            Box::pin(store.accept_invite("x", 1).map(|done| done.is_err())),
+            Box::pin(store.helpers_of(1).map(|done| done.is_err())),
+            Box::pin(store.people_of(1).map(|done| done.is_err())),
+            Box::pin(store.stop_link(1, 1).map(|done| done.is_err())),
+            Box::pin(store.stop_all_with(1).map(|done| done.is_err())),
+            Box::pin(store.set_family_guard(1, true).map(|done| done.is_err())),
+            Box::pin(
+                store
+                    .next_news(family::News::GuardOff, 0)
+                    .map(|done| done.is_err()),
+            ),
+            Box::pin(
+                store
+                    .told_news(family::News::GuardOff, 1)
+                    .map(|done| done.is_err()),
+            ),
         ];
         let start = Instant::now();
         assert!(join_all(calls).await.into_iter().all(|failed| failed));
@@ -1260,7 +1303,7 @@ mod tests {
         assert_ne!(store.reporter_hash(42), other.reporter_hash(42));
     }
 
-    async fn database() -> Option<Store> {
+    pub(super) async fn database() -> Option<Store> {
         let url = std::env::var("TEST_DATABASE_URL").ok()?;
         Some(Store::connect(&url, SECRET).await.expect("test database"))
     }
@@ -1283,7 +1326,7 @@ mod tests {
 
     /// Microseconds differ between runs (some clocks round nanoseconds to them), and the
     /// counter between tests running at once; tests add small offsets for extra reporters.
-    fn unique_user() -> u64 {
+    pub(super) fn unique_user() -> u64 {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let micros = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1691,8 +1734,26 @@ mod tests {
         .execute(&store.pool)
         .await
         .unwrap();
+        let (helper, protected) = (old + 1, old + 2);
+        let label = checksen::verdict::family::Label::Mum;
+        let code = store.create_invite(helper, label).await.unwrap().unwrap();
+        store.accept_invite(&code, protected).await.unwrap();
+        for user in [helper, protected] {
+            store.save_language(user, Lang::En).await.unwrap();
+            sqlx::query("UPDATE user_languages SET updated_at = now() - interval '90 days' WHERE user_hash = $1")
+                .bind(store.reporter_hash(user))
+                .execute(&store.pool)
+                .await
+                .unwrap();
+        }
         assert!(store.purge_languages().await.unwrap() >= 1);
         assert_eq!(store.language(old).await.unwrap(), None);
+        for user in [helper, protected] {
+            assert_eq!(store.language(user).await.unwrap(), Some(Lang::En));
+        }
+        store.stop_all_with(helper).await.unwrap();
+        store.purge_languages().await.unwrap();
+        assert_eq!(store.language(helper).await.unwrap(), None);
     }
 
     #[tokio::test]
@@ -1874,7 +1935,7 @@ mod tests {
         let account = unique_account("forget");
         let user = unique_user();
         store.report(&account, user).await.unwrap();
-        assert_eq!(store.forget(user).await.unwrap(), 1);
+        assert_eq!(store.forget(user).await.unwrap().reports, 1);
         assert_eq!(store.reporters(&account).await.unwrap().reporters, 0);
         let left: i64 = sqlx::query_scalar("SELECT count(*) FROM indicators WHERE value = $1")
             .bind(&account.value)

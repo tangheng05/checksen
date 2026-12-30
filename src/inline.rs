@@ -14,7 +14,7 @@ use teloxide::types::{
 use url::Url;
 
 use checksen::analyzers::indicators;
-use checksen::analyzers::{self, Check, khqr, text};
+use checksen::analyzers::{self, Check, khqr, link, text};
 use checksen::verdict;
 
 use crate::bot::{self, Services};
@@ -99,9 +99,12 @@ async fn checks(message: &str, services: &Services) -> Vec<Check> {
 fn links_in(message: &str) -> Vec<Url> {
     let mut urls: Vec<Url> = Vec::new();
     for url in link_words(message).filter_map(bot::url_from_entity_text) {
-        if urls.iter().all(|seen| seen.host() != url.host()) {
+        if !urls.iter().any(|seen| link::repeats(&url, seen)) {
             urls.push(url);
         }
+    }
+    if urls.len() > bot::MAX_LINKS_PER_MESSAGE {
+        link::most_telling_first(&mut urls);
     }
     urls.truncate(bot::MAX_LINKS_PER_MESSAGE);
     urls

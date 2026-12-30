@@ -151,15 +151,25 @@ fn rar4_block(bytes: &[u8], at: usize, entries: &mut Entries) -> Option<usize> {
             let length = usize::from(u16_at(header, 26)?);
             let mut name = header.get(name_at..name_at + length)?;
             // Unicode names put a plain copy first, then a zero byte and the encoded name.
+            let mut shown = None;
             if flags & 0x0200 != 0
                 && let Some(zero) = name.iter().position(|&byte| byte == 0)
             {
+                shown = rar4_name(&name[..zero], &name[zero + 1..]);
                 name = &name[..zero];
             }
             if flags & 0x00e0 != 0x00e0 {
-                entries
-                    .names
-                    .push(String::from_utf8_lossy(name).into_owned());
+                let plain = String::from_utf8_lossy(name).into_owned();
+                // Programs differ in which one they show, so a trick in either counts.
+                let ending = |name: &str| name.rsplit_once('.').map(|(_, end)| end.to_owned());
+                if let Some(shown) = shown {
+                    if ending(&shown) != ending(&plain) {
+                        entries.names.push(plain);
+                    }
+                    entries.names.push(shown);
+                } else {
+                    entries.names.push(plain);
+                }
             }
         }
         0x7b => return None,
@@ -167,6 +177,38 @@ fn rar4_block(bytes: &[u8], at: usize, entries: &mut Entries) -> Option<usize> {
     }
     at.checked_add(size)?
         .checked_add(usize::try_from(data).ok()?)
+}
+
+/// The name most programs show, packed as its differences from the plain copy.
+fn rar4_name(plain: &[u8], packed: &[u8]) -> Option<String> {
+    let mut packed = packed.iter().copied();
+    let high = u16::from(packed.next()?) << 8;
+    let mut name: Vec<u16> = Vec::new();
+    'all: while let Some(kinds) = packed.next() {
+        for shift in [6, 4, 2, 0] {
+            let Some(low) = packed.next() else { break 'all };
+            match kinds >> shift & 3 {
+                0 => name.push(low.into()),
+                1 => name.push(high | u16::from(low)),
+                2 => name.push(u16::from_le_bytes([low, packed.next()?])),
+                _ => {
+                    let (add, high) = match low & 0x80 {
+                        0 => (0, 0),
+                        _ => (packed.next()?, high),
+                    };
+                    let copied = plain
+                        .iter()
+                        .skip(name.len())
+                        .take(usize::from(low & 0x7f) + 2);
+                    let copied: Vec<u16> = copied
+                        .map(|byte| high | u16::from(byte.wrapping_add(add)))
+                        .collect();
+                    name.extend(copied);
+                }
+            }
+        }
+    }
+    (!name.is_empty()).then(|| String::from_utf16_lossy(&name))
 }
 
 struct Reader<'a> {
@@ -339,6 +381,33 @@ pub(crate) mod tests {
             entries(&rar4, 100).unwrap().names,
             ["invoice.pdf.lnk", "a.txt"]
         );
+    }
+
+    #[test]
+    fn a_rar4_name_that_programs_show_counts_too() {
+        let listed = |name: &[u8]| {
+            let mut fields = vec![0; 8];
+            fields.extend([2, 0, 0, 0, 0, 0, 0, 0, 0, 29, 0x30]);
+            fields.extend((name.len() as u16).to_le_bytes());
+            fields.extend([0x20, 0, 0, 0]);
+            fields.extend(name);
+            let mut archive = RAR4.to_vec();
+            archive.extend(rar4_block(0x74, 0x8200, &fields));
+            entries(&archive, 100).unwrap().names
+        };
+        assert_eq!(
+            listed(b"holiday.jpg\0\0\xc0\x06exe"),
+            ["holiday.jpg", "holiday.exe"]
+        );
+        // វគ្គ.pdf, as WinRAR writes it.
+        assert_eq!(
+            listed(b"????.pdf\0\x17\x55\x9c\x82\xd2\x82\xc0\x02"),
+            ["\u{179c}\u{1782}\u{17d2}\u{1782}.pdf"]
+        );
+        for cut in 0..8 {
+            let packed = b"\x17\x55\x9c\x82\xd2\x82\xc0\x82";
+            rar4_name(b"????.pdf", &packed[..cut]);
+        }
     }
 
     #[test]

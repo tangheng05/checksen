@@ -375,6 +375,7 @@ fn jpeg_kept(bytes: &[u8], width: u32, height: u32) -> Option<u64> {
         .filter(is_scan)
         .map(|part| part[3])
         .collect();
+    let fewest = scans.iter().min();
     let ([_, _, h1, h2], [_, _, w1, w2]) = (height.to_be_bytes(), width.to_be_bytes());
     let mut most = None;
     for at in 3..bytes.len().saturating_sub(5) {
@@ -390,7 +391,8 @@ fn jpeg_kept(bytes: &[u8], width: u32, height: u32) -> Option<u64> {
                 .take(colors.into());
             parts.map(|part| (u64::from(part[1] >> 4), u64::from(part[1] & 15)))
         };
-        let builds_on = !matches!(bytes[at - 3], 0xc0 | 0xc1) || scans.iter().any(|&n| n < colors);
+        let builds_on =
+            !matches!(bytes[at - 3], 0xc0 | 0xc1) || fewest.is_some_and(|&n| n < colors);
         let kept = if builds_on {
             if pixels * scans.len() as u64 > MAX_SCANNED_PIXELS {
                 return None;
@@ -527,6 +529,20 @@ pub(crate) mod tests {
             out.extend([0, 63, 0, 0]);
         }
         out
+    }
+
+    #[test]
+    fn made_up_headers_in_a_picture_take_no_time() {
+        let mut picture = jpeg(0xc0, (64, 64), &[0x11], 1, 1);
+        for _ in 0..500_000 {
+            picture.extend([0xda, 0, 14, 4]);
+        }
+        for _ in 0..200_000 {
+            picture.extend([0xc0, 0, 17, 8, 0, 64, 0, 64, 1]);
+        }
+        let start = std::time::Instant::now();
+        jpeg_kept(&picture, 64, 64);
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
     }
 
     #[test]
