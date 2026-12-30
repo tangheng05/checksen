@@ -604,6 +604,9 @@ async fn purge_old(store: Arc<store::Store>) {
             Ok(removed) => tracing::info!(removed, "deleted languages saved over 30 days ago"),
             Err(error) => tracing::warn!(%error, "could not delete old saved languages"),
         }
+        if let Err(error) = store.purge_invites().await {
+            tracing::warn!(%error, "could not delete old family invites");
+        }
         if let Err(error) = store.purge_makers().await {
             tracing::warn!(%error, "could not delete old makers of viruses");
         }
@@ -1526,14 +1529,18 @@ mod tests {
             assert!(updates.next().await.unwrap().is_err());
         }
         assert_eq!(COUNTS.of(Problem::Updates), 3);
-        for call in [
+        for (kind, call) in [
             ModelCall::Text,
             ModelCall::Screenshot,
             ModelCall::Voice,
             ModelCall::Page,
             ModelCall::FileLookup,
-        ] {
-            for person in WHO..WHO + 12 {
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let first = WHO + 100 * kind as u64;
+            for person in first..first + 40 {
                 while services.guard.allow_model_call(call, person) {}
             }
         }

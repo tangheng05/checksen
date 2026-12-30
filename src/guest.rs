@@ -1152,7 +1152,10 @@ pub mod tests {
         in_group["guest_query_id"] = "q3".into();
         answer_to(in_group, &services).await;
         assert!(services.guard.admit_group(-5));
-        assert!(services.guard.first_warning(-5, 39) && services.guard.first_warning(-5, 40));
+        assert!(
+            services.guard.first_warning(-5, 39, false)
+                && services.guard.first_warning(-5, 40, false)
+        );
         assert!(!services.protected.contains(ChatId(-5)));
     }
 

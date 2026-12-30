@@ -100,6 +100,16 @@ macro_rules! columns {
 type Row = (i64, String, Vec<u8>, Vec<u8>, bool, Option<NaiveDate>);
 
 impl Store {
+    pub async fn purge_invites(&self) -> anyhow::Result<()> {
+        self.timed(async {
+            sqlx::query("DELETE FROM family_invites WHERE expires_at <= now()")
+                .execute(&self.pool)
+                .await?;
+            Ok(())
+        })
+        .await
+    }
+
     /// None when they already help as many people as they may.
     pub async fn create_invite(&self, helper: u64, label: Label) -> anyhow::Result<Option<String>> {
         let mut code = [0; CODE_BYTES];
@@ -622,6 +632,14 @@ mod tests {
             let made = store.accept_invite(code, mum).await.unwrap();
             assert_eq!(made, Accepted::Gone);
         }
+        store.purge_invites().await.unwrap();
+        let kept: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM family_invites WHERE code_hash = $1")
+                .bind(store.code_hash(&code))
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(kept, 0);
     }
 
     #[tokio::test]

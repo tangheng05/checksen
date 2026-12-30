@@ -724,7 +724,7 @@ const APP_MISSING: Text = text(
     "ខ្ញុំមិនអាចឆែក app នោះផ្ទាល់បានទេ។ បើអ្នកមាន file នោះរួចហើយ សូមផ្ញើមកខ្ញុំដោយកុំបើកវា។",
     "I couldn't check the app itself. If you already have the file, send it to me without opening it.",
 );
-const OPENED_PAGE: Text = text(
+pub const OPENED_PAGE: Text = text(
     "🆘 បើអ្នកបានបើកវារួចហើយ៖\nសំខាន់គឺអ្វីដែលអ្នកបានវាយចូល។\n• បើបានវាយលេខសម្ងាត់ សូមប្តូរវាភ្លាម។\n• បើបានវាយលេខកូដធនាគារ ឬលេខកាត សូមតេទៅធនាគារ។",
     "🆘 If you already opened it:\nOnly what you typed into it matters.\n• Typed a password? Change it now.\n• Typed a bank code or card number? Call your bank.",
 );
@@ -2944,7 +2944,13 @@ fn amount(payee: &DecodedKhqr) -> Option<String> {
         Some(Currency::Usd) => "USD",
         _ => payee.transaction_currency.as_str(),
     };
-    Some(format!("{} {}", visible(amount), visible(currency)))
+    // The QR's maker can write anything there, like a link.
+    let is_number = |text: &str| text.chars().all(|c| c.is_ascii_digit() || c == '.');
+    let amount = match is_number(amount) {
+        true => visible(amount),
+        false => inert(amount),
+    };
+    Some(format!("{amount} {}", inert(currency)))
 }
 
 fn render_payee(payee: &DecodedKhqr, lang: Lang) -> String {
@@ -3642,6 +3648,24 @@ mod tests {
                 unread: false,
             }),
             signals,
+        }
+    }
+
+    #[test]
+    fn a_qrs_amount_cant_become_a_link() {
+        for (written, shown) in [
+            ("5 https://evil.example", "5 https[:]//evil[.]example"),
+            ("@evil_shop", "＠evil_shop"),
+            ("10.50", "10.50 KHR"),
+        ] {
+            let mut payee = khqr_core::decode(INDIVIDUAL_KHR_500).unwrap();
+            payee.transaction_amount = Some(written.to_owned());
+            let check = Check {
+                subject: Subject::Khqr(Box::new(payee)),
+                signals: Vec::new(),
+            };
+            let reply = render_km(&[check]);
+            assert!(reply.contains(shown), "{reply}");
         }
     }
 

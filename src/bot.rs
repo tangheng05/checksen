@@ -192,6 +192,8 @@ struct Outcome {
     /// A question that AI may answer better.
     asks: bool,
     was_scammed: bool,
+    /// Why the person sent it, as AI read their words.
+    intent: Option<Intent>,
 }
 
 impl Outcome {
@@ -211,6 +213,7 @@ impl Outcome {
             presses: false,
             asks: false,
             was_scammed: false,
+            intent: None,
         }
     }
 
@@ -231,6 +234,7 @@ impl Outcome {
             presses: false,
             asks: false,
             was_scammed: false,
+            intent: None,
         }
     }
 
@@ -248,6 +252,57 @@ impl Outcome {
                 ..Self::text(text, cacheable)
             },
         })
+    }
+
+    /// Puts the steps first for someone whose own words say they already paid, sent a code or
+    /// opened something.
+    fn help_first(&mut self, msg: &Message, lang: Lang, ai: verdict::Ai) {
+        if self.preface.is_some() || msg.forward_origin().is_some() {
+            return;
+        }
+        let caption = msg
+            .caption()
+            .map(|caption| own_words(msg).unwrap_or(caption));
+        let said = self.heard.as_deref().filter(|_| msg.voice().is_some());
+        let links = msg.text().filter(|_| !urls_in(msg).is_empty());
+        let links = links.map(|text| own_words(msg).unwrap_or(text));
+        let told = |intent| {
+            self.intent == Some(intent)
+                || [caption, said, links].into_iter().flatten().any(|words| {
+                    intent::decide(intent::detect(words), None, words, false) == intent
+                })
+        };
+        let Some(intent) = [Intent::AlreadyScammed, Intent::OpenedFile]
+            .into_iter()
+            .find(|&intent| told(intent))
+        else {
+            return;
+        };
+        let checks = match &self.body {
+            Body::Checks(checks) => checks.as_slice(),
+            _ => &[],
+        };
+        let is_link = |check: &Check| matches!(check.subject, Subject::Link(_));
+        let has_thing =
+            |check: &Check| !matches!(check.subject, Subject::Text) || is_flagged(check);
+        if !checks.iter().any(has_thing) {
+            if let Some(answer) = Self::answer(intent, lang, ai, self.cacheable) {
+                *self = answer;
+            }
+            return;
+        }
+        // A warning about a file already ends with these steps.
+        let has_steps =
+            |check: &Check| matches!(check.subject, Subject::File(_)) && is_flagged(check);
+        self.preface = match intent {
+            Intent::OpenedFile if checks.iter().any(has_steps) => None,
+            Intent::OpenedFile if checks.iter().any(is_link) => {
+                Some(verdict::OPENED_PAGE.get(lang))
+            }
+            Intent::OpenedFile => Some(verdict::OPENED_FILE.get(lang)),
+            _ => verdict::answer(intent, lang, ai),
+        };
+        self.was_scammed = intent == Intent::AlreadyScammed;
     }
 
     /// Pagodas and churches ask for donations with a QR too, so that alone gets a reminder
@@ -992,7 +1047,8 @@ async fn group_check(
 ) -> (Option<Arc<Reply>>, Option<Arc<Reply>>) {
     let quiet = quiet_check(bot, msg, me, services, opened).await;
     let warning = quiet.clone().filter(|reply| {
-        worth_warning(reply) && services.guard.first_warning(msg.chat.id.0, msg.id.0)
+        let high = severity(reply) == 2;
+        worth_warning(reply) && services.guard.first_warning(msg.chat.id.0, msg.id.0, high)
     });
     (quiet, warning)
 }
@@ -2035,6 +2091,11 @@ fn ai_may_answer(intent: Intent) -> bool {
     matches!(intent, Intent::OtherQuestion | Intent::AsksAboutCodes)
 }
 
+/// What AI read, unless the words may be someone else's.
+fn own_intent(msg: &Message, reading: &Reading) -> Option<Intent> {
+    reading.intent.filter(|_| own_words(msg).is_none())
+}
+
 fn needs_help(intent: Intent) -> bool {
     matches!(intent, Intent::AlreadyScammed | Intent::OpenedFile)
 }
@@ -2186,6 +2247,7 @@ fn cache_key(guard: &Guard, msg: &Message, lang: Lang, care: Care) -> Option<u64
         msg.caption().unwrap_or_default(),
         sender(msg),
         from_telegram(msg),
+        msg.forward_origin().is_some(),
     );
     if let Some(photo) = largest_photo(msg) {
         return Some(guard.key((
@@ -2293,6 +2355,9 @@ async fn check(
     };
     if let Body::Checks(checks) = &mut outcome.body {
         flag_disguised_links(checks, msg, progress.care);
+    }
+    if progress.care == Care::Asked && progress.added.is_none() {
+        outcome.help_first(msg, lang, services.ai);
     }
     let sender = sender(msg);
     if let Some(sender) = &sender {
@@ -3064,16 +3129,20 @@ async fn with_caption(
     services: &Services,
     progress: &Progress<'_>,
 ) -> Outcome {
-    let mut reportable = Vec::new();
+    let (mut reportable, mut intent) = (Vec::new(), None);
     if let Some(caption) = msg.caption() {
         let turn = progress.model(CLASSIFIER_BUDGET);
-        let (mut caption_checks, _, found) =
+        let (mut caption_checks, reading, found) =
             text_checks(caption, urls, false, services, progress, turn).await;
         join_install(&mut caption_checks, &mut checks);
         checks.extend(caption_checks);
         reportable = found;
+        intent = own_intent(msg, &reading);
     }
-    Outcome::of(checks).reporting(reportable)
+    Outcome {
+        intent,
+        ..Outcome::of(checks).reporting(reportable)
+    }
 }
 
 /// Scans a file and looks inside it, sent to the bot or behind a link. Gives up its `turn` once it
@@ -3672,6 +3741,7 @@ async fn check_voice(
         text_checks(&message, urls_in(msg), true, services, progress, budget).await;
     let outcome = Outcome {
         heard: Some(transcript),
+        intent: own_intent(msg, &reading).filter(|_| msg.voice().is_some()),
         ..Outcome::of(checks).reporting(reportable)
     };
     (outcome, reading.kind)
@@ -3715,6 +3785,7 @@ async fn caption_or(
     (
         Outcome {
             cacheable,
+            intent: own_intent(msg, &reading),
             ..outcome
         },
         reading.kind,
@@ -7916,6 +7987,74 @@ pub mod tests {
             json["caption"] = caption.into();
         }
         serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn someone_already_scammed_gets_the_steps_first_however_they_say_it() {
+        let voice = |forwarded: bool| {
+            let mut json = serde_json::json!({
+                "message_id": 8, "date": 0,
+                "chat": {"id": 7, "type": "private", "first_name": "Sok"},
+                "from": {"id": 7, "is_bot": false, "first_name": "Sok"},
+                "voice": {"file_id": "v", "file_unique_id": "v1", "duration": 5,
+                          "mime_type": "audio/ogg", "file_size": 8},
+            });
+            if forwarded {
+                json["forward_origin"] = serde_json::json!({
+                    "type": "hidden_user", "sender_user_name": "Dara", "date": 0});
+            }
+            serde_json::from_value::<Message>(json).unwrap()
+        };
+        let helped = |msg: &Message, heard: Option<&str>, checks: Vec<Check>| {
+            let mut outcome = Outcome {
+                heard: heard.map(str::to_owned),
+                ..Outcome::of(checks)
+            };
+            outcome.help_first(msg, Lang::En, verdict::Ai::Off);
+            outcome.finish(verdict::About::default(), Lang::En).0
+        };
+        let steps = verdict::answer(Intent::AlreadyScammed, Lang::En, verdict::Ai::Off).unwrap();
+        let first = verdict::escape(steps.lines().next().unwrap());
+        for paid in [
+            "I already gave them my OTP, what do I do?",
+            "ខ្ញុំបានផ្ទេរលុយទៅគេហើយ ធ្វើម៉េចទៅ?",
+        ] {
+            let plain = text::check(paid);
+            let reply = helped(&voice(false), Some(paid), vec![plain.clone()]);
+            assert!(reply.was_scammed && reply.text == steps, "{}", reply.text);
+            let theirs = helped(&voice(true), Some(paid), vec![plain]);
+            assert!(!theirs.was_scammed, "{}", theirs.text);
+
+            let receipt = picture(Some(paid));
+            let qr = khqr::check(KHQR);
+            let reply = helped(&receipt, None, vec![qr]);
+            assert!(reply.was_scammed && reply.text.starts_with(&first));
+            assert!(reply.text.contains("Recipient") || reply.text.contains("QR"));
+        }
+
+        let opened = "I already clicked and opened this, what should I do?";
+        let link = Check {
+            subject: Subject::Link(link::LinkInfo {
+                host: "evil.example".to_owned(),
+                redirected_to: None,
+                age_days: None,
+                site: None,
+                title: None,
+                in_file: false,
+                unread: false,
+            }),
+            signals: Vec::new(),
+        };
+        let reply = helped(&picture(Some(opened)), None, vec![link]);
+        assert!(reply.text.contains("Typed a password?"), "{}", reply.text);
+        let reply = helped(&picture(Some(opened)), None, Vec::new());
+        assert!(reply.devices);
+        let reply = helped(
+            &picture(Some("is this real?")),
+            None,
+            vec![text::check("hi")],
+        );
+        assert!(!reply.was_scammed && !reply.devices);
     }
 
     #[tokio::test]

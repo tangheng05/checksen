@@ -66,6 +66,8 @@ const PROGRAMS_PER_DAY: u32 = 10;
 const PROGRAM_BYTES_PER_DAY: u64 = 5 * 1024 * 1024 * 1024;
 /// The biggest program that is downloaded.
 pub const PROGRAM_BYTES: u32 = 60 * 1024 * 1024;
+/// Of all kinds together, so a few people can't use up Gemini's free tier for everyone.
+const MODEL_CALLS_PER_PERSON: u32 = 150;
 /// One person gets at most a tenth of a day's budget.
 const SHARES_PER_BUDGET: u32 = 10;
 const SUGGESTIONS_PER_DAY: u32 = 50;
@@ -446,10 +448,18 @@ impl Guard {
         self.contexts.get(&self.key(("answer", sender, answer)))
     }
 
-    /// True the first time a group message is warned about, so editing it doesn't warn again.
-    pub fn first_warning(&self, chat: i64, message: i32) -> bool {
-        let key = self.key(("group warning", chat, message));
-        self.warned.entry(key).or_insert_with(|| ()).is_fresh()
+    /// True the first time a group message is warned about, so editing it doesn't warn again,
+    /// unless that makes it High risk.
+    pub fn first_warning(&self, chat: i64, message: i32, high: bool) -> bool {
+        let first = |high: bool| {
+            let key = self.key(("group warning", chat, message, high));
+            self.warned.entry(key).or_insert_with(|| ()).is_fresh()
+        };
+        let any = first(false);
+        match high {
+            true => first(true),
+            false => any,
+        }
     }
 
     /// Keeps what a protected group's own check of a message or a `part` of an album found, for
@@ -713,6 +723,11 @@ impl Guard {
             Arc::new(AtomicU32::new(0))
         });
         if own.fetch_add(1, Ordering::Relaxed) >= call.daily_limit() / SHARES_PER_BUDGET {
+            return false;
+        }
+        if call != ModelCall::FileLookup
+            && !self.under_day(("model calls", sender), MODEL_CALLS_PER_PERSON)
+        {
             return false;
         }
         let calls = self
@@ -1035,10 +1050,14 @@ pub mod tests {
     #[test]
     fn a_group_message_is_warned_about_once() {
         let guard = Guard::new();
-        assert!(guard.first_warning(-100, 5));
-        assert!(!guard.first_warning(-100, 5));
-        assert!(guard.first_warning(-100, 6));
-        assert!(guard.first_warning(-200, 5));
+        assert!(guard.first_warning(-100, 5, false));
+        assert!(!guard.first_warning(-100, 5, false));
+        assert!(guard.first_warning(-100, 6, true));
+        assert!(guard.first_warning(-200, 5, false));
+        assert!(guard.first_warning(-100, 5, true));
+        for (message, high) in [(5, true), (5, false), (6, false)] {
+            assert!(!guard.first_warning(-100, message, high));
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -1157,7 +1176,7 @@ pub mod tests {
     fn only_one_of_several_checks_at_once_is_the_first() {
         const ROUNDS: u64 = 3_000;
         let guard = Guard::new();
-        let group = |round| guard.first_warning(-100, round as i32);
+        let group = |round| guard.first_warning(-100, round as i32, false);
         assert_eq!(times_first(ROUNDS, group), ROUNDS as usize);
         let private = |round| {
             let claim = guard.claim_warning(1, round, round, Warning::Suspicious, false);
@@ -1273,6 +1292,11 @@ pub mod tests {
     #[test]
     fn one_person_cannot_use_up_the_day_for_everyone() {
         let guard = Guard::new();
+        let kinds = [ModelCall::Text, ModelCall::Screenshot, ModelCall::Page];
+        let all = (0..500).flat_map(|_| kinds);
+        let allowed = all.filter(|&call| guard.allow_model_call(call, 9)).count();
+        assert_eq!(allowed as u32, MODEL_CALLS_PER_PERSON);
+
         for call in [
             ModelCall::Text,
             ModelCall::Screenshot,
@@ -1280,6 +1304,7 @@ pub mod tests {
             ModelCall::Page,
             ModelCall::FileLookup,
         ] {
+            let guard = Guard::new();
             let allowed = (0..call.daily_limit())
                 .filter(|_| guard.allow_model_call(call, 1))
                 .count() as u32;

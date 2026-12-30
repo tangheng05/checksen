@@ -88,20 +88,27 @@ pub async fn handle_callback(
     query: CallbackQuery,
     services: Arc<Services>,
 ) -> ResponseResult<()> {
-    press::answer(bot.answer_callback_query(query.id.clone())).await;
+    let answer = bot.answer_callback_query(query.id.clone());
     let (Some(store), Some(message), Some(data)) = (
         services.store.as_deref(),
         query.regular_message(),
         query.data.as_deref(),
     ) else {
+        press::answer(answer).await;
         return Ok(());
     };
     let reported = store.verify_report_callback(data);
     let khqr = store.verify_callback(data);
     if reported.is_none() && khqr.is_none() {
+        press::answer(answer).await;
         return Ok(());
     }
-    bot::remove_row(&bot, message, data).await;
+    // In a group the buttons stay, so one tap can't take them from everyone.
+    let private = message.chat.is_private();
+    if private {
+        press::answer(answer.clone()).await;
+        bot::remove_row(&bot, message, data).await;
+    }
 
     let lang = message.text().and_then(Lang::of).unwrap_or(Lang::Km);
     let reporter = query.from.id.0;
@@ -132,11 +139,19 @@ pub async fn handle_callback(
             }
         }
     };
-    let sent = bot::send(bot.send_message(message.chat.id, reply.get(lang))).await;
+    let sent = match private {
+        true => bot::send(bot.send_message(message.chat.id, reply.get(lang)))
+            .await
+            .map(drop),
+        false => {
+            press::answer(answer.text(reply.get(lang)).show_alert(true)).await;
+            Ok(())
+        }
+    };
     if recorded {
         notify_if_due(&bot, store, &services, &indicators).await;
     }
-    sent.map(drop)
+    sent
 }
 
 /// Tells reviewers when a contact has just reached enough reports to warn people.
@@ -285,6 +300,55 @@ mod tests {
             ),
             Some(Signal::Reported(3))
         );
+    }
+
+    #[tokio::test]
+    async fn one_tap_in_a_group_leaves_the_buttons_for_the_others() {
+        use crate::guest::tests::telegram;
+        use crate::press::tests::{accepts, press};
+        for (chat, methods) in [
+            (-5, &["answerCallbackQuery"][..]),
+            (
+                7,
+                &[
+                    "answerCallbackQuery",
+                    "editMessageReplyMarkup",
+                    "sendMessage",
+                ],
+            ),
+        ] {
+            let services = Services {
+                store: Some(Arc::new(Store::down())),
+                ..bot::tests::services()
+            };
+            let store = services.store.as_deref().unwrap();
+            let data = store.callback_data(true, "sok@abaa").unwrap();
+            let teloxide::types::UpdateKind::CallbackQuery(query) =
+                press(1, chat, 7, &data, &[&data]).kind
+            else {
+                unreachable!()
+            };
+            let (bot, calls) = telegram(accepts).await;
+            handle_callback(bot, query, Arc::new(services))
+                .await
+                .unwrap();
+            assert_eq!(calls.methods(), methods);
+            let said = calls.of("answerCallbackQuery").remove(0);
+            assert_eq!(said["text"].is_string(), chat < 0, "{said}");
+        }
+        for text in [
+            &verdict::REPORTED,
+            &verdict::INTENDED,
+            &verdict::SCAM_REPORTED,
+            &verdict::REPORT_EXPIRED,
+            &verdict::REPORT_LIMIT,
+            &verdict::REPORT_FAILED,
+        ] {
+            for lang in [Lang::Km, Lang::En] {
+                let long = text.get(lang).encode_utf16().count();
+                assert!(long <= 200, "{long} {}", text.get(lang));
+            }
+        }
     }
 
     #[tokio::test]
