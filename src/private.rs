@@ -20,6 +20,7 @@ use tokio::sync::Mutex;
 use checksen::verdict::family as words;
 use checksen::verdict::{self, Lang};
 
+use crate::banner::Banner;
 use crate::bot::{self, Services};
 use crate::guard::{Claim, Reply, Warning};
 use crate::{errors, family};
@@ -166,6 +167,9 @@ pub async fn on_connection(
     };
     let still_so = async { owners.is_on(owner.id) == is_on };
     let mut request = bot.send_message(owner.chat, text.get(lang));
+    if is_on {
+        request = request.link_preview_options(Banner::Guard.above(lang));
+    }
     if is_on && services.store.is_some() {
         request = request.reply_markup(InlineKeyboardMarkup::new([[family::button(lang)]]));
     }

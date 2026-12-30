@@ -1,4 +1,5 @@
 mod admin;
+mod banner;
 mod bot;
 mod community;
 mod devices;

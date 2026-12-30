@@ -40,6 +40,7 @@ use checksen::analyzers::{self, Check, Signal, Subject, khqr, text};
 use checksen::verdict::{self, Lang, Level, Step, Text};
 
 use crate::admin::{self, Admins};
+use crate::banner::{self, Banner};
 use crate::downloads::Downloads;
 use crate::family::{self, Family, told};
 use crate::guard::{Admission, GroupCheck, Guard, ModelCall, Reply, Summary};
@@ -521,7 +522,9 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
     if let Some(text) = fixed {
         let mut reply = answer(&bot, target, text);
         if msg.chat.is_private() && text == verdict::WELCOME.get(lang) {
-            reply = reply.reply_markup(welcome::keyboard(lang));
+            reply = reply
+                .reply_markup(welcome::keyboard(lang))
+                .link_preview_options(Banner::Welcome.above(lang));
         } else if text == verdict::GUARD_HOW.get(lang) {
             reply = reply.reply_markup(private::copy_name(lang));
         }
@@ -643,7 +646,8 @@ fn unchecked(msg: &Message, ai: verdict::Ai, lang: Lang) -> &'static str {
 }
 
 pub async fn send_guide(bot: &Bot, to: &Message, lang: Lang) -> ResponseResult<()> {
-    let guide = answer(bot, to, verdict::scams_guide(lang));
+    let guide =
+        answer(bot, to, verdict::scams_guide(lang)).link_preview_options(Banner::Scams.above(lang));
     send(guide.reply_markup(guide::keyboard(lang))).await?;
     Ok(())
 }
@@ -1920,7 +1924,7 @@ pub fn own_page(msg: &Message) -> bool {
         .and_then(|options| options.url.as_deref());
     msg.text().is_some_and(verdict::is_own_page)
         && buttons_hide_nothing
-        && previewed.is_none_or(links_to_this_bot)
+        && previewed.is_none_or(|url| links_to_this_bot(url) || banner::is_ours(url))
         && !entities(msg).iter().any(|entity| hides(entity.kind()))
 }
 
@@ -3737,7 +3741,9 @@ fn urls_in(msg: &Message) -> Vec<Url> {
     let preview = msg
         .link_preview_options()
         .filter(|options| !options.is_disabled)
-        .and_then(|options| url_from_entity_text(options.url.as_deref()?));
+        .and_then(|options| options.url.as_deref())
+        .filter(|url| !banner::is_ours(url))
+        .and_then(url_from_entity_text);
     let first = usize::from(preview.is_some());
     for url in preview.into_iter().chain(linked).chain(buttons) {
         // One link per site, so a different site further down still gets checked.
@@ -5025,6 +5031,8 @@ pub mod tests {
         ] {
             assert!(own_page(&previewing(options.clone())), "{options}");
         }
+        let banner = previewing(serde_json::json!(Banner::Quiz.above(Lang::En)));
+        assert!(own_page(&banner) && urls_in(&banner).is_empty());
         for url in [
             "https://aba-verify.top",
             "https://t.me/CheckSen_bot_help",

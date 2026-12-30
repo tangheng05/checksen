@@ -5,15 +5,14 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use teloxide::prelude::*;
-use teloxide::types::{
-    CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions,
-};
+use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup};
 
 use checksen::verdict::Lang;
 use checksen::verdict::quiz::{
     self, AGAIN_BUTTON, CHALLENGE_BUTTON, NEXT_BUTTON, ORDINARY_BUTTON, QUESTIONS, SCAM_BUTTON,
 };
 
+use crate::banner::Banner;
 use crate::bot;
 use crate::community;
 use crate::errors;
@@ -162,16 +161,6 @@ fn page(
 }
 
 /// The examples hold links that must not be fetched or previewed.
-fn no_preview() -> LinkPreviewOptions {
-    LinkPreviewOptions {
-        is_disabled: true,
-        url: None,
-        prefer_small_media: false,
-        prefer_large_media: false,
-        show_above_text: false,
-    }
-}
-
 /// Sends the first question of a new round.
 pub async fn send(bot: &Bot, to: &Message, lang: Lang) -> ResponseResult<()> {
     // Not the message id: new chats all start at the same ones.
@@ -180,7 +169,7 @@ pub async fn send(bot: &Bot, to: &Message, lang: Lang) -> ResponseResult<()> {
         .map_or(0, |since| since.as_secs() as u32);
     let (text, keyboard) = page(Step::start(seed), lang, false, None);
     let question = bot::answer(bot, to, text)
-        .link_preview_options(no_preview())
+        .link_preview_options(Banner::Quiz.above(lang))
         .reply_markup(keyboard);
     bot::send(question).await?;
     Ok(())
@@ -209,7 +198,7 @@ pub async fn handle_callback(
     let (text, keyboard) = page(step, lang, services.inline, join);
     let edit = bot
         .edit_message_text(message.chat.id, message.id, text)
-        .link_preview_options(no_preview())
+        .link_preview_options(Banner::Quiz.above(lang))
         .reply_markup(keyboard);
     if let Err(error) = bot::send(edit).await {
         tracing::debug!(error = errors::telegram(&error), "quiz not shown");

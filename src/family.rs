@@ -21,6 +21,7 @@ use url::Url;
 use checksen::verdict::family::{self as words, Label};
 use checksen::verdict::{self, Lang, Text};
 
+use crate::banner::Banner;
 use crate::bot::{self, Services};
 use crate::store::Store;
 use crate::store::family::{Accepted, Link};
@@ -151,7 +152,9 @@ pub async fn command(
         None => &words::OFF,
         Some(store) => match home(bot, store, sender, lang).await {
             Ok((text, keyboard)) => {
-                let page = bot::answer(bot, to, text).parse_mode(ParseMode::Html);
+                let page = bot::answer(bot, to, text)
+                    .parse_mode(ParseMode::Html)
+                    .link_preview_options(Banner::Family.above(lang));
                 bot::send(page.reply_markup(keyboard)).await?;
                 return Ok(());
             }
@@ -408,7 +411,8 @@ async fn joined(
     let text = words::accepted(&helper, guard_on, lang);
     let edit = bot
         .edit_message_text(page.chat.id, page.id, text)
-        .parse_mode(ParseMode::Html);
+        .parse_mode(ParseMode::Html)
+        .link_preview_options(Banner::Connected.above(lang));
     let shown = bot::send(edit.reply_markup(next(lang))).await.map(drop);
     if !guard_on {
         let steps = bot.send_message(page.chat.id, verdict::GUARD_HOW.get(lang));

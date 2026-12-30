@@ -9,6 +9,7 @@ use teloxide::types::{ChatMemberUpdated, Me, ReplyParameters};
 use checksen::alerts::{self, Problem};
 use checksen::verdict::{self, Lang};
 
+use crate::banner::Banner;
 use crate::bot::{self, Services};
 use crate::errors;
 use crate::family;
@@ -130,7 +131,15 @@ pub async fn command(
         None
     };
     let text = verdict::protected(choice.delete, choice.ai, services.ai, missing, lang);
-    let told = say(bot, msg, &text).await;
+    let told = match missing {
+        // Until it works, only what is still to do.
+        Some(_) => say(bot, msg, &text).await,
+        None => {
+            let reply =
+                bot::answer(bot, msg, text).link_preview_options(Banner::Protect.above(lang));
+            bot::send(reply).await.map(drop)
+        }
+    };
     if told.is_err() && choice.ai {
         // Nobody in the group was told that AI is used.
         let _saving = services.guard.turn(("protection", chat)).await;
