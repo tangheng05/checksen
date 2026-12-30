@@ -172,3 +172,4 @@ Every row above gets a test, except the last step and what only a phone can show
 - Helpers are told when the guard goes off, so nobody trusts a guard that isn't there.
 - "I talked to her" only marks the helper's own alert; other helpers don't see it yet.
 - Left to the builder: exact English wording, table and function names.
+- "Tell my family" goes to every helper, even if one of them is who the message was forwarded from. The bot does not compare them, and the person tapping sees who is in their family.
