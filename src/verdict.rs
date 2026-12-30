@@ -798,6 +798,7 @@ const HOW_IT_USUALLY_GOES: Text = text(
     "📖 If it's a scam, this is how it usually goes:",
 );
 pub const SCAMS_BACK_BUTTON: Text = text("◀️ ល្បិចទាំងអស់", "◀️ All scams");
+pub const BOT_LINK: &str = "https://t.me/CheckSen_bot";
 pub const WARN_BUTTON: Text = text("📣 ប្រាប់គ្រួសារឱ្យប្រយ័ត្ន", "📣 Warn my family");
 const WARNING_CHECK: Text = text(
     "🔎 សង្ស័យសារណា ផ្ញើទៅឆែកសិន៖ t.me/CheckSen_bot",
@@ -1165,6 +1166,17 @@ impl Scam {
         self.page(&WARNING_CHECK, lang)
     }
 
+    /// What "Warn my family" writes for someone to send in their own name.
+    pub fn alert(self, lang: Lang) -> String {
+        let card = self.card();
+        let careful = lang.pick("⚠️ សូមប្រយ័ត្ន៖", "⚠️ Watch out for this scam:");
+        format!(
+            "{careful} {}\n\n👉 {}",
+            card.title.get(lang),
+            card.act.get(lang)
+        )
+    }
+
     fn page(self, last: &Text, lang: Lang) -> String {
         let card = self.card();
         let (how, spot, act) = match lang {
@@ -1230,7 +1242,12 @@ fn own_pages() -> impl Iterator<Item = String> {
     [Lang::Km, Lang::En].into_iter().flat_map(|lang| {
         Scam::ALL
             .into_iter()
-            .flat_map(move |scam| [scam.warning(lang), scam.steps(lang)])
+            .flat_map(move |scam| {
+                let alert = scam.alert(lang);
+                // Telegram puts the link above the words.
+                let sent = format!("{BOT_LINK}\n{alert}");
+                [scam.warning(lang), scam.steps(lang), alert, sent]
+            })
             .chain(quiz::pages(lang))
     })
 }
@@ -4205,7 +4222,8 @@ mod tests {
     fn own_pages_are_recognised_only_when_unchanged() {
         for lang in [Lang::Km, Lang::En] {
             for scam in Scam::ALL {
-                for page in [scam.warning(lang), scam.steps(lang)] {
+                let sent = format!("{BOT_LINK}\n{}", scam.alert(lang));
+                for page in [scam.warning(lang), scam.steps(lang), sent] {
                     assert!(is_own_page(&page), "{page}");
                     assert!(is_own_page(&format!("\n {page} \n")), "{page}");
                     for changed in [

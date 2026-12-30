@@ -1516,16 +1516,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_with_inline_mode_on_does_a_warning_offer_to_warn_family() {
-        for inline in [true, false] {
-            let (bot, calls) = telegram(answers).await;
-            let mut services = services();
-            services.inline = inline;
-            let services = Arc::new(services);
-            check(bot, message(json!({"text": SCAM})), me(), services).await;
-            let warning = calls.of("sendMessage").remove(0);
-            assert_eq!(warning.get("reply_markup").is_some(), inline, "{warning}");
-        }
+    async fn a_warning_offers_to_warn_family() {
+        let (bot, calls) = telegram(answers).await;
+        check(
+            bot,
+            message(json!({"text": SCAM})),
+            me(),
+            Arc::new(services()),
+        )
+        .await;
+        let warning = calls.of("sendMessage").remove(0);
+        let button = &warning["reply_markup"]["inline_keyboard"][0][0];
+        assert_eq!(button["text"], verdict::WARN_BUTTON.get(Lang::Km));
     }
 
     #[tokio::test]
@@ -1583,7 +1585,8 @@ mod tests {
         let rows = warning["reply_markup"]["inline_keyboard"]
             .as_array()
             .unwrap();
-        let wrong = rows.last().unwrap()[1]["callback_data"].clone();
+        // The last row warns family.
+        let wrong = rows[rows.len() - 2][1]["callback_data"].clone();
         // Telegram's date 0 means the message can't be read any more.
         let shown = json!({
             "message_id": 1, "date": 1, "text": warning["text"],

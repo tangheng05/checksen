@@ -876,7 +876,7 @@ pub fn buttons(
         return Some(devices::keyboard());
     }
     let keyboard = reports::keyboard(services.store.as_deref(), &services.guard, reply, lang);
-    if private && services.inline {
+    if private {
         share::add_button(keyboard, reply, lang)
     } else {
         keyboard
@@ -4856,7 +4856,7 @@ pub mod tests {
     }
 
     #[test]
-    fn only_a_private_chat_with_inline_mode_on_offers_to_warn_family() {
+    fn only_a_private_chat_offers_to_warn_family() {
         let reply = Reply {
             html: true,
             scam: Some(verdict::Scam::Codes),
@@ -4868,9 +4868,7 @@ pub mod tests {
             }),
             ..Reply::default()
         };
-        let mut services = services();
-        assert_eq!(buttons(&services, &reply, true, Lang::En), None);
-        services.inline = true;
+        let services = services();
         assert_eq!(buttons(&services, &reply, false, Lang::En), None);
         // No database here, so the warning is the only button.
         let keyboard = buttons(&services, &reply, true, Lang::En).unwrap();
@@ -5309,15 +5307,10 @@ pub mod tests {
             signals: vec![Signal::FakeBankApp("ABA")],
         };
         let (reply, _) = Outcome::of(vec![file]).finish(verdict::About::default(), Lang::En);
-        let mut services = services();
-        services.inline = true;
-        let rows = buttons(&services, &reply, true, Lang::En)
+        let rows = buttons(&services(), &reply, true, Lang::En)
             .unwrap()
             .inline_keyboard;
-        assert_eq!(
-            rows[0][0].kind,
-            InlineKeyboardButtonKind::SwitchInlineQuery("warn:Apps:en".to_owned())
-        );
+        assert_eq!(rows[0][0].text, verdict::WARN_BUTTON.get(Lang::En));
     }
 
     #[test]
