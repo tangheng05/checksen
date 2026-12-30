@@ -3825,25 +3825,15 @@ fn urls_in(msg: &Message) -> Vec<Url> {
         .and_then(url_from_entity_text);
     let first = usize::from(preview.is_some());
     for url in preview.into_iter().chain(linked).chain(buttons) {
-        // One link per site, so a different site further down still gets checked.
-        let repeats = |seen: &Url| {
-            bare_host(seen) == bare_host(&url)
-                && (link::stands_out(seen) || !link::stands_out(&url))
-        };
-        if !urls.iter().any(repeats) {
+        if !urls.iter().any(|seen| link::repeats(&url, seen)) {
             urls.push(url);
         }
     }
     if urls.len() > MAX_LINKS_PER_MESSAGE {
-        urls[first..].sort_by_key(|url| !link::stands_out(url));
+        link::most_telling_first(&mut urls[first..]);
     }
     urls.truncate(MAX_LINKS_PER_MESSAGE);
     urls
-}
-
-fn bare_host(url: &Url) -> Option<&str> {
-    url.host_str()
-        .map(|host| host.strip_prefix("www.").unwrap_or(host))
 }
 
 /// The message without its links, which are Latin letters whatever language the sender speaks.

@@ -289,6 +289,8 @@ struct Page {
     shows_brand: Option<&'static str>,
     /// Only a script draws it, so nothing of it could be read.
     only_script: bool,
+    /// Where it sends the visitor on its own.
+    forwards: Option<String>,
     tells_to_paste: bool,
     /// What the link downloads, when it's a program rather than a page.
     program: Option<FileKind>,
@@ -530,6 +532,16 @@ impl LinkChecker {
             signals.push(Signal::NewDomain);
         }
         let (page, text) = page.unwrap_or_default();
+        let forwards = page.forwards.as_deref().and_then(|to| last.join(to).ok());
+        let forwards = forwards.map(without_last_dot).filter(|to| to != last);
+        if let Some(to) = &forwards {
+            let named = to.domain().map(lookalike_signals).unwrap_or_default();
+            for signal in url_signals(to).into_iter().chain(named) {
+                if !signals.contains(&signal) {
+                    signals.push(signal);
+                }
+            }
+        }
         let by_anyone = site.is_none_or(|site| site.kind.titles_by_anyone());
         let program = page
             .program
@@ -555,7 +567,7 @@ impl LinkChecker {
         if by_anyone {
             signals.extend(page_signals(&page, &signals));
         }
-        let unread = page.unread && by_anyone;
+        let unread = (page.unread || forwards.is_some()) && by_anyone;
         let title = page
             .og_title
             .or(page.title)
@@ -676,7 +688,11 @@ impl Outside {
                 .ok()
                 .flatten();
             match next {
-                Some(next) => chain.push(next),
+                Some(next) => {
+                    let end = destination(&next);
+                    chain.push(next);
+                    chain.extend(end);
+                }
                 None => break,
             }
         }
@@ -976,6 +992,7 @@ fn plain_signs(html: &str) -> (Page, String) {
             .filter(|form| asks_password || form.secret)
             .and_then(|form| shown_brand(title.unwrap_or_default(), &words, form)),
         only_script: form.only_script && letters < READABLE_LETTERS,
+        forwards: form.forwards,
         ..Page::default()
     };
     (page, format!("{} {words}", title.unwrap_or_default()))
@@ -1431,7 +1448,7 @@ async fn next_hop(http: &Client, url: &Url) -> Option<Url> {
         return None;
     }
     let location = response.headers().get(LOCATION)?.to_str().ok()?;
-    let next = url.join(location).ok()?;
+    let next = without_last_dot(url.join(location).ok()?);
     telegram_redirect(&next).or_else(|| Some(next).filter(|next| next.host().is_some()))
 }
 
@@ -1444,6 +1461,10 @@ fn strip_private(url: &mut Url) {
 
 /// Where a big site's "you are leaving" link goes, so its own name doesn't vouch for it.
 fn destination(url: &Url) -> Option<Url> {
+    std::iter::successors(left_for(url), left_for).last()
+}
+
+fn left_for(url: &Url) -> Option<Url> {
     let host = url.host_str()?;
     let path = url.path();
     let google = psl::domain_str(host).is_some_and(|domain| domain.starts_with("google."));
@@ -1452,6 +1473,7 @@ fn destination(url: &Url) -> Option<Url> {
     }
     let keys: &[&str] = match host.strip_prefix("www.").unwrap_or(host) {
         _ if google && path == "/url" => &["q", "url"],
+        "translate.google.com" => &["u"],
         "l.facebook.com" | "lm.facebook.com" | "l.instagram.com" | "l.messenger.com" => &["u"],
         "youtube.com" | "m.youtube.com" if path == "/redirect" => &["q"],
         "linkedin.com" if path == "/redir/redirect" || path == "/safety/go" => &["url"],
@@ -1465,7 +1487,36 @@ fn destination(url: &Url) -> Option<Url> {
 
 /// A link that needs its own check even next to another one from the same site.
 pub fn stands_out(url: &Url) -> bool {
-    program_in_path(url).is_some() || !url_signals(url).is_empty()
+    let end = destination(url);
+    [Some(url), end.as_ref()].into_iter().flatten().any(|url| {
+        program_in_path(url).is_some()
+            || !url_signals(url).is_empty()
+            || url
+                .domain()
+                .is_some_and(|to| !lookalike_signals(to).is_empty())
+    })
+}
+
+/// Whether a link needs no check of its own after another one, so a different site further down
+/// still gets one.
+pub fn repeats(url: &Url, seen: &Url) -> bool {
+    let site = |url: &Url| {
+        let end = destination(url).unwrap_or_else(|| url.clone());
+        let host = end.host_str().unwrap_or_default();
+        host.strip_prefix("www.").unwrap_or(host).to_owned()
+    };
+    site(url) == site(seen) && (stands_out(seen) || !stands_out(url))
+}
+
+/// Puts the links most worth a check first, for when there are too many.
+pub fn most_telling_first(urls: &mut [Url]) {
+    urls.sort_by_cached_key(|url| {
+        let end = destination(url).unwrap_or_else(|| url.clone());
+        let site = end.host_str().and_then(sites::identify);
+        let official =
+            site.is_some_and(|site| !site.kind.has_public_pages() && site.kind != Kind::Shortener);
+        (!stands_out(url), official, site.is_some())
+    });
 }
 
 fn is_new_domain(age_days: Option<i64>) -> bool {
@@ -1504,6 +1555,16 @@ pub fn parse_http_url(text: &str) -> Option<Url> {
     Url::parse(text)
         .ok()
         .filter(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
+        .map(without_last_dot)
+}
+
+/// "evil.example." is the same site as "evil.example", which is how the rules know it.
+fn without_last_dot(mut url: Url) -> Url {
+    let host = url.domain().and_then(|host| host.strip_suffix('.'));
+    if let Some(host) = host.map(str::to_owned) {
+        let _ = url.set_host(Some(&host));
+    }
+    url
 }
 
 pub fn lookalike_signals(host: &str) -> Vec<Signal> {
@@ -1633,11 +1694,32 @@ fn is_fetchable(url: &Url) -> bool {
         && matches!(url.scheme(), "http" | "https")
         && match url.host() {
             Some(Host::Domain(_)) => true,
-            Some(Host::Ipv4(ip)) => is_public(ip.into()),
-            Some(Host::Ipv6(ip)) => is_public(ip.into()),
+            Some(Host::Ipv4(ip)) => may_visit(ip.into()),
+            Some(Host::Ipv6(ip)) => may_visit(ip.into()),
             None => false,
         }
 }
+
+/// The server's own address is public too, but leads past its firewall.
+fn may_visit(ip: IpAddr) -> bool {
+    is_public(ip) && !OWN_ADDRESSES.contains(&ip.to_canonical())
+}
+
+/// The addresses this machine is seen by. Connecting a UDP socket only picks a route: nothing
+/// is sent.
+static OWN_ADDRESSES: LazyLock<Vec<IpAddr>> = LazyLock::new(|| {
+    [
+        ("0.0.0.0:0", "1.1.1.1:53"),
+        ("[::]:0", "[2606:4700:4700::1111]:53"),
+    ]
+    .into_iter()
+    .filter_map(|(from, to)| {
+        let socket = std::net::UdpSocket::bind(from).ok()?;
+        socket.connect(to).ok()?;
+        Some(socket.local_addr().ok()?.ip())
+    })
+    .collect()
+});
 
 fn is_public(ip: IpAddr) -> bool {
     match ip {
@@ -1692,7 +1774,7 @@ impl Resolve for PublicOnly {
         Box::pin(async move {
             let addrs: Vec<SocketAddr> = tokio::net::lookup_host((name.as_str(), 0))
                 .await?
-                .filter(|addr| is_public(addr.ip()))
+                .filter(|addr| may_visit(addr.ip()))
                 .collect();
             if addrs.is_empty() {
                 return Err("no public address".into());
@@ -1848,6 +1930,112 @@ mod tests {
             "https://sokha@example.com/",
         ] {
             assert_eq!(found(url), [], "{url}");
+        }
+    }
+
+    #[test]
+    fn the_links_most_worth_a_check_come_first() {
+        let order = |links: &[&str]| {
+            let mut urls: Vec<Url> = links.iter().filter_map(|url| parse_http_url(url)).collect();
+            most_telling_first(&mut urls);
+            urls.iter().map(Url::to_string).collect::<Vec<_>>()
+        };
+        let fake = "https://aba-verify.top/login";
+        let hidden = "https://www.google.com/url?q=https://aba-verify.top/";
+        for bad in [fake, hidden] {
+            let links = [
+                "https://google.com/",
+                "https://new.example/",
+                "https://t.me/a",
+                bad,
+            ];
+            let sorted = order(&links);
+            assert_eq!(
+                sorted,
+                [bad, "https://new.example/", "https://t.me/a", links[0]]
+            );
+        }
+        let repeats =
+            |a: &str, b: &str| repeats(&parse_http_url(a).unwrap(), &parse_http_url(b).unwrap());
+        assert!(repeats("https://www.google.com/a", "https://google.com/"));
+        assert!(!repeats(hidden, "https://google.com/"));
+        assert!(!repeats(
+            "https://google.com/url?q=https://new.example",
+            "https://google.com/"
+        ));
+    }
+
+    #[tokio::test]
+    async fn wrapped_links_and_open_corners_of_big_sites_are_not_vouched_for() {
+        let check = async |url: &str| {
+            let url = parse_http_url(url).unwrap();
+            LinkChecker::offline()
+                .unwrap()
+                .check_without_visiting(url)
+                .await
+        };
+        for url in [
+            "https://www.google.com/url?q=https://l.facebook.com/l.php?u=https%3A%2F%2Faba-verify.top%2Flogin",
+            "https://translate.google.com/translate?sl=en&u=https://aba-verify.top/login",
+            "https://aba-verify.top./login",
+        ] {
+            let found = check(url).await.signals;
+            assert!(
+                found.contains(&Signal::Lookalike("ABA")),
+                "{url}: {found:?}"
+            );
+        }
+        assert_eq!(
+            check("https://evil.trycloudflare.com./x").await.signals,
+            [Signal::TemporarySite]
+        );
+        for host in [
+            "script.google.com",
+            "drive.usercontent.google.com",
+            "forms.microsoft.com",
+            "customervoice.microsoft.com",
+        ] {
+            assert!(
+                sites::identify(host).unwrap().kind.titles_by_anyone(),
+                "{host}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_server_itself_is_never_visited() {
+        for ip in OWN_ADDRESSES.iter() {
+            assert!(!may_visit(*ip), "{ip}");
+        }
+        assert!(may_visit("8.8.8.8".parse().unwrap()));
+    }
+
+    #[test]
+    fn a_page_that_forwards_says_where() {
+        let to = |html: &str| parse_page(html).forwards;
+        for (html, expected) in [
+            (
+                "<meta http-equiv=refresh content='0;url=https://aba-verify.top/'>",
+                "https://aba-verify.top/",
+            ),
+            (
+                "<META content=\"3; URL='/next'\" HTTP-EQUIV=Refresh>",
+                "/next",
+            ),
+            (
+                "<meta http-equiv=refresh content='0;url=https&#58;//evil.example/'>",
+                "https://evil.example/",
+            ),
+        ] {
+            assert_eq!(to(html).as_deref(), Some(expected), "{html}");
+        }
+        for html in [
+            "<meta http-equiv=refresh content=300>",
+            "<meta http-equiv=refresh content='300;url=/news'>",
+            "<noscript><meta http-equiv=refresh content='0;url=/plain'></noscript>",
+            "<meta name=description content='0;url=/x'>",
+        ] {
+            assert_eq!(to(html), None, "{html}");
         }
     }
 
@@ -2591,6 +2779,27 @@ mod tests {
         let shop = Url::parse(&format!("http://shop.example:{port}/")).unwrap();
         here().check(shop).await;
         assert!(!requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_page_or_a_redirect_that_leads_on_is_judged_by_where_it_goes() {
+        let (port, _) = site(|path, _| match path {
+            "/wrapped" => to("https://l.facebook.com/l.php?u=https%3A%2F%2Faba-verify.top%2F"),
+            _ => {
+                let to = "<meta http-equiv=refresh content='0;url=https://aba-verify.top/'>";
+                http("200 OK", HTML, format!("{to}<p>One moment</p>").as_bytes())
+            }
+        })
+        .await;
+        for path in ["page", "wrapped"] {
+            let url = Url::parse(&format!("http://shop.example:{port}/{path}")).unwrap();
+            let check = here().check(url).await;
+            assert!(check.signals.contains(&Signal::Lookalike("ABA")), "{path}");
+            let Subject::Link(link) = check.subject else {
+                panic!("not a link");
+            };
+            assert!(link.unread, "{path}");
+        }
     }
 
     #[tokio::test]

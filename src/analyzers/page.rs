@@ -53,6 +53,11 @@ static ATTRIBUTE: LazyLock<Regex> =
 static ENTITY: LazyLock<Regex> =
     LazyLock::new(|| compile(r"&(?:#(?P<dec>\d{1,7})|#x(?P<hex>[0-9a-f]{1,6})|(?P<name>[a-z]+));"));
 
+/// At most half a minute; a news page that reloads itself waits longer.
+static REFRESH: LazyLock<Regex> = LazyLock::new(|| {
+    compile(r#"^\s*0*(?:[12]?\d|30)?(?:\.\d*)?\s*[;,\s]\s*(?:url\s*=\s*)?["']?([^"'\s]+)"#)
+});
+
 static ASKING_FIELD: LazyLock<Regex> = LazyLock::new(|| {
     compile(concat!(
         r"\b(?:cards?(?: ?(?:number|num|no|nr|holder|name|details|info|cvc|cvv|code|exp\w*))?",
@@ -451,6 +456,7 @@ pub(super) struct Form {
     pub files: Vec<String>,
     pub secret: bool,
     pub password: bool,
+    pub forwards: Option<String>,
     /// Whether it has a script and nothing to type in.
     pub only_script: bool,
 }
@@ -492,6 +498,9 @@ impl Form {
                 form.pictures
                     .extend(attribute(tag, "alt").filter(kept).map(read));
             }
+            if form.forwards.is_none() && is_tag(tag, "meta") {
+                form.forwards = forwards(tag);
+            }
             script |= is_tag(tag, "script");
         }
         form.secret = fields.secret || fields.letter_boxes >= CODE_BOXES;
@@ -499,6 +508,14 @@ impl Form {
         form.only_script = script && !inputs;
         form
     }
+}
+
+/// Where a page sends the visitor on its own, before they could read it.
+fn forwards(meta: &str) -> Option<String> {
+    let refreshes = |kind: &str| kind.trim().eq_ignore_ascii_case("refresh");
+    attribute(meta, "http-equiv").filter(|kind| refreshes(kind))?;
+    let content = decoded(attribute(meta, "content")?).into_owned();
+    Some(REFRESH.captures(&content)?[1].to_owned())
 }
 
 impl Fields {
