@@ -79,6 +79,9 @@ const JUST_WARNED: Duration = Duration::from_secs(10 * 60);
 /// It started before the check of the person who waits for it, so little of it is left.
 const RUNNING_CHECK_WAIT: Duration = Duration::from_secs(10);
 const REFUSALS_TTL: Duration = Duration::from_secs(10 * 60);
+/// One contact is told about once in this time.
+const FAMILY_ALERT_TTL: Duration = Duration::from_secs(6 * 60 * 60);
+const FAMILY_ALERTS_PER_DAY: u32 = 5;
 /// Who writes again after this counts as new.
 const SEEN_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -170,6 +173,13 @@ pub struct Claim {
     sent: Arc<AtomicU32>,
 }
 
+/// The right to tell someone's helpers about one contact. Given back if nobody was told.
+pub struct FamilyAlert {
+    mark: u64,
+    today: Arc<AtomicU32>,
+    pub last_today: bool,
+}
+
 /// The right to download one program. What it leaves of its share goes back to the day's total.
 pub struct Allowance {
     pub received: AtomicU64,
@@ -208,6 +218,7 @@ pub struct Guard {
     feedback_buttons: Cache<u64, Arc<Summary>>,
     /// Marked with `or_insert_with`, since moka's `or_insert` can let two callers both be first.
     warned: Cache<u64, ()>,
+    family_alerts: Cache<u64, ()>,
     guest_queries: Cache<u64, ()>,
     contexts: Cache<u64, Arc<Context>>,
     just_warned: Cache<u64, Instant>,
@@ -276,6 +287,10 @@ impl Guard {
             warned: Cache::builder()
                 .max_capacity(100_000)
                 .time_to_live(REPORT_BUTTON_TTL)
+                .build(),
+            family_alerts: Cache::builder()
+                .max_capacity(100_000)
+                .time_to_live(FAMILY_ALERT_TTL)
                 .build(),
             guest_queries: Cache::builder()
                 .max_capacity(100_000)
@@ -525,6 +540,33 @@ impl Guard {
         for mark in &claim.marks {
             self.warned.invalidate(mark);
         }
+    }
+
+    /// For telling `protected`'s helpers about `sender`.
+    pub fn claim_family_alert(&self, protected: u64, sender: u64) -> Option<FamilyAlert> {
+        let mark = self.key(("family alert", protected, sender));
+        let first = self.family_alerts.entry(mark).or_insert_with(|| ());
+        if !first.is_fresh() {
+            return None;
+        }
+        let day = self.key(("family alerts", today(), protected));
+        let today = self.shares.get_with(day, Arc::default);
+        let before = today.fetch_add(1, Ordering::Relaxed);
+        let alert = FamilyAlert {
+            mark,
+            today,
+            last_today: before + 1 == FAMILY_ALERTS_PER_DAY,
+        };
+        if before >= FAMILY_ALERTS_PER_DAY {
+            self.give_back_family_alert(alert);
+            return None;
+        }
+        Some(alert)
+    }
+
+    pub fn give_back_family_alert(&self, alert: FamilyAlert) {
+        alert.today.fetch_sub(1, Ordering::Relaxed);
+        self.family_alerts.invalidate(&alert.mark);
     }
 
     /// What was counted for `who` in this window.

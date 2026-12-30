@@ -1,8 +1,8 @@
 //! What `/family` says. Names are other people's choice, so each goes through `shown_name`.
 
-use chrono::NaiveDate;
+use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 
-use super::{Lang, Text, shown_name, text, visible};
+use super::{Lang, Scam, Text, escape, shown_name, text, visible};
 
 /// Who the protected person is to their helper.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -345,6 +345,63 @@ pub fn ended_for_protected(helper: &str, lang: Lang) -> String {
     }
 }
 
+/// On a protected person's own warning, when a helper hears of it.
+pub const HELPER_TOLD: Text = text(
+    "👨‍👩‍👧 អ្នកជួយក្នុងគ្រួសាររបស់អ្នកក៏នឹងដឹងដែរ តែមើលមិនឃើញសារនេះទេ។",
+    "👨‍👩‍👧 Your family helper is told too, but never sees the message.",
+);
+pub const SAY_BUTTON: Text = text("📞 គួរនិយាយអ្វី?", "📞 What to say");
+pub const TALKED_BUTTON: Text = text("✅ ខ្ញុំបាននិយាយជាមួយគាត់ហើយ", "✅ I talked to them");
+pub const TALKED: Text = text("✅ អ្នកបាននិយាយជាមួយគាត់ហើយ។", "✅ You talked to them.");
+pub const PAID_BUTTON: Text = text(
+    "🆘 គាត់បានបង់លុយ ឬប្រាប់កូដហើយ",
+    "🆘 They already paid or shared a code",
+);
+pub const CARD_BUTTON: Text = text("📖 របៀបដែលគេបោក", "📖 How this scam works");
+pub const WHAT_TO_SAY: Text = text(
+    "📞 <b>គួរនិយាយអ្វីជាមួយគាត់</b>\n\n1️⃣ សួរថា «បានបង់លុយ ឬប្រាប់លេខកូដទៅអ្នកណាហើយឬនៅ?» បើបានធ្វើហើយ សូមតេទៅធនាគារភ្លាម តាមលេខក្នុង app ឬនៅខាងក្រោយកាត។\n2️⃣ បើមិនទាន់ សូមប្រាប់គាត់កុំបង់លុយ កុំប្រាប់លេខកូដ កុំចុច link និងកុំបើក file។\n3️⃣ ស្តាប់គាត់និយាយ ហើយកុំបន្ទោស។ អ្នកណាក៏អាចត្រូវគេបោកបានដែរ។\n4️⃣ សុំឱ្យគាត់ឈប់ឆ្លើយសារនោះ ហើយ block គណនីនោះ។",
+    "📞 <b>What to say to them</b>\n\n1️⃣ Ask: \"Have you paid anyone or shared a code?\" If they have, call their bank right away, on the number in its app or on the back of the card.\n2️⃣ If not, tell them not to pay, share a code, tap a link or open a file.\n3️⃣ Listen, and don't blame them. It can happen to anyone.\n4️⃣ Ask them to stop replying and block that account.",
+);
+
+/// To a helper. Has nothing from the message, and not who sent it.
+pub fn alert(
+    label: Label,
+    scam: Option<Scam>,
+    at: DateTime<Utc>,
+    last_today: bool,
+    lang: Lang,
+) -> String {
+    let who = capital(label.name(lang));
+    let kind = match scam {
+        Some(scam) => escape(scam.button(lang)),
+        None => lang
+            .pick("សារមានសញ្ញាបោកប្រាស់", "a message with scam signs")
+            .to_owned(),
+    };
+    let cambodia = FixedOffset::east_opt(7 * 60 * 60).expect("a real offset");
+    let time = at.with_timezone(&cambodia).format("%-I:%M %p");
+    let last = match last_today {
+        true => lang.pick(
+            "\n\nនេះជាការប្រាប់ចុងក្រោយសម្រាប់ថ្ងៃនេះ។ អាចមានសារបែបនេះទៀត ដូច្នេះសូមជួយមើលគាត់។",
+            "\n\nThis is my last alert today. There may be more messages like this, so please check on them.",
+        ),
+        false => "",
+    };
+    match lang {
+        Lang::Km => format!(
+            "🔴 <b>{who} អាចកំពុងត្រូវគេបោក</b>\nប្រភេទ៖ {kind}\nម៉ោង៖ {time} (ម៉ោងនៅកម្ពុជា)\n\n👉 សូមតេទៅគាត់ឥឡូវនេះ មុនគាត់បង់លុយ ឬប្រាប់លេខកូដ។{last}"
+        ),
+        Lang::En => format!(
+            "🔴 <b>{who} may be talking to a scammer</b>\nKind: {kind}\nWhen: {time} (Cambodia time)\n\n👉 Call them now, before they pay or share a code.{last}"
+        ),
+    }
+}
+
+/// An alert after its helper tapped "I talked to them".
+pub fn talked(alert: &str, lang: Lang) -> String {
+    format!("{alert}\n\n{}", TALKED.get(lang))
+}
+
 /// A button, where a name needs no escaping but must stay short.
 pub fn stop_button(label: Option<Label>, name: &str, lang: Lang) -> String {
     const LONGEST: usize = 24;
@@ -402,6 +459,13 @@ mod tests {
             &NOT_ACTIVE,
             &STOPPED,
             &SHARED,
+            &HELPER_TOLD,
+            &SAY_BUTTON,
+            &TALKED_BUTTON,
+            &TALKED,
+            &PAID_BUTTON,
+            &CARD_BUTTON,
+            &WHAT_TO_SAY,
         ]
         .map(|text| text.get(lang).to_owned())
         .to_vec();
@@ -429,6 +493,8 @@ mod tests {
                 they_accepted("Sok", label, false, lang),
                 guard_is_on(label, lang),
                 ended_for_helper(label, lang),
+                alert(label, None, DateTime::default(), true, lang),
+                alert(label, Some(Scam::Codes), DateTime::default(), false, lang),
                 stop_button(Some(label), "Sok", lang),
             ]);
         }
@@ -495,6 +561,16 @@ mod tests {
             assert!(accept_page(name, Lang::Km).contains("យល់ព្រមតែពេលអ្នកស្គាល់គាត់"));
         }
         assert!(accept_page("", Lang::En).contains("someone wants to help"));
+    }
+
+    #[test]
+    fn an_alert_says_who_what_and_when_in_cambodia() {
+        let at = DateTime::from_timestamp(1_767_079_440, 0).unwrap();
+        assert_eq!(
+            alert(Label::Mum, Some(Scam::Codes), at, false, Lang::En),
+            "🔴 <b>Mum may be talking to a scammer</b>\nKind: 🔑 Codes and OTPs\nWhen: 2:24 PM (Cambodia time)\n\n👉 Call them now, before they pay or share a code."
+        );
+        assert!(alert(Label::Child, None, at, true, Lang::En).starts_with("🔴 <b>Your child may"));
     }
 
     #[test]

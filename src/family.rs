@@ -1,6 +1,8 @@
 //! `/family`: someone the protected person trusts is told when `/guard` finds a scam for them.
 //! Both must agree, and either can stop it. Nothing here may log who they are.
 
+pub mod alert;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -30,14 +32,24 @@ const FOR: &str = "fam:for:";
 const YES: &str = "fam:yes:";
 const NO: &str = "fam:no";
 const STOP: &str = "fam:stop:";
+const SAY: &str = "fam:say:";
+const CARD: &str = "fam:card:";
+const PAID: &str = "fam:paid";
+const TALKED: &str = "fam:talked";
 /// Longer than this without a sign of the guard, and "on" might not be true.
 const QUIET_AFTER_DAYS: i64 = 7;
 const NAME_LIMIT: Duration = Duration::from_secs(5);
 const SEEN_FOR: Duration = Duration::from_secs(6 * 60 * 60);
+const LINKS_KEPT_FOR: Duration = Duration::from_secs(10 * 60);
+const STOPPED_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Whose guard was noted as working lately, so that isn't saved for every message.
 pub struct Family {
+    /// Whose guard was noted as working lately, so that isn't saved for every message.
     seen: Cache<u64, ()>,
+    /// Each protected person's links, for when the database doesn't answer.
+    links: Cache<u64, Arc<Vec<Link>>>,
+    /// Links and who tapped Stop on them. They tell nobody anything even if that isn't saved.
+    stopped: Cache<(i64, u64), ()>,
 }
 
 impl Default for Family {
@@ -47,7 +59,51 @@ impl Default for Family {
                 .max_capacity(100_000)
                 .time_to_live(SEEN_FOR)
                 .build(),
+            links: Cache::builder()
+                .max_capacity(100_000)
+                .time_to_live(LINKS_KEPT_FOR)
+                .build(),
+            stopped: Cache::builder()
+                .max_capacity(100_000)
+                .time_to_live(STOPPED_FOR)
+                .build(),
         }
+    }
+}
+
+impl Family {
+    /// Who is told about this person now.
+    async fn helpers(&self, protected: u64, store: &Store) -> Vec<Link> {
+        let read = match store.hung_lately() {
+            true => None,
+            false => match store.helpers_of(protected).await {
+                Ok(links) => Some(links),
+                Err(error) => {
+                    tracing::warn!(error = errors::any(&error), "could not read family links");
+                    None
+                }
+            },
+        };
+        let links = match read {
+            Some(links) => {
+                let links = Arc::new(links);
+                self.links.insert(protected, links.clone());
+                links
+            }
+            None => self.links.get(&protected).unwrap_or_default(),
+        };
+        let wanted = links.iter().filter(|link| !self.is_stopped(link));
+        wanted.cloned().collect()
+    }
+
+    fn stopped(&self, link: i64, by: u64) {
+        self.stopped.insert((link, by), ());
+    }
+
+    /// Counts only the link's own two people, since a changed app can send any link's number.
+    fn is_stopped(&self, link: &Link) -> bool {
+        let by = |user| self.stopped.contains_key(&(link.id, user));
+        by(link.helper) || by(link.protected)
     }
 }
 
@@ -239,7 +295,21 @@ pub async fn handle_callback(
             Ok(Accepted::TooManyPeople) => &words::HELPER_IS_FULL,
             Err(error) => failed(&error, "could not accept a family invite"),
         }
+    } else if data == TALKED {
+        press::answer(answer()).await;
+        return alert::talked(&bot, message, lang).await;
+    } else if data == PAID {
+        press::answer(answer()).await;
+        return alert::already_paid(&bot, message, lang).await;
+    } else if let Some(scam) = data.strip_prefix(SAY) {
+        press::answer(answer()).await;
+        return alert::what_to_say(&bot, message, scam, lang).await;
+    } else if let Some(scam) = data.strip_prefix(CARD) {
+        press::answer(answer()).await;
+        return alert::card(&bot, message, scam, lang).await;
     } else if let Some(id) = data.strip_prefix(STOP).and_then(|id| id.parse().ok()) {
+        // Before it's saved, so nobody is told anything more even if that fails.
+        services.family.stopped(id, user);
         match store.stop_link(id, user).await {
             Ok(Some(link)) => {
                 press::answer(answer()).await;
@@ -322,6 +392,7 @@ async fn joined(
 
 /// Tells the other person that a link ended, but not why.
 pub async fn ended(bot: &Bot, link: &Link, by: u64, services: &Services) {
+    services.family.stopped(link.id, by);
     if by == link.helper {
         let lang = language(link.protected, services).await;
         let helper = name(bot, link.helper).await;
@@ -432,25 +503,25 @@ async fn name(bot: &Bot, user: u64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use serde_json::{Value, json};
 
     use super::*;
     use crate::guest::tests::{Calls, dispatch, ok, read, telegram};
 
     const SECRET: &str = "test-secret-that-is-at-least-32-bytes";
-    const HELPER: &str = "Dara Sok";
+    pub const HELPER: &str = "Dara Sok";
     const PROTECTED: &str = "Bopha";
 
     /// Two people no other test uses, who read English.
-    struct Two {
-        services: Arc<Services>,
-        helper: u64,
-        protected: u64,
+    pub struct Two {
+        pub services: Arc<Services>,
+        pub helper: u64,
+        pub protected: u64,
     }
 
     impl Two {
-        fn store(&self) -> &Store {
+        pub fn store(&self) -> &Store {
             self.services.store.as_deref().unwrap()
         }
 
@@ -459,7 +530,17 @@ mod tests {
             invite.unwrap().unwrap()
         }
 
-        async fn linked(&self) -> Link {
+        pub async fn link(&self, helper: u64, protected: u64) -> Accepted {
+            let code = self.store().create_invite(helper, Label::Other).await;
+            let code = code.unwrap().unwrap();
+            self.store().accept_invite(&code, protected).await.unwrap()
+        }
+
+        pub fn connection(&self, is_enabled: bool) -> teloxide::types::Update {
+            connection(self.protected, is_enabled)
+        }
+
+        pub async fn linked(&self) -> Link {
             let code = self.invited().await;
             match self.store().accept_invite(&code, self.protected).await {
                 Ok(Accepted::Linked(link)) => link,
@@ -467,7 +548,7 @@ mod tests {
             }
         }
 
-        async fn telegram(&self) -> (Bot, Calls) {
+        pub async fn telegram(&self) -> (Bot, Calls) {
             telegram(accepts(self.helper)).await
         }
     }
@@ -478,7 +559,7 @@ mod tests {
     }
 
     /// None without TEST_DATABASE_URL.
-    async fn two() -> Option<Two> {
+    pub async fn two() -> Option<Two> {
         let url = std::env::var("TEST_DATABASE_URL").ok()?;
         let store = Store::connect(&url, SECRET).await.unwrap();
         let mut services = bot::tests::services();
@@ -494,7 +575,7 @@ mod tests {
         })
     }
 
-    fn accepts(helper: u64) -> impl Fn(&str, &Value) -> Value + Send + Sync + 'static {
+    pub fn accepts(helper: u64) -> impl Fn(&str, &Value) -> Value + Send + Sync + 'static {
         move |method, body| match method {
             "getMe" => ok(serde_json::to_value(bot::tests::me()).unwrap()),
             "getChat" if body["chat_id"] == helper => ok(json!({
@@ -529,7 +610,7 @@ mod tests {
         dispatch(bot, &two.services, vec![update]).await;
     }
 
-    async fn taps(bot: &Bot, two: &Two, user: u64, data: &str) {
+    pub async fn taps(bot: &Bot, two: &Two, user: u64, data: &str) {
         let update = read(&json!({"update_id": 2, "callback_query": {
             "id": "q", "chat_instance": "i", "data": data,
             "from": {"id": user, "is_bot": false, "first_name": PROTECTED},
@@ -543,7 +624,7 @@ mod tests {
         dispatch(bot, &two.services, vec![update]).await;
     }
 
-    fn texts(calls: &Calls, method: &str, chat: u64) -> Vec<String> {
+    pub fn texts(calls: &Calls, method: &str, chat: u64) -> Vec<String> {
         let sent = calls.of(method);
         let there = sent.iter().filter(|body| body["chat_id"] == chat);
         there
@@ -564,7 +645,7 @@ mod tests {
             .collect()
     }
 
-    const EN: Lang = Lang::En;
+    pub const EN: Lang = Lang::En;
 
     #[tokio::test]
     async fn family_in_a_group_points_to_the_private_chat() {
@@ -740,18 +821,15 @@ mod tests {
     async fn a_fourth_helper_and_a_sixth_person_are_refused() {
         let Some(two) = two().await else { return };
         let (bot, calls) = two.telegram().await;
-        let link = async |helper: u64, protected: u64| {
-            let code = two.store().create_invite(helper, Label::Other).await;
-            let code = code.unwrap().unwrap();
-            two.store().accept_invite(&code, protected).await.unwrap()
-        };
         let code = two.invited().await;
         for n in 2..5 {
-            link(two.helper + n * 1_000_000_000, two.protected).await;
+            two.link(two.helper + n * 1_000_000_000, two.protected)
+                .await;
         }
         taps(&bot, &two, two.protected, &format!("{YES}{code}")).await;
         for n in 2..7 {
-            link(two.helper, two.protected + n * 1_000_000_000).await;
+            two.link(two.helper, two.protected + n * 1_000_000_000)
+                .await;
         }
         let another = two.protected + 9_000_000_000;
         two.services.guard.language(another, Some(EN));

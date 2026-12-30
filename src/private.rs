@@ -17,6 +17,7 @@ use teloxide::types::{
 };
 use tokio::sync::Mutex;
 
+use checksen::verdict::family as words;
 use checksen::verdict::{self, Lang, Level};
 
 use crate::bot::{self, Services};
@@ -222,14 +223,22 @@ async fn check(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
     let Some(claim) = guard.claim_warning(to, by, about, kind, reply.only_name) else {
         return;
     };
+    let alert = match kind {
+        Warning::HighRisk => family::alert::claim(to, by, reply.scam, &services).await,
+        _ => None,
+    };
+    let text = warning(&from.full_name(), &reply, alert.is_some(), lang);
     let mut request = bot
-        .send_message(owner.chat, warning(&from.full_name(), &reply, lang))
+        .send_message(owner.chat, text)
         .parse_mode(ParseMode::Html);
     if let Some(keyboard) = bot::buttons(&services, &reply, true, lang) {
         request = request.reply_markup(keyboard);
     }
     let Some(sent) = warn(&bot, request, id, owner, &claim, &services).await else {
         guard.give_back(claim);
+        if let Some(alert) = alert {
+            family::alert::give_back(alert, &services);
+        }
         return;
     };
     if let Some(summary) = &reply.summary {
@@ -238,6 +247,9 @@ async fn check(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
     if let Some(context) = &reply.context {
         guard.remember(owner.id.0, context.clone());
         guard.remember_answer(owner.id.0, sent, context.clone());
+    }
+    if let Some(alert) = alert {
+        family::alert::send(&bot, alert, &services).await;
     }
 }
 
@@ -320,11 +332,17 @@ fn should_check(msg: &Message, owner: UserId, me: UserId) -> bool {
     other && msg.sender_business_bot.is_none() && msg.chat.id != ChatId::from(me)
 }
 
-fn warning(name: &str, reply: &Reply, lang: Lang) -> String {
-    let whole = verdict::guard_warning(name, &reply.text, reply.only_app, lang);
-    verdict::fit(&whole).unwrap_or_else(|| {
+fn warning(name: &str, reply: &Reply, helper_told: bool, lang: Lang) -> String {
+    let around = |verdict: &str| {
+        let verdict = match helper_told {
+            true => format!("{}\n\n{verdict}", words::HELPER_TOLD.get(lang)),
+            false => verdict.to_owned(),
+        };
+        verdict::guard_warning(name, &verdict, reply.only_app, lang)
+    };
+    verdict::fit(&around(&reply.text)).unwrap_or_else(|| {
         let failed = verdict::escape(verdict::REPLY_FAILED.get(lang));
-        verdict::guard_warning(name, &failed, reply.only_app, lang)
+        around(&failed)
     })
 }
 
