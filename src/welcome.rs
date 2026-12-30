@@ -1,11 +1,15 @@
 //! The buttons under the welcome, for someone with nothing to check yet.
 
+use std::sync::Arc;
+
 use teloxide::prelude::*;
 use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, ParseMode};
 
 use checksen::analyzers::intent::Intent;
 use checksen::verdict::{self, Lang};
 
+use crate::bot::Services;
+use crate::family::told;
 use crate::{bot, family, press, quiz};
 
 const PREFIX: &str = "w:";
@@ -31,7 +35,11 @@ pub fn is_welcome(query: CallbackQuery) -> bool {
 }
 
 /// Answers in a new message, so the welcome stays.
-pub async fn handle_callback(bot: Bot, query: CallbackQuery) -> ResponseResult<()> {
+pub async fn handle_callback(
+    bot: Bot,
+    query: CallbackQuery,
+    services: Arc<Services>,
+) -> ResponseResult<()> {
     press::answer(bot.answer_callback_query(query.id.clone())).await;
     let Some(message) = query.regular_message() else {
         return Ok(());
@@ -46,7 +54,12 @@ pub async fn handle_callback(bot: Bot, query: CallbackQuery) -> ResponseResult<(
         }
         Some(SCAMMED) => {
             let steps = verdict::answer(Intent::AlreadyScammed, lang, verdict::Ai::Off);
-            let steps = bot::answer(&bot, message, steps.unwrap_or_default());
+            let mut steps = bot::answer(&bot, message, steps.unwrap_or_default());
+            let own_chat = message.chat.is_private();
+            if own_chat && told::has_helper(query.from.id.0, &services).await {
+                let tell = InlineKeyboardMarkup::new([[told::scammed_button(lang)]]);
+                steps = steps.reply_markup(tell);
+            }
             bot::send(steps).await.map(drop)
         }
         Some(QUIZ) => quiz::send(&bot, message, lang).await,
@@ -57,8 +70,6 @@ pub async fn handle_callback(bot: Bot, query: CallbackQuery) -> ResponseResult<(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use serde_json::{Value, json};
 
     use super::*;
@@ -122,7 +133,9 @@ mod tests {
                     _ => ok(message.clone()),
                 })
                 .await;
-                handle_callback(bot, query).await.unwrap();
+                handle_callback(bot, query, Arc::new(services()))
+                    .await
+                    .unwrap();
                 assert_eq!(calls.methods(), ["answerCallbackQuery", "sendMessage"]);
                 let shown = calls.of("sendMessage").remove(0);
                 let text = shown["text"].as_str().unwrap();

@@ -363,6 +363,108 @@ pub const WHAT_TO_SAY: Text = text(
     "📞 <b>What to say to them</b>\n\n1️⃣ Ask: \"Have you paid anyone or shared a code?\" If they have, call their bank right away, on the number in its app or on the back of the card.\n2️⃣ If not, tell them not to pay, share a code, tap a link or open a file.\n3️⃣ Listen, and don't blame them. It can happen to anyone.\n4️⃣ Ask them to stop replying and block that account.",
 );
 
+pub const TELL_BUTTON: Text = text("👨‍👩‍👧 ប្រាប់គ្រួសារខ្ញុំ", "👨‍👩‍👧 Tell my family");
+/// Pop-ups, which Telegram cuts at 200 characters.
+pub const TOLD: Text = text(
+    "✅ ខ្ញុំបានប្រាប់គ្រួសារអ្នកហើយ។ ពួកគាត់ដឹងតែប្រភេទ និងម៉ោង មិនឃើញសារទេ។",
+    "✅ I told your family. They only know the kind of scam and the time, not the message.",
+);
+pub const ALREADY_TOLD: Text = text(
+    "ខ្ញុំបានប្រាប់គ្រួសារអ្នករួចហើយ។",
+    "I already told your family about this.",
+);
+pub const TELL_FAILED: Text = text(
+    "ខ្ញុំទាក់ទងគ្រួសារអ្នកមិនបានទេ។ សូមតេទៅពួកគាត់ផ្ទាល់ឥឡូវនេះ។",
+    "I couldn't reach your family. Please call them yourself now.",
+);
+pub const NO_HELPER: Text = text(
+    "ពេលនេះអ្នកមិនមានអ្នកជួយទេ។ ចុច /family ដើម្បីភ្ជាប់គ្រួសារ។",
+    "You have no helper right now. Tap /family to connect your family.",
+);
+pub const PRACTICE_SENT: Text = text(
+    "🔔 ខ្ញុំបានផ្ញើសារសាកល្បងទៅអ្នកទាំងពីរហើយ។",
+    "🔔 I sent a practice message to both of you.",
+);
+pub const PRACTICE_FAILED: Text = text(
+    "សារសាកល្បងមិនបានទៅដល់អ្នកទាំងពីរទេ។ សូមឱ្យគាត់បើក @CheckSen_bot ហើយចុច Start រួចសាកម្តងទៀត។",
+    "The practice message didn't reach both of you. Ask them to open @CheckSen_bot and tap Start, then try again.",
+);
+pub const PRACTICE_NEEDS_GUARD: Text = text(
+    "ការការពារមិនទាន់បើកទេ។ សូមបើក /guard សិន រួចសាកម្តងទៀត។",
+    "The guard isn't on yet. Turn on /guard first, then try again.",
+);
+pub const ENOUGH_PRACTICE: Text = text(
+    "ថ្ងៃនេះសាកគ្រប់ ៣ ដងហើយ។ សូមសាកម្តងទៀតនៅថ្ងៃស្អែក។",
+    "That's 3 practice alerts today. Please try again tomorrow.",
+);
+const PRACTICE: Text = text(
+    "🔔 <b>គ្រាន់តែសាកល្បងទេ មិនមានអ្វីកើតឡើងទេ</b>",
+    "🔔 <b>Practice only, nothing is wrong</b>",
+);
+pub const PRACTICE_WARNING: Text = text(
+    "🔔 <b>គ្រាន់តែសាកល្បងទេ មិនមានអ្វីកើតឡើងទេ</b>\n\nបើមានសារហានិភ័យខ្ពស់ផ្ញើមកអ្នក ខ្ញុំនឹងព្រមានអ្នកនៅទីនេះ។ អ្នកជួយរបស់អ្នកក៏ទើបទទួលបានសារសាកល្បងដែរ ដូច្នេះអ្វីៗដំណើរការហើយ។",
+    "🔔 <b>Practice only, nothing is wrong</b>\n\nIf you get a High risk message, I'll warn you right here. Your helper just got a practice alert too, so everything works.",
+);
+
+pub fn try_button(name: Option<&str>, lang: Lang) -> String {
+    let try_it = lang.pick("🔔 សាកល្បង", "🔔 Try it");
+    match name.map(short_name).filter(|name| !name.is_empty()) {
+        Some(name) => format!("{try_it}: {}", capital(&name)),
+        None => try_it.to_owned(),
+    }
+}
+
+/// What someone tells their family with one tap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Told {
+    /// A High risk message they checked themselves.
+    Got(Option<Scam>),
+    Scammed,
+}
+
+/// To a helper, only because the protected person tapped "Tell my family".
+pub fn they_told(label: Label, about: Told, at: DateTime<Utc>, lang: Lang) -> String {
+    let who = capital(label.name(lang));
+    let time = cambodia_time(at);
+    match (about, lang) {
+        (Told::Scammed, Lang::Km) => format!(
+            "🆘 <b>{who} ប្រាប់ថាត្រូវគេបោក</b>\nម៉ោង៖ {time} (ម៉ោងនៅកម្ពុជា)\n\n👉 សូមតេទៅគាត់ឥឡូវនេះ ហើយជួយគាត់តេទៅធនាគារភ្លាម។"
+        ),
+        (Told::Scammed, Lang::En) => format!(
+            "🆘 <b>{who} says they were scammed</b>\nWhen: {time} (Cambodia time)\n\n👉 Call them now, and help them call their bank right away."
+        ),
+        (Told::Got(scam), Lang::Km) => format!(
+            "🔴 <b>{who} សុំឱ្យខ្ញុំប្រាប់អ្នក</b>\nគាត់បានទទួលសារដែលមានសញ្ញាបោកប្រាស់។\nប្រភេទ៖ {}\nម៉ោង៖ {time} (ម៉ោងនៅកម្ពុជា)\n\n👉 សូមតេទៅគាត់ឥឡូវនេះ មុនគាត់បង់លុយ ឬប្រាប់លេខកូដ។",
+            kind(scam, lang)
+        ),
+        (Told::Got(scam), Lang::En) => format!(
+            "🔴 <b>{who} asked me to tell you</b>\nThey got a message with scam signs.\nKind: {}\nWhen: {time} (Cambodia time)\n\n👉 Call them now, before they pay or share a code.",
+            kind(scam, lang)
+        ),
+    }
+}
+
+/// A real alert under a line that says it isn't one.
+pub fn practice_alert(label: Label, at: DateTime<Utc>, lang: Lang) -> String {
+    let looks = lang.pick("សារពិតនឹងមើលទៅដូចនេះ៖", "A real one looks like this:");
+    let alert = alert(label, Some(Scam::Codes), at, false, lang);
+    format!("{}\n{looks}\n\n{alert}", PRACTICE.get(lang))
+}
+
+fn kind(scam: Option<Scam>, lang: Lang) -> String {
+    match scam {
+        Some(scam) => escape(scam.button(lang)),
+        None => lang
+            .pick("សារមានសញ្ញាបោកប្រាស់", "a message with scam signs")
+            .to_owned(),
+    }
+}
+
+fn cambodia_time(at: DateTime<Utc>) -> String {
+    let cambodia = FixedOffset::east_opt(7 * 60 * 60).expect("a real offset");
+    at.with_timezone(&cambodia).format("%-I:%M %p").to_string()
+}
+
 /// To a helper. Has nothing from the message, and not who sent it.
 pub fn alert(
     label: Label,
@@ -372,14 +474,8 @@ pub fn alert(
     lang: Lang,
 ) -> String {
     let who = capital(label.name(lang));
-    let kind = match scam {
-        Some(scam) => escape(scam.button(lang)),
-        None => lang
-            .pick("សារមានសញ្ញាបោកប្រាស់", "a message with scam signs")
-            .to_owned(),
-    };
-    let cambodia = FixedOffset::east_opt(7 * 60 * 60).expect("a real offset");
-    let time = at.with_timezone(&cambodia).format("%-I:%M %p");
+    let kind = kind(scam, lang);
+    let time = cambodia_time(at);
     let last = match last_today {
         true => lang.pick(
             "\n\nនេះជាការប្រាប់ចុងក្រោយសម្រាប់ថ្ងៃនេះ។ អាចមានសារបែបនេះទៀត ដូច្នេះសូមជួយមើលគាត់។",
@@ -404,12 +500,7 @@ pub fn talked(alert: &str, lang: Lang) -> String {
 
 /// A button, where a name needs no escaping but must stay short.
 pub fn stop_button(label: Option<Label>, name: &str, lang: Lang) -> String {
-    const LONGEST: usize = 24;
-    let name = visible(name);
-    let mut short: String = name.trim().chars().take(LONGEST).collect();
-    if name.trim().chars().count() > LONGEST {
-        short.push('…');
-    }
+    let short = short_name(name);
     let who = match (label, short.is_empty()) {
         (Some(label), true) => capital(label.name(lang)),
         (Some(label), false) => format!("{} ({short})", capital(label.name(lang))),
@@ -417,6 +508,16 @@ pub fn stop_button(label: Option<Label>, name: &str, lang: Lang) -> String {
         (None, false) => short,
     };
     format!("{}: {who}", STOP_BUTTON.get(lang))
+}
+
+fn short_name(name: &str) -> String {
+    const LONGEST: usize = 24;
+    let name = visible(name);
+    let mut short: String = name.trim().chars().take(LONGEST).collect();
+    if name.trim().chars().count() > LONGEST {
+        short.push('…');
+    }
+    short
 }
 
 fn capital(name: &str) -> String {
@@ -466,6 +567,16 @@ mod tests {
             &PAID_BUTTON,
             &CARD_BUTTON,
             &WHAT_TO_SAY,
+            &TELL_BUTTON,
+            &TOLD,
+            &ALREADY_TOLD,
+            &TELL_FAILED,
+            &NO_HELPER,
+            &PRACTICE_SENT,
+            &PRACTICE_FAILED,
+            &PRACTICE_NEEDS_GUARD,
+            &ENOUGH_PRACTICE,
+            &PRACTICE_WARNING,
         ]
         .map(|text| text.get(lang).to_owned())
         .to_vec();
@@ -494,6 +605,10 @@ mod tests {
                 guard_is_on(label, lang),
                 ended_for_helper(label, lang),
                 alert(label, None, DateTime::default(), true, lang),
+                practice_alert(label, DateTime::default(), lang),
+                they_told(label, Told::Got(None), DateTime::default(), lang),
+                they_told(label, Told::Scammed, DateTime::default(), lang),
+                try_button(Some(label.name(lang)), lang),
                 alert(label, Some(Scam::Codes), DateTime::default(), false, lang),
                 stop_button(Some(label), "Sok", lang),
             ]);

@@ -14,7 +14,7 @@ use tokio_util::task::task_tracker::TaskTrackerToken;
 use checksen::alerts::{self, Daily, PERSON_REFUSALS, Problem, QUIET_REFUSALS, Use};
 use checksen::analyzers::indicators::Indicator;
 use checksen::analyzers::llm::writer::Turn;
-use checksen::verdict::{Context, Lang, Scam};
+use checksen::verdict::{Context, Lang, Level, Scam};
 
 use crate::store::Store;
 
@@ -82,6 +82,8 @@ const REFUSALS_TTL: Duration = Duration::from_secs(10 * 60);
 /// One contact is told about once in this time.
 const FAMILY_ALERT_TTL: Duration = Duration::from_secs(6 * 60 * 60);
 const FAMILY_ALERTS_PER_DAY: u32 = 5;
+const FAMILY_TELLS_PER_DAY: u32 = 10;
+const PRACTICE_ALERTS_PER_DAY: u32 = 3;
 /// Who writes again after this counts as new.
 const SEEN_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -115,6 +117,15 @@ pub struct Reply {
     pub link_only: Option<Arc<Reply>>,
     /// It answers a question that AI may answer better.
     pub asks: bool,
+    /// It helps someone who said they were scammed.
+    pub was_scammed: bool,
+}
+
+impl Reply {
+    pub fn is_high_risk(&self) -> bool {
+        let summary = self.summary.as_ref();
+        summary.is_some_and(|summary| summary.level == Level::HighRisk.name())
+    }
 }
 
 /// A verdict without the message: its level, what was checked, and the signals found.
@@ -562,6 +573,15 @@ impl Guard {
             return None;
         }
         Some(alert)
+    }
+
+    /// "Tell my family", which someone taps themselves.
+    pub fn allow_family_tell(&self, protected: u64) -> bool {
+        self.under_day(("family tells", protected), FAMILY_TELLS_PER_DAY)
+    }
+
+    pub fn allow_practice(&self, user: u64) -> bool {
+        self.under_day(("family practice", user), PRACTICE_ALERTS_PER_DAY)
     }
 
     pub fn give_back_family_alert(&self, alert: FamilyAlert) {

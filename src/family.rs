@@ -2,6 +2,7 @@
 //! Both must agree, and either can stop it. Nothing here may log who they are.
 
 pub mod alert;
+pub mod told;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,7 +12,8 @@ use futures::future::join_all;
 use moka::sync::Cache;
 use teloxide::prelude::*;
 use teloxide::types::{
-    BusinessConnectionId, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Me, ParseMode,
+    BusinessConnectionId, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Me, MessageId,
+    ParseMode,
 };
 use url::Url;
 
@@ -42,6 +44,7 @@ const NAME_LIMIT: Duration = Duration::from_secs(5);
 const SEEN_FOR: Duration = Duration::from_secs(6 * 60 * 60);
 const LINKS_KEPT_FOR: Duration = Duration::from_secs(10 * 60);
 const STOPPED_FOR: Duration = Duration::from_secs(24 * 60 * 60);
+const TOLD_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub struct Family {
     /// Whose guard was noted as working lately, so that isn't saved for every message.
@@ -50,6 +53,8 @@ pub struct Family {
     links: Cache<u64, Arc<Vec<Link>>>,
     /// Links and who tapped Stop on them. They tell nobody anything even if that isn't saved.
     stopped: Cache<(i64, u64), ()>,
+    /// Replies whose "Tell my family" was already tapped.
+    told: Cache<(u64, MessageId), ()>,
 }
 
 impl Default for Family {
@@ -66,6 +71,10 @@ impl Default for Family {
             stopped: Cache::builder()
                 .max_capacity(100_000)
                 .time_to_live(STOPPED_FOR)
+                .build(),
+            told: Cache::builder()
+                .max_capacity(100_000)
+                .time_to_live(TOLD_FOR)
                 .build(),
         }
     }
@@ -100,7 +109,7 @@ impl Family {
         self.stopped.insert((link, by), ());
     }
 
-    /// Counts only the link's own two people, since a changed app can send any link's number.
+    /// Counts only a Stop by one of the link's own two people.
     fn is_stopped(&self, link: &Link) -> bool {
         let by = |user| self.stopped.contains_key(&(link.id, user));
         by(link.helper) || by(link.protected)
@@ -175,11 +184,19 @@ async fn home(
         )]
     };
     let mut listed = Vec::new();
+    let working = |link: &Link| guard_of(link, today()) == words::Guard::On;
+    let try_it = |link: &Link, name: &str| vec![told::try_button(link, Some(name), lang)];
     for (link, name) in people.iter().zip(people_names) {
+        if working(link) {
+            rows.push(try_it(link, link.label.name(lang)));
+        }
         rows.push(stop(link, Some(link.label), &name));
         listed.push((link.label, name, guard_of(link, today())));
     }
     for (link, name) in helpers.iter().zip(&helper_names) {
+        if working(link) {
+            rows.push(try_it(link, name));
+        }
         rows.push(stop(link, None, name));
     }
     let text = words::home(&listed, &helper_names, lang);
@@ -298,6 +315,14 @@ pub async fn handle_callback(
     } else if data == TALKED {
         press::answer(answer()).await;
         return alert::talked(&bot, message, lang).await;
+    } else if let Some(about) = data.strip_prefix(told::TELL) {
+        let said = told::tell_family(&bot, (user, message.id), about, &services).await;
+        press::answer(answer().text(said.get(lang)).show_alert(true)).await;
+        return Ok(());
+    } else if let Some(id) = data.strip_prefix(told::TRY).and_then(|id| id.parse().ok()) {
+        let said = told::practice(&bot, id, user, &services).await;
+        press::answer(answer().text(said.get(lang)).show_alert(true)).await;
+        return Ok(());
     } else if data == PAID {
         press::answer(answer()).await;
         return alert::already_paid(&bot, message, lang).await;
@@ -366,16 +391,24 @@ async fn joined(
         let saved = save_guard(bot, UserId(link.protected), true, Some(link.id), services).await;
         guard_on = saved.is_ok();
     }
-    let stop = |lang| {
+    let next = |lang| {
         let data = format!("{STOP}{}", link.id);
-        one(callback(&words::STOP_BUTTON, &data, lang))
+        let stop = one(callback(&words::STOP_BUTTON, &data, lang));
+        match guard_on {
+            true => one(told::try_button(&link, None, lang)).append_row([callback(
+                &words::STOP_BUTTON,
+                &data,
+                lang,
+            )]),
+            false => stop,
+        }
     };
     let helper = name(bot, link.helper).await;
     let text = words::accepted(&helper, guard_on, lang);
     let edit = bot
         .edit_message_text(page.chat.id, page.id, text)
         .parse_mode(ParseMode::Html);
-    let shown = bot::send(edit.reply_markup(stop(lang))).await.map(drop);
+    let shown = bot::send(edit.reply_markup(next(lang))).await.map(drop);
     if !guard_on {
         let steps = bot.send_message(page.chat.id, verdict::GUARD_HOW.get(lang));
         let steps = steps.reply_markup(private::copy_name(lang));
@@ -386,7 +419,7 @@ async fn joined(
     }
     let theirs = language(link.helper, services).await;
     let text = words::they_accepted(person, link.label, guard_on, theirs);
-    tell(bot, link.helper, text, Some(stop(theirs))).await;
+    tell(bot, link.helper, text, Some(next(theirs))).await;
     shown
 }
 
@@ -471,7 +504,8 @@ async fn save_guard(
     {
         let lang = language(link.helper, services).await;
         let text = words::guard_is_on(link.label, lang);
-        tell(bot, link.helper, text, None).await;
+        let keyboard = one(told::try_button(&link, None, lang));
+        tell(bot, link.helper, text, Some(keyboard)).await;
     }
     Ok(())
 }
@@ -481,15 +515,17 @@ async fn language(user: u64, services: &Services) -> Lang {
     services.guard.saved_language(user, None, store).await
 }
 
-async fn tell(bot: &Bot, user: u64, text: String, keyboard: Option<InlineKeyboardMarkup>) {
+async fn tell(bot: &Bot, user: u64, text: String, keyboard: Option<InlineKeyboardMarkup>) -> bool {
     let mut request = bot
         .send_message(UserId(user), text)
         .parse_mode(ParseMode::Html);
     request.reply_markup = keyboard.map(Into::into);
-    if let Err(error) = bot::send(request).await {
-        let error = errors::telegram(&error);
+    let sent = bot::send(request).await;
+    if let Err(error) = &sent {
+        let error = errors::telegram(error);
         tracing::debug!(error, "could not tell someone about their family");
     }
+    sent.is_ok()
 }
 
 /// Their name in Telegram now, which is never saved. Empty when Telegram doesn't say.
@@ -598,7 +634,7 @@ pub(crate) mod tests {
         }
     }
 
-    async fn says(bot: &Bot, two: &Two, user: u64, kind: &str, text: &str) {
+    pub async fn says(bot: &Bot, two: &Two, user: u64, kind: &str, text: &str) {
         let chat = if kind == "private" { user as i64 } else { -5 };
         let update = read(&json!({"update_id": 1, "message": {
             "message_id": 5, "date": 1, "text": text,

@@ -41,7 +41,7 @@ use checksen::verdict::{self, Lang, Level, Step, Text};
 
 use crate::admin::{self, Admins};
 use crate::downloads::Downloads;
-use crate::family::{self, Family};
+use crate::family::{self, Family, told};
 use crate::guard::{Admission, GroupCheck, Guard, ModelCall, Reply, Summary};
 use crate::lists::Lists;
 use crate::private::{self, Owners};
@@ -192,6 +192,7 @@ struct Outcome {
     presses: bool,
     /// A question that AI may answer better.
     asks: bool,
+    was_scammed: bool,
 }
 
 impl Outcome {
@@ -210,6 +211,7 @@ impl Outcome {
             donation: None,
             presses: false,
             asks: false,
+            was_scammed: false,
         }
     }
 
@@ -229,6 +231,7 @@ impl Outcome {
             donation: None,
             presses: false,
             asks: false,
+            was_scammed: false,
         }
     }
 
@@ -242,6 +245,7 @@ impl Outcome {
             },
             _ => Self {
                 asks: ai_may_answer(intent),
+                was_scammed: intent == Intent::AlreadyScammed,
                 ..Self::text(text, cacheable)
             },
         })
@@ -295,6 +299,7 @@ impl Outcome {
             Body::Text(text) => Reply {
                 text,
                 asks: self.asks,
+                was_scammed: self.was_scammed,
                 ..Reply::default()
             },
             Body::AskDevice => Reply {
@@ -378,6 +383,7 @@ impl Outcome {
                     high_by_model,
                     link_only: None,
                     asks: self.asks,
+                    was_scammed: self.was_scammed,
                 }
             }
         };
@@ -791,7 +797,15 @@ async fn respond(
             ..Reply::default()
         });
     }
-    let keyboard = |reply: &Reply| buttons(services, reply, target.chat.is_private(), lang);
+    let tells = private && told::is_offered(&reply, sender, services).await;
+    let keyboard = |reply: &Reply| match tells {
+        // Instead of "Warn my family", since two such buttons would only confuse.
+        true => {
+            let keyboard = buttons(services, reply, false, lang);
+            Some(told::add_tell_button(keyboard, reply, lang))
+        }
+        false => buttons(services, reply, private, lang),
+    };
     let Some((sent, context)) = progress.finish(&reply, keyboard).await? else {
         return Ok(());
     };
@@ -2731,6 +2745,7 @@ async fn check_text(
         };
         let outcome = Outcome {
             asks: added.plain && ai_may_answer(intent),
+            was_scammed: added.plain && intent == Intent::AlreadyScammed,
             ..Outcome::text(text, cacheable)
         };
         return (outcome, None);
@@ -2738,6 +2753,7 @@ async fn check_text(
     let outcome = match verdict::answer(intent, lang, services.ai) {
         Some(answer) if intent == Intent::AlreadyScammed && flagged => Outcome {
             preface: Some(answer),
+            was_scammed: true,
             ..verdict
         },
         Some(_) if !flagged => {

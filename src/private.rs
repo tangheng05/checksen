@@ -18,7 +18,7 @@ use teloxide::types::{
 use tokio::sync::Mutex;
 
 use checksen::verdict::family as words;
-use checksen::verdict::{self, Lang, Level};
+use checksen::verdict::{self, Lang};
 
 use crate::bot::{self, Services};
 use crate::guard::{Claim, Reply, Warning};
@@ -213,8 +213,7 @@ async fn check(bot: Bot, msg: Message, me: Me, services: Arc<Services>) {
     };
     // An album arrives as separate messages.
     let about = bot::sent_as(&msg);
-    let level = reply.summary.as_ref().map(|summary| summary.level);
-    let kind = match level == Some(Level::HighRisk.name()) {
+    let kind = match reply.is_high_risk() {
         true => Warning::HighRisk,
         false if reply.program => Warning::App,
         false => Warning::Suspicious,

@@ -8,7 +8,7 @@ use teloxide::types::{
 use url::Url;
 
 use checksen::verdict::quiz::{CHALLENGE_BUTTON, shared_score};
-use checksen::verdict::{self, Lang, Level, Scam};
+use checksen::verdict::{self, Lang, Scam};
 
 use crate::guard::Reply;
 
@@ -26,11 +26,7 @@ pub fn add_button(
     reply: &Reply,
     lang: Lang,
 ) -> Option<InlineKeyboardMarkup> {
-    let high_risk = reply
-        .summary
-        .as_ref()
-        .is_some_and(|summary| summary.level == Level::HighRisk.name());
-    let Some(scam) = reply.scam.filter(|_| high_risk) else {
+    let Some(scam) = reply.scam.filter(|_| reply.is_high_risk()) else {
         return keyboard;
     };
     // Opens the list of chats with the words already written, so all that's left is Send.
@@ -78,6 +74,7 @@ pub fn result(query: &str, lang: Lang) -> Option<InlineQueryResult> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use checksen::verdict::Level;
     use teloxide::types::InlineKeyboardButtonKind;
 
     use crate::guard::Summary;

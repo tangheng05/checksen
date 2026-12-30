@@ -58,30 +58,44 @@ async fn helpers(protected: u64, sender: u64, services: &Services) -> Vec<Link> 
 pub async fn send(bot: &Bot, alert: Alert, services: &Services) {
     // Asked again, since someone may have tapped Stop while the warning waited.
     let links = helpers(alert.protected, alert.sender, services).await;
-    let told = join_all(links.iter().map(|link| tell(bot, link, &alert, services))).await;
-    if !told.contains(&true) {
+    let last_today = alert.claim.last_today;
+    let text = |link: &Link, lang| words::alert(link.label, alert.scam, alert.at, last_today, lang);
+    if !to_all(bot, &links, alert.scam, text, services).await {
         give_back(alert, services);
     }
+}
+
+/// Whether at least one of them got it. Each reads it in their own language.
+pub async fn to_all(
+    bot: &Bot,
+    links: &[Link],
+    scam: Option<Scam>,
+    text: impl Fn(&Link, Lang) -> String,
+    services: &Services,
+) -> bool {
+    let told = links.iter().map(async |link| {
+        let lang = language(link.helper, services).await;
+        tell(bot, link, (text(link, lang), scam), lang, services).await
+    });
+    join_all(told).await.contains(&true)
 }
 
 pub fn give_back(alert: Alert, services: &Services) {
     services.guard.give_back_family_alert(alert.claim);
 }
 
-async fn tell(bot: &Bot, link: &Link, alert: &Alert, services: &Services) -> bool {
-    let lang = language(link.helper, services).await;
-    let text = words::alert(
-        link.label,
-        alert.scam,
-        alert.at,
-        alert.claim.last_today,
-        lang,
-    );
+async fn tell(
+    bot: &Bot,
+    link: &Link,
+    (text, scam): (String, Option<Scam>),
+    lang: Lang,
+    services: &Services,
+) -> bool {
     let request = bot
         .send_message(UserId(link.helper), text)
         .parse_mode(ParseMode::Html)
         .reply_markup(InlineKeyboardMarkup::new([
-            [say_button(alert.scam, lang)],
+            [say_button(scam, lang)],
             [InlineKeyboardButton::callback(
                 words::TALKED_BUTTON.get(lang),
                 TALKED,
@@ -96,8 +110,14 @@ async fn tell(bot: &Bot, link: &Link, alert: &Alert, services: &Services) -> boo
     sent.is_ok()
 }
 
-fn named(scam: Option<Scam>) -> String {
+/// A scam's name in a button, read back by `scam`.
+pub fn named(scam: Option<Scam>) -> String {
     scam.map(|scam| format!("{scam:?}")).unwrap_or_default()
+}
+
+pub fn scam(name: &str) -> Option<Scam> {
+    let mut all = Scam::ALL.into_iter();
+    all.find(|known| named(Some(*known)) == name)
 }
 
 fn say_button(scam: Option<Scam>, lang: Lang) -> InlineKeyboardButton {
@@ -107,14 +127,11 @@ fn say_button(scam: Option<Scam>, lang: Lang) -> InlineKeyboardButton {
 
 /// "What to say", in a new message so the alert stays.
 pub async fn what_to_say(bot: &Bot, to: &Message, scam: &str, lang: Lang) -> ResponseResult<()> {
-    let known = Scam::ALL
-        .into_iter()
-        .find(|known| named(Some(*known)) == scam);
     let mut rows = vec![vec![InlineKeyboardButton::callback(
         words::PAID_BUTTON.get(lang),
         PAID,
     )]];
-    if let Some(scam) = known {
+    if let Some(scam) = self::scam(scam) {
         rows.push(vec![InlineKeyboardButton::callback(
             words::CARD_BUTTON.get(lang),
             format!("{}{scam:?}", super::CARD),
@@ -134,10 +151,7 @@ pub async fn already_paid(bot: &Bot, to: &Message, lang: Lang) -> ResponseResult
 
 /// How that scam goes, below "What to say".
 pub async fn card(bot: &Bot, to: &Message, scam: &str, lang: Lang) -> ResponseResult<()> {
-    let known = Scam::ALL
-        .into_iter()
-        .find(|known| named(Some(*known)) == scam);
-    if let Some(scam) = known {
+    if let Some(scam) = self::scam(scam) {
         bot::send(bot::answer(bot, to, scam.steps(lang))).await?;
     }
     Ok(())
