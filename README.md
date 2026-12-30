@@ -37,12 +37,12 @@ CheckSen is a free, open-source Telegram scam checker for Cambodia that doesn't 
 | You send | It checks |
 |---|---|
 | **KHQR code** | Who it really pays, and whether the code is valid or was edited. Telegram login QRs are flagged. The text around the code is read by AI, like a screenshot |
-| **Link** | Known bad sites, where it really leads, domain age, bank and government lookalikes, app downloads, fake logins and "paste this command" pages. On a site it doesn't know, the page's text is read by AI if it asks for something, like a password, ID or payment |
+| **Link** | Known bad sites, where it really leads, domain age, bank and government lookalikes, app downloads, fake logins, pages that use a bank's name to ask for a PIN, code or card, and "paste this command" pages. On a site it doesn't know, the page's text is read by AI if it asks for something, like a password, ID or payment |
 | **Text** | Khmer and English scam patterns: OTP requests, fees, threats, fake jobs and loans, paid "tasks" that need your money first, account theft, remote-control apps and more |
 | **Screenshot** | Its text, read by AI, plus QR codes and caption |
 | **Voice or audio** | What is said, up to 2 minutes and 5 MB |
 | **File** | Its real type, disguised names, programs hidden in archives and documents, Android app permissions, macros, scripts and fake login pages, plus antivirus lookups when set up |
-| **Contact** | Whether the number was reported, or is a listed bank or telco hotline |
+| **Number or username** | Typed, asked about or shared as a contact card: whether it was reported, or is a listed bank or telco hotline |
 | **Sender** | Accounts named like a bank or Telegram, and official channels |
 | **Private chats you connect** | What others send you there, using only CheckSen's own server (see below) |
 | **Question about scams** | A short answer that AI writes from reviewed facts and code checks before sending. It says that AI wrote it |

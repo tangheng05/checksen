@@ -2589,18 +2589,30 @@ async fn check_contact(contact: &Contact, lang: Lang, services: &Services) -> Ou
     let Some(phone) = indicators::phone(&contact.phone_number) else {
         return Outcome::text(verdict::ABOUT_CONTACT.get(lang), true);
     };
+    look_up_contact(phone, Vec::new(), services).await
+}
+
+async fn look_up_contact(contact: Indicator, signals: Vec<Signal>, services: &Services) -> Outcome {
     let mut check = Check {
-        subject: Subject::Contact,
-        signals: Vec::new(),
+        subject: Subject::Contact(contact.kind),
+        signals,
     };
-    let found = [phone];
+    let found = [contact];
     reports::flag_reported(services.store.as_deref(), &found, &mut check, &mut []).await;
-    let [phone] = found;
-    let reportable = match contacts::owner_of(&phone.value) {
+    let [contact] = found;
+    let reportable = match contacts::owner_of(&contact.value) {
         Some(_) => Vec::new(),
-        None => vec![phone],
+        None => vec![contact],
     };
     Outcome::of(vec![check]).reporting(reportable)
+}
+
+/// The number or username that is all someone typed, or the only one they ask about.
+fn asked_contact(message: &str, intent: Option<Intent>) -> Option<Indicator> {
+    indicators::alone(message).or_else(|| {
+        let mut found = indicators::in_text(message);
+        (intent == Some(Intent::AsksAboutContact) && found.len() == 1).then(|| found.remove(0))
+    })
 }
 
 async fn check_text(
@@ -2620,6 +2632,19 @@ async fn check_text(
         .and_then(|added| added.intent)
         .or_else(|| intent::detect(own.unwrap_or(message)))
         .filter(|&intent| !forwarded && (own.is_none() || needs_help(intent)));
+    if urls.is_empty()
+        && !forwarded
+        && own.is_none()
+        && progress.care == Care::Asked
+        && progress.added.is_none()
+        && let Some(contact) = asked_contact(message, rules)
+    {
+        let mut signals = text::check(message).signals;
+        if contact.kind == IndicatorKind::TelegramUsername {
+            signals.extend(link::copied_brand(&contact.value).map(Signal::ImpersonatedAccount));
+        }
+        return (look_up_contact(contact, signals, services).await, None);
+    }
     if urls.is_empty() && !private {
         if let Some(intent @ (Intent::Greeting | Intent::Thanks)) = rules
             && let Some(answer) = verdict::answer(intent, lang, services.ai)
@@ -8469,6 +8494,94 @@ pub mod tests {
             "{}",
             reply.text
         );
+    }
+
+    #[tokio::test]
+    async fn a_typed_number_or_username_is_checked_like_a_contact_card() {
+        let bot = Bot::new("0:test");
+        let mut services = services();
+        let judges = judging(&mut services, true);
+        for (typed, value) in [
+            ("012 345 678", "85512345678"),
+            ("០១២ ៣៤៥ ៦៧៨", "85512345678"),
+            ("+855 12-345-678", "85512345678"),
+            ("+66 81 234 5678", "66812345678"),
+            ("/check 012345678", "85512345678"),
+            ("@sok_dara99", "sok_dara99"),
+            ("តើលេខ 012 345 678 ជាអ្នកបោកទេ?", "85512345678"),
+            ("is this number a scammer? 012 345 678", "85512345678"),
+        ] {
+            let msg = message("private", typed, None);
+            let progress = Progress::new(&bot, &msg, Lang::En);
+            let (reply, _) = check(&bot, &msg, &[], Lang::En, &services, &progress).await;
+            let values: Vec<&str> = reply.reportable.iter().map(|i| i.value.as_str()).collect();
+            assert_eq!(values, [value], "{typed}: {}", reply.text);
+            assert_eq!(reply.summary.unwrap().subject, "contact", "{typed}");
+            assert!(
+                reply.text.contains("Nobody has reported this"),
+                "{typed}: {}",
+                reply.text
+            );
+            assert_eq!(
+                reply.text.contains("this username"),
+                typed.starts_with('@'),
+                "{typed}"
+            );
+        }
+        assert!(judges.asked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_typed_official_number_names_its_owner() {
+        let bot = Bot::new("0:test");
+        let services = services();
+        let msg = message("private", "023 999 989", None);
+        let progress = Progress::new(&bot, &msg, Lang::En);
+        let (reply, _) = check(&bot, &msg, &[], Lang::En, &services, &progress).await;
+        assert!(reply.reportable.is_empty());
+        assert!(
+            reply.text.contains("This is Wing's hotline"),
+            "{}",
+            reply.text
+        );
+    }
+
+    #[tokio::test]
+    async fn a_typed_username_that_copies_a_bank_says_so() {
+        let bot = Bot::new("0:test");
+        let services = services();
+        let msg = message("private", "@ABA_Bank_support", None);
+        let progress = Progress::new(&bot, &msg, Lang::En);
+        let (reply, _) = check(&bot, &msg, &[], Lang::En, &services, &progress).await;
+        assert!(reply.text.contains("uses the name ABA"), "{}", reply.text);
+        assert!(
+            !reply.text.contains("Nobody has reported"),
+            "{}",
+            reply.text
+        );
+    }
+
+    #[tokio::test]
+    async fn only_a_number_someone_asked_about_is_a_contact() {
+        let bot = Bot::new("0:test");
+        let services = services();
+        let subject = async |msg: &Message, progress: Progress<'_>| {
+            let (reply, _) = check(&bot, msg, &[], Lang::En, &services, &progress).await;
+            reply.summary.map(|summary| summary.subject)
+        };
+        for typed in [
+            "Send the money to 012 345 678 before noon today, please",
+            "012 345 678 or 012 345 679",
+            "000 123 456",
+            "1234567890123",
+        ] {
+            let msg = message("private", typed, None);
+            let found = subject(&msg, Progress::new(&bot, &msg, Lang::En)).await;
+            assert_ne!(found, Some("contact"), "{typed}");
+        }
+        let msg = message("group", "012 345 678", None);
+        let found = subject(&msg, Progress::quiet(&bot, &msg, Lang::En)).await;
+        assert_ne!(found, Some("contact"));
     }
 
     #[tokio::test]

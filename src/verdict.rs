@@ -88,8 +88,19 @@ const HELP_ASK: Text = text(
 /// Only AI can listen, so without it voice messages aren't offered.
 const HELP_VOICE: Text = text(", សារសំឡេង", ", voice message");
 pub const WELCOME: Text = text(
-    "សួស្តី! ខ្ញុំជា CheckSen 👋\nមុននឹងចុច link ឬបង់ប្រាក់ សូមផ្ញើវាមកឱ្យខ្ញុំឆែកសិន៖\n• សារដែលអ្នកមិនច្បាស់ (forward មកក៏បាន)\n• link\n• កូដ KHQR ឬ screenshot\n• file ដូចជា .apk\n\nក្នុងរយៈពេលប៉ុន្មានវិនាទី ខ្ញុំនឹងប្រាប់កម្រិតហានិភ័យ និងមូលហេតុ។ ចុច /help ដើម្បីដឹងបន្ថែម។\n\nI reply in English too: just write to me in English.",
-    "Hi! I'm CheckSen 👋\nBefore you click a link or pay, send it to me first:\n• a message you're unsure about (forwarding works)\n• a link\n• a KHQR code or a screenshot\n• a file, like an .apk\n\nWithin seconds I'll tell you the risk level and why. Tap /help to learn more.",
+    "សួស្តី! ខ្ញុំជា CheckSen 👋\nមុនចុច link ឬបង់លុយ សូមផ្ញើមកឱ្យខ្ញុំឆែកសិន៖\n• សារដែលអ្នកមិនច្បាស់ (forward មកក៏បាន)\n• link\n• កូដ KHQR ឬ screenshot\n• file ដូចជា .apk\n• លេខទូរស័ព្ទ ឬ @username\n\nតែប៉ុន្មានវិនាទី ខ្ញុំនឹងប្រាប់កម្រិតហានិភ័យ និងមូលហេតុ។ ចុច /help ដើម្បីដឹងបន្ថែម។\n\nI reply in English too: just write to me in English.",
+    "Hi! I'm CheckSen 👋\nBefore you click a link or pay, send it to me first:\n• a message you're unsure about (forwarding works)\n• a link\n• a KHQR code or a screenshot\n• a file, like an .apk\n• a phone number or @username\n\nWithin seconds I'll tell you the risk level and why. Tap /help to learn more.",
+);
+pub const EXAMPLE_BUTTON: Text = text("💬 មើលឧទាហរណ៍", "💬 See an example");
+pub const SCAMMED_BUTTON: Text = text("🆘 ខ្ញុំត្រូវគេបោក", "🆘 I was scammed");
+const EXAMPLE_INTRO: Text = text("💬 ឧទាហរណ៍ បើអ្នកបានសារនេះ៖", "💬 Say you get this message:");
+const EXAMPLE_MESSAGE: Text = text(
+    "គណនីធនាគាររបស់អ្នកនឹងត្រូវបិទថ្ងៃនេះ។ សូមផ្ញើលេខកូដ OTP មកយើង ដើម្បីកុំឱ្យបិទ។",
+    "Your bank account will be locked today. Send us your OTP code to keep it open.",
+);
+const EXAMPLE_ANSWER: Text = text(
+    "Forward មកខ្ញុំ ខ្ញុំនឹងឆ្លើយថា៖",
+    "Forward it to me, and I'll answer:",
 );
 pub const TRY_QUIZ_BUTTON: Text = text("🎮 សាកលេង quiz", "🎮 Try the quiz");
 pub const COMMON_SCAMS_BUTTON: Text = text("📚 ល្បិចបោកប្រាស់ទូទៅ", "📚 Common scams");
@@ -110,8 +121,8 @@ pub const VOICE_UNHEARD: Text = text(
     "I couldn't make out the words in this voice message. Please type what they said.",
 );
 pub const ABOUT_CONTACT: Text = text(
-    "ដើម្បីឆែកលេខណាមួយ សូម Share contact របស់គេមកឱ្យខ្ញុំ ឬ forward សាររបស់គេមក ហើយខ្ញុំនឹងប្រាប់ថាមានអ្នកដទៃធ្លាប់រាយការណ៍លេខនោះឬអត់។ ប៉ុន្តែលេខតែមួយមុខ មិនអាចបង្ហាញថាអ្នកណានៅពីក្រោយពិតប្រាកដបានទេ៖\n• បើគេថាគេមកពីធនាគារ ឬក្រុមហ៊ុនណាមួយ សូមតេទៅលេខដែលមានក្នុង app ឬគេហទំព័រផ្លូវការរបស់ក្រុមហ៊ុននោះ កុំតេទៅលេខដែលគេឱ្យអ្នក។\n• បើគេឱ្យអ្នកបង់ប្រាក់ សូមផ្ញើកូដ QR ឬសារដែលគេផ្ញើមក មកឱ្យខ្ញុំឆែក។",
-    "To check a number, share their contact card with me or forward a message from them, and I'll tell you whether others reported it. But a number alone can't show who's really behind it:\n• If they say they're from a bank or company, call the number in that company's official app or website, not a number they gave you.\n• If they want you to pay, send me their QR code or the message they sent, and I'll check it.",
+    "បើចង់ឆែកលេខ ឬ username សូមវាយផ្ញើមកខ្ញុំ ឬ share contact គេមក ខ្ញុំនឹងប្រាប់ថាមានអ្នកផ្សេងធ្លាប់រាយការណ៍ឬអត់។ ប៉ុន្តែលេខតែមួយ មើលមិនដឹងថាអ្នកណាជាម្ចាស់ពិតទេ៖\n• បើគេថាមកពីធនាគារ ឬក្រុមហ៊ុនណាមួយ សូមតេទៅលេខក្នុង app ឬគេហទំព័រផ្លូវការរបស់ក្រុមហ៊ុននោះ កុំតេទៅលេខដែលគេឱ្យ។\n• បើគេឱ្យបង់លុយ សូមផ្ញើកូដ QR ឬសារដែលគេផ្ញើ មកឱ្យខ្ញុំឆែក។",
+    "To check a number or username, type it here or share their contact card, and I'll tell you whether others reported it. But a number alone can't show who's really behind it:\n• If they say they're from a bank or company, call the number in that company's official app or website, not a number they gave you.\n• If they want you to pay, send me their QR code or the message they sent, and I'll check it.",
 );
 pub const NOTHING_IN_PHOTO: Text = text(
     "រូបនេះមិនមានកូដ QR ឬអក្សរសារសម្រាប់ឱ្យខ្ញុំឆែកទេ។ បើជារូប QR សូមថតឱ្យច្បាស់ ឱ្យឃើញកូដទាំងមូល។ បើជាសារ សូមផ្ញើ screenshot សារនោះ ឬ paste អក្សរសារនោះមក។",
@@ -299,6 +310,19 @@ pub fn start(payload: Option<&str>, ai: Ai, lang: Lang) -> &'static str {
         Some(payload) if opens_guard(payload) => GUARD_HOW.get(lang),
         _ => WELCOME.get(lang),
     }
+}
+
+/// A made-up scam message and what a real check of it says.
+pub fn example(lang: Lang) -> String {
+    let message = EXAMPLE_MESSAGE.get(lang);
+    let checks = [crate::analyzers::text::check(message)];
+    format!(
+        "{}\n<blockquote>{}</blockquote>\n{}\n\n{}",
+        EXAMPLE_INTRO.get(lang),
+        escape(message),
+        EXAMPLE_ANSWER.get(lang),
+        reply(None, &checks, About::default(), lang)
+    )
 }
 
 /// Telegram opens the bot with `bizChat` and an id from the chats someone connected it to.
@@ -709,6 +733,10 @@ const OPENED_PAGE: Text = text(
 const CONTACT_UNREPORTED: Text = text(
     "មិនទាន់មាននរណារាយការណ៍លេខនេះមក CheckSen នៅឡើយទេ។ លេខទូរស័ព្ទតែមួយ មិនអាចបង្ហាញថាអ្នកណាជាម្ចាស់ពិតប្រាកដបានទេ។",
     "Nobody has reported this number to CheckSen yet. A phone number alone can't show who's really behind it.",
+);
+const USERNAME_UNREPORTED: Text = text(
+    "មិនទាន់មានអ្នករាយការណ៍ username នេះមក CheckSen ទេ។ Username តែមួយ មើលមិនដឹងថាអ្នកណាជាម្ចាស់ពិតទេ។",
+    "Nobody has reported this username to CheckSen yet. A username alone can't show who's really behind it.",
 );
 const NO_TEXT_SIGNALS: Text = text(
     "មិនឃើញពាក្យដែលអ្នកបោកប្រាស់តែងប្រើទេ តែសូមនៅតែប្រយ័ត្ន។",
@@ -1997,7 +2025,10 @@ fn summary(check: &Check, level: Level, top: Option<Signal>, lang: Lang) -> Opti
         Subject::File(_) => return None,
         Subject::Text if level == Level::NoKnownSignals => NO_TEXT_SIGNALS.get(lang).to_owned(),
         Subject::Text | Subject::Unreadable => Level::CantTell.label(lang).to_owned(),
-        Subject::Contact => CONTACT_UNREPORTED.get(lang).to_owned(),
+        Subject::Contact(IndicatorKind::TelegramUsername) => {
+            USERNAME_UNREPORTED.get(lang).to_owned()
+        }
+        Subject::Contact(_) => CONTACT_UNREPORTED.get(lang).to_owned(),
     })
 }
 
@@ -2112,7 +2143,7 @@ fn action(check: &Check, level: Level, kind: Option<MessageKind>, lang: Lang) ->
         (Subject::Text | Subject::Unreadable, Level::NoKnownSignals) => {
             return kind_tip(kind, lang).map(str::to_owned);
         }
-        (Subject::Contact, Level::NoKnownSignals) => lang.pick(
+        (Subject::Contact(_), Level::NoKnownSignals) => lang.pick(
             "បើគេប្រាប់ថាមកពីធនាគារ ឬក្រុមហ៊ុន សូមតេទៅលេខដែលមានក្នុង app ឬគេហទំព័រផ្លូវការរបស់គេវិញ។",
             "If they say they're from a bank or company, call the number in its official app or website instead.",
         ),
@@ -2300,7 +2331,7 @@ fn detail_section(
                 lines.extend(file_notes(file, None, lang));
             }
         }
-        Subject::Text | Subject::Contact | Subject::Unreadable => {}
+        Subject::Text | Subject::Contact(_) | Subject::Unreadable => {}
     }
     if lines.len() == usize::from(labeled) {
         return String::new();
@@ -2390,6 +2421,10 @@ fn reason(signal: Signal, lang: Lang) -> String {
         Signal::PasswordPage => (
             "ទំព័រនេះសុំលេខសម្ងាត់។ កុំបញ្ចូលលេខសម្ងាត់ លើគេហទំព័រដែលអ្នកមិនស្គាល់ច្បាស់។",
             "This page asks for a password. Don't enter a password on a site you don't know well.",
+        ),
+        Signal::BankSecretPage => (
+            "ទំព័រនេះប្រើឈ្មោះធនាគារ ហើយសុំលេខ PIN លេខកូដ OTP ឬលេខកាត។ កុំបញ្ចូលអ្វីទាំងអស់។ សូមបើក app ធនាគាររបស់អ្នកដោយផ្ទាល់វិញ។",
+            "This page uses a bank's name and asks for a PIN, an OTP code or a card number. Don't type anything into it. Open your bank's own app instead.",
         ),
         Signal::ImpersonatedAccount(brand) => {
             return match lang {
@@ -3427,7 +3462,7 @@ fn about_qr(check: &Check) -> bool {
 fn subject_name(subject: &Subject, lang: Lang) -> &'static str {
     match subject {
         Subject::Text => lang.pick("💬 សារ", "💬 Message"),
-        Subject::Contact => lang.pick("👤 ទំនាក់ទំនង", "👤 Contact"),
+        Subject::Contact(_) => lang.pick("👤 ទំនាក់ទំនង", "👤 Contact"),
         Subject::Link(_) => lang.pick("🔗 Link", "🔗 Link"),
         Subject::Khqr(_) => "💳 KHQR",
         Subject::File(_) => lang.pick("📎 File", "📎 File"),
@@ -4947,10 +4982,21 @@ mod tests {
     }
 
     #[test]
+    fn the_example_shows_a_real_warning() {
+        for lang in [Lang::Km, Lang::En] {
+            let check = crate::analyzers::text::check(EXAMPLE_MESSAGE.get(lang));
+            assert_eq!(decide(&check), Level::HighRisk, "{lang:?}");
+            let shown = example(lang);
+            assert!(shown.contains(Level::HighRisk.label(lang)), "{shown}");
+            assert_eq!(Lang::of(&shown), Some(lang));
+        }
+    }
+
+    #[test]
     fn shared_contact_cards_say_whether_the_number_was_reported() {
         use crate::analyzers::contacts;
         let card = |signals| Check {
-            subject: Subject::Contact,
+            subject: Subject::Contact(IndicatorKind::Phone),
             signals,
         };
         for lang in [Lang::Km, Lang::En] {

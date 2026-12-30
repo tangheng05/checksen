@@ -25,6 +25,8 @@ use crate::alerts::{self, Problem};
 
 const MAX_REDIRECTS: usize = 5;
 const NEW_DOMAIN_DAYS: i64 = 30;
+/// Fewer than this is a page that says "Loading".
+const READABLE_LETTERS: usize = 20;
 const REDIRECT_BUDGET: Duration = Duration::from_secs(3);
 const TOTAL_BUDGET: Duration = Duration::from_secs(4);
 /// What is left of it to read the page that has arrived by then.
@@ -65,7 +67,7 @@ const BRANDS: [Brand; 15] = [
     brand(
         "ABA",
         &["aba", "ababank"],
-        &["ababank", "advancebank", "advancedbank"],
+        &["ababank", "abamobile", "advancebank", "advancedbank"],
         &["ababank"],
     ),
     brand(
@@ -242,6 +244,22 @@ static PASSWORD_INPUT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)<input[^>]*type\s*=\s*["']?password"#).expect("valid regex")
 });
 
+/// How a shop names a bank that it takes payments with.
+static PAYS_WITH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)pay|khqr|accept|បង់").expect("valid regex"));
+static ANY_LOGIN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)\b(?:log|sign|in|on|login|signin|logon|welcome|back|home|page|index|document|loading",
+        r"|please|wait|enter|confirm\w*|verif\w*|secur\w*|your|my|the|to|for|and|a|account|user",
+        r"|unlock|locked|update|claim|refund|compensation|receive|money|reward|gift|bonus",
+        r"|customer|client|identity|details|information|phone|mobile|online|internet|banking|bank",
+        r"|logo|icon|image|img|banner|background|app|web|otp|pin|code|number|password|untitled|continue)\b",
+        r"|សូម|ដោះសោ|ស្វាគមន៍|ផ្ទៀងផ្ទាត់|បញ្ជាក់|បញ្ចូល|ចូល|គណនី|ធនាគារ|អតិថិជន|លេខកូដ|លេខសម្ងាត់|លេខទូរស័ព្ទ",
+        r"|របស់|អ្នក|ទៅ|ក្នុង",
+    ))
+    .expect("valid regex")
+});
+
 const BANKING_WORDS: [&str; 11] = [
     "bank", "bnk", "camb", "khmer", "asia", "online", "app", "pay", "login", "verify", "secure",
 ];
@@ -265,6 +283,12 @@ struct Page {
     title: Option<String>,
     site_name: Option<String>,
     asks_password: bool,
+    /// A PIN, a code or a card number.
+    asks_secret: bool,
+    /// The bank a login page shows when its title names nobody.
+    shows_brand: Option<&'static str>,
+    /// Only a script draws it, so nothing of it could be read.
+    only_script: bool,
     tells_to_paste: bool,
     /// What the link downloads, when it's a program rather than a page.
     program: Option<FileKind>,
@@ -816,7 +840,7 @@ fn read_page(
         Visit::Read => PageText::read(&html),
         _ => (None, true),
     };
-    page.unread = !(whole && all);
+    page.unread = !(whole && all) || page.only_script;
     Some((page, text))
 }
 
@@ -939,11 +963,19 @@ fn plain_signs(html: &str) -> (Page, String) {
             .filter(|text| !text.is_empty())
     };
     let (title, words) = page::shown(html);
+    let form = page::Form::of(html);
+    let asks_password = form.password || PASSWORD_INPUT.is_match(html);
+    let letters = words.chars().filter(|c| c.is_alphabetic()).count();
     let page = Page {
         og_title: capture(&OG_TITLE),
         title: title.map(clean_text).filter(|title| !title.is_empty()),
         site_name: capture(&SITE_NAME),
-        asks_password: PASSWORD_INPUT.is_match(html),
+        asks_password,
+        asks_secret: form.secret,
+        shows_brand: Some(&form)
+            .filter(|form| asks_password || form.secret)
+            .and_then(|form| shown_brand(title.unwrap_or_default(), &words, form)),
+        only_script: form.only_script && letters < READABLE_LETTERS,
         ..Page::default()
     };
     (page, format!("{} {words}", title.unwrap_or_default()))
@@ -1056,7 +1088,12 @@ fn page_signals(page: &Page, found: &[Signal]) -> Vec<Signal> {
     let claimed = [&page.og_title, &page.title, &page.site_name]
         .into_iter()
         .flatten()
-        .find_map(|text| claimed_brand(text));
+        .find_map(|text| claimed_brand(text))
+        .or(page.shows_brand);
+    let copies = |signal: &Signal| matches!(signal, Signal::Lookalike(_));
+    if page.asks_secret && (claimed.is_some() || found.iter().any(copies)) {
+        signals.push(Signal::BankSecretPage);
+    }
     if let Some(brand) = claimed.filter(|brand| !found.contains(&Signal::Lookalike(brand))) {
         signals.push(Signal::BrandClaim(brand));
     }
@@ -1067,6 +1104,58 @@ fn page_signals(page: &Page, found: &[Signal]) -> Vec<Signal> {
         signals.push(Signal::PasteCommand);
     }
     signals
+}
+
+/// The one bank that a login page shows, when it doesn't say it is anyone else.
+fn shown_brand(title: &str, words: &str, form: &page::Form) -> Option<&'static str> {
+    const LONGEST_NAME: usize = 40;
+    let main = form.headings.iter().filter(|(main, _)| *main);
+    let mut names = main.map(|(_, text)| text.as_str()).chain([title]);
+    if names.any(names_someone_else) {
+        return None;
+    }
+    let headings = form.headings.iter().map(|(_, text)| text.as_str());
+    let pictures = form.pictures.iter().map(String::as_str);
+    // Next to someone else's logo, a bank's is how to pay them.
+    let logos = pictures
+        .clone()
+        .chain(form.files.iter().map(String::as_str))
+        .filter(|_| !pictures.clone().any(names_someone_else));
+    let named = headings
+        .chain(logos)
+        .chain([title])
+        .filter(|text| !PAYS_WITH.is_match(text))
+        .filter_map(|text| app_brand(text).or_else(|| khmer_brand(text)));
+    let lines = words.lines().map(str::trim);
+    let written = lines
+        .filter(|line| !line.is_empty() && line.chars().count() <= LONGEST_NAME)
+        .filter_map(office_brand);
+    let mut brands = named.chain(written);
+    let first = brands.next()?;
+    brands.all(|brand| brand == first).then_some(first)
+}
+
+fn khmer_brand(text: &str) -> Option<&'static str> {
+    let banking = ["ធនាគារ", "គណនី"].iter().any(|word| text.contains(word));
+    KHMER_NAMES
+        .iter()
+        .find(|(_, name)| banking && text.contains(name))
+        .map(|(brand, _)| *brand)
+}
+
+/// Whether a title or heading has words that aren't a bank's name or said by any login page.
+fn names_someone_else(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let named = claimed_brand(text).or_else(|| khmer_brand(text)).is_some();
+    let is_name = |word: &str| {
+        let brand = |brand: &Brand| brand.tokens.contains(&word) || brand.stems.contains(&word);
+        BRANDS.iter().any(brand)
+    };
+    let rest = ANY_LOGIN.replace_all(&lower, " ");
+    let unknown = rest
+        .split(|c: char| !c.is_alphanumeric() && !('\u{1780}'..='\u{17FF}').contains(&c))
+        .any(|word| word.contains(char::is_alphabetic) && !is_name(word));
+    PAYS_WITH.is_match(text) || unknown && !named
 }
 
 /// A brand named in page text; short names like "Wing" count only next to a banking word.
@@ -1726,6 +1815,7 @@ mod tests {
     use tokio::net::{TcpListener, TcpStream};
 
     use super::*;
+    use crate::verdict::{self, Level};
 
     fn found(url: &str) -> Vec<Signal> {
         url_signals(&Url::parse(url).unwrap())
@@ -2678,6 +2768,175 @@ mod tests {
             let (file, _) = fetch(&format!("http://app.example:{port}/{path}")).await;
             assert!(file.is_none(), "{path}");
         }
+    }
+
+    /// Checks the risk each page gets on an address that says nothing, without AI.
+    fn levels(pages: &[(&str, Level)]) {
+        for (html, expected) in pages {
+            let html = format!("<html><head></head>{html}</html>").into_bytes();
+            let (page, _) = read_page(html, true, Visit::Quiet, None, &|_| {}).unwrap();
+            let check = Check {
+                subject: if page.unread {
+                    Subject::Unreadable
+                } else {
+                    Subject::Text
+                },
+                signals: page_signals(&page, &[]),
+            };
+            let level = verdict::decide(&check);
+            assert_eq!(level, *expected, "{page:?}: {:?}", check.signals);
+        }
+    }
+
+    #[test]
+    fn fake_bank_pages_are_caught_without_ai() {
+        levels(&[
+            (
+                "<title>ABA Bank Login</title><input name=user><input type=password>",
+                Level::Suspicious,
+            ),
+            (
+                "<title>ABA Mobile Banking</title><input type=tel placeholder='Phone number'><input type=tel name=pin>",
+                Level::HighRisk,
+            ),
+            (
+                "<title>ABA Bank | Verify</title><p>Enter the code we sent</p><input maxlength=1><input maxlength=1><input maxlength=1><input maxlength=1>",
+                Level::HighRisk,
+            ),
+            (
+                "<title>Login</title><h1>ABA Bank</h1><input name=phone><input type=password>",
+                Level::Suspicious,
+            ),
+            (
+                "<h1><span>ABA</span> <b>Bank</b></h1><input name=phone><input name=pinCode>",
+                Level::HighRisk,
+            ),
+            (
+                "<title>Verification</title><h2>ACLEDA Bank</h2><p>Enter the OTP code sent to your phone</p><input name=otp>",
+                Level::HighRisk,
+            ),
+            (
+                "<title>Sign in</title><img src=/x.png alt='ABA Bank'><input name=phone><input placeholder='4 digit PIN'>",
+                Level::HighRisk,
+            ),
+            (
+                "<title>Sign in</title><img src='/img/wing-logo.png'><input autocomplete=one-time-code>",
+                Level::HighRisk,
+            ),
+            (
+                "<title>ផ្ទៀងផ្ទាត់គណនី</title><h1>ធនាគារ អេប៊ីអេ</h1><input name=phone><input name=otp>",
+                Level::HighRisk,
+            ),
+            (
+                "<title>ធនាគារ អេប៊ីអេ - ចូលគណនី</title><input name=phone><input placeholder='លេខកូដ PIN'>",
+                Level::HighRisk,
+            ),
+            (
+                "<title>ធនាគារ អេប៊ីអេ - ចូលគណនី</title><input name=phone><input placeholder='លេខសម្ងាត់'>",
+                Level::Suspicious,
+            ),
+            (
+                "<title>ABA Mobile Banking</title><div id=root></div><script src=/app.js></script>",
+                Level::Suspicious,
+            ),
+            (
+                "<title>ABA</title><h1>ABA</h1><input maxlength=1><input maxlength=1><input maxlength=1><input maxlength=1>",
+                Level::HighRisk,
+            ),
+            (
+                "<title>ដោះសោគណនី</title><h1>ABA Bank</h1><input placeholder='លេខកូដ ៦ ខ្ទង់'>",
+                Level::HighRisk,
+            ),
+            (
+                "<title>Login</title><div class=title>ACLEDA Bank</div><input name=phone><input name=otp>",
+                Level::HighRisk,
+            ),
+            (
+                "<title>Login</title><img src=/aba.png><input name=phone><input name=pin>",
+                Level::HighRisk,
+            ),
+            (
+                "<title>Telegram Web</title><p>Log in to Telegram by phone number</p><input name=phone><input name=code>",
+                Level::HighRisk,
+            ),
+        ]);
+    }
+
+    #[test]
+    fn honest_pages_that_name_a_bank_are_not() {
+        levels(&[
+            (
+                "<title>Dara Shop - Login</title><h2>We accept ABA Bank</h2><input name=email><input type=password>",
+                Level::NoKnownSignals,
+            ),
+            (
+                "<title>Login</title><h1>Dara Shop</h1><img alt='ABA Bank'><img alt='Wing Bank'><input type=password>",
+                Level::NoKnownSignals,
+            ),
+            (
+                "<title>Login</title><h1>Dara Shop</h1><img alt='ABA PayWay'><input type=password>",
+                Level::NoKnownSignals,
+            ),
+            (
+                "<title>Login</title><h1>Dara Shop</h1><img alt='ABA Bank'><input type=password>",
+                Level::NoKnownSignals,
+            ),
+            (
+                "<title>Checkout</title><h1>Pay with ABA or KHQR</h1><input name=phone><input name=cardNumber>",
+                Level::NoKnownSignals,
+            ),
+            (
+                "<title>Brown Rewards</title><p>Enter the code we sent to your phone</p><input name=otp>",
+                Level::NoKnownSignals,
+            ),
+            (
+                "<title>ធនាគារ អេស៊ីលីដា ប្រកាសលទ្ធផល</title><p>ព័ត៌មាន</p><input name=q>",
+                Level::NoKnownSignals,
+            ),
+            (
+                "<title>Login</title><h1>Welcome back</h1><p>ABA Bank branch opens on street 271</p><input type=password>",
+                Level::NoKnownSignals,
+            ),
+            (
+                "<title>Verify</title><img src=/fitgym.png alt='Fit Gym'><img src=/aba.png alt='ABA'><input name=otp>",
+                Level::NoKnownSignals,
+            ),
+            (
+                "<title>Login</title><h1>Hot Wing House</h1><img src=/wing.png><input name=phone><input name=otp>",
+                Level::NoKnownSignals,
+            ),
+            (
+                "<title>Login</title><img src=/logo.png><div>ABA Bank</div><div>ACLEDA Bank</div><input name=phone><input name=otp>",
+                Level::NoKnownSignals,
+            ),
+        ]);
+    }
+
+    #[test]
+    fn a_page_only_a_script_draws_is_not_called_read() {
+        levels(&[
+            (
+                "<title>Loading</title><div id=root></div><script src=/app.js></script>",
+                Level::CantTell,
+            ),
+            (
+                "<title>Menu</title><p>Rice, soup and noodles, open every day from seven</p><script src=/a.js></script>",
+                Level::NoKnownSignals,
+            ),
+            (
+                "<title>Login</title><input type=password><script src=/app.js></script>",
+                Level::NoKnownSignals,
+            ),
+        ]);
+    }
+
+    #[test]
+    fn a_banks_name_in_the_address_makes_a_secret_field_high_risk() {
+        let page = parse_page("<title>Welcome</title><input name=otp>");
+        let found = [Signal::Lookalike("ABA")];
+        assert_eq!(page_signals(&page, &found), [Signal::BankSecretPage]);
+        assert_eq!(page_signals(&page, &[]), []);
+        assert_eq!(lookalike_signals("abamobile.cc"), found);
     }
 
     #[tokio::test]

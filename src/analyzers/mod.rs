@@ -39,7 +39,7 @@ pub enum Subject {
     Unreadable,
     Text,
     /// A shared contact card; only its number is checked, never kept.
-    Contact,
+    Contact(IndicatorKind),
     Khqr(Box<DecodedKhqr>),
     Link(LinkInfo),
     File(Box<FileInfo>),
@@ -51,7 +51,7 @@ impl Subject {
         match self {
             Self::Unreadable => "unreadable",
             Self::Text => "text",
-            Self::Contact => "contact",
+            Self::Contact(_) => "contact",
             Self::Khqr(_) => "khqr",
             Self::Link(_) => "link",
             Self::File(_) => "file",
@@ -124,6 +124,8 @@ pub enum Signal {
     Urgency,
     BrandClaim(&'static str),
     PasswordPage,
+    /// A page under a bank's name that asks for a PIN, a code or a card.
+    BankSecretPage,
     ImpersonatedAccount(&'static str),
     /// Forwarded from an account named like a brand.
     ImpersonatedSender(&'static str),
@@ -207,6 +209,8 @@ impl Signal {
                 | Power::ReadsNotifications
                 | Power::ReadsCards,
             ) => 0.2,
+            // With the bank's name, which it never comes without, this is high risk.
+            Self::BankSecretPage => 0.3,
             Self::Punycode
             | Self::BareAddress
             | Self::TemporarySite
