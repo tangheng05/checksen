@@ -108,6 +108,10 @@ pub enum Signal {
     ReturnTransfer,
     /// Offers to lift a transfer limit or pay back money after banks were attacked.
     BankNewsBait,
+    /// A group that "moved", and wants a login or a visit to a website.
+    GroupMovedBait,
+    FakeTelegramUpdate,
+    CardOnPhone,
     FakeDocument,
     RecoveryScam,
     IdPhotoRequest,
@@ -242,6 +246,9 @@ impl Signal {
             | Self::VoteLure
             | Self::ReturnTransfer
             | Self::BankNewsBait
+            | Self::GroupMovedBait
+            | Self::FakeTelegramUpdate
+            | Self::CardOnPhone
             | Self::Model { .. } => 0.5,
             Self::Lookalike(_)
             | Self::DisguisedLink
@@ -292,7 +299,7 @@ impl Signal {
     }
 }
 
-const TEXT_RULE_SIGNALS: [(Signal, &str); 38] = [
+const TEXT_RULE_SIGNALS: [(Signal, &str); 41] = [
     (Signal::OtpRequest, "otp_request"),
     (Signal::EverydayCode, "everyday_code_request"),
     (Signal::UpfrontFee, "upfront_fee"),
@@ -319,6 +326,9 @@ const TEXT_RULE_SIGNALS: [(Signal, &str); 38] = [
     (Signal::WrongTransfer, "wrong_transfer"),
     (Signal::ReturnTransfer, "return_transfer"),
     (Signal::BankNewsBait, "bank_news_bait"),
+    (Signal::GroupMovedBait, "group_moved_bait"),
+    (Signal::FakeTelegramUpdate, "fake_telegram_update"),
+    (Signal::CardOnPhone, "card_on_phone"),
     (Signal::FakeDocument, "fake_document"),
     (Signal::RecoveryScam, "recovery_scam"),
     (Signal::IdPhotoRequest, "id_photo_request"),

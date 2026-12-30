@@ -1469,15 +1469,17 @@ fn rule_category(signal: Signal) -> Option<ScamCategory> {
         Signal::InvestmentBait => ScamCategory::Investment,
         Signal::AccountRental | Signal::MoveMoneyOut | Signal::ReturnTransfer => ScamCategory::Mule,
         Signal::FamilyImpersonation => ScamCategory::Family,
-        Signal::TelegramTakeover | Signal::TelegramLogin | Signal::VoteLure => {
-            ScamCategory::Telegram
-        }
+        Signal::TelegramTakeover
+        | Signal::TelegramLogin
+        | Signal::VoteLure
+        | Signal::GroupMovedBait => ScamCategory::Telegram,
         Signal::IdPhotoRequest => ScamCategory::Loan,
-        Signal::RemoteAccess | Signal::PayToVerify => ScamCategory::Account,
+        Signal::RemoteAccess | Signal::PayToVerify | Signal::CardOnPhone => ScamCategory::Account,
         Signal::MalwareFile
         | Signal::PasteCommand
         | Signal::InstallFromLink
-        | Signal::PastTheWarning => ScamCategory::Malware,
+        | Signal::PastTheWarning
+        | Signal::FakeTelegramUpdate => ScamCategory::Malware,
         Signal::DonationRequest => ScamCategory::Charity,
         Signal::GamblingBait => ScamCategory::Gambling,
         Signal::Extortion => ScamCategory::Extortion,
@@ -2473,8 +2475,8 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "This message tells you to move money out of your account into another one.",
         ),
         Signal::AccountRental => (
-            "សារនេះសុំជួល ទិញ ឬខ្ចីគណនីធនាគាររបស់អ្នក។ គណនីបែបនេះតែងត្រូវគេប្រើលាងលុយ ហើយអ្នកអាចជាប់ទោសតាមច្បាប់។",
-            "This message wants to rent, buy or borrow your bank account. Accounts like this are used to launder money, and you could be charged by law.",
+            "សារនេះសុំជួល ទិញ ឬខ្ចីគណនីធនាគារ ឬ KHQR របស់អ្នក។ គណនីបែបនេះគេយកទៅលាងលុយ ហើយអ្នកអាចជាប់ទោសតាមច្បាប់។",
+            "This message wants to rent, buy or borrow your bank account or KHQR. Accounts like this are used to launder money, and you could be charged by law.",
         ),
         Signal::AuthorityThreat => (
             "សារនេះអះអាងថាមកពីប៉ូលិស តុលាការ ឬស្ថាប័នរដ្ឋ ហើយគំរាម ឬសុំលុយ។ ស្ថាប័នពិតមិនសុំឱ្យផ្ទេរលុយតាមសារទេ។",
@@ -2555,6 +2557,18 @@ fn reason(signal: Signal, lang: Lang) -> String {
         Signal::BankNewsBait => (
             "សារនេះថាជួយដោះកម្រិតផ្ទេរលុយ ឬសងលុយវិញក្រោយធនាគារត្រូវគេ hack។ កុំផ្ញើព័ត៌មាន ឬលុយ។ សូមតេទៅធនាគាររបស់អ្នក តាមលេខក្នុង app។",
             "This message offers to lift your bank's transfer limit, or to pay you back after a bank was hacked. Don't send any details or money. Call your bank on the number in its app.",
+        ),
+        Signal::GroupMovedBait => (
+            "សារនេះថា group ប្តូរទៅកន្លែងថ្មី រួចឱ្យអ្នកចូលគេហទំព័រ ឬ login។ វាអាចលួចគណនី Telegram របស់អ្នក។ សូមសួរ admin តាមវិធីផ្សេងសិន។",
+            "This message says a group has moved, then sends you to a website or asks you to log in. This can steal your Telegram account. Ask the admin another way first.",
+        ),
+        Signal::FakeTelegramUpdate => (
+            "សារនេះប្រាប់ឱ្យអ្នក update Telegram តាម link ឬ file។ វាអាចជា app គ្រោះថ្នាក់។ សូម update តែតាម Google Play, App Store ឬ telegram.org ប៉ុណ្ណោះ។",
+            "This message tells you to update Telegram from a link or file. It could be a harmful app. Update only from Google Play, the App Store or telegram.org.",
+        ),
+        Signal::CardOnPhone => (
+            "សារនេះឱ្យអ្នកដាក់កាតធនាគារជាប់នឹងទូរស័ព្ទ។ អ្នកបោកប្រាស់អាចប្រើវិធីនេះដើម្បីយកលុយរបស់អ្នក។ កុំធ្វើតាម ហើយកុំបញ្ចូល PIN។ សូមតេទៅធនាគាររបស់អ្នក។",
+            "This message asks you to hold your bank card against a phone. Scammers can use this to take your money. Don't do it, and don't enter your PIN. Call your bank.",
         ),
         Signal::ReturnTransfer => (
             "សារនេះប្រាប់ថាគេផ្ទេរលុយច្រឡំមកអ្នក ហើយសុំឱ្យអ្នកផ្ទេរត្រឡប់ទៅវិញ។ លុយនោះអាចជាលុយដែលគេលួចពីអ្នកដទៃ។ កុំផ្ទេរទៅវិញដោយខ្លួនឯង។ សូមតេទៅធនាគារ ហើយឱ្យខាងធនាគារជាអ្នកផ្ទេរទៅវិញ។",
