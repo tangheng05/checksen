@@ -196,8 +196,8 @@ const PRIVACY_AI_CHATS: Text = text(
     "• Only if someone tags @CheckSen_bot there can the tagged message go to AI.\n\n👥 Groups (/protect)\n• Messages and pictures that might be a scam can go to AI. I tell the group when this is on.\n• Admins can turn AI off with /protect noai.",
 );
 const PRIVACY_FORGET: Text = text(
-    "🗑 ចុច /forget ដើម្បីលុបការរាយការណ៍ យោបល់ អ្វីដែលអ្នកបានចែករំលែក និងភាសាដែលបានរក្សាទុក។",
-    "🗑 Tap /forget to delete your reports, suggestions, anything you shared, and your saved language.",
+    "🗑 ចុច /forget ដើម្បីលុបការរាយការណ៍ យោបល់ អ្វីដែលអ្នកបានចែករំលែក ការភ្ជាប់គ្រួសារ និងភាសាដែលបានរក្សាទុក។",
+    "🗑 Tap /forget to delete your reports, suggestions, anything you shared, family connections, and your saved language.",
 );
 const KEEPS: Text = text(
     "🗂 អ្វីដែលខ្ញុំរក្សាទុក\n• ខ្ញុំមិនរក្សាទុកសារ រូបភាព ឬសារសំឡេងរបស់អ្នកទេ។ បើអ្នកព្រមចែករំលែកក្រោយចុច 👎 ខ្ញុំលុបក្រោយ ៣០ ថ្ងៃ។\n• យោបល់ដែលអ្នកផ្ញើតាម /suggest៖ ៣០ ថ្ងៃ។ ក្រុមការងារអានបាន តែមិនឃើញឈ្មោះអ្នកទេ។\n• ភាសាដែលអ្នកប្រើ៖ ៣០ ថ្ងៃ។\n• ការរាយការណ៍ និង 👍/👎៖ រហូតដល់អ្នកផ្ញើ /forget។\n• ពេលរាយការណ៍ការបោកប្រាស់៖ ទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ។\n• បើអ្នកប្រើ /family៖ លេខ Telegram របស់អ្នកទាំងពីរ ដោយដាក់សោ (encrypt) រហូតដល់ម្នាក់ចុចឈប់ ឬផ្ញើ /forget។\n• ក្រៅពីនោះ លេខ Telegram របស់អ្នកត្រូវប្ដូរជាកូដ (hash)។",
@@ -5001,6 +5001,25 @@ mod tests {
                 for fact in ["server", "AI", outside, "tag"] {
                     assert!(chats.contains(fact), "{fact}: {chats}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn privacy_mentions_family_links() {
+        for (lang, saved, deleted) in [
+            (Lang::Km, "លេខ Telegram របស់អ្នកទាំងពីរ", "ការភ្ជាប់គ្រួសារ"),
+            (
+                Lang::En,
+                "both people's Telegram IDs, encrypted",
+                "family connections",
+            ),
+        ] {
+            for ai in Ai::ALL {
+                let privacy = PRIVACY.get(ai, lang);
+                assert!(privacy.contains(saved), "{privacy}");
+                let forget = privacy.lines().rfind(|line| line.contains("/forget"));
+                assert!(forget.unwrap().contains(deleted), "{privacy}");
             }
         }
     }

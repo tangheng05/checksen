@@ -24,6 +24,7 @@ CheckSen is a free, open-source Telegram scam checker for Cambodia that doesn't 
 - **Looks inside apps and files:** what an Android app can do, programs hidden in archives and documents, and apps behind links, with antivirus lookups. Files up to 150 MB with a local Bot API server.
 - **Guards groups:** `/protect` quietly watches a group with rules, AI and a virus scan, and warns about scams or deletes them.
 - **Guards private chats:** `/guard` tells only you when someone sends you a scam, using nothing outside CheckSen's server.
+- **Guards your family:** with `/family`, a relative who agreed gets a helper who is told the kind of scam and the time, never the message.
 - **Works in any chat:** type `@CheckSen_bot` and a message or link to get a short verdict you can send there.
 - **Teaches:** `/scams` explains thirteen common scams, `/quiz` lets you practise and challenge a friend, and "📣 Warn my family" shares a ready-made warning.
 - **Community reports:** what 3 people report is flagged for everyone, then reviewed.
@@ -58,9 +59,10 @@ Numbers, usernames and sites that 3 people report are flagged for everyone, then
 | `/scams` | A guide to thirteen common scams and what to do |
 | `/quiz` | "Scam or not?": five messages to judge, and a score to challenge a friend with |
 | `/guard` | How to let the bot watch your private chats (see below) |
+| `/family` | Protect a relative: you're told when `/guard` finds a High risk message for them (see below) |
 | `/lang` | Switches replies between Khmer and English (`/lang km`, `/lang en`) |
 | `/suggest <text>` | Sends an idea or problem to the team after you confirm it, without your name |
-| `/forget` | Deletes your reports, ratings, suggestions, shared messages and saved language |
+| `/forget` | Deletes your reports, ratings, suggestions, shared messages, family links and saved language |
 | `/help` | How to use the bot, on one short page |
 | `/privacy` | What the bot keeps and who can see it |
 | `/protect`, `/unprotect` | Group admins: quiet checks for the group (see below) |
@@ -86,9 +88,15 @@ With `/protect`, it quietly checks every message and only speaks up when somethi
 
 ### In your private chats
 
-Send `/guard` for the steps: in Telegram, open Settings → Chat Automation, add the bot and choose which chats it may check. It needs no permissions. When someone sends you something High risk there, an Android app, or something Suspicious with a contact or account to pay, the bot tells only you, in your own chat with it. It never writes, edits, deletes or marks anything as read in the other chat.
+Send `/guard` for the steps: in Telegram, open Settings → Chat Automation, add the bot and choose which chats it may check. It needs no permissions. When someone sends you something High risk there, an Android app, or something Suspicious with a contact or account to pay, the bot tells you in your own chat with it, and for High risk also your family helpers, if you have any. It never writes, edits, deletes or marks anything as read in the other chat.
 
 The other person never agreed to be checked, so these checks use nothing outside the server: no AI, VirusTotal, MalwareBazaar, Safe Browsing or URLhaus, and no link is opened. That means less is caught than when you forward a message yourself, and text in pictures and voice messages aren't read. A virus already found for someone who asked is recognised, since nothing is sent for that. Apps, programs and archives are checked up to the bot's full file limit, and other files over 20 MB only by name, type and caption. It checks up to 1,000 messages an hour for each person who connects it, 200 from the same contact, and warns at most 3 times an hour about one contact, plus 3 more for messages that are High risk. When the only sign is an account named like a bank, it warns once a day.
+
+### For your family
+
+Send `/family`, choose who you want to protect and send them the link. They see who asks, and nothing happens until they accept. Once their `/guard` is on and finds a High risk message, you get an alert with the kind of scam and the time, plus what to say when you call. You never see the message or who sent it.
+
+One person can have 3 helpers and one helper can protect 5 people. An alert comes at most once in 6 hours for the same sender and 5 times a day. Helpers are told when the guard goes off, either person can stop at any time, and the protected person is reminded every month who their helpers are.
 
 ### In any chat
 
@@ -138,6 +146,7 @@ Data, labels and how they were collected are in [`evals/`](evals/README.md). A p
 | Messages, images, audio, contact cards | Checked in memory, never saved. Replies are cached for an hour under a hash of the content. A message someone tags `@CheckSen_bot` on in any chat is treated the same, and nothing about that person or chat is saved |
 | AI | When on, text, pictures (screenshots and photos with a QR code), voice messages, short audio files and the text of a page behind a link you send go to Gemini's free tier, which Google may use to improve its products, so `/privacy` asks you to hide account numbers first. `GEMINI_PAID=true`, Claude, or `AI_MODE=off` avoid that; `/privacy` always describes the mode actually running. With `BACKUP_AI_KEY`, text and pictures someone asks about go to a second company when the first AI fails, and questions typed to the bot go there as well, with its last result and answers; `/privacy` says so too. The last 3 questions and answers stay in memory for 30 minutes, or until `/forget`. A picture where the bot finds a Telegram login QR is never sent |
 | Private chats you connect | With `/guard`, messages from others are checked only on the server: they never go to AI or outside services, and aren't saved. Only if someone tags `@CheckSen_bot` in that chat can the tagged message go to AI. ClamAV is used only if it runs on the same server. What the buttons under a warning would report or rate stays in memory for up to a day, and is saved only if you tap them. Who connected the bot stays in memory for an hour, and hashed counts and marks of who was warned about whom for up to a day |
+| Family links | `/family` saves both people's Telegram IDs, encrypted with a key made from `HASH_SECRET`, and their keyed hashes, because the bot has to write to both. Also the label (such as Mum), when it started, when each was last reminded, whether the guard is on and the last day it worked. Until either person taps Stop, blocks the bot or sends `/forget`. An invite is saved for 24 hours, with only a hash of its code. Names and profile photos are asked from Telegram, shown only to the two of them and never saved, and neither are alerts |
 | Links | Sent to Safe Browsing and URLhaus when configured; links found in files go without their query string. Unknown sites are opened to see where they lead and read the title, but the real sites of banks, wallets, email and sign-in services it knows get no request at all. A site's name is looked up in domain registries to see how old it is. Quiet group checks do this too. If a link you send, or a plain link on its page, leads to an app or program, the bot may download it (up to 60 MB) into memory, check it like a file you send, and drop it. The page's text can go to the AI, without its address, for one link per check. Neither the download nor the AI happens in quiet group checks, private chats you connect, inline mode, or for links found in files. Apps behind links in QR codes, pictures and voice messages aren't downloaded either |
 | Files | Downloaded into memory and discarded. A local Bot API server saves each file to its disk first: the bot deletes it once read, and every hour clears any left there for over an hour. After a restart it clears a folder once it has read a file from it, so a file left by a crash can stay until then. If a file can't be deleted, private chat checks stop fetching files until one can be. ClamAV runs on the same server; VirusTotal and MalwareBazaar get only the SHA-256. What they say is remembered in memory under a keyed hash of the file: 7 days for a virus, an hour for anything else. When 10 or more engines call an Android app a virus, the fingerprint of the key it was signed with is saved for a year, with nothing about who sent it |
 | Reports | When you tap "No" on a KHQR check or "🚩 Report as a scam", stored against the account, number, username or site, linked to a keyed hash of your Telegram ID, until you send `/forget`. Shown only after 3 people report it |
@@ -148,7 +157,7 @@ Data, labels and how they were collected are in [`evals/`](evals/README.md). A p
 | Counts | Checks per day by type, level and scam kind. No message, no person |
 | Language | The language you choose with `/lang` or write to the bot in privately, saved under a keyed hash of your Telegram ID and deleted 30 days after it last changed. Group members' languages stay in memory only |
 
-`/forget` deletes every report, rating, suggestion, shared message and saved language linked to you, but not copies the team already made of a shared message.
+`/forget` deletes every report, rating, suggestion, shared message, family link and saved language linked to you, but not copies the team already made of a shared message.
 
 ## Quickstart
 
@@ -166,7 +175,7 @@ Some features need a switch in [@BotFather](https://t.me/BotFather). Restart the
 |---|---|
 | Secretary Mode | `/guard` in private chats |
 | Guest Mode | Tagging the bot in chats it isn't in. BotFather only allows it for a bot with a Fragment username |
-| Inline mode (`/setinline`) | Typing `@CheckSen_bot` in any chat, and quiz challenges |
+| Inline mode (`/setinline`) | Typing `@CheckSen_bot` in any chat |
 
 In groups, make the bot an admin so it sees every message, with the "Delete messages" right for `/protect delete`.
 
