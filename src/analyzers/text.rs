@@ -15,7 +15,7 @@ mod installs;
 mod jobs;
 mod tricks;
 
-pub const RULES_VERSION: u32 = 41;
+pub const RULES_VERSION: u32 = 42;
 
 // Bare otp/pin only as whole Latin words, so "pink" or "shipping" don't count.
 const SECRET_CODE_KM: &str = r"(?:លេខកូដ(?:otp|pin|ផ្ទៀងផ្ទាត់|សម្ងាត់|\d+ខ្ទង់|ដែល(?:ទើបតែ)?(?:ទទួល|ផ្ញើ))|លេខសម្ងាត់|(?:^|[^a-z0-9])(?:otp|pin)(?:$|[^a-z0-9]))";
@@ -607,7 +607,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             ],
             Some(NEWS_OR_WARNING),
         )
-        .unless_about(r"សាខា|\bbranch\b"),
+        .unless_about(r"សាខា|\bbranch\b|\bi (?:have |already )*paid\b|ខ្ញុំ(?:បាន)?បង់(?:រួច|ហើយ)"),
         Rule::new(
             Signal::AccountThreat,
             &[

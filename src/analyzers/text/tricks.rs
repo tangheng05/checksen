@@ -204,6 +204,109 @@ pub(super) fn rules() -> Vec<Rule> {
                 r"(?:កក់|បង់|ផ្ទេរ)(?:លុយ|ប្រាក់)?\s?(?:ជា)?មុន|\bdeposit\b",
             ],
         ),
+        // Someone who watched a live sale writes to its buyers as the shop.
+        new(
+            Signal::WrongTransfer,
+            &[
+                concat!(
+                    r"\b(?:payment|transfer|account|order)\b[^.!?\n]{0,30}\b(?:failed|stuck|closed|blocked|problem|error|not (?:go|gone|went) through|pending)\b",
+                    r"|(?:គណនី|ការ\s?(?:ផ្ទេរ|វេរ|បង់)\s?(?:លុយ|ប្រាក់)?)[^។!?\n]{0,30}(?:មានបញ្ហា|ជាប់បញ្ហា|ត្រូវបានបិទ|ត្រូវបិទ|មិនចូល|បរាជ័យ|error)",
+                ),
+                concat!(
+                    r"\b(?:pay|transfer|send)\b[^.!?\n]{0,20}\bagain\b|\b(?:pay|transfer|send) (?:another|an extra|\$?\d+ more)\b",
+                    r"|(?:បង់|ផ្ទេរ|វេរ)[^។!?\n]{0,20}(?:ម្តងទៀត|ម្ដងទៀត|បន្ថែម|ទៀត)",
+                ),
+                concat!(
+                    r"\b(?:our|new) (?:\w+ )?(?:account|qr|live|shop|page)\b|\b(?:release|unlock|refund)\b",
+                    r"|ហាង|\blive\b|គណនី\s?(?:នេះ|ថ្មី)|ដោះសោ|សងវិញ|សង\s?ត្រឡប់",
+                ),
+            ],
+        ),
+        // From a friend's stolen account: another person's account, or a new QR.
+        new(
+            Signal::FamilyImpersonation,
+            &[
+                r"អាសន្ន|បន្ទាន់|\b(?:emergency|urgent\w*)\b",
+                r"(?:ផ្ទេរ|វេរ|បាញ់|ផ្ញើ)[^។!?\n]{0,20}គណនី\s?(?:មិត្ត|បង|ពូ|គាត់|គេ|អ្នកផ្សេង)|\b(?:send|transfer)\b[^.!?\n]{0,25}\b(?:my (?:friend|boss|colleague|cousin)|someone)(?:['’]s)? (?:account|qr)\b",
+                r"សងវិញ|សងបង|ខ្ចី|លុយ|\b(?:pay you back|return it|borrow|money)\b",
+            ],
+        ),
+        new(
+            Signal::FamilyImpersonation,
+            &[
+                r"(?:qr|គណនី)\s?(?:មុន|ចាស់)|\b(?:old|previous|last|first) (?:qr|khqr|account)\b",
+                r"បញ្ហា|ជាប់|បិទ|\b(?:problem|blocked|closed|not working|limit|frozen)\b",
+                r"(?:ផ្ទេរ|វេរ|បាញ់|ផ្ញើ)[^។!?\n]{0,20}(?:qr|គណនី)\s?(?:ថ្មី|នេះ)|\b(?:send|transfer|pay)\b[^.!?\n]{0,25}\b(?:new|this) (?:new )?(?:qr|khqr|account)\b",
+            ],
+        ),
+        new(
+            Signal::FamilyImpersonation,
+            &[
+                r"គណនី[^។!?\n]{0,20}ខ្ញុំ[^។!?\n]{0,10}(?:ត្រូវ(?:បាន)?បិទ|ជាប់|មានបញ្ហា)|\bmy (?:\w+ )?account (?:is|was|got|has been) (?:closed|blocked|frozen|locked)\b",
+                r"(?:ផ្ទេរ|វេរ|បាញ់|ផ្ញើ)[^។!?\n]{0,20}គណនី\s?(?:ប្រពន្ធ|ប្តី|ប្ដី|ប្អូន|កូន|មិត្ត|បង)|\b(?:send|transfer|pay)\b[^.!?\n]{0,25}\bmy (?:wife|husband|brother|sister|friend|son|daughter)(?:['’]s) (?:\w+ )?account\b",
+            ],
+        ),
+        new(
+            Signal::AccountRental,
+            &[
+                r"ប្រាក់\s?ខែ|កម្រៃ|commission|ភាគរយ|\d\s?%|\b(?:salary|keep)\b",
+                r"ទទួល\s?(?:លុយ|ប្រាក់)[^។!?\n]{0,30}គណនី|គណនី[^។!?\n]{0,40}ទទួល|\breceive (?:money|payments|transfers)\b[^.!?\n]{0,30}\baccount\b",
+                r"ផ្ទេរ\s?(?:បន្ត|ចេញ|ទៅ\s?គណនី)|\b(?:forward|send|transfer) (?:it|them|the money) (?:on|to)\b|\bforward it\b",
+            ],
+        ),
+        // A gift for everyone that ends tonight.
+        new(
+            Signal::PrizeBait,
+            &[
+                r"\b(?:new year|christmas|anniversary|bank|aba|acleda|wing|smart|metfone|cellcard|telecom)\b|ឆ្នាំថ្មី|ណូអែល|ធនាគារ|ខួប",
+                r"\b(?:free (?:\d+ ?gb|data|internet|money)|gift|bonus|gives? (?:everyone|every customer)|\$\d+ (?:free|gift))\b|\b\d+ ?gb free\b|កាដូ|អំណោយ|រង្វាន់|ឥតគិតថ្លៃ",
+                r"\b(?:claim|collect|get it|receive)\b|ចុច|ទទួល",
+                r"\b(?:midnight|today only|tonight|expires?|within \d+|before (?:the )?\d+)\b|មុនម៉ោង|ថ្ងៃនេះ|យប់នេះ|ផុតកំណត់|នៅសល់",
+                LINK,
+            ],
+        ),
+        new(
+            Signal::PaymentRedirect,
+            &[
+                r"អគ្គិសនី|រដ្ឋាករទឹក|\b(?:edc|electricity|ppwsa|water bill)\b",
+                r"កាត់\s?(?:ភ្លើង|ទឹក)|ផ្តាច់|ហួសកំណត់|\b(?:cut off|disconnect\w*|overdue|unpaid)\b",
+                r"បង់|ចុច|\b(?:pay|click)\b",
+                LINK,
+            ],
+        ),
+        new(
+            Signal::AuthorityThreat,
+            &[
+                r"\b(?:traffic|parking|speeding|unpaid|outstanding) (?:\w+ )?fines?\b|ពិន័យ\s?ចរាចរ|ពិន័យ",
+                r"\bpay\b|បង់",
+                r"\b(?:within \d+|suspend\w*|court|penalt\w*|double|today|final notice)\b|ក្នុង\s?(?:រយៈពេល\s?)?\d+\s?(?:ម៉ោង|ថ្ងៃ)|ថ្ងៃនេះ|តុលាការ|ដកហូត",
+                LINK,
+            ],
+        ),
+        new(
+            Signal::Extortion,
+            &[
+                r"រូប\s?(?:ថត)?\s?(?:អាក្រាត|ស្រាត|អាសអាភាស)|វីដេអូ\s?(?:អាក្រាត|ស្រាត|អាសអាភាស)",
+                r"បើ[^។!?\n]{0,20}មិន\s?(?:ផ្ញើ|ផ្ទេរ|បង់|វេរ|ឱ្យ)",
+                r"មិត្ត(?:ភក្តិ|ភ័ក្តិ)?|គ្រួសារ|facebook|ផុស|បង្ហោះ|ចែក",
+            ],
+        ),
+        new(
+            Signal::HiringFee,
+            &[
+                r"ការងារ|ធ្វើការ(?:នៅ|តាម)|ប្រាក់\s?ខែ|\b(?:job|work in|work abroad|salary)\b",
+                r"កូរ៉េ|ជប៉ុន|ថៃ|អូស្ត្រាលី|កាណាដា|បរទេស|\b(?:korea|japan|thailand|australia|canada|poland|abroad|overseas)\b",
+                r"(?:បង់|កក់)[^។!?\n]{0,30}មុន|\b(?:pay|deposit)\b[^.!?\n]{0,40}\b(?:first|before|upfront|in advance)\b",
+            ],
+        ),
+        new(
+            Signal::PasteCommand,
+            &[
+                r"\b(?:terminal|powershell|command prompt|cmd|windows ?\+ ?r|run (?:box|dialog))\b",
+                r"\bpaste\b|ctrl ?\+ ?v|បិទភ្ជាប់",
+                r"\b(?:camera|microphone|mic|zoom|meeting|interview|browser|verification|document)\b|កាមេរ៉ា|ប្រជុំ|សម្ភាស",
+            ],
+        ),
         // "I am the deputy commissioner": pay, or be arrested.
         new(
             Signal::AuthorityThreat,
@@ -325,6 +428,43 @@ mod tests {
             "សេវាការពារគណនីFacebookកុំឱ្យគេHack តម្លៃ 30$",
             "Dial **21*012-345-678# to fix your line",
             "Send me your QR code and the OTP you just got, I will transfer the money to you",
+            "បងទិញក្នុង Live ហាងយើងមែនទេ? ការផ្ទេរលុយរបស់បងមានបញ្ហា គណនីត្រូវបានបិទ សូមផ្ទេរម្តងទៀតមកគណនីនេះ",
+            "ហាងយើងមិនទាន់ទទួលបានលុយទេ ព្រោះគណនីជាប់បញ្ហា សូមបងបង់ $20 ទៀតដើម្បីដោះសោ ហើយយើងនឹងសងវិញទាំងអស់",
+            "Hi, you bought from our live. Your transfer failed because our account was closed, please pay again to this new account",
+            "Your payment is stuck. Pay another $30 to release it and we will refund everything",
+            "ជួយបោះឆ្នោតឱ្យកូនខ្ញុំផង គាត់កំពុងប្រកួត ចុច link នេះ រួចវាយលេខទូរស័ព្ទ និងលេខកូដ https://vote-kid.example/a",
+            "Please vote for my daughter in the drawing contest, just log in with Telegram https://vote-kid.example/a",
+            "ខ្ញុំមានអាសន្ន ត្រូវការលុយបង្វិលបន្ទាន់ ផ្ទេរមកគណនីមិត្តខ្ញុំសិន ស្អែកសងវិញ",
+            "បង QR មុនមានបញ្ហា សូមប្រើ QR ថ្មីនេះវិញ ផ្ទេរមក QR នេះ",
+            "Don't use the old QR, my account has a problem. Send the money to this new QR instead",
+            "រកអ្នកទទួលលុយតាមគណនីធនាគារ ប្រាក់ខែ 500$ គ្រាន់តែទទួល និងផ្ទេរបន្ត",
+            "Work from home: receive money in your bank account and forward it, keep 5% commission",
+            "សួស្តីឆ្នាំថ្មី! ធនាគារជូនកាដូ 50$ ដល់អតិថិជន ចុចទទួលមុនម៉ោង 12 យប់ https://newyear-gift.example",
+            "Happy New Year! Telecom gives everyone 50GB free data, claim before midnight https://newyear-gift.example/claim",
+            "គ្រូផ្ញើឯកសារប្រឡងឱ្យប្អូនៗ សូមដំឡើង app នេះដើម្បីបើកមើល exam.apk",
+            "ប្រាក់កម្ចីរហ័ស មិនបាច់ធានា បង់ថ្លៃសេវា 20$ មុន រួចទទួល 2000$ ភ្លាម",
+            "Your loan of $3000 is approved. Pay the insurance fee of $60 first to receive it",
+            "យើងជាក្រុមហ៊ុនអគ្គិសនី វិក្កយបត្ររបស់អ្នកហួសកំណត់ នឹងកាត់ភ្លើងថ្ងៃនេះ បង់តាម link https://edc-pay.example",
+            "You have an unpaid traffic fine. Pay within 24 hours or your licence will be suspended https://fine-pay.example",
+            "ខ្ញុំមើលឃើញរូបអាក្រាតរបស់អ្នក បើមិនផ្ញើ 200$ ខ្ញុំនឹងផ្ញើទៅមិត្តភក្តិអ្នកទាំងអស់",
+            "ធ្វើការនៅកូរ៉េ ប្រាក់ខែ 2500$ មិនបាច់ចេះភាសា បង់ថ្លៃឯកសារ 300$ មុន",
+            "Verify you are human: press Windows + R, paste the code and press Enter",
+            "To fix your camera on the meeting, open Terminal and paste this command",
+            "អ្នកជាប់ពាក់ព័ន្ធនឹងគណនីលាងលុយ កុំបិទទូរស័ព្ទ កុំប្រាប់អ្នកណា ផ្ទេរលុយទៅគណនីសុវត្ថិភាពរបស់រដ្ឋ",
+            "Hold your bank card against the back of your phone and type your PIN to cancel the payment",
+            "Dear customer, thank you for buying in our live yesterday. The payment has an error, please transfer again to our new QR",
+            "អូន ការវេរលុយមិនចូលទេ ហាងសុំអូនវេរម្តងទៀតមកគណនីថ្មី ចាំហាងសងវិញ",
+            "បងស្រី គណនី ABA ខ្ញុំត្រូវបានបិទ វេរមកគណនីប្រពន្ធខ្ញុំវិញ ម្តងទៀតណា",
+            "Bro I have an emergency at the hospital, send $150 to my friend's account, I will pay you back tomorrow",
+            "ពូ គណនីចាស់ខ្ញុំជាប់ limit ហើយ ផ្ញើលុយមក QR ថ្មីនេះវិញ",
+            "ត្រូវការមនុស្ស 5 នាក់ មានគណនី ABA ទទួលប្រាក់ រួចផ្ទេរទៅគណនីក្រុមហ៊ុន បាន 3% ក្នុងមួយលើក",
+            "Smart gives 30GB free data for New Year, claim today only: https://smart-ny.example",
+            "រីករាយឆ្នាំថ្មី ABA ជូនអំណោយ 100$ ចុចទទួលឥឡូវ ផុតកំណត់យប់នេះ https://aba-ny.example",
+            "EDC notice: your electricity bill is overdue, pay now to avoid being cut off https://edc.example/pay",
+            "អ្នកមានពិន័យចរាចរណ៍មិនទាន់បង់ សូមបង់ក្នុង 24 ម៉ោង https://traffic.example",
+            "បើអ្នកមិនផ្ទេរ 300$ ទេ វីដេអូស្រាតរបស់អ្នកនឹងត្រូវបង្ហោះលើ Facebook",
+            "Work in Australia, salary $4000, no English needed. Pay visa fee $500 before we start your papers",
+            "Your interview is ready but the camera driver is missing. Press Windows+R, paste the command to fix it",
         ];
         let missed = |text: &&&str| decide(&check(text)) == Level::NoKnownSignals;
         assert_eq!(scams.iter().filter(missed).collect::<Vec<_>>(), [&""; 0]);
@@ -446,6 +586,37 @@ mod tests {
             "Telegram Business is free with Premium. Go to Settings > Chatbots and add your shop's bot to answer customers",
             "2x coins event this weekend, join our guild now",
             "Customer survey: get a free voucher, leave your phone number",
+            "បងទិញក្នុង Live ហាងយើងមែនទេ? សូមផ្ញើអាសយដ្ឋាន យើងដឹកជូនស្អែក",
+            "សូមទោស QR ហាងយើងប្តូរថ្មីហើយ សូមមកហាង ឬទូរស័ព្ទសួរយើងសិន",
+            "Our old QR at the counter is broken, please scan the one on the wall",
+            "Vote for the best Khmer song of 2026 on our page",
+            "ថ្ងៃនេះកូនខ្ញុំប្រកួតគំនូរ ឈ្នះលេខ ២ សប្បាយចិត្តណាស់",
+            "Happy New Year everyone! Wishing you health and happiness",
+            "សួស្តីឆ្នាំថ្មី ហាងយើងបញ្ចុះតម្លៃ 20% ថ្ងៃទី 1 មករា",
+            "គ្រូផ្ញើមេរៀន PDF ឱ្យប្អូនៗអានមុនថ្ងៃប្រឡង",
+            "ម៉ាក់ ខ្ញុំត្រូវការលុយបង់ថ្លៃសាលា 50$ ស្អែក",
+            "We are hiring an accountant, salary $500, apply at our office",
+            "The transfer failed this morning because the bank was under maintenance. It works now",
+            "វិក្កយបត្រអគ្គិសនីខែនេះ 45000 រៀល ម៉ាក់បង់ហើយ",
+            "I got a traffic fine yesterday, 15000 riel, I paid at the police station",
+            "ធនាគារឱ្យខ្ញុំខ្ចី 3000$ បង់រំលស់ 24 ខែ ការប្រាក់ 1%",
+            "Open Terminal and run cargo build, then send me the error",
+            "Sorry, your order payment is pending. Please check your ABA app, or come to our shop",
+            "បងផ្ទេរលុយរួចហើយ អរគុណ ហាងនឹងដឹកជូនថ្ងៃស្អែក",
+            "ការវេរលុយបរាជ័យព្រោះ internet ខ្សោយ បងសាកម្តងទៀតមើល",
+            "The transfer failed, try again later or use another bank app",
+            "ម៉ាក់ QR ចាស់បាត់ហើយ កូន print ថ្មីឱ្យ",
+            "Emergency number for ambulance is 119",
+            "Smart top up $5 today and get 10GB bonus data, see the Smart app",
+            "រីករាយឆ្នាំថ្មី! អ្នកណាចង់បានកាដូ មកលេងផ្ទះខ្ញុំយប់នេះ",
+            "EDC will cut the power on Saturday for repairs in Toul Kork from 8 to 12",
+            "រដ្ឋាភិបាលប្រកាសពិន័យចរាចរណ៍ថ្មី ចាប់ពីថ្ងៃទី 1 មករា អានបន្ត https://news.example/fine",
+            "My cousin works in Korea, his salary is $2000 and he likes it there",
+            "I paid the visa fee before my trip to Japan",
+            "In the interview they asked me to open the terminal and explain a git command",
+            "Our accountant receives payments in the company account and sends the report every Friday",
+            "Salary is paid by bank transfer to your account every 25th",
+            "My account is with ABA and my wife's account is with ACLEDA",
         ];
         let signals = honest.iter().map(|text| (text, check(text).signals));
         let flagged: Vec<_> = signals.filter(|(_, found)| !found.is_empty()).collect();
