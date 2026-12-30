@@ -72,7 +72,7 @@ const ABOUT_THE_BOT: [(&str, &str); 6] = [
 ];
 
 /// What Cambodia's ministries, police and National Bank warned about, from the pages named here.
-const WARNINGS: [(&str, &str); 19] = [
+const WARNINGS: [(&str, &str); 20] = [
     // https://cambodianess.com/article/one-click-total-control-cambodia-warns-of-telegram-malware-surge
     // https://www.vietnam.vn/en/campuchia-canh-bao-nguy-co-lua-dao-cong-nghe-cao-qua-telegram
     (
@@ -170,6 +170,13 @@ const WARNINGS: [(&str, &str); 19] = [
     (
         "electricity_bills",
         "The electricity company EDC warned about people who call or write in its name and ask for a transfer for a bill, a new meter or to keep the power on. Don't pay them. Check the bill in your bank's app or at an EDC office.",
+    ),
+    // https://cambodianess.com/article/banks-limit-transactions-amid-global-cyberattacks
+    // https://www.jianhuadaily.com/20261226/384452
+    // https://dap-news.com/national/2026/12/29/657960/
+    (
+        "bank_attacks",
+        "In late December the National Bank said attackers got into some banks and moved customers' money. For about two weeks from December 25, KHQR transfers between personal accounts at different banks are limited to 2 million riel each; bigger ones are done at a bank counter. Ignore offers to lift the limit or get you compensation. If money left your account without you, call your bank at once. Banks must cover losses caused by their own fault.",
     ),
 ];
 

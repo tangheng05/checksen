@@ -487,6 +487,9 @@ mod tests {
             ("quiz_prizes", "questions"),
             ("online_betting", "against the law"),
             ("electricity_bills", "electricity"),
+            ("bank_attacks", "2 million riel"),
+            ("bank_attacks", "offers to lift the limit"),
+            ("bank_attacks", "their own fault"),
         ] {
             let fact = FACTS.iter().find(|fact| fact.id == id);
             let fact = fact.unwrap_or_else(|| panic!("{id} is missing"));
@@ -510,7 +513,7 @@ mod tests {
         }
         // Each question costs this much, so it must not grow unnoticed.
         assert!(
-            WRITER_PROMPT.chars().count() < 20_500,
+            WRITER_PROMPT.chars().count() < 21_000,
             "{} characters",
             WRITER_PROMPT.chars().count()
         );

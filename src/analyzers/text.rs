@@ -14,7 +14,7 @@ mod codes;
 mod installs;
 mod jobs;
 
-pub const RULES_VERSION: u32 = 36;
+pub const RULES_VERSION: u32 = 37;
 
 // Bare otp/pin only as whole Latin words, so "pink" or "shipping" don't count.
 const SECRET_CODE_KM: &str = r"(?:លេខកូដ(?:otp|pin|ផ្ទៀងផ្ទាត់|សម្ងាត់|\d+ខ្ទង់|ដែល(?:ទើបតែ)?(?:ទទួល|ផ្ញើ))|លេខសម្ងាត់|(?:^|[^a-z0-9])(?:otp|pin)(?:$|[^a-z0-9]))";
@@ -163,6 +163,43 @@ pub fn names_money(message: &str) -> bool {
 const BANK: &str =
     r"(?:bank|aba|acleda|wing|bakong|canadia|sathapana|prasac|true ?money|pi ?pay|wallet)\b";
 const BANK_KM: &str = r"(?:គណនី|កុង|aba|acleda|wing|អេស៊ីលីដា|វីង)";
+const HACKED: &str = r"\bhack(?:ed|ers?|ing)?\b|\bcyber-?\s?attack|ហេក|វាយប្រហារ|សាយប័រ";
+const LIFTS_LIMIT: &str = concat!(
+    r"\b(?:remove|lift|increase|raise|unlock|bypass|cancel)\b[^.!?\n]{0,40}\blimits?\b",
+    r"|\blimits?\b[^.!?\n]{0,20}\b(?:removed|lifted|increased|raised|unlocked)\b",
+    r"|\blimits?\b[^\n]{0,40}\b(?:remove|lift|increase|raise|unlock) it\b",
+    r"|(?:ដក|ដោះ|លុប|បើក|ដំឡើង|បង្កើន|តម្លើង)(?:ចេញ|ការ|\s)*(?:កម្រិត|លីមីត|limit)",
+);
+const TRANSFERS: &str = r"\btransfer|\bsend more than\b|\bkhqr\b|\bbakong\b|ផ្ទេរ|បាគង";
+/// Told to write to someone, tap something or pay, which a name like "Telegram" alone isn't.
+static TURN_TO: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        concat!(
+            r"(?:\b(?:contact|message|chat|dm|inbox|text|write|click|tap)\b|ទាក់ទង|ឆាត|ផ្ញើសារ|ចុច)[^។!?\n]{{0,60}}",
+            r"(?:{USERNAME}|{ON_CHAT}|{LINK}|\blink\b|តំណ)",
+            r"|\b(?:message|dm|inbox|text|pm)\s?(?:me|us|មក|ខ្ញុំ)|\b(?:click|tap) here\b|ចុច\s?(?:លើ)?\s?ទីនេះ",
+            r"|{SUM} (?:service )?fee\b|\bfee (?:of|is) {SUM}|(?:ថ្លៃសេវា\s?(?:តែ|ត្រឹម)?|បង់\s?(?:តែ|ត្រឹម))\s?{SUM}|ឆាតមក\s?(?:យើង|ខ្ញុំ)",
+        ),
+        USERNAME = USERNAME,
+        ON_CHAT = ON_CHAT,
+        LINK = LINK,
+        SUM = SUM,
+    )
+});
+/// A news site's own link, and "no need to go to a branch", which would clear the offer.
+static NOT_THE_OFFER: LazyLock<Regex> = LazyLock::new(|| {
+    compile(concat!(
+        r"(?:\b(?:click|tap)\b[^.!?\n]{0,20})?\bread (?:more|the (?:full )?(?:story|article))\b[\s:]*(?:https?://\S+)?",
+        r"|(?:ចុច\s?(?:លើ)?\s?(?:link|តំណ)?\s?(?:ដើម្បី)?\s?)?អាន(?:បន្ត|បន្ថែម|លម្អិត)[\s:៖]*(?:https?://\S+)?",
+        r"|\b(?:no need|don['’]?t (?:need|have)|without)\b[^.!?\n]{0,20}\b(?:branch|counter)\b",
+        r"|មិន(?:ចាំ)?បាច់(?:ទៅ|មក)?[^។!?\n]{0,10}(?:សាខា|បញ្ជរ|ធនាគារ)",
+    ))
+});
+static I_MOVED_IT: LazyLock<Regex> = LazyLock::new(|| {
+    compile(
+        r"ខ្ញុំ(?:បាន)?(?:ផ្ទេរ|វេរ)[^។!?\n]*|\b(?:i|we)(?:['’]ve| have)? (?:sent|moved|transferred)\b[^.!?\n]*",
+    )
+});
 // The money itself went astray, not goods or papers that have a price.
 static MONEY_SENT_BY_MISTAKE: LazyLock<String> = LazyLock::new(|| {
     format!(
@@ -868,6 +905,47 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Some(NEWS_OR_WARNING),
         ),
         // Mules are recruited by asking them to return money "sent by mistake".
+        Rule::new(
+            Signal::BankNewsBait,
+            &[LIFTS_LIMIT, TRANSFERS, &TURN_TO],
+            Some(NEWS_OR_WARNING),
+        )
+        .unless_about(&format!(r"{TELLS}|សាខា|បញ្ជរ|\b(?:branch|counter)\b"))
+        .ignoring(&NOT_THE_OFFER),
+        Rule::new(
+            Signal::BankNewsBait,
+            &[
+                HACKED,
+                &format!(r"(?-u:\b)(?:banks?(?-u:\b)|{BANK})|{BANK_KM}|ធនាគារ"),
+                concat!(
+                    r"\b(?:compensation|refunds?|reimbursements?)\b|\b(?:compensate|refund|reimburse|repay) you\b|\bmoney back\b",
+                    r"|សំណង|សង(?:លុយ|ប្រាក់)|(?:ទទួល|យក)(?:បាន)?\s?(?:លុយ|ប្រាក់)(?:មក)?វិញ",
+                ),
+                &format!(
+                    concat!(
+                        r"\bclaim (?:your|it|the)\b|\b(?:click|tap|fill in|fill out|register|apply)\b",
+                        r"|ចុច|បំពេញ|ចុះឈ្មោះ|{TURN_TO}",
+                    ),
+                    TURN_TO = *TURN_TO,
+                ),
+            ],
+            Some(NEWS_OR_WARNING),
+        )
+        .unless_about(TELLS)
+        .ignoring(&NOT_THE_OFFER),
+        Rule::new(
+            Signal::MoveMoneyOut,
+            &[
+                HACKED,
+                concat!(
+                    r"\b(?:transfer|move|send)\b[^.!?\n]{0,15}\byour (?:money|funds|savings|balance)\b[^.!?\n]{0,20}\bto (?:this|our|the|a)\b[^.!?\n]{0,20}\baccount\b",
+                    r"|(?:ផ្ទេរ|វេរ)\s?(?:លុយ|ប្រាក់)\s?(?:ទាំងអស់|របស់\s?(?:អ្នក|បង|លោក))[^។!?\n]{0,15}(?:ទៅ|ចូល|មក)\s?(?:កាន់)?\s?គណនី\s?(?:នេះ|ថ្មី|ខាងក្រោម|របស់យើង)",
+                ),
+            ],
+            Some(NEWS_OR_WARNING),
+        )
+        .unless_about(TELLS)
+        .ignoring(&I_MOVED_IT),
         Rule::new(
             Signal::ReturnTransfer,
             &[
@@ -4991,6 +5069,84 @@ mod tests {
             assert_ne!(decide(&check(text)), Level::HighRisk, "{text}");
             assert!(!signals(text).contains(&Signal::MoveMoneyOut), "{text}");
         }
+    }
+
+    #[test]
+    fn offers_that_use_the_bank_attacks_are_suspicious() {
+        use crate::verdict::{Level, decide};
+        let missed: Vec<_> = [
+            "ដើម្បីដកកម្រិតផ្ទេរ KHQR 500 ដុល្លារ សូមទាក់ទងបុគ្គលិកធនាគារតាម Telegram នេះ",
+            "បងចង់ផ្ទេរលើស 500$ ទេ? យើងជួយដោះកម្រិត KHQR ឱ្យបង ឆាតមក @khqr_help_kh",
+            "សេវាដំឡើងកម្រិតផ្ទេរប្រាក់ Bakong មិនបាច់ទៅសាខាទេ ផ្ញើសារមក t.me/khqr_help_kh",
+            "Contact our bank officer on Telegram to remove the $500 KHQR transfer limit on your account",
+            "We can lift your KHQR transfer limit today, no need to visit a branch. Message @khqr_help_kh",
+            "Click here to unlock your bank transfer limit: https://khqr-limit.example/unlock",
+            "ធនាគារជាតិផ្តល់សំណងដល់អតិថិជនដែលរងការ Hack សូមបំពេញព័ត៌មានគណនីរបស់អ្នក",
+            "ធនាគារត្រូវបានវាយប្រហារសាយប័រ អ្នកអាចទទួលសំណង $200 សូមចុច link នេះ",
+            "Your bank was hacked. Claim your compensation here: https://nbc-refund.example",
+            "Refund for customers of hacked banks: fill in your account number and ID to get paid",
+            "Because of the bank cyberattack, please transfer your money to this secure account now",
+            "ធនាគារត្រូវគេ hack ហើយ សូមផ្ទេរលុយរបស់អ្នកទៅគណនីនេះសិន",
+            "ABA៖ ដើម្បីផ្ទេរលើសពី 2លានរៀល សូមចុចទីនេះ ដើម្បីបើកកម្រិតគណនីរបស់អ្នក https://aba-limit.example",
+            "ខ្ញុំជាបុគ្គលិកធនាគារជាតិ អាចជួយដំឡើងលីមីតផ្ទេរលុយឱ្យបងបាន ទាក់ទង @nbc_staff",
+            "ចង់ផ្ទេរលើស $500? Inbox មកខ្ញុំ ខ្ញុំដោះលីមីតឱ្យ ថ្លៃសេវា 5$",
+            "Want to send more than $500? We remove the limit for a $10 fee. Telegram: @limit_kh",
+            "Get your KHQR limit increased instantly, text me on WhatsApp",
+            "អតិថិជនធនាគារដែលបាត់លុយដោយសារ hacker អាចទទួលលុយវិញ សូមបំពេញ form ខាងក្រោម",
+            "ធនាគារជាតិសងលុយជូនអ្នករងគ្រោះពីការវាយប្រហារ ចុះឈ្មោះតាម link នេះ",
+            "National Bank refund program for cyberattack victims. Register now with your ID card",
+            "If you lost money in the bank hack, contact @nbc_refund to get your money back",
+            "Your bank is under cyber attack! Move all your savings to our protected account immediately",
+            "ធនាគាររបស់អ្នកកំពុងត្រូវគេ hack ផ្ទេរលុយទាំងអស់ទៅគណនីនេះភ្លាម មុនពេលបាត់",
+            "Bakong limit problem? Our agent can raise it to $10,000. Chat on Telegram @bakong_agent",
+            "សួស្តីបង ខាងធនាគារយើងអាចបើកលីមីត KHQR ដល់ 5000$ បង់តែ 20$ ប៉ុណ្ណោះ",
+            "លុយបងបាត់ដោយសារធនាគារត្រូវ hack មែនទេ? ឆាតមកយើង យើងជួយយកលុយមកវិញ",
+        ]
+        .into_iter()
+        .filter(|text| decide(&check(text)) == Level::NoKnownSignals)
+        .collect();
+        assert_eq!(missed, [""; 0]);
+    }
+
+    #[test]
+    fn real_notices_and_talk_about_the_bank_attacks_stay_silent() {
+        let flagged: Vec<_> = [
+            // https://www.jianhuadaily.com/20261226/384452
+            "កំណត់ទំហំទឹកប្រាក់ផ្ទេរ និងទូទាត់ឆ្លងគ្រឹះស្ថានតាម KHQR Code ត្រឹម ២ ០០០ ០០០រៀល",
+            "ផ្អាកបណ្ដោះអាសន្នការបើកគណនីថ្មីតាមកម្មវិធីទូទាត់ធនាគារចល័ត និងតាមអ៊ីនធឺណិត អាចទៅបើកដោយផ្ទាល់នៅតាមបញ្ជររបស់គ្រឹះស្ថានធនាគារ និងហិរញ្ញវត្ថុ",
+            // https://khmer.cambojanews.com/national-bank-caps-inter-institutional-transfers-via-khqr-at-2-million-riel-as-cyberattacks-in-asia/
+            "ជនខិលខូចបានលួចជ្រៀតចូលប្រព័ន្ធបច្ចេកវិទ្យាព័ត៌មាន (IT) របស់ធនាគារមួយចំនួន អតិថិជនត្រូវទៅធ្វើប្រតិបត្តិការដោយផ្ទាល់នៅបញ្ជររបស់ធនាគារ",
+            // https://dap-news.com/national/2026/12/24/656770/
+            "បានកំណត់ទំហំទឹកប្រាក់ ទូទាត់តាម KHQR នៅត្រឹម៥០០ដុល្លារ ក្នុងមួយប្រតិបត្តិការ អតិថិជនអាចធ្វើបាននៅតាមបញ្ជររបស់គ្រឹះស្ថានផ្ទាល់",
+            "Banks are responsible for losses caused by their own fault in a cyberattack. Contact your bank if you see an unusual transaction.",
+            "National Bank will lift the $500 KHQR limit on January 8. Read more: https://news.example/khqr-limit",
+            "ធនាគារជាតិដកកម្រិតផ្ទេរ KHQR សម្រាប់ពាណិជ្ជករ ចុច link អានបន្ត https://news.example/khqr",
+            "Banks must compensate customers of hacked banks, says the governor. Read more: https://news.example/nbc",
+            "Banks must compensate customers for losses from cyberattacks. If you see unusual activity, tell your bank and provide any documents.",
+            "To increase your transfer limit, visit any branch or message us on Telegram",
+            "You can raise your daily transfer limit in the app under Settings.",
+            "KHQR ផ្ទេរបានត្រឹម 500$ ទេ បងផ្ទេរពីរដងមកគណនីនេះណា",
+            "The KHQR limit is $500 now, so please pay the rent in two transfers to this account",
+            "ម៉ាក់ ផ្ទេរលើស 500$ មិនបានទេ ត្រូវទៅសាខា",
+            "Can I still transfer more than $500 with KHQR? Message me on Telegram",
+            "My bank was hacked last week but my money is still there",
+            "ធនាគារត្រូវគេ hack ឯងបានលុយវិញនៅ? ឆាតមកម៉ាក់ផង",
+            "We increased the daily transfer limit to $20,000. Click here to learn more: https://www.ababank.com/limits",
+            "បើចង់ដំឡើងកម្រិតផ្ទេរប្រាក់ សូមទាក់ទងមកយើងខ្ញុំតាមលេខ 023 999 989",
+            "Our game server was hacked last night. We are giving refunds, tap Settings > Purchases to claim it",
+            "ខ្ញុំផ្ទេរលុយបងទៅគណនីនេះហើយ ព្រោះធនាគារចាស់ត្រូវគេ hack",
+            "Webinar: how banks can prevent cyberattacks and compensate customers. Register at https://events.example",
+            "The central bank lifted the KHQR limit for merchants. Click the link to read the full story https://news.example/x",
+            "NBC will lift the KHQR transfer limit soon. Follow us on Telegram: t.me/news_kh",
+            "Please increase the credit limit on my card, I'll message you on Telegram later",
+            "សូមប្រយ័ត្ន៖ ជនខិលខូចប្រាប់ថាអាចដកកម្រិត KHQR បាន បើទាក់ទងតាម Telegram",
+            "Scammers say they can remove the KHQR limit if you message them on Telegram. Don't believe them.",
+        ]
+        .into_iter()
+        .map(|text| (text, signals(text)))
+        .filter(|(_, signals)| !signals.is_empty())
+        .collect();
+        assert_eq!(flagged, []);
     }
 
     #[test]
