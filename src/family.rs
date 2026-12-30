@@ -2,6 +2,7 @@
 //! Both must agree, and either can stop it. Nothing here may log who they are.
 
 pub mod alert;
+mod card;
 pub mod changes;
 pub mod told;
 
@@ -13,8 +14,8 @@ use futures::future::join_all;
 use moka::sync::Cache;
 use teloxide::prelude::*;
 use teloxide::types::{
-    BusinessConnectionId, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Me, MessageId,
-    ParseMode,
+    BusinessConnectionId, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, InputFile,
+    InputMedia, InputMediaPhoto, Me, MessageId, ParseMode,
 };
 use url::Url;
 
@@ -342,10 +343,9 @@ pub async fn handle_callback(
         match store.stop_link(id, user).await {
             Ok(Some(link)) => {
                 press::answer(answer()).await;
-                let page = edit(words::STOPPED.get(lang).to_owned());
-                let shown = bot::send(page.reply_markup(one(button(lang)))).await;
+                let shown = show_stopped(&bot, message, lang).await;
                 ended(&bot, &link, user, &services).await;
-                return shown.map(drop);
+                return shown;
             }
             Ok(None) => &words::NOT_ACTIVE,
             Err(error) => failed(&error, "could not stop a family link"),
@@ -409,11 +409,10 @@ async fn joined(
     };
     let helper = name(bot, link.helper).await;
     let text = words::accepted(&helper, guard_on, lang);
-    let edit = bot
-        .edit_message_text(page.chat.id, page.id, text)
-        .parse_mode(ParseMode::Html)
-        .link_preview_options(Banner::Connected.above(lang));
-    let shown = bot::send(edit.reply_markup(next(lang))).await.map(drop);
+    let theirs = language(link.helper, services).await;
+    let photos = card::Photos::of(bot, link.helper, link.protected, services).await;
+    let (card, their_card) = tokio::join!(photos.card(lang), photos.card(theirs));
+    let shown = show_connected(bot, page, text, card, next(lang), lang).await;
     if !guard_on {
         let steps = private::send_steps(bot, page.chat.id, None, lang, &services.owners);
         if let Err(error) = steps.await {
@@ -421,10 +420,81 @@ async fn joined(
             tracing::debug!(error, "could not send the guard steps");
         }
     }
-    let theirs = language(link.helper, services).await;
     let text = words::they_accepted(person, link.label, guard_on, theirs);
-    tell(bot, link.helper, text, Some(next(theirs))).await;
+    tell_connected(bot, link.helper, text, their_card, next(theirs)).await;
     shown
+}
+
+/// Turns the invite into the family card, or into the plain banner without one.
+async fn show_connected(
+    bot: &Bot,
+    page: &Message,
+    text: String,
+    card: Option<Vec<u8>>,
+    keyboard: InlineKeyboardMarkup,
+    lang: Lang,
+) -> ResponseResult<()> {
+    if let Some(card) = card {
+        let photo = InputMediaPhoto::new(InputFile::memory(card).file_name("family.jpg"))
+            .caption(text.clone())
+            .parse_mode(ParseMode::Html);
+        let edit = bot
+            .edit_message_media(page.chat.id, page.id, InputMedia::Photo(photo))
+            .reply_markup(keyboard.clone());
+        match bot::send(edit).await {
+            Ok(_) => return Ok(()),
+            Err(error) => no_card(&error),
+        }
+    }
+    let edit = bot
+        .edit_message_text(page.chat.id, page.id, text)
+        .parse_mode(ParseMode::Html)
+        .link_preview_options(Banner::Connected.above(lang));
+    bot::send(edit.reply_markup(keyboard)).await.map(drop)
+}
+
+async fn tell_connected(
+    bot: &Bot,
+    helper: u64,
+    text: String,
+    card: Option<Vec<u8>>,
+    keyboard: InlineKeyboardMarkup,
+) {
+    if let Some(card) = card {
+        let photo = bot
+            .send_photo(
+                UserId(helper),
+                InputFile::memory(card).file_name("family.jpg"),
+            )
+            .caption(text.clone())
+            .parse_mode(ParseMode::Html)
+            .reply_markup(keyboard.clone());
+        match bot::send(photo).await {
+            Ok(_) => return,
+            Err(error) => no_card(&error),
+        }
+    }
+    tell(bot, helper, text, Some(keyboard)).await;
+}
+
+fn no_card(error: &teloxide::RequestError) {
+    let error = errors::telegram(error);
+    tracing::debug!(error, "could not send a family card");
+}
+
+/// Replaces the page whose Stop was tapped. A family card goes away with both its photos.
+async fn show_stopped(bot: &Bot, page: &Message, lang: Lang) -> ResponseResult<()> {
+    let (text, keyboard) = (words::STOPPED.get(lang), one(button(lang)));
+    if page.photo().is_none() {
+        let edit = bot.edit_message_text(page.chat.id, page.id, text);
+        return bot::send(edit.reply_markup(keyboard)).await.map(drop);
+    }
+    bot::send(bot.send_message(page.chat.id, text).reply_markup(keyboard)).await?;
+    if let Err(error) = bot::send(bot.delete_message(page.chat.id, page.id)).await {
+        let error = errors::telegram(&error);
+        tracing::debug!(error, "could not delete a family card");
+    }
+    Ok(())
 }
 
 /// Tells the other person that a link ended, but not why.
@@ -802,6 +872,102 @@ pub(crate) mod tests {
         taps(&bot, &two, two.protected, &yes).await;
         assert_eq!(pop_ups(&calls).last().unwrap(), words::GONE.get(EN));
         assert_eq!(two.store().people_of(two.helper).await.unwrap().len(), 1);
+    }
+
+    fn sent_card(body: &Value) -> Value {
+        let chat: i64 = body["chat_id"].as_str().unwrap().parse().unwrap();
+        ok(json!({"message_id": 60, "date": 1,
+            "chat": {"id": chat, "type": "private", "first_name": "x"},
+            "photo": [{"file_id": "p", "file_unique_id": "p", "file_size": 9,
+                "width": 1280, "height": 720}]}))
+    }
+
+    #[tokio::test]
+    async fn the_card_goes_only_to_the_two_people() {
+        let Some(two) = two().await else { return };
+        let others = accepts(two.helper);
+        let (bot, calls) = telegram(move |method, body| match method {
+            "editMessageMedia" | "sendPhoto" => sent_card(body),
+            _ => others(method, body),
+        })
+        .await;
+        let code = two.invited().await;
+        taps(&bot, &two, two.protected, &format!("{YES}{code}")).await;
+
+        let mut asked: Vec<_> = calls.of("getUserProfilePhotos");
+        asked.sort_by_key(|body| body["user_id"].as_u64());
+        let asked: Vec<_> = asked.iter().map(|body| &body["user_id"]).collect();
+        assert_eq!(asked, [two.helper, two.protected]);
+        let [shown] = &calls.of("editMessageMedia")[..] else {
+            panic!("one card on the page")
+        };
+        assert_eq!(shown["chat_id"], two.protected.to_string());
+        assert!(shown["media"].as_str().unwrap().contains(HELPER));
+        let [told] = &calls.of("sendPhoto")[..] else {
+            panic!("one card to the helper")
+        };
+        assert_eq!(told["chat_id"], two.helper.to_string());
+        let text = words::they_accepted(PROTECTED, Label::Mum, false, EN);
+        assert_eq!(told["caption"], text);
+        assert!(told["reply_markup"].as_str().unwrap().contains(STOP));
+        assert!(calls.of("editMessageText").is_empty());
+        assert!(texts(&calls, "sendMessage", two.helper).is_empty());
+    }
+
+    #[tokio::test]
+    async fn no_card_falls_back_to_the_banner() {
+        let Some(two) = two().await else { return };
+        let others = accepts(two.helper);
+        let (bot, calls) = telegram(move |method, body| match method {
+            "editMessageMedia" | "sendPhoto" => {
+                json!({"ok": false, "error_code": 400, "description": "Bad Request"})
+            }
+            _ => others(method, body),
+        })
+        .await;
+        let code = two.invited().await;
+        taps(&bot, &two, two.protected, &format!("{YES}{code}")).await;
+        let page = calls.of("editMessageText").remove(0);
+        assert_eq!(page["text"], words::accepted(HELPER, false, EN));
+        let banner = page["link_preview_options"]["url"].as_str().unwrap();
+        assert!(banner.contains("connected-en"));
+        assert_eq!(texts(&calls, "sendMessage", two.helper).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_invite_never_shows_a_photo() {
+        let Some(two) = two().await else { return };
+        let (bot, calls) = two.telegram().await;
+        let text = format!("/start {INVITED}{}", two.invited().await);
+        says(&bot, &two, two.protected, "private", &text).await;
+        assert!(calls.of("getUserProfilePhotos").is_empty());
+        assert!(calls.of("sendPhoto").is_empty());
+        let page = calls.of("sendMessage").remove(0);
+        assert!(page["link_preview_options"]["url"].is_null());
+    }
+
+    #[tokio::test]
+    async fn stop_takes_the_card_with_both_photos_away() {
+        let Some(two) = two().await else { return };
+        let (bot, calls) = two.telegram().await;
+        let data = format!("{STOP}{}", two.linked().await.id);
+        let update = read(&json!({"update_id": 2, "callback_query": {
+            "id": "q", "chat_instance": "i", "data": data,
+            "from": {"id": two.protected, "is_bot": false, "first_name": PROTECTED},
+            "message": {
+                "message_id": 61, "date": 1, "caption": "page",
+                "photo": [{"file_id": "p", "file_unique_id": "p", "file_size": 9,
+                    "width": 1280, "height": 720}],
+                "chat": {"id": two.protected, "type": "private", "first_name": PROTECTED},
+                "from": bot::tests::me().user,
+                "reply_markup": {"inline_keyboard": [[{"text": "x", "callback_data": data}]]},
+            },
+        }}));
+        dispatch(&bot, &two.services, vec![update]).await;
+        assert_eq!(calls.of("deleteMessage")[0]["message_id"], 61);
+        let said = texts(&calls, "sendMessage", two.protected);
+        assert_eq!(said, [words::STOPPED.get(EN)]);
+        assert!(two.store().people_of(two.helper).await.unwrap().is_empty());
     }
 
     #[tokio::test]

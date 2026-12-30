@@ -3331,11 +3331,19 @@ async fn fetch(
     services: &Services,
     progress: &Progress<'_>,
 ) -> anyhow::Result<Vec<u8>> {
-    // Asking for a file can save it to the disk, where a private one must not stay.
-    anyhow::ensure!(
-        progress.care != Care::Private || services.downloads.deletes().await,
-        "files can't be deleted"
-    );
+    match progress.care {
+        Care::Private => fetch_private(bot, id, services).await,
+        _ => fetch_any(bot, id, services).await,
+    }
+}
+
+/// Asking for a file can save it to the disk, where a private one must not stay.
+pub async fn fetch_private(bot: &Bot, id: &FileId, services: &Services) -> anyhow::Result<Vec<u8>> {
+    anyhow::ensure!(services.downloads.deletes().await, "files can't be deleted");
+    fetch_any(bot, id, services).await
+}
+
+async fn fetch_any(bot: &Bot, id: &FileId, services: &Services) -> anyhow::Result<Vec<u8>> {
     let file = bot.get_file(id.clone()).await?;
     // A local Bot API server saves the file itself and returns its absolute path.
     if file.path.starts_with('/') {
