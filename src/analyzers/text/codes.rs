@@ -18,7 +18,7 @@ const THING: &str = concat!(
 );
 const THING_KM: &str = concat!(
     r"(?:សណ្ឋាគារ|ផ្ទះសំណាក់|បន្ទប់|ការកក់|ទ្វារ|របង|ទូ(?:ដាក់|សុវត្ថិភាព|ដែក|ខោអាវ|អីវ៉ាន់)|ហិប|សោ(?:កង់|ទ្វារ|ទូ|ម៉ូតូ|វ៉ាលី|របង)|មេសោ|វ៉ាលី|ឃ្លាំង|អគារ|ផ្ទះ",
-    r"|ម៉ាស៊ីន|ទូរទស្សន៍|កង់|ម៉ូតូ|ឡាន|ថេប្លេត|កុំព្យូទ័រ|សំបុត្រ|បណ្ណាល័យ|បញ្ចុះតម្លៃ|netflix|ipad|ប្រៃសណីយ៍|សាខា|ហាង|គ្លីនិក|មន្ទីរពេទ្យ|ឱសថស្ថាន)",
+    r"|ម៉ាស៊ីន|ទូរទស្សន៍|កង់|ម៉ូតូ|ឡាន|ថេប្លេត|កុំព្យូទ័រ|សំបុត្រ|បណ្ណាល័យ|បញ្ចុះតម្លៃ|netflix|ipad|ប្រៃសណីយ៍|ទំនិញ|ផលិតផល|សាខា|ហាង|គ្លីនិក|មន្ទីរពេទ្យ|ឱសថស្ថាន)",
 );
 /// What thieves say a code is for when an app has just sent it.
 const EXCUSE: &str = r"(?:parcel|package|delivery|order|taxi|class|lesson|course|quiz|exam|meeting|zoom|kahoot|game|event|party)";
@@ -314,6 +314,23 @@ pub(super) fn names_a_code(text: &Normalized) -> bool {
 
 /// Leaves out the codes that open no account, such as a door's or a booking's.
 pub(super) fn leave_out_everyday(text: &Normalized) -> Normalized {
+    // "Send me your QR code and I'll transfer it", but never the one that opens Telegram.
+    static QR_CODE: LazyLock<Regex> =
+        LazyLock::new(|| compile(r"(?:kh)?qr\s?(?:code|កូដ)?|(?:លេខ)?(?:កូដ|code)\s?(?:kh)?qr"));
+    static PAYS_YOU: LazyLock<Regex> = LazyLock::new(|| {
+        compile(concat!(
+            r"\b(?:i|we)(?:['’]ll| will| can|['’]d like to| want to)? (?:pay|transfer|send)(?: (?:it|you|the|money|payment|to you))*\b",
+            r"|(?:ខ្ញុំ|យើង)\s?(?:នឹង|អាច|ចង់)?\s?(?:ផ្ទេរ|វេរ|បង់|បាញ់|ផ្ញើ)\s?(?:លុយ|ប្រាក់|ជូន|ឱ្យ)",
+        ))
+    });
+    static OPENS_ACCOUNT: LazyLock<Regex> = LazyLock::new(|| {
+        compile(&format!(
+            r"telegram|whatsapp|facebook|{LOGS_IN_KM}|log ?-?in|otp|pin|verif|sms|ផ្ទៀងផ្ទាត់|សម្ងាត់|ខ្ទង់"
+        ))
+    });
+    let about_paying = text.matches(&PAYS_YOU) && !text.matches(&OPENS_ACCOUNT);
+    let paid = about_paying.then(|| text.leaving_out(&QR_CODE));
+    let text = paid.as_ref().unwrap_or(text);
     static AN_ACCOUNTS: LazyLock<Regex> = LazyLock::new(|| {
         compile(&format!(
             concat!(

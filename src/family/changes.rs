@@ -4,7 +4,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use teloxide::RequestError;
 use teloxide::prelude::*;
 use teloxide::types::InlineKeyboardMarkup;
 use tokio::time::MissedTickBehavior;
@@ -45,14 +44,20 @@ async fn tell_due(bot: &Bot, store: &Store, services: &Arc<Services>) {
                     return;
                 }
             };
-            let Some(link) = link else { continue };
-            if !tell_news(bot, news, &link, services).await {
+            let Some(link) = link.filter(|link| !services.family.is_stopped(link)) else {
+                continue;
+            };
+            let unnoted = &services.family.unnoted;
+            let sent = unnoted.contains_key(&(news, link.id));
+            if !sent && !tell_news(bot, news, &link, services).await {
                 continue;
             }
+            unnoted.insert((news, link.id), ());
             if let Err(error) = store.told_news(news, link.id).await {
                 tracing::warn!(error = errors::any(&error), "could not note family news");
                 return;
             }
+            unnoted.invalidate(&(news, link.id));
         }
     }
 }
@@ -78,7 +83,7 @@ async fn tell_news(bot: &Bot, news: News, link: &Link, services: &Arc<Services>)
             true
         }
         // Telegram's own no would be the same every minute.
-        Err(error) => matches!(error, RequestError::Api(_)),
+        Err(error) => errors::is_the_chats(&error),
         Ok(()) => true,
     }
 }
@@ -207,6 +212,30 @@ mod tests {
         tell_due(&bot, two.store(), &two.services).await;
         let told = texts(&calls, "sendMessage", two.helper).pop();
         assert_eq!(told, Some(words::guard_is_off(Label::Mum, EN)));
+    }
+
+    #[tokio::test]
+    async fn news_is_not_sent_again_or_after_a_stop() {
+        let _turn = DUE.lock().await;
+        let Some((two, bot, calls)) = linked().await else {
+            return;
+        };
+        guard(&two, &bot, true).await;
+        guard(&two, &bot, false).await;
+        two.store().age_family(two.protected, "11 minutes").await;
+        let link = two.store().people_of(two.helper).await.unwrap().remove(0);
+        let before = texts(&calls, "sendMessage", two.helper).len();
+        two.services.family.stopped(link.id, two.helper);
+        tell_due(&bot, two.store(), &two.services).await;
+        two.services
+            .family
+            .stopped
+            .invalidate(&(link.id, two.helper));
+        let sent = (News::GuardOff, link.id);
+        two.services.family.unnoted.insert(sent, ());
+        tell_due(&bot, two.store(), &two.services).await;
+        assert_eq!(texts(&calls, "sendMessage", two.helper).len(), before);
+        assert!(!two.services.family.unnoted.contains_key(&sent));
     }
 
     #[tokio::test]

@@ -24,7 +24,7 @@ use checksen::verdict::{Lang, Text};
 use crate::banner::Banner;
 use crate::bot::{self, Services};
 use crate::store::Store;
-use crate::store::family::{Accepted, Link};
+use crate::store::family::{Accepted, Link, News};
 use crate::{errors, press, private, share, store};
 
 /// What `/start` gets from an invite, before its code.
@@ -57,6 +57,8 @@ pub struct Family {
     stopped: Cache<(i64, u64), ()>,
     /// Replies whose "Tell my family" was already tapped.
     told: Cache<(u64, MessageId), ()>,
+    /// News that was sent but couldn't be noted, so it isn't sent every minute.
+    unnoted: Cache<(News, i64), ()>,
 }
 
 impl Default for Family {
@@ -70,6 +72,7 @@ impl Default for Family {
                 .max_capacity(100_000)
                 .time_to_live(LINKS_KEPT_FOR)
                 .build(),
+            unnoted: Cache::builder().max_capacity(100_000).build(),
             stopped: Cache::builder()
                 .max_capacity(100_000)
                 .time_to_live(STOPPED_FOR)

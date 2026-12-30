@@ -2587,8 +2587,8 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "This message tells you to update Telegram from a link or file. It could be a harmful app. Update only from Google Play, the App Store or telegram.org.",
         ),
         Signal::FakeAid => (
-            "សារនេះថាអ្នកអាចទទួលបានជំនួយពីរដ្ឋ រួចសុំព័ត៌មានផ្ទាល់ខ្លួនរបស់អ្នក។ កុំបំពេញ ហើយកុំផ្ញើលេខកូដ។ សូមសួរសាលាឃុំ ឬសង្កាត់របស់អ្នកសិន។",
-            "This message says you can get government aid, then asks for your personal details. Don't fill anything in, and don't send a code. Ask your commune office first.",
+            "សារនេះថាអ្នកអាចទទួលបានជំនួយពីរដ្ឋ រួចសុំព័ត៌មានផ្ទាល់ខ្លួន ឬឱ្យចុច link។ កុំបំពេញ ហើយកុំផ្ញើលេខកូដ។ សូមសួរសាលាឃុំ ឬសង្កាត់របស់អ្នកសិន។",
+            "This message says you can get government aid, then asks for your details or sends you to a link. Don't fill anything in, and don't send a code. Ask your commune office first.",
         ),
         Signal::PaidProtection => (
             "សារនេះលក់សេវាការពារគណនី ឬយកគណនីដែលត្រូវគេ hack មកវិញ។ គ្មានអ្នកណាក្រៅពី Facebook ឬ Telegram អាចធានារឿងនេះបានទេ។ កុំផ្ញើលុយ ឬ password។",

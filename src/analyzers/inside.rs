@@ -133,18 +133,7 @@ pub fn look(kind: FileKind, bytes: &[u8]) -> Inside {
         FileKind::Archive => archive(bytes),
         FileKind::Document => {
             let _room = pictures::room(ENTRY_ROOM, &mut Instant::now());
-            Inside {
-                signals: [
-                    (has_macros(bytes), Signal::MacroDocument),
-                    (loads_on_open(bytes), Signal::LoadsOnOpen),
-                    (holds_program(bytes), Signal::ProgramInArchive),
-                ]
-                .into_iter()
-                .filter_map(|(found, signal)| found.then_some(signal))
-                .collect(),
-                locked: is_locked_office(bytes),
-                ..Inside::default()
-            }
+            document(bytes)
         }
         FileKind::Pdf => pdf(bytes),
         FileKind::WebPage => {
@@ -153,6 +142,20 @@ pub fn look(kind: FileKind, bytes: &[u8]) -> Inside {
             web_page(bytes)
         }
         _ => Inside::default(),
+    }
+}
+
+pub(super) fn document(bytes: &[u8]) -> Inside {
+    let signals = [
+        (has_macros(bytes), Signal::MacroDocument),
+        (loads_on_open(bytes), Signal::LoadsOnOpen),
+        (holds_program(bytes), Signal::ProgramInArchive),
+    ];
+    let found = signals.into_iter().filter(|(found, _)| *found);
+    Inside {
+        signals: found.map(|(_, signal)| signal).collect(),
+        locked: is_locked_office(bytes),
+        ..Inside::default()
     }
 }
 
@@ -166,7 +169,12 @@ fn app(bytes: &[u8]) -> Inside {
         app = single_app(bytes);
     }
     let found = nested::apps(bytes);
-    if !is_bundle && !found.apps.is_empty() {
+    let is_risky = |app: &Inside| !app.powers.is_empty();
+    // Some honest apps carry a small helper app.
+    if !is_bundle
+        && (found.apps.iter().any(is_risky)
+            || !found.apps.is_empty() && app.powers.contains(&Power::InstallsApps))
+    {
         app.signals.push(Signal::ProgramInArchive);
     }
     app.cut |= found.entries.cut;
@@ -242,6 +250,10 @@ fn archive(bytes: &[u8]) -> Inside {
     for app in std::mem::take(&mut nested.apps) {
         inside.add(app);
     }
+    inside.add(Inside {
+        signals: std::mem::take(&mut nested.signals),
+        ..Inside::default()
+    });
     inside.nested = nested;
     let mut started = Instant::now();
     // Opened once, since finding each page by name in a new copy takes minutes in a zip of thousands.
@@ -650,7 +662,7 @@ static PAGE_LINK: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid regex")
 });
 
-fn web_page(bytes: &[u8]) -> Inside {
+pub(super) fn web_page(bytes: &[u8]) -> Inside {
     let html = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_HTML_BYTES)]);
     let mut signals = link::html_signals(&html);
     // A saved login page that posts to a website is how phishing kits send what's typed;

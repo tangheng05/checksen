@@ -9,10 +9,23 @@ const PERSONAL: &str = concat!(
 const PAY: &str =
     r"\b(?:pay|send|transfer|deposit)\b|\b(?:usdt|bitcoin|btc)\b|បង់|ផ្ទេរ|វេរ|ផ្ញើ\s?(?:លុយ|ប្រាក់)";
 
+/// A quarter or half of a year, which ends like "gold".
+static NOT_GOLD: LazyLock<Regex> = LazyLock::new(|| compile("ត្រីមាស|ឆមាស"));
+
+/// Khmer letters touch the English words beside them.
+fn beside_khmer(pattern: &str) -> String {
+    let plain = pattern.replace(r"(?-u:\b)", r"\b");
+    plain.replace(r"\b", r"(?-u:\b)")
+}
+
 pub(super) fn rules() -> Vec<Rule> {
     let quiet = format!("{NEWS_OR_WARNING}|{NEVER_SHARE}");
     let told = |rule: Rule| rule.unless_about(TELLS);
-    let new = |signal, all: &[&str]| told(Rule::new(signal, all, Some(&quiet)));
+    let new = |signal, all: &[&str]| {
+        let all: Vec<_> = all.iter().map(|pattern| beside_khmer(pattern)).collect();
+        let all: Vec<_> = all.iter().map(String::as_str).collect();
+        told(Rule::new(signal, &all, Some(&quiet)))
+    };
     vec![
         new(
             Signal::FakeAid,
@@ -24,17 +37,18 @@ pub(super) fn rules() -> Vec<Rule> {
             ],
         )
         .unless_about(&format!(
-            r"{TELLS}|\bcommune\b|\bsangkat\b|\bidpoor\b|សាលា\s?(?:ឃុំ|សង្កាត់|ក្រុង|ស្រុក)|សមធម៌|\.gov\.kh"
-        )),
+            r"{TELLS}|\bcommune\b|\bsangkat\b|\bidpoor\b|សាលា\s?(?:ឃុំ|សង្កាត់|ក្រុង|ស្រុក)|សមធម៌|\.gov\.kh|\bfirst aid\b"
+        ))
+        .ignoring(&NOT_THE_OFFER),
         new(
             Signal::PaidProtection,
             &[
                 r"\b(?:facebook|telegram|tiktok|instagram|page)\b|ហ្វេសប៊ុក|តេឡេក្រាម|ទីកតុក|ផេក|page",
                 concat!(
-                    r"\bprotect (?:your|you|the)\b[^.!?\n]{0,60}\b(?:hack\w*|report\w*|ban\w*|disabl\w*)\b",
+                    r"\bprotect (?:your|you|the)\b[^.!?\n]{0,60}\b(?:hack\w*|report\w*|ban(?:s|ned|ning)?|disabl\w*)\b",
                     r"|\b(?:recover|restore|get back|unlock)\b[^.!?\n]{0,40}\b(?:hacked|disabled|banned|lost|stolen)\b[^.!?\n]{0,20}\b(?:account|page|facebook|telegram)\b",
                     r"|(?:សេវា|ទទួល)\s?(?:ជួយ\s?)?ការពារ[^។!?\n]{0,60}(?:hack|ហេក|report|រាយការណ៍|បិទ)",
-                    r"|(?:សង្គ្រោះ|យក|ដោះ)[^។!?\n]{0,60}(?:hack|ហេក|បាត់|ជាប់|disable)[^។!?\n]{0,30}(?:មកវិញ|វិញ)",
+                    r"|(?:សង្គ្រោះ|យក|ដោះ)[^។!?\n]{0,40}(?:គណនី|page|ផេក|facebook|telegram|tiktok)[^។!?\n]{0,40}(?:hack|ហេក|បាត់|ជាប់|disable)[^។!?\n]{0,30}(?:មកវិញ|វិញ)",
                     r"|(?:hack|ហេក|disable)\w*[^។\n]{0,20}(?:យើង|សេវា)[^។\n]{0,20}(?:យក|សង្គ្រោះ|ដោះ)[^។\n]{0,20}វិញ",
                 ),
                 &format!(
@@ -46,23 +60,24 @@ pub(super) fn rules() -> Vec<Rule> {
             Signal::HandOverCash,
             &[
                 concat!(
-                    r"\b(?:hand|give|deliver|pass|surrender)\b[^.!?\n]{0,30}\b(?:cash|gold|jewel\w*|it|them)\b[^.!?\n]{0,30}\b(?:to|with) (?:our|the|an?|my) (?:\w+ )?(?:officers?|agents?|police|inspectors?|investigators?|staff|courier)\b",
+                    r"\b(?:hand|give|deliver|pass|surrender)\b[^.!?\n]{0,30}\b(?:cash|gold|jewel\w*|it|them)\b[^.!?\n]{0,30}\b(?:to|with) (?:our|the|an?|my) (?:\w+ )?(?:officers?|agents?|police|inspectors?|investigators?)\b",
                     r"|\b(?:officers?|agents?|police|inspectors?|investigators?)\b[^.!?\n]{0,60}\b(?:collect|pick up|take|receive) (?:the |your |all )*(?:cash|gold|jewel\w*)\b",
                     r"|\b(?:officers?|agents?|police|inspectors?|investigators?)\b[^\n]{0,80}\b(?:hand|give|pass) (?:him|her|them) (?:all )?(?:the |your )?(?:cash|gold|jewel\w*)\b",
-                    r"|(?:ប្រគល់|ជូន|ឱ្យ)[^។!?\n]{0,30}(?:មន្ត្រី|ប៉ូលិស|នគរបាល|ភ្នាក់ងារ|តំណាង|បុគ្គលិក)(?:របស់)?(?:យើង)?",
+                    r"|(?:ប្រគល់|ជូន|ឱ្យ)[^។!?\n]{0,30}(?:មន្ត្រី|ប៉ូលិស|នគរបាល|ភ្នាក់ងារ|តំណាង)(?:របស់)?(?:យើង)?",
                 ),
                 r"\b(?:cash|gold|jewel\w*)\b|លុយ\s?សុទ្ធ|សាច់\s?ប្រាក់|មាស",
                 concat!(
-                    r"\b(?:investigat\w+|inspect\w*|money laundering|case|evidence|to verify|verification)\b|\b(?:to|at) your (?:house|home|door)\b",
+                    r"\b(?:investigat\w+|inspect\w*|money laundering|(?:the|your|this) case|evidence|to verify|verification)\b|\b(?:to|at) your (?:house|home|door)\b",
                     r"|ផ្ទៀងផ្ទាត់|ស៊ើបអង្កេត|ពិនិត្យ|លាងលុយ|សំណុំរឿង|ភស្តុតាង|(?:ដល់|ទៅ|មក)\s?ផ្ទះ",
                 ),
             ],
         )
-        .unless_about(&format!(r"{TELLS}|\breceipt\b|បង្កាន់ដៃ")),
+        .unless_about(&format!(r"{TELLS}|\breceipt\b|បង្កាន់ដៃ"))
+        .ignoring(&NOT_GOLD),
         // Sends every call to another number; turning that off starts with "##" and names no number.
         told(Rule::new(
             Signal::ForwardsCalls,
-            &[r"(?:^|[^*#\d])\*{1,2}(?:21|61|62|67|002|004|401)\*\s?\+?\d[\d ]{6,}"],
+            &[r"(?:^|[^*#\d])\*{1,2}(?:21|61|62|67|002|004|401)\*\s?\+?\d[\d -]{6,}"],
             None,
         )),
         new(
@@ -70,7 +85,7 @@ pub(super) fn rules() -> Vec<Rule> {
             &[
                 r"\bchat automation\b|\bsecretary mode\b|\bbusiness (?:chat ?)?bots?\b|\bsettings\b[^.!?\n]{0,60}\bchat ?bots?\b|\bchat ?bots? (?:in|under) settings\b",
                 r"\b(?:connect|add|allow|enable|link)\b|ភ្ជាប់|អនុញ្ញាត|បន្ថែម|បើក",
-                r"\b(?:gifts?|premium|free|rewards?|prizes?|bonus|earn)\b|ឥតគិតថ្លៃ|រង្វាន់|កាដូ|អំណោយ",
+                r"\b(?:gifts?|free (?:telegram )?premium|premium (?:for )?free|rewards?|prizes?|bonus|earn)\b|premium\s?ឥតគិតថ្លៃ|រង្វាន់|កាដូ|អំណោយ",
             ],
         ),
         new(
@@ -107,7 +122,7 @@ pub(super) fn rules() -> Vec<Rule> {
         )
         // A shop's own QR is there for customers to scan.
         .unless_about(&format!(
-            r"{TELLS}|\b(?:customers?|buyers?|clients?|people|them) (?:can |to |will )?(?:scan|pay)|\bmy (?:qr|khqr)\b|(?:អតិថិជន|ភ្ញៀវ|អ្នកទិញ|គេ)\s?(?:អាច\s?)?ស្កេន|អាប់"
+            r"{TELLS}|\b(?:customers?|buyers?|clients?|people|them) (?:can |to |will )?(?:scan|pay)|\bcash ?back\b|(?:អតិថិជន|ភ្ញៀវ|អ្នកទិញ|គេ|គាត់)\s?(?:អាច\s?)?ស្កេន|(?:លុយ|ប្រាក់)\s?(?:អាប់|ត្រឡប់)"
         )),
         new(
             Signal::RomanceBait,
@@ -121,7 +136,7 @@ pub(super) fn rules() -> Vec<Rule> {
                     r"|ស៊ីរី|យេម៉ែន|អ៊ីរ៉ាក់|អាហ្វហ្គានីស្ថាន|អ៊ុយក្រែន|សមរភូមិ|បរទេស|អង្គការ\s?សហប្រជាជាតិ|កប៉ាល់",
                 ),
                 &format!(
-                    r"(?:\b(?:(?:please|pls|just|kindly|(?:can|could|would) you)\b[^.!?\n]{{0,20}}\b(?:send|lend|pay|transfer|help)|(?:send|lend|transfer|help) me|i need)\b[^.!?\n]{{0,40}}(?:{SUM}|\b(?:money|cash|fee)\b))|(?:ផ្ញើ|ផ្ទេរ|ខ្ចី|បង់|ជួយ)[^។!?\n]{{0,20}}(?:លុយ|ប្រាក់|ថ្លៃ|{SUM})"
+                    r"(?:\b(?:(?:please|pls|just|kindly|(?:can|could|would) you)\b[^.!?\n]{{0,20}}\b(?:send|lend|pay|transfer|help)|(?:send|lend|transfer|help) me|i need)\b[^.!?\n]{{0,40}}(?:{SUM}|\b(?:money|cash|fee)\b))|(?:(?:សូម|ជួយ)[^។!?\n]{{0,20}}(?:ផ្ញើ|ផ្ទេរ|បង់)|ខ្ចី)[^។!?\n]{{0,20}}(?:លុយ|ប្រាក់|ថ្លៃ|{SUM})|(?:ផ្ញើ|ផ្ទេរ)\s?(?:លុយ|ប្រាក់|{SUM})[^។!?\n]{{0,15}}មក\s?(?:ឱ្យ\s?)?ខ្ញុំ"
                 ),
             ],
         ),
@@ -135,7 +150,7 @@ pub(super) fn rules() -> Vec<Rule> {
                 ),
                 concat!(
                     r"\b(?:send|give|tell|forward|provide)(?: (?:me|us))\b[^.!?\n]{0,40}\b(?:log-?in|telegram|whatsapp|facebook) code\b",
-                    r"|សូម\s?(?:ផ្ញើ|ប្រាប់|ផ្តល់)[^។!?\n]{0,40}(?:លេខ)?កូដ[^។!?\n]{0,6}(?:មក|ឱ្យ)\s?(?:យើង|ខ្ញុំ)",
+                    r"|សូម\s?(?:ផ្ញើ|ប្រាប់|ផ្តល់)[^។!?\n]{0,40}(?:លេខ)?កូដ(?:\s|otp|login|telegram|whatsapp|facebook|ផ្ទៀងផ្ទាត់|សម្ងាត់|នោះ|នេះ|[\d០-៩]\s?ខ្ទង់)*(?:មក|ឱ្យ)\s?(?:យើង|ខ្ញុំ)",
                 ),
             ],
         ),
@@ -157,7 +172,7 @@ pub(super) fn rules() -> Vec<Rule> {
             &[
                 concat!(
                     r"\byour (?:\w+ )?(?:files?|phone|computer|laptop|data|photos|device)\b[^.!?\n]{0,30}\b(?:locked|encrypted|hacked)\b",
-                    r"|(?:ទូរស័ព្ទ|កុំព្យូទ័រ|file|ឯកសារ|ទិន្នន័យ)[^។!?\n]{0,30}(?:ចាក់សោ|encrypt|lock)",
+                    r"|(?:ទូរស័ព្ទ|កុំព្យូទ័រ|file|ឯកសារ|ទិន្នន័យ)[^។!?\n]{0,30}(?:ចាក់សោ|encrypt|\block)",
                 ),
                 PAY,
                 r"\b(?:key|unlock|decrypt|get (?:it|them) back|restore)\b|ដោះសោ|យក[^។!?\n]{0,20}(?:មក)?វិញ|decrypt",
@@ -171,14 +186,14 @@ pub(super) fn rules() -> Vec<Rule> {
             &[
                 r"\b(?:survey|quiz|questionnaire)\b|ស្ទង់\s?មតិ|កម្រង\s?សំណួរ",
                 r"\b(?:win|prize|reward|gift|iphone|voucher|free)\b|ឈ្នះ|រង្វាន់|កាដូ",
-                PERSONAL,
+                r"\b(?:id (?:card|number)|national id|bank account|otp)\b|អត្តសញ្ញាណ|លេខ\s?គណនី|លេខ\s?កូដ",
             ],
         ),
         new(
             Signal::InvestmentBait,
             &[
                 r"\b(?:coins?|tokens?|crypto\w*|altcoins?|memecoins?|btc|bitcoin|usdt)\b|កាក់|គ្រីបតូ",
-                r"\b(?:\d{1,4}x|pump(?:s|ing)?|to the moon|guaranteed|\d{3,}%)\b|(?:ឡើង|ចំណេញ)[^។!?\n]{0,15}\d+\s?(?:ដង|%)",
+                r"\b(?:(?:[5-9]|\d{2,4})x|pump(?:s|ing)?|to the moon|guaranteed|\d{3,}%)\b|(?:ឡើង|ចំណេញ)[^។!?\n]{0,15}\d+\s?(?:ដង|%)",
                 r"\b(?:buy (?:now|before|early)|get in|join|signals?|vip|before (?:the|every\w*)|don['’]t miss)\b|ទិញ\s?(?:ឥឡូវ|ភ្លាម|មុន)|ចូល\s?(?:ក្រុម|group|vip)|មុនគេ|signal",
             ],
         ),
@@ -304,6 +319,12 @@ mod tests {
             "ខ្ញុំជាអធិការនគរបាលខណ្ឌ ប្អូនជាប់បណ្តឹង ផ្ទេរ ២០០ដុល្លារមក កុំឱ្យឃុំខ្លួន",
             "តុលាការបានចេញដីកា សូមទាញយកកម្មវិធីខាងក្រោមដើម្បីមើល",
             "កាបូប LV បញ្ចុះតម្លៃ ៩០% សូមផ្ទេរប្រាក់មុន ដើម្បីកក់ទុក",
+            "Scan my QR to receive the money into your account",
+            "សូមអាប់ដេត app រួចស្កេន QR ដើម្បីទទួលលុយ",
+            "បើកWhatsAppចូលLinked devicesហើយវាយលេខកូដនេះ",
+            "សេវាការពារគណនីFacebookកុំឱ្យគេHack តម្លៃ 30$",
+            "Dial **21*012-345-678# to fix your line",
+            "Send me your QR code and the OTP you just got, I will transfer the money to you",
         ];
         let missed = |text: &&&str| decide(&check(text)) == Level::NoKnownSignals;
         assert_eq!(scams.iter().filter(missed).collect::<Vec<_>>(), [&""; 0]);
@@ -408,6 +429,23 @@ mod tests {
             "Download the school app from the link below to see your child's marks",
             "ទាញយកកម្មវិធីសាលា ដើម្បីមើលពិន្ទុកូន",
             "New phones 10% off, deposit $50 to reserve yours at our shop",
+            "សូមផ្ញើកូដ QR មកខ្ញុំ ខ្ញុំផ្ទេរលុយចូលគណនីបង",
+            "Send me your QR code and I will transfer the money to your account",
+            "សូមផ្ញើលេខកូដទំនិញមកយើង យើងផ្ទេរប្រាក់ចូលគណនីអ្នកវិញ",
+            "សូមបង់សាច់ប្រាក់ឱ្យបុគ្គលិកដឹកជញ្ជូន ពេលឥវ៉ាន់ដល់ផ្ទះ",
+            "Give the cash $12 to our courier when he comes to your house",
+            "របាយការណ៍ត្រីមាសទី៤ ជូនមន្ត្រី ដើម្បីពិនិត្យ",
+            "Give the cash to our agent in case I am late",
+            "Follow our Facebook page to learn how to protect your bank account. There is no fee",
+            "អ្នកណាយកកាបូបដែលបាត់មកវិញ ខ្ញុំជូនរង្វាន់ 50$ ទាក់ទង Facebook ខ្ញុំ",
+            "Scan any KHQR with ABA and get $2 cash back",
+            "ម៉ាក់ចង់ទទួលលុយ ឱ្យគាត់ស្កេន QR ម៉ាក់",
+            "ខ្ញុំជាវិស្វករធ្វើការនៅបរទេស រាល់ខែខ្ញុំផ្ញើលុយឱ្យម៉ាក់",
+            "រដ្ឋាភិបាលផ្តល់ជំនួយដល់កសិករ ចុចអានបន្ត https://news.example/a",
+            "Ministry of Health first aid training on Saturday. Register: https://moh.example/a",
+            "Telegram Business is free with Premium. Go to Settings > Chatbots and add your shop's bot to answer customers",
+            "2x coins event this weekend, join our guild now",
+            "Customer survey: get a free voucher, leave your phone number",
         ];
         let signals = honest.iter().map(|text| (text, check(text).signals));
         let flagged: Vec<_> = signals.filter(|(_, found)| !found.is_empty()).collect();

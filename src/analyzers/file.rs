@@ -6,7 +6,7 @@ use url::Url;
 
 use super::inside::{self, OLE, Power};
 use super::pictures::Pictures;
-use super::{Check, Signal, Subject, khqr, maker, nested, packed, rar, scan};
+use super::{Check, Signal, Subject, khqr, nested, packed, rar};
 
 pub(super) const RTF: &[u8] = br"{\rt";
 /// Pictures up to this size get the full photo check instead.
@@ -149,11 +149,7 @@ pub fn packed_fingerprint(bytes: &[u8]) -> Option<(String, String, Vec<String>)>
         return None;
     }
     let program = nested::program(bytes)?;
-    let (print, makers) = (
-        scan::fingerprint(&program.bytes),
-        maker::makers(&program.bytes),
-    );
-    Some((program.name, print, makers))
+    Some((program.name, program.fingerprint, program.makers))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -777,7 +773,7 @@ fn named_like_media(name: &str, real: FileKind) -> Option<FileKind> {
 pub(crate) mod tests {
     use std::time::Instant;
 
-    use super::super::pictures;
+    use super::super::{pictures, scan};
     use super::*;
     use crate::analyzers::inside::tests::zipped;
 

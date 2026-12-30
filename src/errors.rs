@@ -52,7 +52,7 @@ pub fn has_left(error: &RequestError) -> bool {
 }
 
 /// Whether only the chat is why a reply can't be sent, like a person who blocked the bot.
-fn is_the_chats(error: &RequestError) -> bool {
+pub fn is_the_chats(error: &RequestError) -> bool {
     use ApiError::{
         CantParseEntities, InvalidToken, MessageIsTooLong, MessageTextIsEmpty, Unknown,
     };

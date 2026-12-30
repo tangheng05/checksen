@@ -62,7 +62,7 @@ pub enum Accepted {
 }
 
 /// What someone in a link should hear.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum News {
     /// The guard has been off for ten minutes.
     GuardOff,
@@ -334,9 +334,8 @@ impl Store {
     /// Notes that this news was told, so it isn't told again.
     pub async fn told_news(&self, news: News, link: i64) -> anyhow::Result<()> {
         let query = match news {
-            News::GuardOff => {
-                "UPDATE family_links SET told_on = false WHERE id = $1 AND NOT guard_on"
-            }
+            // Even if it's back on by now, so they are told that next.
+            News::GuardOff => "UPDATE family_links SET told_on = false WHERE id = $1",
             News::NotOnYet => "UPDATE family_links SET nudged_at = now() WHERE id = $1",
             News::Reminder => "UPDATE family_links SET reminded_at = now() WHERE id = $1",
         };
