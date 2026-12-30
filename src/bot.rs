@@ -520,13 +520,15 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
         _ => own.map(|text| text.get(lang)),
     };
     if let Some(text) = fixed {
+        if text == verdict::GUARD_HOW.get(lang) {
+            let (chat, owners) = (target.chat.id, &services.owners);
+            return private::send_steps(&bot, chat, Some(target.id), lang, owners).await;
+        }
         let mut reply = answer(&bot, target, text);
         if msg.chat.is_private() && text == verdict::WELCOME.get(lang) {
             reply = reply
                 .reply_markup(welcome::keyboard(lang))
                 .link_preview_options(Banner::Welcome.above(lang));
-        } else if text == verdict::GUARD_HOW.get(lang) {
-            reply = reply.reply_markup(private::copy_name(lang));
         }
         send(reply).await?;
         return Ok(());
@@ -5262,10 +5264,18 @@ pub mod tests {
                 let sent = serde_json::to_value(&msg).unwrap();
                 let (bot, calls) = telegram(move |_, _| ok(sent.clone())).await;
                 handle(bot, msg, me(), Arc::new(services())).await.unwrap();
-                let sent = calls.of("sendMessage").remove(0);
-                let copied = &sent["reply_markup"]["inline_keyboard"][0][0]["copy_text"]["text"];
+                let video = calls.of("sendAnimation").pop();
+                assert_eq!(video.is_some(), steps && chat == "private");
+                let sent = video.unwrap_or_else(|| calls.of("sendMessage").remove(0));
+                // An upload carries its buttons as text.
+                let markup = match sent["reply_markup"].as_str() {
+                    Some(markup) => serde_json::from_str(markup).unwrap(),
+                    None => sent["reply_markup"].clone(),
+                };
+                let copied = &markup["inline_keyboard"][0][0]["copy_text"]["text"];
                 assert_eq!(copied == "CheckSen_bot", steps && chat == "private");
-                let shown = sent["text"].clone();
+                let shown = [&sent["caption"], &sent["text"]];
+                let shown = shown.into_iter().find(|text| !text.is_null()).unwrap();
                 // The steps say "here", which would be wrong in a group.
                 let expected = match (steps, chat) {
                     (true, "private") => verdict::GUARD_HOW.get(Lang::Km),

@@ -12,8 +12,8 @@ use moka::sync::Cache;
 use teloxide::RequestError;
 use teloxide::prelude::*;
 use teloxide::types::{
-    BusinessConnection, BusinessConnectionId, CopyTextButton, InlineKeyboardButton,
-    InlineKeyboardMarkup, Me, MessageId, MessageKind, ParseMode,
+    BusinessConnection, BusinessConnectionId, CopyTextButton, FileId, InlineKeyboardButton,
+    InlineKeyboardMarkup, InputFile, Me, MessageId, MessageKind, ParseMode, ReplyParameters,
 };
 use tokio::sync::Mutex;
 
@@ -31,7 +31,53 @@ const KEPT_FOR: Duration = Duration::from_secs(60 * 60);
 const MAX_KEPT: u64 = 100_000;
 
 /// Goes under the steps, because half a name finds nothing.
-pub fn copy_name(lang: Lang) -> InlineKeyboardMarkup {
+fn guide(lang: Lang) -> &'static [u8] {
+    match lang {
+        Lang::Km => include_bytes!("../assets/guard-km.mp4"),
+        Lang::En => include_bytes!("../assets/guard-en.mp4"),
+    }
+}
+
+/// How to turn the guard on, as a silent video with the steps below it, or the steps alone when
+/// the video can't be sent.
+pub async fn send_steps(
+    bot: &Bot,
+    chat: ChatId,
+    reply_to: Option<MessageId>,
+    lang: Lang,
+    owners: &Owners,
+) -> ResponseResult<()> {
+    let steps = verdict::GUARD_HOW.get(lang);
+    let reply = reply_to.map(|id| ReplyParameters::new(id).allow_sending_without_reply());
+    let video = match owners.videos.get(lang.code()) {
+        Some(known) => InputFile::file_id(known),
+        None => InputFile::memory(guide(lang)).file_name("guard.mp4"),
+    };
+    let mut shown = bot
+        .send_animation(chat, video)
+        .caption(steps)
+        .reply_markup(copy_name(lang));
+    shown.reply_parameters = reply.clone();
+    match bot::send(shown).await {
+        Ok(sent) => {
+            if let Some(video) = sent.animation() {
+                owners.videos.insert(lang.code(), video.file.id.clone());
+            }
+            return Ok(());
+        }
+        Err(error) => {
+            owners.videos.invalidate(lang.code());
+            let error = errors::telegram(&error);
+            tracing::debug!(error, "could not send the guard video");
+        }
+    }
+    let mut plain = bot.send_message(chat, steps).reply_markup(copy_name(lang));
+    plain.reply_parameters = reply;
+    bot::send(plain).await?;
+    Ok(())
+}
+
+fn copy_name(lang: Lang) -> InlineKeyboardMarkup {
     let text = CopyTextButton {
         text: BOT_NAME.to_owned(),
     };
@@ -69,6 +115,8 @@ pub struct Owners {
     asking: Cache<BusinessConnectionId, Shared<BoxFuture<'static, ()>>>,
     /// Whether each owner was last told that it's on, held while telling them.
     told: Cache<UserId, Arc<Mutex<Option<bool>>>>,
+    /// The guide video in each language, once Telegram has it.
+    videos: Cache<&'static str, FileId>,
 }
 
 impl Default for Owners {
@@ -85,6 +133,7 @@ impl Default for Owners {
             latest: cache(),
             asking: cache(),
             told: cache(),
+            videos: cache(),
         }
     }
 }
@@ -504,6 +553,62 @@ mod tests {
         assert_eq!((on("c2"), on("c3")), (Some(false), Some(true)));
         assert!(!owners.update(&connected("c2", false)), "c3 is still on");
         assert_eq!(on("c3"), Some(true));
+    }
+
+    fn sent_video(body: &Value) -> Value {
+        json!({"message_id": 1, "date": 1, "chat": {"id": body["chat_id"].as_str().and_then(|id| id.parse::<i64>().ok()).or(body["chat_id"].as_i64()),
+                "type": "private", "first_name": "Sok"},
+            "animation": {"file_id": "known", "file_unique_id": "u", "file_size": 9, "mime_type": "video/mp4",
+                "width": 720, "height": 960, "duration": 14}})
+    }
+
+    #[tokio::test]
+    async fn the_guard_steps_come_with_the_video_uploaded_once() {
+        let (bot, calls) = telegram(|_, body| ok(sent_video(body))).await;
+        let owners = Owners::default();
+        for lang in [Lang::Km, Lang::En, Lang::Km] {
+            send_steps(&bot, ChatId(7), None, lang, &owners)
+                .await
+                .unwrap();
+        }
+        let sent = calls.of("sendAnimation");
+        let videos: Vec<_> = sent.iter().map(|body| body["animation"].clone()).collect();
+        assert_eq!(videos[2], "known", "{videos:?}");
+        assert!(videos[..2].iter().all(|video| *video != "known"));
+        assert_eq!(sent[2]["caption"], verdict::GUARD_HOW.get(Lang::Km));
+        assert!(
+            sent[1]["caption"]
+                .as_str()
+                .unwrap()
+                .contains("Type CheckSen_bot")
+        );
+        assert!(calls.of("sendMessage").is_empty());
+    }
+
+    #[tokio::test]
+    async fn without_the_video_the_steps_still_come() {
+        let (bot, calls) = telegram(|method, body| match method {
+            "sendAnimation" => {
+                json!({"ok": false, "error_code": 400, "description": "Bad Request"})
+            }
+            _ => answers(method, body),
+        })
+        .await;
+        let owners = Owners::default();
+        send_steps(&bot, ChatId(7), None, Lang::En, &owners)
+            .await
+            .unwrap();
+        let sent = calls.of("sendMessage").remove(0);
+        assert_eq!(sent["text"], verdict::GUARD_HOW.get(Lang::En));
+        assert!(sent["reply_markup"].to_string().contains("CheckSen_bot"));
+    }
+
+    #[test]
+    fn the_videos_and_their_caption_fit() {
+        for lang in [Lang::Km, Lang::En] {
+            assert!(guide(lang).len() < 3 * 1024 * 1024);
+            assert!(verdict::GUARD_HOW.get(lang).encode_utf16().count() <= 1024);
+        }
     }
 
     #[tokio::test]

@@ -19,7 +19,7 @@ use teloxide::types::{
 use url::Url;
 
 use checksen::verdict::family::{self as words, Label};
-use checksen::verdict::{self, Lang, Text};
+use checksen::verdict::{Lang, Text};
 
 use crate::banner::Banner;
 use crate::bot::{self, Services};
@@ -415,9 +415,8 @@ async fn joined(
         .link_preview_options(Banner::Connected.above(lang));
     let shown = bot::send(edit.reply_markup(next(lang))).await.map(drop);
     if !guard_on {
-        let steps = bot.send_message(page.chat.id, verdict::GUARD_HOW.get(lang));
-        let steps = steps.reply_markup(private::copy_name(lang));
-        if let Err(error) = bot::send(steps).await {
+        let steps = private::send_steps(bot, page.chat.id, None, lang, &services.owners);
+        if let Err(error) = steps.await {
             let error = errors::telegram(&error);
             tracing::debug!(error, "could not send the guard steps");
         }
@@ -549,6 +548,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::guest::tests::{Calls, dispatch, ok, read, telegram};
+    use checksen::verdict;
 
     pub const SECRET: &str = "test-secret-that-is-at-least-32-bytes";
     pub const HELPER: &str = "Dara Sok";
