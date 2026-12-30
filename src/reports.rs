@@ -67,12 +67,12 @@ pub async fn forget_reply(
         return verdict::FORGET.get(lang).to_owned();
     };
     match store.forget(user.id.0).await {
-        Ok(removed) => {
+        Ok(forgotten) => {
             // What can't be removed now is tried again every hour.
             if let Err(error) = suggest::remove_due(bot, store).await {
                 tracing::warn!(%error, "could not look up someone's suggestions");
             }
-            verdict::forgotten(removed, lang)
+            verdict::forgotten(forgotten.reports, lang)
         }
         Err(error) => {
             tracing::warn!(%error, "forget failed");

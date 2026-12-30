@@ -66,13 +66,12 @@ impl Store {
     pub async fn people_of(&self, helper: u64) -> anyhow::Result<Vec<Link>>;
     pub async fn stop_link(&self, id: i64, by: u64) -> anyhow::Result<Option<Link>>; // None unless `by` is one of the two
     pub async fn stop_all_with(&self, user: u64) -> anyhow::Result<Vec<Link>>;
-    pub async fn set_family_guard(&self, protected: u64, on: bool) -> anyhow::Result<Vec<Link>>; // links that changed
-    pub async fn family_guard_worked(&self, protected: u64) -> anyhow::Result<()>; // today's date, and on
+    pub async fn set_family_guard(&self, protected: u64, on: bool) -> anyhow::Result<Vec<Link>>; // on: also today's date; returns links whose helpers don't know yet that it's on
     pub async fn forget(&self, user_id: u64) -> anyhow::Result<Forgotten>;
 }
 ```
 
-Tables: `family_links` (id, helper_hash, protected_hash, helper_sealed, protected_sealed, label, since, guard_on default false, guard_off_at, told_off default true, last_worked, nudged_at, reminded_at default now(); unique helper_hash + protected_hash) and `family_invites` (code_hash primary key, helper_hash, helper_sealed, label, expires_at).
+Tables: `family_links` (id, helper_hash, protected_hash, helper_sealed, protected_sealed, label, since, guard_on default false, guard_off_at, told_on default false, last_worked, nudged_at, reminded_at default now(); unique helper_hash + protected_hash) and `family_invites` (code_hash primary key, helper_hash, helper_sealed, label, expires_at).
 
 - [ ] **Step 1: Failing tests** in `src/store/family.rs`: `an_invite_makes_one_link_and_then_is_gone`, `two_people_accepting_at_once_make_one_link` (join two `accept_invite` calls: one `Linked`, one `Gone`), `your_own_invite_stays_usable`, `an_old_invite_is_gone`, `the_fourth_helper_and_the_sixth_person_are_refused`, `only_the_two_people_can_stop_a_link`, `forget_removes_links_on_both_sides`, `nothing_readable_is_stored` (no column holds the ID's bytes or digits, or the code), `links_sealed_with_another_secret_are_skipped`.
 - [ ] **Step 2:** Run with `TEST_DATABASE_URL`; expect failure.
@@ -119,7 +118,7 @@ Tables: `family_links` (id, helper_hash, protected_hash, helper_sealed, protecte
 
 - [ ] **Step 1: Failing tests**, one for each row of the spec's "Stopping and changes" table that code can show, plus `guard_off_is_told_after_ten_minutes_even_after_a_restart` and `a_failed_notice_does_not_stop_the_others`.
 - [ ] **Step 2:** Run them; expect failure.
-- [ ] **Step 3:** Implement. Due times live in the table, so a restart loses nothing. `private::on_connection` saves on and off; `private::check` calls `family_guard_worked` at most once a day for each person. A `BotBlocked` or deactivated answer ends that person's links and tells the other side.
+- [ ] **Step 3:** Implement. Due times live in the table, so a restart loses nothing. `private::on_connection` saves on and off; `private::check` calls `set_family_guard(owner, true)` at most once a day for each person. A `BotBlocked` or deactivated answer ends that person's links and tells the other side.
 - [ ] **Step 4:** Tests pass. Commit: `Tell families when the guard stops`.
 
 ### Task 7: Banners for the main commands
