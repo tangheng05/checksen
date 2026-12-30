@@ -78,7 +78,7 @@ const fn text(km: &'static str, en: &'static str) -> Text {
 
 /// What CheckSen does; `help` adds what it keeps and which AI sees messages.
 const HELP_BODY: Text = text(
-    "🔎 របៀបប្រើ\nផ្ញើ ឬ forward អ្វីដែលអ្នកមិនច្បាស់មកខ្ញុំ៖ សារ link កូដ KHQR, screenshot{voice} ឬ file។\nខ្ញុំនឹងប្រាប់កម្រិតហានិភ័យ និងមូលហេតុ។{ask}\n\n👇 ប៊ូតុងក្រោមចម្លើយរបស់ខ្ញុំ\n🚩 រាយការណ៍ បើដឹងថាជាការបោកប្រាស់\n👍 👎 ប្រាប់ថាខ្ញុំត្រូវ ឬខុស\n📣 ប្រាប់គ្រួសារឱ្យប្រយ័ត្ន\n\n👥 ក្នុង group\n/check ឆែកសារមួយ (reply លើសារនោះ)\n/protect ជួយមើលសារបោកប្រាស់ និង file មានមេរោគ (សម្រាប់ admin)\n/protect delete លុបសារបោកប្រាស់ច្បាស់ៗចេញពី group (សម្រាប់ admin)\n/unprotect បិទមុខងារនេះ (សម្រាប់ admin)\n\n👤 សម្រាប់អ្នក\n/guard ជួយមើល chat ឯកជនរបស់អ្នក\n/family ការពារគ្រួសារ៖ ដឹងពេលអ្នកបោកប្រាស់ផ្ញើសារទៅគាត់\n/scams ល្បិចបោកប្រាស់ទូទៅ និងរបៀបសម្គាល់\n/quiz សាកល្បង៖ បោក ឬអត់?\n/lang ប្តូរភាសា (ខ្មែរ ឬ English)\n/suggest ប្រាប់យោបល់ ឬបញ្ហាដល់ក្រុមការងារយើង\n/forget លុបការរាយការណ៍ និងសារដែលអ្នកបានចែករំលែក\n/privacy អ្វីដែលខ្ញុំរក្សាទុក និងអ្វីដែល AI មើលឃើញ\n\n💬 ក្នុង chat ណាក៏បាន វាយ @CheckSen_bot រួចដាក់សារ ឬ link ដែលចង់ឆែក។\n🆘 បានផ្ញើលុយ ឬបើក file គ្រោះថ្នាក់ហើយ? ប្រាប់ខ្ញុំ ខ្ញុំនឹងប្រាប់ថាត្រូវធ្វើអ្វី។",
+    "🔎 របៀបប្រើ\nផ្ញើ ឬ forward អ្វីដែលអ្នកមិនច្បាស់មកខ្ញុំ៖ សារ link កូដ KHQR, screenshot{voice} ឬ file។\nខ្ញុំនឹងប្រាប់កម្រិតហានិភ័យ និងមូលហេតុ។{ask}\n\n👇 ប៊ូតុងក្រោមចម្លើយរបស់ខ្ញុំ\n🚩 រាយការណ៍ បើដឹងថាជាការបោកប្រាស់\n👍 👎 ប្រាប់ថាខ្ញុំត្រូវ ឬខុស\n📣 ប្រាប់គ្រួសារឱ្យប្រយ័ត្ន\n\n👥 ក្នុង group\n/check ឆែកសារមួយ (reply លើសារនោះ)\n/protect ជួយមើលសារបោកប្រាស់ និង file មានមេរោគ (សម្រាប់ admin)\n/protect delete លុបសារបោកច្បាស់ៗដែរ (សម្រាប់ admin)\n/unprotect បិទមុខងារនេះ (សម្រាប់ admin)\n\n👤 សម្រាប់អ្នក\n/guard ជួយមើល chat ឯកជនរបស់អ្នក\n/family ដឹងពេលអ្នកបោកផ្ញើសារទៅគ្រួសារអ្នក\n/scams ល្បិចបោកប្រាស់ទូទៅ និងរបៀបសម្គាល់\n/quiz សាកល្បង៖ បោក ឬអត់?\n/lang ប្តូរភាសា (ខ្មែរ ឬ English)\n/suggest ផ្ញើមតិ ឬប្រាប់បញ្ហាដល់ក្រុមការងារ\n/forget លុបការរាយការណ៍ និងសារដែលបានចែករំលែក\n/privacy អ្វីដែលខ្ញុំរក្សាទុក និងអ្វីដែល AI ឃើញ\n\n💬 ក្នុង chat ណាក៏បាន វាយ @CheckSen_bot រួចដាក់សារ ឬ link ដែលចង់ឆែក។\n🆘 ផ្ញើលុយ ឬបើក file គ្រោះថ្នាក់ហើយ? ប្រាប់ខ្ញុំ ខ្ញុំនឹងប្រាប់ថាត្រូវធ្វើអ្វី។",
     "🔎 How to use\nSend or forward me anything you're unsure about: a message, link, KHQR code, screenshot{voice} or file.\nI'll tell you the risk level and why.{ask}\n\n👇 Buttons under my reply\n🚩 Report it, if you know it's a scam\n👍 👎 Tell me if I was right or wrong\n📣 Warn your family\n\n👥 In a group\n/check Check one message (reply to it)\n/protect Watch for scams and virus files (admins)\n/protect delete Also delete clear scams (admins)\n/unprotect Turn that off (admins)\n\n👤 For you\n/guard Watch your private chats\n/family Hear when a scammer writes to your family\n/scams Common scams and how to spot them\n/quiz Scam or not? Test yourself\n/lang Khmer or English\n/suggest Tell our team an idea or problem\n/forget Delete your reports and shared messages\n/privacy What I keep and what AI sees\n\n💬 In any chat, type @CheckSen_bot and then the message or link to check.\n🆘 Already sent money or opened a bad file? Tell me, and I'll show you what to do.",
 );
 /// Only AI can answer any question.
@@ -89,7 +89,7 @@ const HELP_ASK: Text = text(
 /// Only AI can listen, so without it voice messages aren't offered.
 const HELP_VOICE: Text = text(", សារសំឡេង", ", voice message");
 pub const WELCOME: Text = text(
-    "👋 សួស្តី! ខ្ញុំជា CheckSen\nមុនចុច link ឬបង់លុយ ផ្ញើមកឱ្យខ្ញុំឆែកសិន៖\n💬 សារដែលអ្នកមិនច្បាស់ (forward មកក៏បាន)\n🔗 link\n📷 កូដ KHQR ឬ screenshot\n📁 file ដូចជា .apk\n📞 លេខទូរស័ព្ទ ឬ @username\n⏱ តែប៉ុន្មានវិនាទី ខ្ញុំប្រាប់កម្រិតហានិភ័យ និងមូលហេតុ។ ដឹងបន្ថែម៖ /help\n\nI reply in English too: just write to me in English.",
+    "👋 សួស្តី! ខ្ញុំជា CheckSen\nមុនចុច link ឬបង់លុយ ផ្ញើមកឱ្យខ្ញុំឆែកសិន៖\n💬 សារដែលអ្នកមិនច្បាស់ (forward មកក៏បាន)\n🔗 link\n📷 កូដ KHQR ឬ screenshot\n📁 file ដូចជា .apk\n📞 លេខទូរស័ព្ទ ឬ @username\n⏱ តែប៉ុន្មានវិនាទី ខ្ញុំប្រាប់កម្រិតហានិភ័យ និងមូលហេតុ។ មើលបន្ថែម៖ /help\n\nI reply in English too: just write to me in English.",
     "👋 Hi! I'm CheckSen\nBefore you click a link or pay, send it to me first:\n💬 a message you're unsure about (forwarding works)\n🔗 a link\n📷 a KHQR code or a screenshot\n📁 a file, like an .apk\n📞 a phone number or @username\n⏱ Within seconds I'll tell you the risk level and why. More: /help",
 );
 pub const EXAMPLE_BUTTON: Text = text("💬 មើលឧទាហរណ៍", "💬 See an example");
@@ -200,7 +200,7 @@ const PRIVACY_FORGET: Text = text(
     "🗑 Tap /forget to delete your reports, suggestions, anything you shared, family connections, and your saved language.",
 );
 const KEEPS: Text = text(
-    "🗂 អ្វីដែលខ្ញុំរក្សាទុក\n• ខ្ញុំមិនរក្សាទុកសារ រូបភាព ឬសារសំឡេងរបស់អ្នកទេ។ បើអ្នកព្រមចែករំលែកក្រោយចុច 👎 ខ្ញុំលុបក្រោយ ៣០ ថ្ងៃ។\n• យោបល់ដែលអ្នកផ្ញើតាម /suggest៖ ៣០ ថ្ងៃ។ ក្រុមការងារអានបាន តែមិនឃើញឈ្មោះអ្នកទេ។\n• ភាសាដែលអ្នកប្រើ៖ ៣០ ថ្ងៃ ឬយូរជាងនេះ បើអ្នកប្រើ /family។\n• ការរាយការណ៍ និង 👍/👎៖ រហូតដល់អ្នកផ្ញើ /forget។\n• ពេលរាយការណ៍ការបោកប្រាស់៖ ទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ។\n• បើអ្នកប្រើ /family៖ លេខ Telegram របស់អ្នកទាំងពីរ ដោយដាក់សោ (encrypt) អ្នកជាអ្វីនឹងគ្នា និងថ្ងៃដែលការការពារដំណើរការចុងក្រោយ រហូតដល់ម្នាក់ចុចឈប់ ឬផ្ញើ /forget។\n• ក្រៅពីនោះ លេខ Telegram របស់អ្នកត្រូវប្ដូរជាកូដ (hash)។",
+    "🗂 អ្វីដែលខ្ញុំរក្សាទុក\n• ខ្ញុំមិនទុកសារ រូបភាព ឬសំឡេងអ្នកទេ។ បើអ្នកព្រមចែករំលែកក្រោយចុច 👎 ខ្ញុំលុបក្រោយ ៣០ ថ្ងៃ។\n• អ្វីដែលផ្ញើតាម /suggest៖ ៣០ ថ្ងៃ។ ក្រុមការងារអានបាន តែមិនឃើញឈ្មោះអ្នកទេ។\n• ភាសាដែលប្រើ៖ ៣០ ថ្ងៃ ឬយូរជាងនេះពេលប្រើ /family។\n• ការរាយការណ៍ និង 👍/👎៖ រហូតដល់អ្នកផ្ញើ /forget។\n• ពេលរាយការណ៍ការបោកប្រាស់៖ ទុកតែលេខទូរស័ព្ទ ឈ្មោះគណនី គេហទំព័រ ឬគណនី QR នោះ។\n• បើប្រើ /family៖ លេខ Telegram អ្នកទាំងពីរ (ចាក់សោ encrypt) អ្នកដែលអ្នកការពារ (ដូចជា ម៉ាក់) ថ្ងៃចាប់ផ្ដើម និងថ្ងៃ /guard ដំណើរការចុងក្រោយ រហូតដល់ម្នាក់ណាចុចឈប់ ឬផ្ញើ /forget។\n• ក្រៅពីនោះ ខ្ញុំប្ដូរលេខ Telegram អ្នកជាកូដ (hash)។",
     "🗂 What I keep\n• Not your messages, images or voice messages. If you choose to share one after tapping 👎, I delete it after 30 days.\n• What you send with /suggest: 30 days. Our team can read it, but doesn't see your name.\n• The language you use: 30 days, or longer while you use /family.\n• Your reports and 👍/👎: until you send /forget.\n• When you report a scam: only that phone number, username, website or QR account.\n• If you use /family: both people's Telegram IDs, encrypted, who you protect (like Mum), the start date and when the guard last worked, until one of you taps Stop or sends /forget.\n• Otherwise your Telegram ID is turned into a code (hash).",
 );
 const AI_SHARED: Text = text(
@@ -516,11 +516,11 @@ pub const WEEKLY_DRAFT: Text = text(
 );
 pub const STATS_FAILED: Text = text("ទាញយកតួលេខមិនបានទេ។", "Couldn't load the numbers.");
 const PROTECT_ON: Text = text(
-    "🛡 CheckSen កំពុងមើល group នេះ\n⚠️ ខ្ញុំនិយាយតែពេលឃើញសញ្ញាបោកប្រាស់\n🔒 ខ្ញុំមិនរក្សាទុកសារទេ។ AI ឃើញសារ តែពេលមានអ្នក tag ខ្ញុំ ឬផ្ញើ /check\n🗑 /protect delete – លុបសារបោកប្រាស់ច្បាស់ៗដែរ\n✖️ /unprotect – បិទ",
+    "🛡 CheckSen ជួយមើល group នេះ\n⚠️ ខ្ញុំប្រាប់តែពេលឃើញសញ្ញាបោកប្រាស់\n🔒 ខ្ញុំមិនរក្សាទុកសារទេ។ AI ឃើញតែសារណាគេ tag ខ្ញុំ ឬផ្ញើ /check\n🗑 /protect delete – លុបសារបោកប្រាស់ច្បាស់ៗផង\n✖️ /unprotect – បិទ",
     "🛡 CheckSen is watching this group\n⚠️ I only speak up when I see scam signs\n🔒 I don't save messages. AI only sees one if someone tags me or sends /check\n🗑 /protect delete – also delete clear scams\n✖️ /unprotect – turn off",
 );
 const PROTECT_ON_DELETE: Text = text(
-    "🛡 CheckSen កំពុងមើល group នេះ\n🗑 ខ្ញុំលុបសារហានិភ័យខ្ពស់ ហើយព្រមានពីសារគួរឱ្យសង្ស័យ\n🔒 ខ្ញុំមិនរក្សាទុកសារទេ។ AI ឃើញសារ តែពេលមានអ្នក tag ខ្ញុំ ឬផ្ញើ /check\n⚠️ /protect warn – គ្រាន់តែព្រមាន មិនលុប\n✖️ /unprotect – បិទ",
+    "🛡 CheckSen ជួយមើល group នេះ\n🗑 ខ្ញុំលុបសារហានិភ័យខ្ពស់ ឯសារគួរឱ្យសង្ស័យ គ្រាន់តែព្រមាន\n🔒 ខ្ញុំមិនរក្សាទុកសារទេ។ AI ឃើញតែសារណាគេ tag ខ្ញុំ ឬផ្ញើ /check\n⚠️ /protect warn – គ្រាន់តែព្រមាន មិនលុប\n✖️ /unprotect – បិទ",
     "🛡 CheckSen is watching this group\n🗑 I delete High risk messages, and only warn about Suspicious ones\n🔒 I don't save messages. AI only sees one if someone tags me or sends /check\n⚠️ /protect warn – only warn, don't delete\n✖️ /unprotect – turn off",
 );
 pub const PROTECT_NEEDS_DELETE: Text = text(
@@ -528,11 +528,11 @@ pub const PROTECT_NEEDS_DELETE: Text = text(
     "🛡 Protection is on. To let me delete scams, make me an admin with the \"Delete messages\" right. Until then, I'll only warn.",
 );
 const PROTECT_WARNS: Text = text(
-    "🛡 CheckSen កំពុងមើល group នេះ\n⚠️ ខ្ញុំនិយាយតែពេលឃើញសញ្ញាបោកប្រាស់\n🗑 /protect delete – លុបសារបោកប្រាស់ច្បាស់ៗដែរ\n✖️ /unprotect – បិទ",
+    "🛡 CheckSen ជួយមើល group នេះ\n⚠️ ខ្ញុំប្រាប់តែពេលឃើញសញ្ញាបោកប្រាស់\n🗑 /protect delete – លុបសារបោកប្រាស់ច្បាស់ៗផង\n✖️ /unprotect – បិទ",
     "🛡 CheckSen is watching this group\n⚠️ I only speak up when I see scam signs\n🗑 /protect delete – also delete clear scams\n✖️ /unprotect – turn off",
 );
 const PROTECT_DELETES: Text = text(
-    "🛡 CheckSen កំពុងមើល group នេះ\n🗑 ខ្ញុំលុបសារបោកប្រាស់ច្បាស់ៗ ហើយព្រមានពីសារដែលមិនសូវច្បាស់\n⚠️ /protect warn – គ្រាន់តែព្រមាន មិនលុប\n✖️ /unprotect – បិទ",
+    "🛡 CheckSen ជួយមើល group នេះ\n🗑 ខ្ញុំលុបសារបោកប្រាស់ច្បាស់ៗ ឯសារមិនសូវច្បាស់ គ្រាន់តែព្រមាន\n⚠️ /protect warn – គ្រាន់តែព្រមាន មិនលុប\n✖️ /unprotect – បិទ",
     "🛡 CheckSen is watching this group\n🗑 I delete clear scams, and only warn about less certain ones\n⚠️ /protect warn – only warn, don't delete\n✖️ /unprotect – turn off",
 );
 /// For everyone in a group whose quiet checks use AI.
@@ -588,7 +588,7 @@ pub const PROTECT_FAILED: Text = text(
     "Couldn't change that right now. Please try again.",
 );
 pub const GUARD_HOW: Text = text(
-    "🛡 ឱ្យ CheckSen ជួយមើល chat ឯកជនរបស់អ្នក\n1️⃣ ចូល Settings → Chat Automation (iPhone៖ Settings → Edit → Chat Automation)\n2️⃣ វាយឈ្មោះ CheckSen_bot រួចចុច Add\n3️⃣ ជ្រើសរើស chat។ ខ្ញុំមិនត្រូវការសិទ្ធិអ្វីទេ បិទទាំងអស់ក៏បាន\n🔄 រកមិនឃើញ? សូម update Telegram សិន\n🔔 បើមានសារបោកប្រាស់ច្បាស់ៗ ខ្ញុំប្រាប់អ្នកនៅទីនេះ។ អ្នកផ្ញើមិនដឹងទេ\n🔒 ខ្ញុំឆែកតែលើ server របស់ CheckSen ហើយមិនរក្សាទុកទេ៖ /privacy",
+    "🛡 ឱ្យ CheckSen ជួយមើល chat ផ្ទាល់ខ្លួនអ្នក\n1️⃣ ចូល Settings → Chat Automation (iPhone៖ Settings → Edit → Chat Automation)\n2️⃣ វាយ CheckSen_bot រួចចុច Add\n3️⃣ រើស chat។ ខ្ញុំមិនត្រូវការសិទ្ធិអ្វីទេ បិទទាំងអស់ក៏បាន\n🔄 រកមិនឃើញ? សូម update Telegram សិន\n🔔 បើមានសារបោកប្រាស់ច្បាស់ៗ ខ្ញុំប្រាប់អ្នកនៅទីនេះ។ អ្នកផ្ញើមិនដឹងទេ\n🔒 ខ្ញុំឆែកតែលើ server CheckSen ផ្ទាល់ ហើយមិនរក្សាទុកអ្វីទេ៖ /privacy",
     "🛡 Let CheckSen watch your private chats\n1️⃣ Open Settings → Chat Automation (iPhone: Settings → Edit → Chat Automation)\n2️⃣ Type CheckSen_bot and tap Add\n3️⃣ Choose the chats. I need no permissions, so you can turn them all off\n🔄 Can't find it? Update Telegram first\n🔔 If a clear scam comes, I'll tell you here. The sender won't know\n🔒 My checks stay on CheckSen's own server and save nothing: /privacy",
 );
 pub const GUARD_COPY_BUTTON: Text = text("📋 Copy ឈ្មោះ CheckSen_bot", "📋 Copy CheckSen_bot");
@@ -597,7 +597,7 @@ pub const GUARD_IN_GROUP: Text = text(
     "Send me /guard in our own chat (@CheckSen_bot) and I'll show you how to turn it on.",
 );
 pub const GUARD_ON: Text = text(
-    "✅ បើករួចហើយ! ខ្ញុំកំពុងជួយមើល chat ដែលអ្នកបានជ្រើសរើស\n🔔 បើឃើញសញ្ញាបោកប្រាស់ ខ្ញុំប្រាប់អ្នកនៅទីនេះ\n🤫 អ្នកផ្ញើមិនដឹងទេ ហើយខ្ញុំមិនដែលឆ្លើយជំនួសអ្នកទេ\n🔒 ខ្ញុំឆែកតែលើ server របស់ CheckSen ហើយមិនរក្សាទុកទេ៖ /privacy\n✖️ ចង់ឈប់? ដកខ្ញុំចេញនៅកន្លែងដដែល",
+    "✅ បើករួចហើយ! ខ្ញុំកំពុងជួយមើល chat ដែលអ្នករើស\n🔔 បើឃើញសញ្ញាបោកប្រាស់ ខ្ញុំប្រាប់អ្នកនៅទីនេះ\n🤫 អ្នកផ្ញើមិនដឹងទេ ហើយខ្ញុំមិនដែលឆ្លើយជំនួសអ្នកទេ\n🔒 ខ្ញុំឆែកតែលើ server CheckSen ផ្ទាល់ ហើយមិនរក្សាទុកអ្វីទេ៖ /privacy\n✖️ ចង់ឈប់? ដកខ្ញុំចេញនៅកន្លែងដដែល",
     "✅ It's on! I'm watching the chats you chose\n🔔 If I see scam signs, I'll tell you here\n🤫 The sender won't know, and I never reply for you\n🔒 My checks stay on CheckSen's own server and save nothing: /privacy\n✖️ Want to stop? Remove me in the same place",
 );
 pub const GUARD_OFF: Text = text(
@@ -775,7 +775,7 @@ struct Card {
 }
 
 const SCAMS_INTRO: Text = text(
-    "📚 ល្បិចបោកប្រាស់ដែលគេប្រើញឹកញាប់នៅកម្ពុជា\n👇 ចុចមួយ ដើម្បីមើលរបៀបសម្គាល់ និងអ្វីដែលត្រូវធ្វើ",
+    "📚 ល្បិចបោកប្រាស់ដែលជួបញឹកញាប់នៅកម្ពុជា\n👇 ចុចរើសមួយ ដើម្បីដឹងរបៀបសម្គាល់ និងត្រូវធ្វើបែបណា",
     "📚 Scams common in Cambodia\n👇 Tap one to see how to spot it and what to do",
 );
 // The National Police's Kapea Scams app, launched in August 2026.
@@ -1166,7 +1166,7 @@ impl Scam {
     /// What "Warn my family" writes for someone to send in their own name.
     pub fn alert(self, lang: Lang) -> String {
         let card = self.card();
-        let careful = lang.pick("⚠️ សូមប្រយ័ត្ន៖", "⚠️ Watch out for this scam:");
+        let careful = lang.pick("⚠️ ប្រយ័ត្នល្បិចបោកនេះ៖", "⚠️ Watch out for this scam:");
         format!(
             "{careful} {}\n\n👉 {}",
             card.title.get(lang),
@@ -1271,7 +1271,7 @@ pub fn forgotten(removed: u64, lang: Lang) -> String {
     match lang {
         Lang::Km => {
             format!(
-                "ខ្ញុំបានលុបការរាយការណ៍របស់អ្នកចំនួន {removed} រួមទាំងយោបល់ សារដែលអ្នកបានចែករំលែក ការភ្ជាប់គ្រួសារ និងភាសាដែលខ្ញុំចងចាំ រួចហើយ។"
+                "ខ្ញុំបានលុបរបាយការណ៍របស់អ្នកចំនួន {removed} យោបល់ ឬសារដែលអ្នកបានចែករំលែក ការភ្ជាប់គ្រួសារ និងភាសាដែលរក្សាទុកហើយ។"
             )
         }
         Lang::En => format!(
@@ -2587,31 +2587,31 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "This message tells you to update Telegram from a link or file. It could be a harmful app. Update only from Google Play, the App Store or telegram.org.",
         ),
         Signal::FakeAid => (
-            "សារនេះថាអ្នកអាចទទួលបានជំនួយពីរដ្ឋ រួចសុំព័ត៌មានផ្ទាល់ខ្លួន ឬឱ្យចុច link។ កុំបំពេញ ហើយកុំផ្ញើលេខកូដ។ សូមសួរសាលាឃុំ ឬសង្កាត់របស់អ្នកសិន។",
+            "សារនេះប្រាប់ថាអ្នកអាចបានជំនួយពីរដ្ឋ រួចសុំព័ត៌មានផ្ទាល់ខ្លួន ឬឱ្យចុច link។ កុំបំពេញអ្វី ហើយកុំផ្ញើលេខកូដ។ សូមសួរសាលាឃុំ ឬសង្កាត់សិន។",
             "This message says you can get government aid, then asks for your details or sends you to a link. Don't fill anything in, and don't send a code. Ask your commune office first.",
         ),
         Signal::PaidProtection => (
-            "សារនេះលក់សេវាការពារគណនី ឬយកគណនីដែលត្រូវគេ hack មកវិញ។ គ្មានអ្នកណាក្រៅពី Facebook ឬ Telegram អាចធានារឿងនេះបានទេ។ កុំផ្ញើលុយ ឬ password។",
+            "សារនេះលក់សេវាការពារគណនី ឬថាជួយយកគណនីដែលគេ hack មកវិញ។ ក្រៅពី Facebook ឬ Telegram គ្មានអ្នកណាធានាបានទេ។ កុំផ្ញើលុយ ឬ password។",
             "This message sells protection for your account, or offers to get a hacked one back. Nobody outside Facebook or Telegram can promise that. Don't send money or your password.",
         ),
         Signal::HandOverCash => (
-            "សារនេះឱ្យអ្នកប្រគល់លុយសុទ្ធ ឬមាសទៅមន្ត្រី។ ប៉ូលិស និងធនាគារពិត មិនធ្វើបែបនេះទេ។ កុំឱ្យអ្វីទាំងអស់ ហើយសូមប្រាប់គ្រួសារអ្នកភ្លាម។",
+            "សារនេះឱ្យអ្នកយកលុយសុទ្ធ ឬមាសទៅឱ្យមន្ត្រី។ ប៉ូលិស និងធនាគារពិតប្រាកដ មិនធ្វើបែបនេះទេ។ កុំឱ្យអ្វីទាំងអស់ ហើយប្រាប់គ្រួសារភ្លាម។",
             "This message asks you to hand cash or gold to an officer. Real police and banks don't do this. Don't give them anything, and tell your family right away.",
         ),
         Signal::ForwardsCalls => (
-            "លេខដែលគេឱ្យចុចនេះ បង្វែរការហៅចូលរបស់អ្នកទៅលេខរបស់គេ។ គេអាចទទួលលេខកូដធនាគារជំនួសអ្នក។ កុំចុច។ បើចុចហើយ សូមចុច ##002# រួចចុចហៅ។",
+            "បើចុចលេខនេះ ការហៅចូលនឹងទៅទូរស័ព្ទអ្នកផ្សេង។ គេអាចបានលេខកូដធនាគារជំនួសអ្នក។ កុំចុច។ បើចុចហើយ ចុច ##002# រួចហៅដើម្បីបិទ។",
             "Dialling this number sends your calls to someone else's phone. They could get your bank codes instead of you. Don't dial it. If you already did, dial ##002# to stop it.",
         ),
         Signal::BotAccess => (
-            "សារនេះឱ្យអ្នកភ្ជាប់ bot ទៅគណនី Telegram របស់អ្នក ដើម្បីបានកាដូ។ Bot នោះអាចអានសាររបស់អ្នកបាន។ កុំភ្ជាប់ bot ដែលអ្នកមិនស្គាល់។",
+            "សារនេះឱ្យអ្នកភ្ជាប់ bot ជាមួយគណនី Telegram ដើម្បីបានកាដូ។ Bot នោះអាចអានសារអ្នកបាន។ កុំភ្ជាប់ bot ដែលអ្នកមិនស្គាល់។",
             "This message asks you to connect a bot to your Telegram account for a gift. That bot could read your messages. Don't connect a bot you don't know.",
         ),
         Signal::SupplierOrder => (
-            "សារនេះកម្មង់ទំនិញពីអ្នក រួចឱ្យអ្នកបង់លុយឱ្យអ្នកផ្គត់ផ្គង់របស់គេសិន។ អ្នកបោកប្រាស់បាត់ខ្លួនក្រោយអ្នកបង់លុយ។ កុំបង់លុយជំនួសអ្នកទិញ។",
+            "ក្នុងសារនេះ គេកម្មង់ទំនិញ រួចឱ្យអ្នកបង់លុយឱ្យអ្នកផ្គត់ផ្គង់គេសិន។ បង់លុយហើយ អ្នកបោកប្រាស់នឹងបាត់ខ្លួន។ កុំបង់ជំនួសអ្នកទិញ។",
             "This message places an order with you, then asks you to pay their supplier first. Scammers disappear once you've paid. Don't pay for a buyer.",
         ),
         Signal::LinksDevice => (
-            "សារនេះឱ្យអ្នកវាយលេខកូដក្នុង WhatsApp ដើម្បីភ្ជាប់ទូរស័ព្ទ ឬកុំព្យូទ័ររបស់គេ។ គេអាចអានសារ និងផ្ញើសារជំនួសអ្នក។ កុំវាយលេខកូដនោះ។",
+            "សារនេះឱ្យអ្នកវាយលេខកូដក្នុង WhatsApp ដើម្បីភ្ជាប់ទូរស័ព្ទ ឬកុំព្យូទ័រអ្នកផ្សេង។ គេអាចអាន និងផ្ញើសារជំនួសអ្នក។ កុំវាយលេខកូដនោះ។",
             "This message asks you to type a code in WhatsApp that connects someone else's phone or computer. They could read your messages and write as you. Don't type that code.",
         ),
         Signal::ScanToReceive => (
@@ -2619,7 +2619,7 @@ fn reason(signal: Signal, lang: Lang) -> String {
             "This message asks you to scan a QR code to receive money. Scanning a QR code is for paying, not for receiving. Don't scan it, and don't enter your PIN.",
         ),
         Signal::RomanceBait => (
-            "អ្នកផ្ញើថាខ្លួនធ្វើការនៅឆ្ងាយ ហើយសុំលុយពីអ្នក។ អ្នកបោកប្រាស់តែងធ្វើជាស្រឡាញ់ ឬរាប់អាន ដើម្បីយកលុយ។ កុំផ្ញើលុយទៅមនុស្សដែលអ្នកមិនធ្លាប់ជួប។",
+            "អ្នកផ្ញើសារប្រាប់ថាធ្វើការនៅឆ្ងាយ ហើយសុំលុយអ្នក។ អ្នកបោកប្រាស់ច្រើនធ្វើជាស្រឡាញ់ ឬរាប់អាន ដើម្បីយកលុយ។ កុំផ្ញើលុយឱ្យមនុស្សមិនធ្លាប់ជួប។",
             "The sender says they work far away and asks you for money. Scammers often pretend to be in love or a friend to get money. Don't send money to someone you've never met.",
         ),
         Signal::CardOnPhone => (
@@ -5063,7 +5063,7 @@ mod tests {
                 let privacy = PRIVACY.get(ai, lang);
                 let chats = privacy
                     .split("\n\n")
-                    .find(|part| part.contains("/guard"))
+                    .find(|part| part.contains("/guard") && !part.contains("/family"))
                     .unwrap();
                 let outside = lang.pick("សេវាខាងក្រៅ", "outside services");
                 for fact in ["server", "AI", outside, "tag"] {
@@ -5076,7 +5076,7 @@ mod tests {
     #[test]
     fn privacy_mentions_family_links() {
         for (lang, saved, deleted) in [
-            (Lang::Km, "លេខ Telegram របស់អ្នកទាំងពីរ", "ការភ្ជាប់គ្រួសារ"),
+            (Lang::Km, "លេខ Telegram អ្នកទាំងពីរ", "ការភ្ជាប់គ្រួសារ"),
             (
                 Lang::En,
                 "both people's Telegram IDs, encrypted",
