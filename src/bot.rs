@@ -58,7 +58,7 @@ const MAX_PHOTO_BYTES: u32 = file::BIG_PICTURE_BYTES as u32;
 /// Long enough for any scam call script; longer ones are music or lectures.
 const MAX_VOICE_SECONDS: u32 = 120;
 const MAX_VOICE_BYTES: u32 = 5 * 1024 * 1024;
-/// Quiet group checks fetch bigger files only when they are or can hold programs.
+/// Quiet checks fetch bigger files only when they are or can hold programs.
 const QUIET_MAX_FILE_BYTES: u32 = 20 * 1024 * 1024;
 /// Files over this wait their turn, so a few people sending 150 MB files can't run the server out of memory.
 const BIG_FILE_BYTES: u32 = 20 * 1024 * 1024;
@@ -1469,7 +1469,7 @@ impl<'a> Progress<'a> {
     fn max_file_bytes(&self, name: &str, mime: Option<&str>, services: &Services) -> u32 {
         match self.care {
             Care::Asked => services.max_file_bytes,
-            Care::Group if file::may_bring_program(name, mime) => services.max_file_bytes,
+            _ if file::may_bring_program(name, mime) => services.max_file_bytes,
             Care::Group | Care::Private => services.max_file_bytes.min(QUIET_MAX_FILE_BYTES),
         }
     }
