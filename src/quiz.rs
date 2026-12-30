@@ -9,7 +9,7 @@ use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup}
 
 use checksen::verdict::Lang;
 use checksen::verdict::quiz::{
-    self, AGAIN_BUTTON, CHALLENGE_BUTTON, NEXT_BUTTON, ORDINARY_BUTTON, QUESTIONS, SCAM_BUTTON,
+    self, AGAIN_BUTTON, NEXT_BUTTON, ORDINARY_BUTTON, QUESTIONS, SCAM_BUTTON,
 };
 
 use crate::banner::Banner;
@@ -110,22 +110,16 @@ fn button(label: &str, step: Step) -> InlineKeyboardButton {
     InlineKeyboardButton::callback(label, step.data())
 }
 
-/// The message a step shows. `inline` says whether a friend can be challenged.
+/// The message a step shows.
 fn page(
     step: Step,
     lang: Lang,
-    inline: bool,
     join: Option<InlineKeyboardButton>,
 ) -> (String, InlineKeyboardMarkup) {
     let Some(&question) = round(step.seed).get(step.index) else {
         let again = Step::start(step.seed.wrapping_add(1));
         let mut rows = vec![vec![button(AGAIN_BUTTON.get(lang), again)]];
-        if inline {
-            rows.push(vec![InlineKeyboardButton::switch_inline_query(
-                CHALLENGE_BUTTON.get(lang),
-                share::quiz_query(step.score, lang),
-            )]);
-        }
+        rows.push(vec![share::challenge(step.score, lang)]);
         rows.extend(join.map(|join| vec![join]));
         return (
             quiz::score_page(step.score, lang),
@@ -160,14 +154,13 @@ fn page(
     )
 }
 
-/// The examples hold links that must not be fetched or previewed.
 /// Sends the first question of a new round.
 pub async fn send(bot: &Bot, to: &Message, lang: Lang) -> ResponseResult<()> {
     // Not the message id: new chats all start at the same ones.
     let seed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs() as u32);
-    let (text, keyboard) = page(Step::start(seed), lang, false, None);
+    let (text, keyboard) = page(Step::start(seed), lang, None);
     let question = bot::answer(bot, to, text)
         .link_preview_options(Banner::Quiz.above(lang))
         .reply_markup(keyboard);
@@ -195,7 +188,7 @@ pub async fn handle_callback(
     let lang = message.text().and_then(Lang::of).unwrap_or(Lang::Km);
     let join = community::button(services.alert_channel.as_ref(), lang)
         .filter(|_| message.chat.is_private());
-    let (text, keyboard) = page(step, lang, services.inline, join);
+    let (text, keyboard) = page(step, lang, join);
     let edit = bot
         .edit_message_text(message.chat.id, message.id, text)
         .link_preview_options(Banner::Quiz.above(lang))
@@ -210,7 +203,7 @@ pub async fn handle_callback(
 mod tests {
     use super::*;
     use crate::guest::tests::{ok, telegram};
-    use checksen::verdict::quiz::{Question, answer_page, score_page};
+    use checksen::verdict::quiz::{CHALLENGE_BUTTON, Question, answer_page, score_page};
     use serde_json::json;
     use std::collections::HashSet;
     use teloxide::types::{InlineKeyboardButtonKind, Recipient};
@@ -222,7 +215,7 @@ mod tests {
             .into_iter()
             .map(|button| match button.kind {
                 InlineKeyboardButtonKind::CallbackData(data) => (button.text, data),
-                InlineKeyboardButtonKind::SwitchInlineQuery(query) => (button.text, query),
+                InlineKeyboardButtonKind::Url(url) => (button.text, url.into()),
                 other => panic!("unexpected button {other:?}"),
             })
             .collect()
@@ -232,7 +225,7 @@ mod tests {
         assert!(data.len() <= 64, "{data}");
         let step = Step::parse(data).unwrap_or_else(|| panic!("{data} does not parse"));
         assert_eq!(step.data(), data);
-        page(step, lang, true, None)
+        page(step, lang, None)
     }
 
     fn asked(page: &str, lang: Lang) -> &'static Question {
@@ -264,7 +257,7 @@ mod tests {
         for lang in [Lang::Km, Lang::En] {
             for seed in [0, 7, 1_766_000_000, u32::MAX] {
                 for (right, score) in [(true, 5), (false, 0)] {
-                    let (mut text, mut keyboard) = page(Step::start(seed), lang, true, None);
+                    let (mut text, mut keyboard) = page(Step::start(seed), lang, None);
                     for n in 1..=ROUND {
                         assert!(text.contains(&format!("({n}/5)")), "{text}");
                         let question = asked(&text, lang);
@@ -283,19 +276,17 @@ mod tests {
                     let end = buttons(&keyboard);
                     assert_eq!(end[0].0, AGAIN_BUTTON.get(lang));
                     assert_eq!(end[1].0, CHALLENGE_BUTTON.get(lang));
-                    assert_eq!(end[1].1, share::quiz_query(score, lang));
+                    let passed = share::challenge(score, lang).kind;
+                    assert_eq!(
+                        passed,
+                        InlineKeyboardButtonKind::Url(end[1].1.parse().unwrap())
+                    );
                     let again = Step::parse(&end[0].1).unwrap();
                     assert_ne!(again.seed, seed);
                     assert_eq!(again, Step::start(again.seed));
                 }
             }
         }
-    }
-
-    #[test]
-    fn no_challenge_button_without_inline_mode() {
-        let end = Step::parse("q:1:5:4:q").unwrap();
-        assert_eq!(buttons(&page(end, Lang::En, false, None).1).len(), 1);
     }
 
     #[tokio::test]

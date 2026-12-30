@@ -7,7 +7,7 @@ use teloxide::types::{
 };
 use url::Url;
 
-use checksen::verdict::quiz::{CHALLENGE_BUTTON, shared_score};
+use checksen::verdict::quiz::{self, CHALLENGE_BUTTON, shared_score};
 use checksen::verdict::{self, Lang, Scam};
 
 use crate::guard::Reply;
@@ -15,9 +15,17 @@ use crate::guard::Reply;
 const WARN: &str = "warn:";
 const QUIZ: &str = "quiz:";
 
-/// The inline query behind "Challenge a friend", in the language the quiz was played in.
-pub fn quiz_query(score: usize, lang: Lang) -> String {
-    format!("{QUIZ}{score}:{}", lang.code())
+/// Opens the list of chats with a message already written, so all that's left is Send.
+pub fn send_on(label: &str, link: &str, words: &str) -> InlineKeyboardButton {
+    let written = [("url", link), ("text", words)];
+    let url = Url::parse_with_params("https://t.me/share/url", written).expect("a valid link");
+    InlineKeyboardButton::url(label, url)
+}
+
+/// "Challenge a friend", with a quiz score.
+pub fn challenge(score: usize, lang: Lang) -> InlineKeyboardButton {
+    let words = quiz::challenge(score, lang);
+    send_on(CHALLENGE_BUTTON.get(lang), quiz::LINK, &words)
 }
 
 /// Adds the button under a High risk reply about a scam the guide covers.
@@ -29,10 +37,8 @@ pub fn add_button(
     let Some(scam) = reply.scam.filter(|_| reply.is_high_risk()) else {
         return keyboard;
     };
-    // Opens the list of chats with the words already written, so all that's left is Send.
-    let written = [("url", verdict::BOT_LINK), ("text", &scam.alert(lang))];
-    let url = Url::parse_with_params("https://t.me/share/url", written).expect("a valid link");
-    let button = InlineKeyboardButton::url(verdict::WARN_BUTTON.get(lang), url);
+    let label = verdict::WARN_BUTTON.get(lang);
+    let button = send_on(label, verdict::BOT_LINK, &scam.alert(lang));
     Some(keyboard.unwrap_or_default().append_row([button]))
 }
 
@@ -50,7 +56,7 @@ fn quiz_score(query: &str, saved: Lang) -> Option<(usize, Lang)> {
     Some((score, lang))
 }
 
-/// The quiz score, or the warning from a button sent before it opened a link.
+/// The quiz score or the warning from a button sent before these opened a link.
 pub fn result(query: &str, lang: Lang) -> Option<InlineQueryResult> {
     if let Some((score, lang)) = quiz_score(query, lang) {
         let text = InputMessageContentText::new(shared_score(score, lang));
@@ -119,8 +125,23 @@ mod tests {
         };
         assert!(url.as_str().starts_with("https://t.me/share/url?"));
         let written: Vec<_> = url.query_pairs().into_owned().collect();
-        assert_eq!(written[0], ("url".to_owned(), verdict::BOT_LINK.to_owned()));
+        assert!(written[0].1.starts_with(verdict::BOT_LINK));
+        assert_eq!(written[0].0, "url");
         written[1].1.clone()
+    }
+
+    #[test]
+    fn a_challenge_is_written_and_opens_the_quiz() {
+        for lang in [Lang::Km, Lang::En] {
+            for score in 0..=5 {
+                let button = challenge(score, lang);
+                assert_eq!(button.text, CHALLENGE_BUTTON.get(lang));
+                let words = passed_on(&button);
+                assert!(words.contains(&format!("{score}/5")) && !words.contains("t.me"));
+                let link = serde_json::to_string(&button).unwrap();
+                assert!(link.contains("CheckSen_bot%3Fstart%3Dquiz"), "{link}");
+            }
+        }
     }
 
     #[test]
@@ -162,7 +183,7 @@ mod tests {
             };
             let queries = (0..=5).flat_map(|score| {
                 [
-                    (score, quiz_query(score, lang), other),
+                    (score, format!("quiz:{score}:{}", lang.code()), other),
                     (score, format!("quiz:{score}"), lang),
                 ]
             });

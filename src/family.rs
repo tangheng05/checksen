@@ -17,7 +17,6 @@ use teloxide::types::{
     BusinessConnectionId, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, InputFile,
     InputMedia, InputMediaPhoto, Me, MessageId, ParseMode,
 };
-use url::Url;
 
 use checksen::verdict::family::{self as words, Label};
 use checksen::verdict::{Lang, Text};
@@ -26,7 +25,7 @@ use crate::banner::Banner;
 use crate::bot::{self, Services};
 use crate::store::Store;
 use crate::store::family::{Accepted, Link};
-use crate::{errors, press, private, store};
+use crate::{errors, press, private, share, store};
 
 /// What `/start` gets from an invite, before its code.
 pub const INVITED: &str = "family_";
@@ -373,11 +372,9 @@ fn labels(lang: Lang) -> InlineKeyboardMarkup {
     )
 }
 
-/// Opens Telegram's own list of chats, with a message already written.
 fn send_on(label: Label, link: &str, lang: Lang) -> InlineKeyboardButton {
-    let written = [("url", link), ("text", words::SHARED.get(lang))];
-    let url = Url::parse_with_params("https://t.me/share/url", written).expect("a valid link");
-    InlineKeyboardButton::url(words::send_button(label, lang), url)
+    let button = words::send_button(label, lang);
+    share::send_on(&button, link, words::SHARED.get(lang))
 }
 
 /// Tells both people that they are connected.
@@ -615,6 +612,7 @@ async fn name(bot: &Bot, user: u64) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use serde_json::{Value, json};
+    use url::Url;
 
     use super::*;
     use crate::guest::tests::{Calls, dispatch, ok, read, telegram};

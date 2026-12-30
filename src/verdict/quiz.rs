@@ -218,16 +218,23 @@ pub fn score_page(score: usize, lang: Lang) -> String {
     format!("{heading}\n\n{}\n\n{}", praise.get(lang), SEND_IT.get(lang))
 }
 
-/// What "Challenge a friend" sends.
-pub fn shared_score(score: usize, lang: Lang) -> String {
+pub const LINK: &str = "https://t.me/CheckSen_bot?start=quiz";
+
+/// What "Challenge a friend" writes next to the link.
+pub fn challenge(score: usize, lang: Lang) -> String {
     match lang {
-        Lang::Km => {
-            format!("ខ្ញុំបាន {score}/5 ក្នុងល្បែង «បោក ឬអត់?»។ អ្នកវិញ? សាកមើល៖ t.me/CheckSen_bot?start=quiz")
-        }
-        Lang::En => format!(
-            "I got {score}/5 in \"Scam or not?\". Can you beat me? t.me/CheckSen_bot?start=quiz"
-        ),
+        Lang::Km => format!("ខ្ញុំបាន {score}/5 ក្នុងល្បែង «បោក ឬអត់?»។ អ្នកវិញ?"),
+        Lang::En => format!("I got {score}/5 in \"Scam or not?\". Can you beat me?"),
     }
+}
+
+/// The same from a button sent before it opened a link.
+pub fn shared_score(score: usize, lang: Lang) -> String {
+    let try_it = lang.pick(" សាកមើល៖", "");
+    format!(
+        "{}{try_it} t.me/CheckSen_bot?start=quiz",
+        challenge(score, lang)
+    )
 }
 
 /// Every message the quiz shows or shares.
@@ -237,8 +244,11 @@ pub(super) fn pages(lang: Lang) -> impl Iterator<Item = String> {
         let answered = [true, false].map(|right| answer_page(question, right, lang));
         asked.chain(answered)
     });
-    let scores =
-        (0..=5).flat_map(move |score| [score_page(score, lang), shared_score(score, lang)]);
+    let scores = (0..=5).flat_map(move |score| {
+        // Telegram puts the link above the words.
+        let sent = format!("{LINK}\n{}", challenge(score, lang));
+        [score_page(score, lang), shared_score(score, lang), sent]
+    });
     questions.chain(scores)
 }
 

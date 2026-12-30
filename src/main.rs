@@ -202,9 +202,10 @@ async fn main() -> anyhow::Result<()> {
     };
     let me = who_am_i(&bot).await?;
     let tells = team.is_some() && alerts.may_start(&bot, Utc::now()).await;
-    let inline = me.supports_inline_queries;
-    if !inline {
-        tracing::warn!("inline mode is off; no \"Warn my family\" button (see /setinline)");
+    if !me.supports_inline_queries {
+        tracing::warn!(
+            "inline mode is off, so nothing can be checked from other chats (see /setinline)"
+        );
     }
     if !me.can_connect_to_business {
         tracing::warn!(
@@ -250,7 +251,6 @@ async fn main() -> anyhow::Result<()> {
         protected: protect::Protected::load(store.as_deref()).await?,
         ai,
         listener,
-        inline,
         owners: private::Owners::default(),
         family: family::Family::default(),
         downloads: downloads::Downloads::new(local_server),

@@ -144,8 +144,6 @@ pub struct Services {
     pub ai: verdict::Ai,
     /// The transcriber for voice, with a longer timeout than screenshots need.
     pub listener: Option<Arc<dyn Transcriber>>,
-    /// Inline mode is on, so a button can put a message into another chat.
-    pub inline: bool,
     pub owners: Owners,
     pub family: Family,
     pub downloads: Downloads,
@@ -5696,7 +5694,6 @@ pub mod tests {
             protected: Protected::default(),
             ai: verdict::Ai::Off,
             listener: None,
-            inline: false,
             owners: Owners::default(),
             family: Family::default(),
             downloads: Downloads::default(),
@@ -7616,7 +7613,6 @@ pub mod tests {
             alert_channel: _,
             protected: _,
             ai: _,
-            inline: _,
             owners: _,
             family: _,
             downloads: _,
