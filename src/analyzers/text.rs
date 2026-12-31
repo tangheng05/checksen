@@ -11,11 +11,12 @@ use jobs::{
 };
 
 mod codes;
+mod everyday;
 mod installs;
 mod jobs;
 mod tricks;
 
-pub const RULES_VERSION: u32 = 42;
+pub const RULES_VERSION: u32 = 43;
 
 // Bare otp/pin only as whole Latin words, so "pink" or "shipping" don't count.
 const SECRET_CODE_KM: &str = r"(?:លេខកូដ(?:otp|pin|ផ្ទៀងផ្ទាត់|សម្ងាត់|\d+ខ្ទង់|ដែល(?:ទើបតែ)?(?:ទទួល|ផ្ញើ))|លេខសម្ងាត់|(?:^|[^a-z0-9])(?:otp|pin)(?:$|[^a-z0-9]))";
@@ -85,7 +86,7 @@ const CODE_WENT_ASTRAY: &str = concat!(
     r"|\b(?:code|number)\b[^.!?\n]{0,40}\bby (?:mistake|accident)\b",
     r"|កូដ[^។!?\n]{0,40}(?:ច្រឡំ|ច្រលំ|(?:ចូល|ទៅ|មក|ក្នុង)\s?(?:លេខ|ទូរស័ព្ទ)\s?(?:របស់)?\s?(?:បង|អ្នក|អូន|លោក))",
 );
-const NEWS_OR_WARNING: &str = r"ព័ត៌មាន៖|ក្រើនរំលឹក|ជនសង្ស័យ|ជនឆបោក|ជនខិលខូច|ជនរងគ្រោះ|ក្លែងបន្លំ|ការបន្លំ|បញ្ឆោត|សូមប្រយ័ត្ន|\bnews\b|\bwarns\b|\bnever (?:ask|charge)";
+const NEWS_OR_WARNING: &str = r"មាន\s?(?:គេ|ជន|អ្នក)\s?(?:ក្លែង|បន្លំ)\s?(?:ខ្លួន\s?)?ជា\s?(?:ប៉ូលិស|នគរបាល|មន្ត្រី|ធនាគារ|បុគ្គលិក|admin|telegram|facebook)|ព័ត៌មាន៖|ក្រើនរំលឹក|ជនសង្ស័យ|ជនឆបោក|ជនខិលខូច|ជនរងគ្រោះ|ក្លែងបន្លំ|ការបន្លំ|បញ្ឆោត|សូមប្រយ័ត្ន|\bnews\b|\bwarns\b|\bnever (?:ask|charge)";
 // A warning or an article as a whole: it starts like one, or tells what police, banks or scammers say.
 const TELLS: &str = concat!(
     r"^[^a-z0-9\x{1780}-\x{17B3}]*(?:(?:breaking |local |latest |today.?s |scam )?news(?:\s*[:៖|–—-]|\n| (?:about|update)\b)|(?:scam |fraud )?(?:warning|alert)\b|beware\b|be careful\b",
@@ -98,6 +99,7 @@ const TELLS: &str = concat!(
     r"|(?:ប៉ូលិស|នគរបាល|សមត្ថកិច្ច|ក្រសួង|ធនាគារ)(?:ជាតិ|\s)?(?:បាន)?(?:ព្រមាន|ចាប់ខ្លួន|ឃាត់ខ្លួន|មិនដែល(?:សុំ|ឱ្យ|ទាមទារ|ផ្តល់))",
     r"|ជន(?:បោកប្រាស់|ឆបោក|ខិលខូច|សង្ស័យ)[^។!?]{0,20}(?:និយាយ|ប្រាប់|សុំ|ទាមទារ|បង្កើត|ប្រើ|ធ្វើ|ផ្ញើ|សន្យា|តែង|អាច|ក្លែង|លួច|យក|បញ្ឆោត)",
     r"|បើ(?:មាន)?(?:គេ|នរណា|អ្នកណា)(?:ម្នាក់)?(?:ប្រាប់|សុំ|ឱ្យ|ទាក់ទង|ផ្ញើ)",
+    r"|មាន\s?(?:គេ|ជន|អ្នក)\s?(?:ក្លែង|បន្លំ)\s?(?:ខ្លួន\s?)?ជា\s?(?:ប៉ូលិស|នគរបាល|មន្ត្រី|ធនាគារ|បុគ្គលិក|admin|telegram|facebook)",
 );
 static TELLS_OF_SCAMS: LazyLock<Regex> = LazyLock::new(|| compile(TELLS));
 const ACCOUNT_PROBLEM: &str = r"គណនី.{0,20}(?:ខូច|មានបញ្ហា)|\baccount\b.{0,30}\b(?:compromised|damaged|at risk|has a problem)|\bproblem with your (?:bank )?account";
@@ -1299,7 +1301,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             &[
                 PROGRAM_NAME,
             ],
-            None,
+            Some(REMOTE_WARNING),
         ),
         Rule::new(
             Signal::MalwareFile,
@@ -1323,6 +1325,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         ),
     ];
     rules.extend(tricks::rules());
+    rules.extend(everyday::rules());
     rules
 });
 
@@ -1583,6 +1586,13 @@ fn asks_for_a_sent_code(text: &Normalized) -> bool {
         .is_some_and(|text| asks_for_an_accounts_code(&text) || rules.any(|rule| rule.fires(&text)))
 }
 
+/// The gift a stranger in love says is on its way.
+static SENT_A_FORTUNE: LazyLock<Regex> = LazyLock::new(|| {
+    compile(
+        r"\bi(?:['’]ve| have)? (?:sent|shipped|mailed)\b[^.!?\n]{0,40}\b(?:gold|cash|money|diamonds?|jewel\w*|dollars)\b",
+    )
+});
+
 /// Whether a parcel is paid for when it comes, or the reader can also pick it up.
 fn delivery_is_ordinary(text: &Normalized) -> bool {
     static AN_OFFER: LazyLock<Regex> = LazyLock::new(|| compile(OFFER));
@@ -1592,7 +1602,9 @@ fn delivery_is_ordinary(text: &Normalized) -> bool {
     let picks_up = || text.leaving_out(&THEY_PICK_UP).matches(&PICKED_UP);
     let ordinary = || {
         let tracked = text.leaving_out(&SCANS_TO_TRACK);
-        !tracked.matches(&NOT_ORDINARY) && !text.matches(&SCANS_AND_PAYS)
+        !tracked.matches(&NOT_ORDINARY)
+            && !text.matches(&SCANS_AND_PAYS)
+            && !text.matches(&SENT_A_FORTUNE)
     };
     text.matches(&DELIVERY_PAYMENT) && (on_arrival() || picks_up()) && ordinary()
 }

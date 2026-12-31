@@ -6,14 +6,14 @@ const PERSONAL: &str = concat!(
     r"\b(?:id (?:card|number)|national id|phone number|your (?:phone|name|details|bank)|bank account|otp|code)\b",
     r"|អត្តសញ្ញាណ|លេខ\s?ទូរស័ព្ទ|លេខ\s?គណនី|លេខ\s?កូដ|ព័ត៌មាន\s?ផ្ទាល់ខ្លួន",
 );
-const PAY: &str =
+pub(super) const PAY: &str =
     r"\b(?:pay|send|transfer|deposit)\b|\b(?:usdt|bitcoin|btc)\b|បង់|ផ្ទេរ|វេរ|ផ្ញើ\s?(?:លុយ|ប្រាក់)";
 
 /// A quarter or half of a year, which ends like "gold".
 static NOT_GOLD: LazyLock<Regex> = LazyLock::new(|| compile("ត្រីមាស|ឆមាស"));
 
 /// Khmer letters touch the English words beside them.
-fn beside_khmer(pattern: &str) -> String {
+pub(super) fn beside_khmer(pattern: &str) -> String {
     let plain = pattern.replace(r"(?-u:\b)", r"\b");
     plain.replace(r"\b", r"(?-u:\b)")
 }

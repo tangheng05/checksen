@@ -116,7 +116,7 @@ fn asks_for_a_sent_one(text: &Normalized) -> bool {
                 r"(?:{OPENS}|\b(?:please|pls|plz|kindly|and|then|now|just|you|must|to) |[,\n] ?)(?:(?:send|give|tell|read|reply|share|forward|pass|text|provide)(?: back| out| with)?(?: (?:me|us|to me|to us))?|copy|(?:take a )?screen ?shot(?: of)?) (?:the |that |your |those |this )?(?:log-?in )?{CODE}{end}",
                 r"|\b(?:send(?:ing)?|give|giving|tell|telling|read|forward|pass|text)(?: out)? (?:me|us) (?:the |that |your |those |this )?(?:{CODE}|numbers){end}",
                 r"|\b(?:we|i) (?:just |only )?need (?:your (?:code|otp|digits)|(?:the|that) {CODE} (?:that |which )?you)\b|\bneed the {CODE} from (?:your|the) (?:sms|message|messages|text|phone)\b|\bi need the (?:code|otp|digits)\s*(?:[.,!?\n]|$| ?(?:inside|now|please|pls|quick)\b)|\b(?:forward|send)(?: (?:me|us))? the message (?:from|with)\b|\bwhat(?:['’]?s| is) the (?:code|otp)(?: in your \w+)?(?:\s*(?:[.,!?\n]|$)| you\b)",
-                r"|ត្រូវការ\s?{CODE_KM}[^។!?\n]{{0,15}}(?:បង|អ្នក|លោក)|(?:{opens_km}(?:ផ្ញើ|ថត(?:ផ្ញើ)?)|(?:^|[^យ])(?:ប្រាប់|អាន|ផ្តល់))\s?{CODE_KM}(?:[^។!?\n]{{0,60}}(?:មក|បន្តិច|ផង|ឱ្យ\s?(?:ខ្ញុំ|យើង|អូន)|ស្តាប់)|\s?ដែល\s?(?:ទើប|ចូល|យើង)|[^។!?\n]{{0,15}}(?:ទើប|ចូល))",
+                r"|(?:^|[^ិ]ន|[^ន\s])\s?ត្រូវការ\s?{CODE_KM}[^។!?\n]{{0,15}}(?:បង|អ្នក|លោក)|(?:{opens_km}(?:ផ្ញើ|ថត(?:ផ្ញើ)?)|(?:^|[^យ])(?:ប្រាប់|អាន|ផ្តល់))\s?{CODE_KM}(?:[^។!?\n]{{0,60}}(?:មក|បន្តិច|ផង|ឱ្យ\s?(?:ខ្ញុំ|យើង|អូន)|ស្តាប់)|\s?ដែល\s?(?:ទើប|ចូល|យើង)|[^។!?\n]{{0,15}}(?:ទើប|ចូល))",
             ),
             OPENS = OPENS,
             CODE = CODE,
