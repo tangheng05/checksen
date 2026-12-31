@@ -49,6 +49,16 @@ impl fmt::Debug for Invite {
     }
 }
 
+/// An invite nobody has accepted yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    /// Its code's hash, which can cancel the invite but never open it.
+    pub id: String,
+    pub label: Label,
+    /// Rounded up.
+    pub hours_left: i64,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Accepted {
     Linked(Link),
@@ -166,6 +176,47 @@ impl Store {
                     })
                 })
                 .transpose()
+        })
+        .await
+    }
+
+    /// Oldest first.
+    pub async fn waiting_invites(&self, helper: u64) -> anyhow::Result<Vec<Waiting>> {
+        self.timed(async {
+            let rows: Vec<(Vec<u8>, String, i64)> = sqlx::query_as(
+                "SELECT code_hash, label,
+                        ceil(extract(epoch FROM expires_at - now()) / 3600)::bigint
+                 FROM family_invites WHERE helper_hash = $1 AND expires_at > now()
+                 ORDER BY expires_at",
+            )
+            .bind(self.family_hash(Role::Helper, helper))
+            .fetch_all(&self.pool)
+            .await?;
+            let waiting = rows.into_iter().map(|(hash, label, hours_left)| Waiting {
+                id: BASE64_URL_SAFE_NO_PAD.encode(hash),
+                label: Label::parse(&label).unwrap_or(Label::Other),
+                hours_left,
+            });
+            Ok(waiting.collect())
+        })
+        .await
+    }
+
+    /// False when it was accepted, cancelled or expired before, or isn't theirs.
+    pub async fn cancel_invite(&self, helper: u64, id: &str) -> anyhow::Result<bool> {
+        let Ok(hash) = BASE64_URL_SAFE_NO_PAD.decode(id) else {
+            return Ok(false);
+        };
+        self.timed(async {
+            let gone = sqlx::query(
+                "DELETE FROM family_invites
+                 WHERE code_hash = $1 AND helper_hash = $2 AND expires_at > now()",
+            )
+            .bind(hash)
+            .bind(self.family_hash(Role::Helper, helper))
+            .execute(&self.pool)
+            .await?;
+            Ok(gone.rows_affected() > 0)
         })
         .await
     }
@@ -656,6 +707,68 @@ mod tests {
         for code in &codes[1..] {
             assert!(store.invite(code).await.unwrap().is_some());
         }
+    }
+
+    #[tokio::test]
+    async fn an_invite_waits_until_it_is_accepted() {
+        let Some(store) = database().await else {
+            return;
+        };
+        let (child, mum) = (unique_user(), unique_user() + 1);
+        let code = invited(&store, child).await;
+        store.create_invite(child, Label::Friend).await.unwrap();
+        let waiting = store.waiting_invites(child).await.unwrap();
+        let shown: Vec<_> = waiting.iter().map(|w| (w.label, w.hours_left)).collect();
+        assert_eq!(shown, [(Label::Mum, 24), (Label::Friend, 24)]);
+        assert!(store.waiting_invites(mum).await.unwrap().is_empty());
+
+        store.accept_invite(&code, mum).await.unwrap();
+        let waiting = store.waiting_invites(child).await.unwrap();
+        assert!(waiting.len() == 1 && waiting[0].label == Label::Friend);
+    }
+
+    #[tokio::test]
+    async fn an_expired_invite_is_not_waiting() {
+        let Some(store) = database().await else {
+            return;
+        };
+        let child = unique_user();
+        let code = invited(&store, child).await;
+        for (left, hours) in [("90 minutes", Some(2)), ("5 minutes", Some(1)), ("0", None)] {
+            sqlx::query(
+                "UPDATE family_invites SET expires_at = now() + $2::text::interval
+                 WHERE code_hash = $1",
+            )
+            .bind(store.code_hash(&code))
+            .bind(left)
+            .execute(&store.pool)
+            .await
+            .unwrap();
+            let waiting = store.waiting_invites(child).await.unwrap();
+            assert_eq!(waiting.first().map(|w| w.hours_left), hours, "{left}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_its_helper_can_cancel_an_invite() {
+        let Some(store) = database().await else {
+            return;
+        };
+        let (child, stranger) = (unique_user(), unique_user() + 1);
+        let code = invited(&store, child).await;
+        let kept = invited(&store, child).await;
+        let id = store.waiting_invites(child).await.unwrap().remove(0).id;
+        assert!(!store.cancel_invite(stranger, &id).await.unwrap());
+        for rubbish in ["", "x", "ម៉ាក់", &code] {
+            assert!(!store.cancel_invite(child, rubbish).await.unwrap());
+        }
+        assert!(store.invite(&code).await.unwrap().is_some());
+
+        assert!(store.cancel_invite(child, &id).await.unwrap());
+        assert!(!store.cancel_invite(child, &id).await.unwrap());
+        let gone = store.accept_invite(&code, stranger).await.unwrap();
+        assert_eq!(gone, Accepted::Gone);
+        assert!(store.invite(&kept).await.unwrap().is_some());
     }
 
     #[tokio::test]

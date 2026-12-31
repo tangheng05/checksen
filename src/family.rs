@@ -36,6 +36,7 @@ const FOR: &str = "fam:for:";
 const YES: &str = "fam:yes:";
 const NO: &str = "fam:no";
 const STOP: &str = "fam:stop:";
+const CANCEL: &str = "fam:cancel:";
 const SAY: &str = "fam:say:";
 const CARD: &str = "fam:card:";
 const PAID: &str = "fam:paid";
@@ -183,7 +184,11 @@ async fn home(
     user: u64,
     lang: Lang,
 ) -> anyhow::Result<(String, InlineKeyboardMarkup)> {
-    let (people, helpers) = tokio::try_join!(store.people_of(user), store.helpers_of(user))?;
+    let (people, helpers, waiting) = tokio::try_join!(
+        store.people_of(user),
+        store.helpers_of(user),
+        store.waiting_invites(user),
+    )?;
     let (people_names, helper_names) = tokio::join!(
         join_all(people.iter().map(|link| name(bot, link.protected))),
         join_all(helpers.iter().map(|link| name(bot, link.helper))),
@@ -206,13 +211,20 @@ async fn home(
         rows.push(stop(link, Some(link.label), &name));
         listed.push((link.label, name, guard_of(link, today())));
     }
+    for (invite, number) in waiting.iter().zip(1..) {
+        rows.push(vec![InlineKeyboardButton::callback(
+            words::cancel_button(number, invite.label, lang),
+            format!("{CANCEL}{}", invite.id),
+        )]);
+    }
     for (link, name) in helpers.iter().zip(&helper_names) {
         if working(link) {
             rows.push(try_it(link, name));
         }
         rows.push(stop(link, None, name));
     }
-    let text = words::home(&listed, &helper_names, lang);
+    let waiting: Vec<_> = waiting.iter().map(|w| (w.label, w.hours_left)).collect();
+    let text = words::home(&listed, &helper_names, &waiting, lang);
     Ok((text, InlineKeyboardMarkup::new(rows)))
 }
 
@@ -337,11 +349,29 @@ pub async fn handle_callback(
                 press::answer(answer()).await;
                 let link = format!("https://t.me/{}?start={INVITED}{code}", me.username());
                 let page = edit(words::invite_ready(label, &link, lang));
-                bot::send(page.reply_markup(one(send_on(label, &link, lang)))).await?;
+                let keyboard = one(send_on(label, &link, lang)).append_row([callback(
+                    &words::SEE_BUTTON,
+                    HOME,
+                    lang,
+                )]);
+                bot::send(page.reply_markup(keyboard)).await?;
                 return Ok(());
             }
             Ok(None) => &words::TOO_MANY_PEOPLE,
             Err(error) => failed(&error, "could not make a family invite"),
+        }
+    } else if let Some(id) = data.strip_prefix(CANCEL) {
+        match store.cancel_invite(user, id).await {
+            Ok(cancelled) => {
+                let said = match cancelled {
+                    true => &words::CANCELLED,
+                    false => &words::NOT_WAITING,
+                };
+                press::answer(answer().text(said.get(lang)).show_alert(true)).await;
+                refresh_home(&bot, message, store, (user, lang)).await;
+                return Ok(());
+            }
+            Err(error) => failed(&error, "could not cancel a family invite"),
         }
     } else if let Some(code) = data.strip_prefix(YES) {
         match store.accept_invite(code, user).await {
@@ -383,6 +413,25 @@ pub async fn handle_callback(
     };
     press::answer(answer().text(refused.get(lang)).show_alert(true)).await;
     Ok(())
+}
+
+/// The pop-up already said what happened, so a page that can't be changed is left as it is.
+async fn refresh_home(bot: &Bot, page: &Message, store: &Store, (user, lang): (u64, Lang)) {
+    let (text, keyboard) = match home(bot, store, user, lang).await {
+        Ok(home) => home,
+        Err(error) => {
+            tracing::warn!(error = errors::any(&error), "could not read family links");
+            return;
+        }
+    };
+    let edit = bot
+        .edit_message_text(page.chat.id, page.id, text)
+        .parse_mode(ParseMode::Html)
+        .link_preview_options(Banner::Family.above(lang));
+    if let Err(error) = bot::send(edit.reply_markup(keyboard)).await {
+        let error = errors::telegram(&error);
+        tracing::debug!(error, "could not refresh the family page");
+    }
 }
 
 async fn stop(
@@ -1200,6 +1249,49 @@ pub(crate) mod tests {
         let shown = texts(&calls, "sendMessage", two.helper);
         let home = shown.last().unwrap();
         assert!(home.contains("You help protect:") && home.contains("Who helps you:"));
+    }
+
+    #[tokio::test]
+    async fn a_sent_link_is_listed_and_can_be_cancelled() {
+        let Some(two) = two().await else { return };
+        let (bot, calls) = two.telegram().await;
+        taps(&bot, &two, two.helper, &format!("{FOR}friend")).await;
+        let ready = calls.of("editMessageText").remove(0);
+        let see = buttons(&ready)[1]["callback_data"].clone();
+        let code = two.invited().await;
+        taps(&bot, &two, two.helper, see.as_str().unwrap()).await;
+        let home = calls.of("sendMessage").remove(0);
+        let waiting = [(Label::Friend, 24), (Label::Mum, 24)];
+        assert_eq!(home["text"], words::home(&[], &[], &waiting, EN));
+        let cancel = buttons(&home)
+            .into_iter()
+            .find(|button| button["text"] == words::cancel_button(2, Label::Mum, EN));
+        let cancel = cancel.unwrap()["callback_data"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(cancel.len() <= 64, "Telegram's limit");
+
+        taps(&bot, &two, two.protected, &cancel).await;
+        assert!(two.store().invite(&code).await.unwrap().is_some());
+        taps(&bot, &two, two.helper, &cancel).await;
+        taps(&bot, &two, two.helper, &cancel).await;
+        assert_eq!(
+            pop_ups(&calls)[2..],
+            [
+                words::NOT_WAITING.get(EN),
+                words::CANCELLED.get(EN),
+                words::NOT_WAITING.get(EN),
+            ]
+        );
+        let left = words::home(&[], &[], &waiting[..1], EN);
+        let pages = texts(&calls, "editMessageText", two.helper);
+        assert_eq!(pages[1..], [left.clone(), left]);
+
+        let text = format!("/start {INVITED}{code}");
+        says(&bot, &two, two.protected, "private", &text).await;
+        let shown = texts(&calls, "sendMessage", two.protected);
+        assert_eq!(shown, [words::GONE.get(EN)]);
     }
 
     #[tokio::test]

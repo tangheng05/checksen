@@ -132,6 +132,19 @@ pub const STOPPED: Text = text(
     "✖️ ឈប់ហើយ។ ខ្ញុំប្រាប់គាត់ថាឈប់ហើយ តែមិនប្រាប់ហេតុផលទេ។",
     "✖️ Stopped. I told them it stopped, but not why.",
 );
+pub const SEE_BUTTON: Text = text("👀 មើលអ្នកណាយល់ព្រមហើយ", "👀 See who accepted");
+pub const CANCELLED: Text = text(
+    "🗑 លុបហើយ។ Link នោះប្រើលែងបានទេ។",
+    "🗑 Deleted. That link no longer works.",
+);
+pub const NOT_WAITING: Text = text(
+    "Link នេះគេយល់ព្រម ឬលុបហើយ ឬហួស ២៤ ម៉ោងហើយ។ ចុច /family ដើម្បីមើល។",
+    "This link was already accepted or deleted, or its 24 hours are over. Tap /family to see.",
+);
+const SEPARATE: Text = text(
+    "🔗 Link នីមួយៗសម្រាប់តែអ្នក និងគាត់។ ពួកគាត់មិនឃើញគ្នានៅទីនេះទេ។",
+    "🔗 Each link is only between you and that person. They don't see each other here.",
+);
 
 pub fn how_it_works(lang: Lang) -> &'static str {
     HOW_IT_WORKS.get(lang)
@@ -147,9 +160,15 @@ pub enum Guard {
     Quiet(NaiveDate),
 }
 
-/// Whom someone helps, as label, name and guard, and the names of who helps them.
-pub fn home(people: &[(Label, String, Guard)], helpers: &[String], lang: Lang) -> String {
-    if people.is_empty() && helpers.is_empty() {
+/// Whom someone helps, as label, name and guard, the names of who helps them, and their unaccepted
+/// invites, as label and hours left.
+pub fn home(
+    people: &[(Label, String, Guard)],
+    helpers: &[String],
+    waiting: &[(Label, i64)],
+    lang: Lang,
+) -> String {
+    if people.is_empty() && helpers.is_empty() && waiting.is_empty() {
         return HOW_IT_WORKS.get(lang).to_owned();
     }
     let mut parts = vec![
@@ -171,6 +190,26 @@ pub fn home(people: &[(Label, String, Guard)], helpers: &[String], lang: Lang) -
         }));
         parts.push(lines.join("\n"));
     }
+    if !waiting.is_empty() {
+        let mut lines = vec![
+            lang.pick(
+                "⏳ <b>រង់ចាំគាត់យល់ព្រម៖</b>",
+                "⏳ <b>Waiting for them to accept:</b>",
+            )
+            .to_owned(),
+        ];
+        lines.extend(waiting.iter().zip(1..).map(|((label, hours), number)| {
+            format!(
+                "{number}. {} ({})",
+                label.button(lang),
+                time_left(*hours, lang)
+            )
+        }));
+        parts.push(lines.join("\n"));
+    }
+    if people.len() + waiting.len() > 1 {
+        parts.push(SEPARATE.get(lang).to_owned());
+    }
     if !helpers.is_empty() {
         let mut lines = vec![
             lang.pick("<b>អ្នកដែលជួយអ្នក៖</b>", "<b>Who helps you:</b>")
@@ -191,6 +230,16 @@ pub fn home(people: &[(Label, String, Guard)], helpers: &[String], lang: Lang) -
         parts.push(lines.join("\n"));
     }
     parts.join("\n\n")
+}
+
+fn time_left(hours: i64, lang: Lang) -> String {
+    match (hours, lang) {
+        (..=1, _) => lang
+            .pick("នៅសល់មិនដល់ ១ ម៉ោង", "less than an hour left")
+            .to_owned(),
+        (_, Lang::Km) => format!("នៅសល់ {hours} ម៉ោង"),
+        (_, Lang::En) => format!("{hours} hours left"),
+    }
 }
 
 fn guard_line(guard: Guard, lang: Lang) -> String {
@@ -550,6 +599,15 @@ pub fn stop_button(label: Option<Label>, name: &str, lang: Lang) -> String {
     format!("{}: {who}", STOP_BUTTON.get(lang))
 }
 
+/// Numbered like the list on the page, since two invites can have the same label.
+pub fn cancel_button(number: usize, label: Label, lang: Lang) -> String {
+    let who = label.button(lang);
+    match lang {
+        Lang::Km => format!("🗑 លុប link {number}៖ {who}"),
+        Lang::En => format!("🗑 Delete link {number}: {who}"),
+    }
+}
+
 fn short_name(name: &str) -> String {
     const LONGEST: usize = 24;
     let name = visible(name);
@@ -599,6 +657,9 @@ mod tests {
             &DECLINED,
             &NOT_ACTIVE,
             &STOPPED,
+            &SEE_BUTTON,
+            &CANCELLED,
+            &NOT_WAITING,
             &SHARED,
             &HELPER_TOLD,
             &SAY_BUTTON,
@@ -627,7 +688,8 @@ mod tests {
             Guard::Quiet(NaiveDate::default()),
         ];
         let people = guards.map(|guard| (Label::Mum, "Sok".to_owned(), guard));
-        texts.push(home(&people, &["Dara".to_owned()], lang));
+        texts.push(home(&people, &["Dara".to_owned()], &[], lang));
+        texts.push(home(&[], &[], &[(Label::Mum, 24), (Label::Other, 1)], lang));
         for guard_on in [true, false] {
             texts.push(accepted("Dara", guard_on, lang));
         }
@@ -656,6 +718,7 @@ mod tests {
                 try_button(Some(label.name(lang)), lang),
                 alert(label, Some(Scam::Codes), DateTime::default(), false, lang),
                 stop_button(Some(label), "Sok", lang),
+                cancel_button(1, label, lang),
             ]);
         }
         texts
@@ -685,6 +748,8 @@ mod tests {
                 &HELPER_IS_FULL,
                 &TOO_MANY_PEOPLE,
                 &NOT_ACTIVE,
+                &CANCELLED,
+                &NOT_WAITING,
             ] {
                 assert!(text.get(lang).chars().count() <= 200);
             }
@@ -705,6 +770,7 @@ mod tests {
                 home(
                     &[(Label::Mum, name.to_owned(), Guard::On)],
                     &[name.to_owned()],
+                    &[],
                     lang,
                 ),
             ] {
@@ -733,6 +799,33 @@ mod tests {
             "🔴 <b>Mum may be talking to a scammer</b>\nKind: 🔑 Codes and OTPs\nWhen: 2:24 PM (Cambodia time)\n\n👉 Call them now, before they pay or share a code."
         );
         assert!(alert(Label::Child, None, at, true, Lang::En).starts_with("🔴 <b>Your child may"));
+    }
+
+    #[test]
+    fn home_lists_who_has_not_accepted_yet() {
+        let waiting = [(Label::Friend, 23), (Label::Friend, 1)];
+        assert_eq!(
+            home(&[], &[], &waiting, Lang::En),
+            "👨‍👩‍👧 <b>Your family</b>\n\n\
+             ⏳ <b>Waiting for them to accept:</b>\n\
+             1. 🙂 A friend (23 hours left)\n\
+             2. 🙂 A friend (less than an hour left)\n\n\
+             🔗 Each link is only between you and that person. They don't see each other here."
+        );
+        assert_eq!(
+            cancel_button(2, Label::Friend, Lang::En),
+            "🗑 Delete link 2: 🙂 A friend"
+        );
+    }
+
+    #[test]
+    fn home_says_links_are_separate_only_when_there_are_two() {
+        let mum = [(Label::Mum, "Sok".to_owned(), Guard::On)];
+        let helper = ["Dara".to_owned()];
+        let separate = |text: String| text.contains("only between you and that person");
+        assert!(!separate(home(&mum, &helper, &[], Lang::En)));
+        assert!(!separate(home(&[], &[], &[(Label::Dad, 5)], Lang::En)));
+        assert!(separate(home(&mum, &[], &[(Label::Dad, 5)], Lang::En)));
     }
 
     #[test]

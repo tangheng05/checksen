@@ -96,7 +96,7 @@ The other person never agreed to be checked, so these checks use nothing outside
 
 Send `/family`, choose who you want to protect and send them the link. They see who asks, and nothing happens until they accept. Once their `/guard` is on and finds a High risk message, you get an alert with the kind of scam and the time, plus what to say when you call. You never see the message or who sent it.
 
-One person can have 3 helpers and one helper can protect 5 people. An alert comes at most once in 6 hours for the same sender and 5 times a day. Helpers are told when the guard goes on or off, either person can stop at any time, and the protected person is reminded every month who their helpers are.
+One person can have 3 helpers and one helper can protect 5 people. An alert comes at most once in 6 hours for the same sender and 5 times a day. Helpers are told when the guard goes on or off, `/family` lists who hasn't accepted yet and can delete their link, either person can stop at any time, and the protected person is reminded every month who their helpers are.
 
 ### In any chat
 
