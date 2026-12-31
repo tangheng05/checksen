@@ -3,15 +3,15 @@ import Layout from './Layout.astro';
 import Player from './Player.astro';
 import Quiz from './Quiz.astro';
 import Trust from './Trust.astro';
-import { SITE, BOT, TEXT, UPDATED, href } from '../site.js';
+import { SITE, BOT, TEXT, UPDATED, film, href } from '../site.js';
 import { guides } from '../text/guide.js';
 const { lang, id } = Astro.props;
 const t = TEXT[lang], all = guides(lang), g = all.find((x) => x.id === id);
 const order = ['help', ...t.guide.groups.flatMap(([, ids]) => ids)];
 const next = all.find((x) => x.id === order[(order.indexOf(id) + 1) % order.length]);
 const ld = [{ '@type': 'BreadcrumbList', itemListElement: [[t.nav[0][1], ''], [t.guide.title, 'guide'], [g.name, `guide/${id}`]].map(([name, to], i) => ({ '@type': 'ListItem', position: i + 1, name, item: SITE + href(lang, to) })) }, { '@type': 'HowTo', name: g.name, description: g.lead, inLanguage: lang, step: g.steps.map((s, i) => ({ '@type': 'HowToStep', position: i + 1, text: s.text, url: SITE + href(lang, `guide/${id}`) })) }];
-const film = g.video && `/video/${id}-${lang}-v1`;
-if (film) ld.push({ '@type': 'VideoObject', name: g.name, description: g.lead, inLanguage: lang, thumbnailUrl: `${SITE}${film}.jpg`, contentUrl: `${SITE}${film}.mp4`, uploadDate: `${UPDATED}T00:00:00+07:00`, duration: `PT${g.video}S` });
+const video = g.video && film(id, lang);
+if (video) ld.push({ '@type': 'VideoObject', name: t.seo[id][0], description: t.seo[id][1], inLanguage: lang, thumbnailUrl: `${SITE}${video}.jpg`, contentUrl: `${SITE}${video}.mp4`, uploadDate: `${UPDATED}T00:00:00+07:00`, duration: `PT${g.video}S` });
 ---
 <Layout lang={lang} page={`guide/${id}`} title={`${t.seo[id][0]} | CheckSen`} description={t.seo[id][1]} ld={ld}>
 <section class="sec one">
@@ -20,10 +20,10 @@ if (film) ld.push({ '@type': 'VideoObject', name: g.name, description: g.lead, i
     <h1>{g.name}</h1>
     <p class="lead">{g.lead}</p>
     <Player guide={g} t={t} />
-    {film && (
+    {video && (
       <div class="film">
         <div><h2>{t.guide.watch}</h2><p class="lead">{t.guide.silent.replace('{seconds}', g.video)}</p></div>
-        <video controls playsinline preload="none" poster={`${film}.jpg`} width="720" height="960" aria-label={g.name}><source src={`${film}.mp4`} type="video/mp4" /></video>
+        <video controls playsinline preload="none" poster={`${video}.jpg`} width="720" height="960" aria-label={g.name}><source src={`${video}.mp4`} type="video/mp4" /></video>
       </div>
     )}
     {g.tip && <p class="tip"><b>{t.guide.tip}</b> {g.tip}</p>}
