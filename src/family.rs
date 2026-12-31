@@ -762,6 +762,8 @@ async fn name(bot: &Bot, user: u64) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::sync::Mutex;
+
     use serde_json::{Value, json};
     use url::Url;
 
@@ -813,9 +815,20 @@ pub(crate) mod tests {
         }
     }
 
+    /// Microseconds, and always two after the last, since tests running at once ask together.
     fn unique() -> u64 {
+        static LAST: Mutex<u64> = Mutex::new(0);
         let now = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap();
-        now.as_nanos() as u64 / 1_000
+        let mut last = LAST.lock().unwrap();
+        *last = (now.as_micros() as u64).max(*last + 2);
+        *last
+    }
+
+    #[test]
+    fn two_tests_never_share_a_person() {
+        let mut taken: Vec<_> = (0..1_000).map(|_| unique()).collect();
+        taken.dedup_by(|b, a| *b < *a + 2);
+        assert_eq!(taken.len(), 1_000);
     }
 
     /// None without TEST_DATABASE_URL.
