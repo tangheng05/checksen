@@ -320,6 +320,8 @@
   },
   "guide": {
     "title": "How to use CheckSen",
+    "watch": "Watch how it works",
+    "silent": "{seconds} seconds, no sound.",
     "lead": "Choose what you want to do. Each guide takes under a minute.",
     "groups": [
       [
