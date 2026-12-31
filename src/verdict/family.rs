@@ -367,6 +367,21 @@ pub fn guard_is_on(label: Label, lang: Lang) -> String {
     }
 }
 
+/// To a helper, above the same steps the other person has.
+pub fn needs_help(label: Label, lang: Lang) -> String {
+    let who = label.name(lang);
+    match lang {
+        Lang::Km => format!(
+            "🙋 <b>{} ត្រូវការឱ្យអ្នកជួយបើក CheckSen</b>\n📞 សូមតេទៅគាត់ ហើយធ្វើជាមួយគ្នា\n👇 នេះជាជំហាននៅលើទូរស័ព្ទគាត់",
+            spaced(who).trim_start()
+        ),
+        Lang::En => format!(
+            "🙋 <b>{} needs help to turn on the guard</b>\n📞 Call them and do it together\n👇 These are the steps on their phone",
+            capital(who)
+        ),
+    }
+}
+
 /// To a helper, once it has been off for a while.
 pub fn guard_is_off(label: Label, lang: Lang) -> String {
     let who = label.name(lang);
@@ -386,10 +401,10 @@ pub fn not_on_yet(helper: &str, lang: Lang) -> String {
     let name = shown_name(helper, lang);
     match lang {
         Lang::Km => format!(
-            "🛡 <b>នៅសល់មួយជំហានទៀត</b>\nអ្នកមិនទាន់បើកការពារទេ ទើប {name} មិនទាន់អាចជួយអ្នកបានទេ។\n\n👉 ចុច /guard ដើម្បីបើក។"
+            "🛡 <b>នៅសល់មួយជំហានទៀត</b>\nអ្នកមិនទាន់បើក CheckSen ទេ ទើប {name} មិនទាន់អាចជួយបានទេ។\n\n👇 សូមធ្វើតាមជំហានខាងក្រោម។"
         ),
         Lang::En => format!(
-            "🛡 <b>One step left</b>\nYour guard isn't on yet, so {name} can't help you yet.\n\n👉 Tap /guard to turn it on."
+            "🛡 <b>One step left</b>\nYour guard isn't on yet, so {name} can't help you yet.\n\n👇 Just follow the steps below."
         ),
     }
 }
@@ -469,6 +484,19 @@ pub const TELL_FAILED: Text = text(
 pub const NO_HELPER: Text = text(
     "ពេលនេះមិនមានអ្នកជួយទេ។ ចុច /family ដើម្បីឱ្យគ្រួសារជួយ។",
     "You have no helper right now. Tap /family to connect your family.",
+);
+pub const HELP_BUTTON: Text = text("🙋 ពឹងគ្រួសារឱ្យជួយ", "🙋 Ask my family to help");
+pub const HELP_ASKED: Text = text(
+    "✅ ខ្ញុំបានប្រាប់គ្រួសារអ្នក ឱ្យតេមកជួយហើយ។",
+    "✅ I asked your family to call and help you.",
+);
+pub const HELP_ALREADY_ASKED: Text = text(
+    "ខ្ញុំទើបតែប្រាប់គ្រួសារអ្នក។ អ្នកក៏អាចតេទៅគាត់បានដែរ។",
+    "I just asked your family. You can also call them yourself.",
+);
+pub const HELP_NOT_NEEDED: Text = text(
+    "✅ ខ្ញុំកំពុងជួយមើលហើយ មិនបាច់ធ្វើអ្វីទៀតទេ។",
+    "✅ Your guard is already on, so there's nothing more to do.",
 );
 pub const PRACTICE_SENT: Text = text(
     "🔔 ខ្ញុំបានផ្ញើសារសាកល្បងទៅអ្នកទាំងពីរហើយ។",
@@ -673,6 +701,10 @@ mod tests {
             &ALREADY_TOLD,
             &TELL_FAILED,
             &NO_HELPER,
+            &HELP_BUTTON,
+            &HELP_ASKED,
+            &HELP_ALREADY_ASKED,
+            &HELP_NOT_NEEDED,
             &PRACTICE_SENT,
             &PRACTICE_FAILED,
             &PRACTICE_NEEDS_GUARD,
@@ -709,6 +741,7 @@ mod tests {
                 they_accepted("Sok", label, true, lang),
                 they_accepted("Sok", label, false, lang),
                 guard_is_on(label, lang),
+                needs_help(label, lang),
                 ended_for_helper(label, lang),
                 guard_is_off(label, lang),
                 alert(label, None, DateTime::default(), true, lang),
@@ -748,6 +781,9 @@ mod tests {
                 &HELPER_IS_FULL,
                 &TOO_MANY_PEOPLE,
                 &NOT_ACTIVE,
+                &HELP_ASKED,
+                &HELP_ALREADY_ASKED,
+                &HELP_NOT_NEEDED,
                 &CANCELLED,
                 &NOT_WAITING,
             ] {

@@ -12,9 +12,9 @@ use checksen::verdict::family as words;
 
 use super::{STOP, callback, ended_all, language, name, one, try_tell};
 use crate::bot::Services;
-use crate::errors;
 use crate::store::family::{Link, News};
 use crate::store::{self, Store};
+use crate::{errors, private};
 
 const EVERY: Duration = Duration::from_secs(60);
 
@@ -84,7 +84,22 @@ async fn tell_news(bot: &Bot, news: News, link: &Link, services: &Arc<Services>)
         }
         // Telegram's own no would be the same every minute.
         Err(error) => errors::is_the_chats(&error),
-        Ok(()) => true,
+        Ok(()) => {
+            if news == News::NotOnYet {
+                let steps = private::send_steps(
+                    bot,
+                    UserId(to).into(),
+                    None,
+                    (lang, true),
+                    &services.owners,
+                );
+                if let Err(error) = steps.await {
+                    let error = errors::telegram(&error);
+                    tracing::debug!(error, "could not send the guard steps");
+                }
+            }
+            true
+        }
     }
 }
 
@@ -119,6 +134,7 @@ mod tests {
     use tokio::sync::Mutex;
 
     use super::*;
+    use crate::family::HELP;
     use crate::family::tests::{EN, HELPER, SECRET, Two, accepts, taps, texts, two};
     use crate::guest::tests::{Calls, dispatch, read, telegram};
     use checksen::verdict::family::Label;
@@ -265,7 +281,10 @@ mod tests {
             tell_due(&bot, two.store(), &two.services).await;
         }
         let sent = texts(&calls, "sendMessage", two.protected);
-        assert_eq!(sent, [words::not_on_yet(HELPER, EN)]);
+        assert_eq!(sent[0], words::not_on_yet(HELPER, EN));
+        let steps = calls.of("sendAnimation");
+        assert_eq!((sent.len(), steps.len()), (2, 1), "the steps come along");
+        assert!(steps[0].to_string().contains(HELP));
     }
 
     #[tokio::test]

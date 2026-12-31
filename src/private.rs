@@ -16,6 +16,7 @@ use teloxide::types::{
     InlineKeyboardMarkup, InputFile, Me, MessageId, MessageKind, ParseMode, ReplyParameters,
 };
 use tokio::sync::Mutex;
+use url::Url;
 
 use checksen::verdict::family as words;
 use checksen::verdict::{self, Lang};
@@ -44,47 +45,66 @@ pub async fn send_steps(
     bot: &Bot,
     chat: ChatId,
     reply_to: Option<MessageId>,
-    lang: Lang,
+    (lang, ask_family): (Lang, bool),
     owners: &Owners,
 ) -> ResponseResult<()> {
     let steps = verdict::GUARD_HOW.get(lang);
     let reply = reply_to.map(|id| ReplyParameters::new(id).allow_sending_without_reply());
-    let video = match owners.videos.get(lang.code()) {
-        Some(known) => InputFile::file_id(known),
-        None => InputFile::memory(guide(lang)).file_name("guard.mp4"),
-    };
-    let mut shown = bot
-        .send_animation(chat, video)
-        .caption(steps)
-        .reply_markup(copy_name(lang));
-    shown.reply_parameters = reply.clone();
-    match bot::send(shown).await {
-        Ok(sent) => {
-            if let Some(video) = sent.animation() {
-                owners.videos.insert(lang.code(), video.file.id.clone());
+    // Telegram may refuse the settings link, and the steps work without it. After any other error
+    // the first may have arrived.
+    for opens_settings in [true, false] {
+        let video = match owners.videos.get(lang.code()) {
+            Some(known) => InputFile::file_id(known),
+            None => InputFile::memory(guide(lang)).file_name("guard.mp4"),
+        };
+        let mut shown = bot
+            .send_animation(chat, video)
+            .caption(steps)
+            .reply_markup(step_buttons(lang, opens_settings, ask_family));
+        shown.reply_parameters = reply.clone();
+        match bot::send(shown).await {
+            Ok(sent) => {
+                if let Some(video) = sent.animation() {
+                    owners.videos.insert(lang.code(), video.file.id.clone());
+                }
+                return Ok(());
             }
-            return Ok(());
-        }
-        Err(error) => {
-            owners.videos.invalidate(lang.code());
-            let error = errors::telegram(&error);
-            tracing::debug!(error, "could not send the guard video");
+            Err(error) => {
+                owners.videos.invalidate(lang.code());
+                let was_refused = matches!(error, RequestError::Api(_));
+                let error = errors::telegram(&error);
+                tracing::debug!(error, "could not send the guard video");
+                if !was_refused {
+                    break;
+                }
+            }
         }
     }
-    let mut plain = bot.send_message(chat, steps).reply_markup(copy_name(lang));
+    let mut plain = bot
+        .send_message(chat, steps)
+        .reply_markup(step_buttons(lang, false, ask_family));
     plain.reply_parameters = reply;
     bot::send(plain).await?;
     Ok(())
 }
 
-fn copy_name(lang: Lang) -> InlineKeyboardMarkup {
-    let text = CopyTextButton {
+/// In the order they are tapped.
+fn step_buttons(lang: Lang, opens_settings: bool, ask_family: bool) -> InlineKeyboardMarkup {
+    let name = CopyTextButton {
         text: BOT_NAME.to_owned(),
     };
-    InlineKeyboardMarkup::new([[InlineKeyboardButton::copy_text_button(
-        verdict::GUARD_COPY_BUTTON.get(lang),
-        text,
-    )]])
+    let copy = verdict::GUARD_COPY_BUTTON.get(lang);
+    let mut rows = vec![vec![InlineKeyboardButton::copy_text_button(copy, name)]];
+    if opens_settings {
+        let settings = Url::parse("tg://settings").expect("a valid link");
+        let open = verdict::GUARD_SETTINGS_BUTTON.get(lang);
+        rows.push(vec![InlineKeyboardButton::url(open, settings)]);
+    }
+    if ask_family {
+        let ask = words::HELP_BUTTON.get(lang);
+        rows.push(vec![InlineKeyboardButton::callback(ask, family::HELP)]);
+    }
+    InlineKeyboardMarkup::new(rows)
 }
 
 /// Whose chats a connection covers, and where to warn them.
@@ -567,7 +587,7 @@ mod tests {
         let (bot, calls) = telegram(|_, body| ok(sent_video(body))).await;
         let owners = Owners::default();
         for lang in [Lang::Km, Lang::En, Lang::Km] {
-            send_steps(&bot, ChatId(7), None, lang, &owners)
+            send_steps(&bot, ChatId(7), None, (lang, false), &owners)
                 .await
                 .unwrap();
         }
@@ -580,7 +600,7 @@ mod tests {
             sent[1]["caption"]
                 .as_str()
                 .unwrap()
-                .contains("Type CheckSen_bot")
+                .contains("Paste CheckSen_bot")
         );
         assert!(calls.of("sendMessage").is_empty());
     }
@@ -595,12 +615,50 @@ mod tests {
         })
         .await;
         let owners = Owners::default();
-        send_steps(&bot, ChatId(7), None, Lang::En, &owners)
+        send_steps(&bot, ChatId(7), None, (Lang::En, false), &owners)
             .await
             .unwrap();
         let sent = calls.of("sendMessage").remove(0);
         assert_eq!(sent["text"], verdict::GUARD_HOW.get(Lang::En));
         assert!(sent["reply_markup"].to_string().contains("CheckSen_bot"));
+    }
+
+    #[tokio::test]
+    async fn the_buttons_copy_the_name_and_then_open_settings() {
+        let (bot, calls) = telegram(|_, body| ok(sent_video(body))).await;
+        let owners = Owners::default();
+        for ask_family in [false, true] {
+            let to = ChatId(7);
+            send_steps(&bot, to, None, (Lang::En, ask_family), &owners)
+                .await
+                .unwrap();
+            let sent = calls.of("sendAnimation").pop().unwrap();
+            let markup = match sent["reply_markup"].as_str() {
+                Some(markup) => serde_json::from_str(markup).unwrap(),
+                None => sent["reply_markup"].clone(),
+            };
+            let rows = markup["inline_keyboard"].as_array().unwrap();
+            assert_eq!(rows[0][0]["copy_text"]["text"], BOT_NAME);
+            assert_eq!(rows[1][0]["url"], "tg://settings");
+            assert_eq!(rows.len(), if ask_family { 3 } else { 2 });
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_settings_button_costs_only_that_button() {
+        let (bot, calls) = telegram(|_, body| match body.to_string().contains("tg://settings") {
+            true => json!({"ok": false, "error_code": 400,
+                "description": "Bad Request: BUTTON_URL_INVALID"}),
+            false => ok(sent_video(body)),
+        })
+        .await;
+        let owners = Owners::default();
+        send_steps(&bot, ChatId(7), None, (Lang::En, true), &owners)
+            .await
+            .unwrap();
+        let shown = calls.of("sendAnimation").pop().unwrap().to_string();
+        assert!(shown.contains(BOT_NAME) && shown.contains(family::HELP));
+        assert!(calls.of("sendMessage").is_empty());
     }
 
     #[test]

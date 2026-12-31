@@ -39,6 +39,8 @@ const STOP: &str = "fam:stop:";
 const CANCEL: &str = "fam:cancel:";
 const SAY: &str = "fam:say:";
 const CARD: &str = "fam:card:";
+/// Asks the helpers to call about turning the guard on.
+pub const HELP: &str = "fam:help";
 const PAID: &str = "fam:paid";
 const TALKED: &str = "fam:talked";
 /// Longer than this without a sign of the guard, and "on" might not be true.
@@ -47,6 +49,7 @@ const NAME_LIMIT: Duration = Duration::from_secs(5);
 const SEEN_FOR: Duration = Duration::from_secs(6 * 60 * 60);
 const LINKS_KEPT_FOR: Duration = Duration::from_secs(10 * 60);
 const STOPPED_FOR: Duration = Duration::from_secs(24 * 60 * 60);
+const HELP_AGAIN_AFTER: Duration = Duration::from_secs(60 * 60);
 const TOLD_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub struct Family {
@@ -58,6 +61,8 @@ pub struct Family {
     stopped: Cache<(i64, u64), ()>,
     /// Replies whose "Tell my family" was already tapped.
     told: Cache<(u64, MessageId), ()>,
+    /// Who asked their helpers to call lately.
+    asked: Cache<u64, ()>,
     /// News that was sent but couldn't be noted, so it isn't sent every minute.
     unnoted: Cache<(News, i64), ()>,
 }
@@ -77,6 +82,10 @@ impl Default for Family {
             stopped: Cache::builder()
                 .max_capacity(100_000)
                 .time_to_live(STOPPED_FOR)
+                .build(),
+            asked: Cache::builder()
+                .max_capacity(100_000)
+                .time_to_live(HELP_AGAIN_AFTER)
                 .build(),
             told: Cache::builder()
                 .max_capacity(100_000)
@@ -388,6 +397,10 @@ pub async fn handle_callback(
             Ok(Accepted::TooManyPeople) => &words::HELPER_IS_FULL,
             Err(error) => failed(&error, "could not accept a family invite"),
         }
+    } else if data == HELP {
+        let said = told::ask_for_help(&bot, user, &services).await;
+        press::answer(answer().text(said.get(lang)).show_alert(true)).await;
+        return Ok(());
     } else if data == TALKED {
         press::answer(answer()).await;
         return alert::talked(&bot, message, lang).await;
@@ -520,7 +533,7 @@ async fn joined(
     let (card, their_card) = tokio::join!(photos.card(lang), photos.card(theirs));
     let shown = show_connected(bot, page, text, card, next(lang), lang).await;
     if !guard_on {
-        let steps = private::send_steps(bot, page.chat.id, None, lang, &services.owners);
+        let steps = private::send_steps(bot, page.chat.id, None, (lang, true), &services.owners);
         if let Err(error) = steps.await {
             let error = errors::telegram(&error);
             tracing::debug!(error, "could not send the guard steps");
