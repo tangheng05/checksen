@@ -588,10 +588,11 @@ pub const PROTECT_FAILED: Text = text(
     "Couldn't change that right now. Please try again.",
 );
 pub const GUARD_HOW: Text = text(
-    "🛡 ឱ្យ CheckSen ជួយមើល chat ផ្ទាល់ខ្លួនអ្នក\n1️⃣ ចូល Settings → Chat Automation (iPhone៖ Settings → Edit → Chat Automation)\n2️⃣ វាយ CheckSen_bot រួចចុច Add\n3️⃣ រើស chat។ ខ្ញុំមិនត្រូវការសិទ្ធិអ្វីទេ បិទទាំងអស់ក៏បាន\n🔄 រកមិនឃើញ? សូម update Telegram សិន\n🔔 បើមានសារបោកប្រាស់ច្បាស់ៗ ខ្ញុំប្រាប់អ្នកនៅទីនេះ។ អ្នកផ្ញើមិនដឹងទេ\n🔒 ខ្ញុំឆែកតែលើ server CheckSen ផ្ទាល់ ហើយមិនរក្សាទុកអ្វីទេ៖ /privacy",
-    "🛡 Let CheckSen watch your private chats\n1️⃣ Open Settings → Chat Automation (iPhone: Settings → Edit → Chat Automation)\n2️⃣ Type CheckSen_bot and tap Add\n3️⃣ Choose the chats. I need no permissions, so you can turn them all off\n🔄 Can't find it? Update Telegram first\n🔔 If a clear scam comes, I'll tell you here. The sender won't know\n🔒 My checks stay on CheckSen's own server and save nothing: /privacy",
+    "🛡 ឱ្យ CheckSen ជួយមើល chat ផ្ទាល់ខ្លួនរបស់អ្នក\n1️⃣ ចុចប៊ូតុងខាងក្រោម៖ copy ឈ្មោះខ្ញុំ រួចបើក Settings\n2️⃣ ចុច Chat Automation (iPhone៖ ចុច Edit សិន)\n3️⃣ Paste CheckSen_bot ចុច Add រួចរើស All Private Chats (មិនបាច់បើកសិទ្ធិទេ)\n🔄 រកមិនឃើញ? សូម update Telegram សិន\n🔔 ខ្ញុំនឹងប្រាប់នៅទីនេះ ពេលបើករួច និងពេលមានសារបោកប្រាស់ច្បាស់ៗ។ អ្នកផ្ញើមិនដឹងទេ\n🔒 ខ្ញុំឆែកតែលើ server CheckSen ផ្ទាល់ ហើយមិនរក្សាទុកអ្វីទេ៖ /privacy",
+    "🛡 Let CheckSen watch your private chats\n1️⃣ Tap the buttons below: copy my name, then open Settings\n2️⃣ Tap Chat Automation (iPhone: tap Edit first)\n3️⃣ Paste CheckSen_bot, tap Add and choose All Private Chats. No permissions needed\n🔄 Can't find it? Update Telegram first\n🔔 I'll tell you here when it's on, and if a clear scam comes. The sender won't know\n🔒 My checks stay on CheckSen's own server and save nothing: /privacy",
 );
 pub const GUARD_COPY_BUTTON: Text = text("📋 Copy ឈ្មោះ CheckSen_bot", "📋 Copy CheckSen_bot");
+pub const GUARD_SETTINGS_BUTTON: Text = text("⚙️ បើក Settings", "⚙️ Open Settings");
 pub const GUARD_IN_GROUP: Text = text(
     "សូមផ្ញើ /guard មកខ្ញុំក្នុង chat ផ្ទាល់ (@CheckSen_bot) ខ្ញុំនឹងប្រាប់របៀបបើក។",
     "Send me /guard in our own chat (@CheckSen_bot) and I'll show you how to turn it on.",
@@ -5038,12 +5039,12 @@ mod tests {
             for word in [
                 "1️⃣",
                 "Settings",
+                "2️⃣",
                 "Chat Automation",
                 "iPhone",
-                "2️⃣",
+                "3️⃣",
                 "CheckSen_bot",
                 "Add",
-                "3️⃣",
             ] {
                 rest = rest
                     .split_once(word)

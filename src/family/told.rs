@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use chrono::Utc;
+use futures::future::join_all;
 use teloxide::prelude::*;
 use teloxide::types::{InlineKeyboardButton, InlineKeyboardMarkup, MessageId};
 
@@ -14,6 +15,7 @@ use super::{alert, guard_of, language, today};
 use crate::bot::Services;
 use crate::guard::Reply;
 use crate::store::family::Link;
+use crate::{errors, private};
 
 pub const TELL: &str = "fam:tell:";
 pub const TRY: &str = "fam:try:";
@@ -93,6 +95,45 @@ pub async fn tell_family(
     }
 }
 
+/// Asks every helper to call, and shows them the steps the person has. Returns what to say to the
+/// person who tapped.
+pub async fn ask_for_help(bot: &Bot, user: u64, services: &Services) -> &'static Text {
+    let Some(store) = services.store.as_deref() else {
+        return &words::OFF;
+    };
+    if services.owners.state(UserId(user)) == Some(true) {
+        return &words::HELP_NOT_NEEDED;
+    }
+    let Some(links) = services.family.known_helpers(user, store).await else {
+        return &words::TELL_FAILED;
+    };
+    if links.is_empty() {
+        return &words::NO_HELPER;
+    }
+    let asked = &services.family.asked;
+    if !asked.entry(user).or_insert_with(|| ()).is_fresh() {
+        return &words::HELP_ALREADY_ASKED;
+    }
+    let told = links.iter().map(async |link| {
+        let lang = language(link.helper, services).await;
+        if !super::tell(bot, link.helper, words::needs_help(link.label, lang), None).await {
+            return false;
+        }
+        let to = UserId(link.helper).into();
+        let steps = private::send_steps(bot, to, None, (lang, false), &services.owners);
+        if let Err(error) = steps.await {
+            let error = errors::telegram(&error);
+            tracing::debug!(error, "could not send a helper the guard steps");
+        }
+        true
+    });
+    if join_all(told).await.contains(&true) {
+        return &words::HELP_ASKED;
+    }
+    asked.invalidate(&user);
+    &words::TELL_FAILED
+}
+
 pub fn try_button(link: &Link, name: Option<&str>, lang: Lang) -> InlineKeyboardButton {
     let text = words::try_button(name, lang);
     InlineKeyboardButton::callback(text, format!("{TRY}{}", link.id))
@@ -138,6 +179,7 @@ mod tests {
     use super::*;
     use crate::family::tests::{EN, Two, accepts, says, taps, texts, two};
     use crate::guest::tests::{Calls, dispatch, telegram};
+    use checksen::verdict::family::Label;
 
     const SCAM: &str = "zebra: your ABA account is locked. Send me the OTP code now";
 
@@ -191,6 +233,55 @@ mod tests {
         }
         says(&bot, &two, two.protected, "private", "/family").await;
         assert_eq!(offered(&calls, two.protected, TRY), Some(data));
+    }
+
+    #[tokio::test]
+    async fn asking_for_help_brings_the_helper_the_same_steps_once_an_hour() {
+        let Some((two, bot, calls)) = linked().await else {
+            return;
+        };
+        taps(&bot, &two, two.protected, crate::family::HELP).await;
+        assert_eq!(pop_up(&calls), words::HELP_ASKED.get(EN));
+        let sent = texts(&calls, "sendMessage", two.helper);
+        assert_eq!(sent[0], words::needs_help(Label::Mum, EN));
+        let steps = calls.of("sendAnimation").pop().unwrap();
+        assert_eq!(steps["chat_id"], two.helper.to_string());
+        assert!(!steps.to_string().contains(crate::family::HELP));
+
+        taps(&bot, &two, two.protected, crate::family::HELP).await;
+        assert_eq!(pop_up(&calls), words::HELP_ALREADY_ASKED.get(EN));
+        assert_eq!(calls.of("sendAnimation").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn help_is_asked_only_when_it_can_come() {
+        let Some((two, bot, calls)) = linked().await else {
+            return;
+        };
+        taps(&bot, &two, two.helper, crate::family::HELP).await;
+        assert_eq!(pop_up(&calls), words::NO_HELPER.get(EN));
+        dispatch(&bot, &two.services, vec![two.connection(true)]).await;
+        let before = texts(&calls, "sendMessage", two.helper).len();
+        taps(&bot, &two, two.protected, crate::family::HELP).await;
+        assert_eq!(pop_up(&calls), words::HELP_NOT_NEEDED.get(EN));
+        assert_eq!(texts(&calls, "sendMessage", two.helper).len(), before);
+    }
+
+    #[tokio::test]
+    async fn help_that_reached_nobody_can_be_asked_again() {
+        let Some(two) = two().await else { return };
+        two.linked().await;
+        let others = accepts(two.helper);
+        let (bot, calls) = telegram(move |method, body| match method {
+            "getMe" | "answerCallbackQuery" => others(method, body),
+            _ => json!({"ok": false, "error_code": 403,
+                "description": "Forbidden: bot was blocked by the user"}),
+        })
+        .await;
+        for _ in 0..2 {
+            taps(&bot, &two, two.protected, crate::family::HELP).await;
+            assert_eq!(pop_up(&calls), words::TELL_FAILED.get(EN));
+        }
     }
 
     #[tokio::test]

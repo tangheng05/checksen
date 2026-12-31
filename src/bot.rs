@@ -575,7 +575,9 @@ pub async fn handle(bot: Bot, msg: Message, me: Me, services: Arc<Services>) -> 
     if let Some(text) = fixed {
         if text == verdict::GUARD_HOW.get(lang) {
             let (chat, owners) = (target.chat.id, &services.owners);
-            return private::send_steps(&bot, chat, Some(target.id), lang, owners).await;
+            let ask_family = family::told::has_helper(sender, &services).await;
+            let to = (lang, ask_family);
+            return private::send_steps(&bot, chat, Some(target.id), to, owners).await;
         }
         let mut reply = answer(&bot, target, text);
         if msg.chat.is_private() && text == verdict::WELCOME.get(lang) {
